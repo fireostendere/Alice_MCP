@@ -113,6 +113,7 @@ class Room:
     def __init__(self) -> None:
         self.sessions: list[tuple[Callable[[bytes], None], Any]] = []
         self.played: list[bytes] = []
+        self.notes: list[str] = []  # What the station notes in the middle of the next sound.
         self.lasts = 0.0  # Seconds that each sound takes.
         self.silenced: list[bool] = []  # Whether each ended sound was cut short.
         self.outcome = "applied"
@@ -125,11 +126,17 @@ class Room:
         self.orders: list[tuple[Any, ...]] = []  # What the station itself was told to do.
         self.level = 4.0
         self.opened = threading.Semaphore(0)
-        self.ring: list[str] = []
-        self.lights: list[bool | Exception] = []  # Whether each next player works.
+        self.ring: list[str] = []  # What happened to the light of listening,
+        self.mouth: list[str] = []  # and to that of speaking.
+        self.lights: list[bool | Exception] = []  # Whether each next listening player works.
 
-    def light(self, controller: Any, station_id: str, color: str, seconds: int) -> Light:
-        assert (station_id, color) == ("kitchen", "#00ffff") and seconds >= sat.PHRASE_S
+    def light(self, controller: Any, station_id: str, color: str, seconds: int,
+              effect: str) -> Light:
+        assert (station_id, color) == ("kitchen", "#00ffff")
+        if effect == "alice_speaking":
+            assert seconds >= sat.ANSWER_S
+            return Light(self.mouth)
+        assert effect == "alice_listening" and seconds >= sat.PHRASE_S
         works = self.lights.pop(0) if self.lights else True
         if isinstance(works, Exception):
             self.ring.append("none")
@@ -137,14 +144,15 @@ class Room:
         self.lamp = Light(self.ring, works)
         return self.lamp
 
-    def shows(self, *ring: str) -> None:
+    def shows(self, *ring: str, speaking: bool = False) -> None:
         """Exactly this happened to the ring since the last time, in this order."""
+        did = self.mouth if speaking else self.ring
         deadline = time.monotonic() + 5
-        while len(self.ring) < len(ring) and time.monotonic() < deadline:
+        while len(did) < len(ring) and time.monotonic() < deadline:
             time.sleep(0.01)
         time.sleep(0.05)
-        assert self.ring == list(ring)
-        self.ring.clear()
+        assert did == list(ring)
+        did.clear()
 
     def speaks(self, sounds: int) -> None:
         """So many sounds have begun, and no more."""
@@ -214,8 +222,13 @@ class Room:
 def room(monkeypatch: Any) -> Room:
     room = Room()
 
-    def play(controller: Any, station_id: str, audio: bytes, stop: Any) -> dict[str, Any]:
+    def play(controller: Any, station_id: str, audio: bytes, stop: Any,
+             told: Callable[[str], None]) -> dict[str, Any]:
+        told("playing")
         room.played.append(audio)
+        while room.notes:
+            time.sleep(0.05)
+            told(room.notes.pop(0))
         room.silenced.append(stop.wait(room.lasts))
         return {"outcome": room.outcome}
 
@@ -392,7 +405,7 @@ def test_the_ring_glows_only_while_a_phrase_is_heard(room: Room, hub: Hub) -> No
 
 
 @pytest.mark.parametrize(("after", "ends"), [
-    ("silence", 1200), ("a rustle", 2200), ("noise", 2200), ("a short word", 2200),
+    ("silence", 3000), ("a rustle", 4000), ("noise", 4000), ("a short word", 4000),
     ("speech", None)])
 def test_called_but_asked_for_nothing_it_goes_back_to_sleep(
     room: Room, device: sat.Satellite, hub: Hub, after: str, ends: int | None,
@@ -407,12 +420,12 @@ def test_called_but_asked_for_nothing_it_goes_back_to_sleep(
     room.fires, asking, events = [1000], [], []
     heard, _ = listening(room, hub)
     sound = {"silence": 100, "a rustle": 250}.get(after, 500)
-    # The name and its echo, 0.6 s of silence, that sound for a moment or without an end.
-    for level in [1000] * 115 + [100] * 60 + [sound] * 5 + (
+    # The name and its echo, 2.4 s of silence, that sound for a moment or without an end.
+    for level in [1000] * 115 + [100] * 240 + [sound] * 5 + (
             [sound if after == "noise" else 100] * 300):
         heard(tone(10, level))
         asking.append(device.asking)
-        if after == "speech" and len(asking) == 230:  # The hub is slow to notice it.
+        if after == "speech" and len(asking) == 410:  # The hub is slow to notice it.
             hub.send("voice-started", {"timestamp": 1})
             events += until("noticed")
     events += until("end")
@@ -775,6 +788,103 @@ def test_a_slow_answer_begins_with_the_sentences_that_are_whole(
     assert (len(second) + len(third)) / 2 < len(rest) < (len(second) + len(third)) / 2 + 5000
     # rest begins at once. Both are as loud as they would be in one piece, or nearly.
     assert max(began) == pytest.approx(5000 * 8191 / 20000, abs=2) and max(rest) <= 8191
+
+
+def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
+    room: Room, hub: Hub, monkeypatch: Any,
+) -> None:
+    room.shows("ready", speaking=True)  # Without a microphone, too: a muted device still speaks.
+    hub.send("run-satellite")
+    reply(hub, tone(40000, 8000, 22050))
+    room.speaks(4)
+    room.shows("on", "again", speaking=True)  # One light over the gaps between its four parts.
+    monkeypatch.setattr(sat, "PATIENCE_S", 0.0)
+    monkeypatch.setattr(sat, "LOST_S", 0.5)
+    hub.send("audio-start", {"rate": 22050, "width": 2, "channels": 1})
+    for sentence in (tone(700, 8000, 22050), bytes(22050), tone(700, 8000, 22050)):
+        for at in range(0, len(sentence), 2048):
+            hub.send("audio-chunk", {}, sentence[at:at + 2048])
+    room.speaks(5)
+    room.shows("on", speaking=True)  # Her next sentence is not made yet,
+    room.shows("again", speaking=True)  # and the hub, whose voice has failed, never says so.
+
+
+def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
+    hub.send("run-satellite")
+    room.outcome, room.lasts = "unknown", 0.2
+    reply(hub, tone(40000, 8000, 22050))
+    assert hub.read()[0] == "played"
+    room.shows("ready", "on", "again", speaking=True)
+
+
+def test_a_reminder_in_the_middle_of_a_phrase_leaves_the_ring_to_listening(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.lasts = [1000], 0.3
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    assert device.asking
+    room.shows("ready", "on")
+    reply(hub, tone(400, 8000, 22050))
+    assert hub.read()[0] == "detection"
+    room.speaks(1)
+    room.shows("ready", speaking=True)
+    room.shows()
+
+
+@pytest.mark.parametrize("ear", ["station", "recognizer"])
+def test_enough_needs_no_name_while_she_speaks(
+    room: Room, device: sat.Satellite, hub: Hub, ear: str, capfd: Any,
+) -> None:
+    room.lasts = 5
+    heard, _ = listening(room, hub)
+    room.words = "хватит"
+    heard(tone(1000, 500))
+    time.sleep(0.4)
+    assert room.listened == []  # Nobody speaks: nothing in the room is listened to.
+    room.words = ""
+    if ear == "station":
+        room.notes = ["hushed"]
+    hub.send("synthesize", {"text": "Осадков не ожидается", "voice": None})
+    reply(hub, tone(40000, 8000, 22050))
+    if ear == "recognizer":
+        room.speaks(1)
+        room.words = "так хватит"
+        for _ in range(100):
+            heard(tone(10, 500))
+    room.falls_silent(1)  # Its other parts never begin.
+    assert hub.read()[0] == "played"
+    room.shows("ready", "on", "again", speaking=True)
+    assert f'"event": "hushed", "by": "{ear}"' in capfd.readouterr().err
+    room.words, room.lasts = "", 0.0
+    reply(hub, tone(400, 8000, 22050))  # The next answer is spoken.
+    room.speaks(2)
+
+
+def test_the_volume_needs_no_name_while_she_speaks_and_moves_one_step_only(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.lasts, room.words = 3, "сделай погромче"
+    heard, _ = listening(room, hub)
+    hub.send("synthesize", {"text": "Станет тише", "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    for _ in range(60):
+        heard(tone(10, 500))
+    room.obeys(("kitchen", "louder"))
+    room.shows("ready", "on", "again", "on", speaking=True)  # Quasar shows the level meanwhile.
+    room.words = "станет тише"  # Her own words, heard over the loudspeaker.
+    for _ in range(60):
+        heard(tone(10, 500))
+    time.sleep(0.4)
+    room.words = "громче"
+    for _ in range(60):
+        heard(tone(10, 500))
+    time.sleep(0.4)
+    device.told("louder")  # The station has heard it by itself, and is louder already.
+    time.sleep(0.6)
+    assert room.orders == [] and room.silenced == []
+    room.falls_silent(0)
 
 
 def test_her_name_ends_what_she_says_and_what_waits(room: Room, hub: Hub) -> None:

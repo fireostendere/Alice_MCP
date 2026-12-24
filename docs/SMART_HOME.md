@@ -134,15 +134,12 @@ has its own microphone switch, Assist pipeline choice and microphone gain.
   that moment. The first yes lights the ring and is logged (`wake`, with the milliseconds
   since the proposal). Nothing is lost meanwhile: the command is sent from the end of the
   name on. While the recognizer is down nobody wakes, and the log says so.
-- **Called but asked for nothing, it goes back to sleep.** 1.2 s after the ring lit, if
+- **Called but asked for nothing, it goes back to sleep.** 3 s after the ring lit, if
   nothing since the name was a fifth as loud as the name and Home Assistant has noticed no
   speech, the run is cancelled and the ring goes dark: no answer, one `nothing said` in the
-  log. So a command has to begin within about 0.9 s of the name. If something did sound,
-  Home Assistant gets one more second to notice speech; a word too short for it, like
-  «стоп», is then sent as it is. With recordings, the name alone never led to an answer
-  (100 of 100): it was ended 1.08–1.45 s after the word in 76 of 80 cases in four quiet
-  rooms, after 2.2–2.4 s in the rest and in noise. In those rooms 215 of 219 commands that
-  began up to 1 s after the name went on; the 4 that did not began a full second after it.
+  log. If something did sound, Home Assistant gets one more second to notice speech; a word
+  too short for it, like «стоп», is then sent as it is. With recordings, when the wait was
+  still 1.2 s, the name alone never led to an answer (100 of 100).
 - **The name may be said again while Home Assistant still thinks about the last phrase.**
   Home Assistant 2026.12.3 loses the sound of a run that begins during another, so the
   satellite first ends the old one with a run that has no input. Home Assistant then notes
@@ -163,11 +160,24 @@ has its own microphone switch, Assist pipeline choice and microphone gain.
   1.25–1.5 s on all three; a name said sooner is heard but lights late. The light takes
   `led.show` and the standing permission. One that fails is logged and never holds up the
   voice.
+- **While she speaks, it shows stock Alice's speaking effect in cyan**, from the first sound to
+  the last and over the gaps between the parts of a long answer. This light waits on the station
+  beside the other one: with digital silence it came 22–33 ms after the player began on both
+  Mini 3 models (on Mini 1 the player confirmed after 11–13 ms), and her name took the ring at
+  once.
 - One reader gets a station's audio: do not run the `voice` listener on the same station.
 - **«Вега» interrupts her own speech.** The confirmed name ends the answer or announcement
   that plays, drops those that wait, and holds a ring back while somebody talks. With digital
   silence the player was gone 70–91 ms after the order on all three stations. Whether a
   station's microphone hears the name over her voice was not tried.
+- **While she speaks, «хватит», «стоп», «пауза», «тише» and «громче» need no name**, as with
+  stock Alice. Two listen: Quasar's own quick words, which the player's script reads from
+  Quasar's log, and the home's recognizer, which is asked twice a second about the last sound.
+  Quasar changes the volume by itself, and then it is not changed again; its «хватит» would end
+  only its own sound, so the script ends hers. The words of her own answer do not count. With
+  recordings, on a host busy with other work, she fell silent 1.2–1.8 s after the word began.
+  Quasar was seen to hear one such word over her voice on the Mini 1; its log has shown none on
+  the other two yet, and nobody has tried the words aloud since.
 - An answer longer than 19 s has a short gap where the next part starts. So has one that the
   home's voice needs more than a second for: the station then begins with the sentences that are
   whole instead of waiting for the last one. Give the voice no more threads than the host has
@@ -185,7 +195,7 @@ phrase counts: «сделай телевизор погромче» and everythi
 
 | Say | Mini 1 | Mini 3 and Mini 3 Pro |
 |---|---|---|
-| «громче», «тише», «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | presses of its own touch keys, half a level each |
+| «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | presses of its own touch keys, half a level each |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
 | «поставь таймер на час», «сколько осталось», «отмени таймер» | Home Assistant's timers, which it keeps only in memory: the satellite keeps a copy | the same |
 | «поставь будильник на семь утра», «какие будильники стоят», «отмени будильник» | the satellite's own | the same |

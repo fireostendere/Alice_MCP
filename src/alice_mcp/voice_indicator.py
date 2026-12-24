@@ -49,6 +49,9 @@ PATTERN_LIMIT = 32768
 HEADERS = frozenset({"gammacorrection", "loop"})
 FRAME = re.compile(r"(?:(?:[0-9A-Fa-f]{6}[ \t]+){6}|(?:[0-9A-Fa-f]{6}[ \t]+){16})[0-9]{1,6}")
 STOCK = {"station-mini": "", "station-mini3": "oknix/", "station-mini3-pro": "ring/"}
+# The stock effects that can wait side by side, and the station's folder of each. Listening goes
+# first: its light ends the other one at once.
+EFFECTS = {"alice_listening": "indicator", "alice_speaking": "speaking"}
 COLORS = {"red": "ff0000"}
 ERRORS = frozenset({"not_owner", "invalid_request", "runtime_tools_missing", "firmware_mismatch",
                     "led_util_missing", "pattern_missing", "tmpfs_unavailable",
@@ -67,7 +70,7 @@ blocked() { printf 'outcome=blocked\nerror_code=%s\n' "$1"; exit 0; }
 case "$mode" in
 read|read_verified|play|play_verified|prepare|prepare_verified|cleanup) ;;
 *) blocked invalid_request;; esac
-case "$seconds" in [1-9]|[1-8][0-9]|90) ;; *) blocked invalid_request;; esac
+case "$seconds" in [1-9]|[1-9][0-9]|1[0-4][0-9]|150) ;; *) blocked invalid_request;; esac
 case "$firmware" in *[!0-9a-f]*) blocked invalid_request;; esac
 [ "${#firmware}" = 64 ] || blocked invalid_request
 for c in awk cat cut grep head id kill ls mkdir mkfifo pidof rm rmdir sha256sum sleep tr; do
@@ -112,12 +115,21 @@ for t in /tmp /run /dev/shm /var/run; do
     then TMPFS=$t; break; fi
 done
 [ -n "$TMPFS" ] && [ -d "$TMPFS" ] && [ ! -L "$TMPFS" ] || blocked tmpfs_unavailable
-DIR=$TMPFS/alice-mcp-indicator
+DIR=$TMPFS/alice-mcp-__FOLDER__
+SPEAKING=$TMPFS/alice-mcp-speaking
 darken=1
 ours() {
     for p in $(pidof led_util); do
         [ "$p" != "${preserve:-}" ] || continue
-        tr '\000' ' ' < "/proc/$p/cmdline" | grep -qF "$DIR/" && echo "$p"
+        tr '\000' ' ' < "/proc/$p/cmdline" | grep -qF "${1:-$DIR}/" && echo "$p"
+    done
+}
+foreign() {
+    for p in $(pidof led_util); do
+        case "$(tr '\000' ' ' < "/proc/$p/cmdline")" in
+        ''|*"$TMPFS/alice-mcp-indicator/"*|*"$SPEAKING/"*) ;;  # Gone, or one of our effects.
+        *) echo "$p";;
+        esac
     done
 }
 private_dir() {
@@ -169,7 +181,7 @@ stop() {
         fi
     fi
     if [ -e "$DIR" ] || [ -L "$DIR" ]; then
-        private_dir && rm -f "$DIR/indicator.led" "$DIR/off.led" "$DIR/wait.led" &&
+        private_dir && rm -f "$DIR/indicator.led" "$DIR/off.led" "$DIR/wait.led" "$DIR/on" &&
             rmdir "$DIR" || return 1
     fi
     [ -z "$(ours)" ]
@@ -183,7 +195,7 @@ finish() {
 }
 case "$mode" in
 read|read_verified)
-    P=$Q/ledpatterns/__STOCK__alice_listening.led
+    P=$Q/ledpatterns/__STOCK____EFFECT__.led
     [ -f "$P" ] && [ ! -L "$P" ] || blocked pattern_missing
     printf 'outcome=ready\n'
     head -c 32769 "$P"
@@ -196,7 +208,7 @@ play|play_verified|prepare|prepare_verified)
     while :; do
         stop || blocked stale_player_left
         darken=1 dark_player=
-        [ -z "$(pidof led_util)" ] || blocked player_busy
+        [ -z "$(foreign)" ] || blocked player_busy
         mkdir "$DIR" && private_dir || blocked temporary_path_busy
         cat > "$DIR/indicator.led" <<'ALICE_LED_PATTERN' || blocked temporary_path_busy
 __PATTERN__
@@ -272,6 +284,8 @@ ALICE_LED_PATTERN
         else
             "$PLAYER" "$DIR/indicator.led" </dev/null >/dev/null 2>&1 &
         fi
+        : > "$DIR/on"
+        [ "$DIR" = "$SPEAKING" ] || [ ! -e "$SPEAKING/on" ] || kill -KILL $(ours "$SPEAKING")
         printf 'outcome=started\n'
         if [ -n "${player:-}" ]; then
             mkfifo "$DIR/off.led" || exit 0
@@ -328,12 +342,13 @@ def recolor(text: str, color: str) -> str:
 
 
 def _command(station: Station, mode: str, seconds: int = 1, pattern: str = "", *,
-             state_pin: str = "-") -> SSHInput:
+             state_pin: str = "-", effect: str = "alice_listening") -> SSHInput:
     if state_pin != "-" and not re.fullmatch(r"[0-9a-f]{64}", state_pin):
         raise ValueError("invalid state client pin")
     args = [mode, str(seconds), station.controls["firmware_sha256"], state_pin]
     source = SCRIPT.replace("__STOCK__", STOCK[station.model]).replace(
-        "__DARK__", "000000 " * rt.LED_ZONES[station.model] + "100")
+        "__DARK__", "000000 " * rt.LED_ZONES[station.model] + "100").replace(
+        "__EFFECT__", effect).replace("__FOLDER__", EFFECTS[effect])
     return SSHInput("sh -s -- " + " ".join(shlex.quote(a) for a in args),
                     source.replace("__PATTERN__", pattern.rstrip("\n")).encode())
 
@@ -359,9 +374,11 @@ def _result(text: str) -> dict[str, Any]:
 Runner = Callable[[Station, "str | SSHInput"], str]
 
 
-def read_pattern(runner: Runner, station: Station, *, verified: bool = False) -> str:
-    """The stock listening pattern, format-checked."""
-    raw = runner(station, _command(station, "read_verified" if verified else "read"))
+def read_pattern(runner: Runner, station: Station, *, verified: bool = False,
+                 effect: str = "alice_listening") -> str:
+    """The stock pattern of this effect, format-checked."""
+    raw = runner(station, _command(station, "read_verified" if verified else "read",
+                                   effect=effect))
     head, _, text = raw.partition("\n")
     if head != "outcome=ready":
         raise SafetyError(_result(raw).get("error_code", "pattern_unavailable"))
@@ -468,9 +485,11 @@ class Hold:
         return {"outcome": "unknown"}
 
 
-def ready(controller: Controller, station_id: str, color: str, seconds: int) -> Hold:
-    """The stock effect in `color`, loaded and waiting: `start()` shows it at once, for at most
-    `seconds`; `release()` ends it, shown or not. Unused, it ends by itself after 240 s."""
+def ready(controller: Controller, station_id: str, color: str, seconds: int,
+          effect: str = "alice_listening") -> Hold:
+    """This stock effect in `color`, loaded and waiting: `start()` shows it at once, for at most
+    `seconds`; `release()` ends it, shown or not. Unused, it ends by itself after 240 s. One of
+    each of the EFFECTS may wait on a station."""
     station = controller.station(station_id)
     controls._check_permission(controller, station, "led.show")
     if not station.preauthorize_all_actions or station.model not in STOCK:
@@ -478,7 +497,8 @@ def ready(controller: Controller, station_id: str, color: str, seconds: int) -> 
     ssh = _ssh(station)
     # Reading the pattern has just checked the firmware pin.
     command = _command(ssh, "prepare_verified", seconds,
-                       recolor(read_pattern(controller.runner, ssh), color))
+                       recolor(read_pattern(controller.runner, ssh, effect=effect), color),
+                       effect=effect)
     hold = Hold(_spawn(ssh, command), command.data)
     if not hold.wait_started(prepared=True):
         raise SafetyError(hold.release().get("error_code", "Light player did not start"))

@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import shlex
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from alice_mcp import device_runtime as rt
@@ -27,6 +28,7 @@ PLAYER = "/data/opt/alice-mcp-agent/pcm-player"
 # utterance; give this path its own SSH timeout if long phrases end as `unknown`.
 SCRIPT = r'''OWNER_UID=0
 Q=/system/vendor/quasar
+LOG=/data/quasar/daemons_logs/maind.log
 P=''' + PLAYER + r'''
 exec 2>/dev/null
 LC_ALL=C; export LC_ALL
@@ -67,13 +69,34 @@ queue2 max-size-bytes=2000000 max-size-buffers=0 max-size-time=0 ! decodebin ! a
 audioresample ! alsasink device=default" <&5 3<&- 4>&- 5<&- >/dev/null &
     fi
     player=$!
+    echo "note playing"
+    # Quasar hears its own quick words over this sound, too, and logs them. The volume it sets
+    # itself, but its «хватит» ends no sound except its own.
+    (
+        exec 6<"$LOG" || exit
+        cat <&6
+        while kill -0 "$player"; do
+            while read -r line <&6; do
+                case $line in
+                *spotted*стоп* | *spotted*хватит* | *spotted*пауза*) word=hushed ;;
+                *spotted*громче*) word=louder ;;
+                *spotted*тише*) word=quieter ;;
+                *) continue ;;
+                esac
+                echo "note $word" >&7
+                [ "$word" != hushed ] || kill -9 "$player"
+            done
+            sleep 0.1 7>&-
+        done
+    ) 3<&- 4>&- 5<&- 7>&1 >/dev/null &
+    ear=$!
     ( head -c "$size" <&3 >&4; exec 4>&-; read -r _ <&3; kill -9 "$player" ) 5<&- >/dev/null &
     feeder=$!
     exec 4>&- 5<&-
     ( sleep 26; kill -9 "$player" ) 3<&- >/dev/null &
     guard=$!
     wait "$player"; code=$?
-    kill "$guard" "$feeder"
+    kill "$guard" "$feeder" "$ear"
     running=false; if pidof maind >/dev/null; then running=true; fi
     printf '{"outcome":"played","player_exit":%s,"quasar_running":%s}\n' "$code" "$running"
 }
@@ -83,9 +106,11 @@ audioresample ! alsasink device=default" <&5 3<&- 4>&- 5<&- >/dev/null &
 _ready: dict[str, str] = {}  # Station id: the state `play` inspected; every play rechecks it.
 
 
-def _launch(*args: str, audio: bytes = b"", stop: threading.Event | None = None) -> SSHStream:
+def _launch(*args: str, audio: bytes = b"", stop: threading.Event | None = None,
+            told: Callable[[str], None] | None = None) -> SSHStream:
     return SSHStream("sh -c " + shlex.quote(SCRIPT) + " sh "
-                     + " ".join(shlex.quote(a) for a in (*args, str(len(audio)))), audio, stop)
+                     + " ".join(shlex.quote(a) for a in (*args, str(len(audio)))),
+                     audio, stop, told)
 
 
 def command(request: dict[str, Any], audio: bytes = b"") -> SSHStream:
@@ -149,9 +174,12 @@ def invoke(controller: Controller, station: Station, request: dict[str, Any]) ->
 
 
 def play(controller: Controller, station_id: str, audio: bytes,
-         stop: threading.Event | None = None) -> dict[str, Any]:
+         stop: threading.Event | None = None,
+         told: Callable[[str], None] | None = None) -> dict[str, Any]:
     """One canonical WAV that a smart-home hub synthesized (satellite.py), same fixed player.
-    `stop` silences it at once."""
+    `stop` silences it at once. `told` hears «playing» when it begins, and what Quasar's own
+    quick words did meanwhile: «hushed» when one of them ended it, «louder» and «quieter» when
+    Quasar changes the volume."""
     from alice_mcp import controls
 
     local_tts.wav_parameters(audio)
@@ -171,7 +199,8 @@ def play(controller: Controller, station_id: str, audio: bytes,
                 _ready[station.id] = result["state_sha256"]
             try:
                 result = _result(controller.runner(ssh, _launch(
-                    "apply", firmware, binding, _ready[station.id], audio=audio, stop=stop)))
+                    "apply", firmware, binding, _ready[station.id], audio=audio, stop=stop,
+                    told=told)))
             except SafetyError:
                 return {"outcome": "unknown"}  # It may have sounded: never sent again.
             if result.get("error_code") != "preview_state_changed":

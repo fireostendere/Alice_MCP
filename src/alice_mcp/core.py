@@ -194,10 +194,14 @@ class SSHInput:
 @dataclass(frozen=True)
 class SSHStream(SSHInput):
     """One canonical utterance (20 s of 48 kHz mono S16) for the fixed player command. Its input
-    stays open behind the audio until the command ends; `stop` closes it, which ends the sound."""
+    stays open behind the audio until the command ends; `stop` closes it, which ends the sound.
+    Lines that begin with NOTE come before the answer, which is without them: `told` gets each
+    at once."""
 
     LIMIT = 1920044
+    NOTE: ClassVar[bytes] = b"note "
     stop: threading.Event | None = None
+    told: Callable[[str], None] | None = None
 
 
 def confirm(answer: str, word: str) -> dict[str, str] | None:
@@ -499,7 +503,12 @@ def run_ssh(station: Station, command: str | SSHInput) -> str:
             input_failed: list[bool] = []
 
             def drain() -> None:
-                content = stream.read(MAX_OUTPUT + 1)
+                line = b""
+                while (isinstance(command, SSHStream)
+                       and (line := stream.readline(MAX_OUTPUT)).startswith(command.NOTE)):
+                    if command.told is not None:
+                        command.told(line[len(command.NOTE):].decode("utf-8", "replace").strip())
+                content = line + stream.read(MAX_OUTPUT + 1)
                 output.append(content)
                 if len(content) > MAX_OUTPUT:
                     process.kill()

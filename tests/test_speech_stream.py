@@ -240,6 +240,48 @@ def test_a_stopped_sound_ends_at_once_with_its_player_and_a_known_outcome(
     assert not heard.exists() or heard.read_bytes() == b""  # Nothing was sent any more.
 
 
+def test_the_stations_own_ear_ends_a_sound_on_a_quick_word_and_tells_of_the_volume(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    player, log, stop = tmp_path / "maind", tmp_path / "maind.log", threading.Event()
+    player.write_text('#!/bin/sh\n# --gst-launch\ncat >/dev/null\nexec sleep 8\n')
+    player.chmod(0o700)
+    log.write_text("[now] Command phrase spotted: хватит\n", encoding="utf-8")  # Long ago.
+    _here(monkeypatch, tmp_path, ("LOG=/data/quasar/daemons_logs/maind.log", f"LOG={log}"))
+    monkeypatch.setattr(speech_stream, "_ready", {})
+    controller = _controller(tmp_path, core.run_ssh,
+                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
+    notes: list[str] = []
+
+    def told(note: str) -> None:
+        notes.append(note)
+        if note == "hushed":
+            stop.set()  # As the satellite does: nothing more of this answer is wanted.
+
+    def talk() -> None:
+        while not notes:
+            time.sleep(0.01)
+        with log.open("a", encoding="utf-8") as lines:
+            for word in ("громче", "дальше", "тише", "хватит"):
+                time.sleep(0.15)
+                print("[now] Command phrase spotted:", word, file=lines, flush=True)
+
+    threading.Thread(target=talk, daemon=True).start()
+    began = time.monotonic()
+    result = speech_stream.play(controller, "desk", _wav(), stop, told)
+    assert time.monotonic() - began < 5  # Not the player's eight seconds.
+    assert result["outcome"] == "applied" and not result["playback_completed"]
+    assert notes == ["playing", "louder", "quieter", "hushed"]
+    log.unlink()  # A firmware without that log plays all the same.
+    stop.clear()
+    player.write_text(player.read_text().replace("exec sleep 8", "sleep 0.1"))
+    controller = _controller(tmp_path, core.run_ssh,
+                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
+    notes.clear()
+    assert speech_stream.play(controller, "desk", _wav(), stop, told)["playback_completed"]
+    assert notes == ["playing"]
+
+
 def test_a_hubs_audio_plays_after_one_inspection_that_every_play_rechecks(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:

@@ -36,6 +36,7 @@ LISTENING = ("gammacorrection\nloop\n"
              "6b0fff 6b0fff 6b0fff 6b0fff 6b0fff 6b0fff 40\n"
              "35087f 35087f 35087f 35087f 35087f 35087f 40\n"
              "000000 000000 000000 000000 000000 000000 80\n")
+SPEAKING = "loop\n330fff 6b0fff 330fff 330fff 6b0fff 330fff 20\n" + "140665 " * 6 + "60\n"
 
 
 @pytest.fixture(autouse=True)
@@ -122,6 +123,7 @@ def station(tmp_path: Path, monkeypatch: Any) -> Any:
     (quasar / "ledpatterns").mkdir(parents=True)
     (quasar / "maind").write_bytes(b"synthetic")
     (quasar / "ledpatterns/alice_listening.led").write_text(LISTENING)
+    (quasar / "ledpatterns/alice_speaking.led").write_text(SPEAKING)
     log = tmp_path / "led-util.log"
     (quasar / "led_util").write_text(f"""#!{sys.executable}
 import os, signal, sys, time
@@ -309,6 +311,40 @@ time.sleep(60)
     assert [line for line in lines(station) if line in {dark, light}] == (
         [dark, *[light, light, dark] * times])
     assert not (station["root"] / "tmp/alice-mcp-indicator").exists() and not players(station)
+
+
+def test_two_effects_wait_side_by_side_and_listening_ends_speaking_at_once(
+        station: Any, monkeypatch: Any) -> None:
+    allowed = native_station(station["root"], "led.show")
+    controller = Controller(None, writes=True, runner=station["runner"])
+    monkeypatch.setattr(controller, "station", lambda _: allowed)
+    monkeypatch.setattr(vi, "_spawn", station["spawn"])
+    speaking = vi.ready(controller, "mini1", "#00ffff", 150, "alice_speaking")
+    listening = vi.ready(controller, "mini1", "#00ffff", 20)
+    folder = station["root"] / "tmp/alice-mcp-speaking"
+    assert (folder / "indicator.led").read_text() == vi.recolor(SPEAKING, "#00ffff")
+
+    def shown() -> list[str]:
+        """The effects whose player runs: a waiting one has read nothing yet."""
+        wait(lambda: len(lines(station)) == count)
+        return [line.split()[-1] for line in lines(station)]
+
+    assert speaking.start()
+    count = 1
+    assert shown() == ["60"]
+    assert listening.start()  # Somebody says her name while she speaks.
+    count = 2
+    assert shown() == ["60", "80"]
+    assert not subprocess.run(["pgrep", "-f", str(folder)], capture_output=True).stdout
+    assert speaking.again()  # Told a moment later: it waits anew, and draws no dark frame.
+    assert not any(line.startswith("start off.led") for line in lines(station))
+    assert listening.again()
+    count = len(lines(station)) + 1
+    assert speaking.start()
+    assert shown()[-1] == "60"
+    for hold in (speaking, listening):
+        assert hold.release() == {"outcome": "applied", "left_running": False}
+    assert not players(station) and not list((station["root"] / "tmp").iterdir())
 
 
 @pytest.mark.parametrize("times", [0, 1, 2])

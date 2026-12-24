@@ -776,7 +776,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 plan = ws.preview(self.controller, self.station_id, item)
                 self.log("microphone open")
                 result = ws.apply(self.controller, plan["plan_id"], plan["expected_sha256"],
-                                  item, self.heard, stop=self.idle)
+                                  item, self.sink, stop=self.idle)
                 ended = result.get("reason") or result.get("error_code")
                 self.log("microphone closed", reason=ended)
             except Exception as error:
@@ -876,6 +876,14 @@ class Satellite(socketserver.ThreadingTCPServer):
             hub.send("detection", {"name": WORD})
         hub.send("run-pipeline", {"start_stage": "asr", "end_stage": last})
 
+    def sink(self, pcm: bytes) -> None:
+        """The microphone closes on any fault and says only that there was one."""
+        try:
+            self.heard(pcm)
+        except Exception as error:
+            self.log("fault", error=type(error).__name__)
+            raise
+
     def heard(self, pcm: bytes) -> None:
         """A few milliseconds of the room: only what follows the name goes to the hub, or what
         replies to her."""
@@ -927,6 +935,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.naming is None:
                 self.last = False
                 at = self.proposed.pop(0)
+                if not self.proposed:
+                    self.looks.clear()  # A slow recognizer was not asked all of them.
                 if self.known:
                     self.begin(hub, self.surest(at, end))
         elif self.prompted and not (self.asking or self.known or self.proposed):

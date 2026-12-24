@@ -1000,6 +1000,32 @@ def test_a_stop_word_does_not_wait_for_a_recognizer_that_hangs(
     answers.set()
 
 
+def test_a_late_refusal_of_the_name_leaves_the_microphone_open(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.asker, answers = ThreadPoolExecutor(2), threading.Event()
+    device.named = lambda pcm: not answers.wait(10)
+    room.fires = [1000]
+    heard, _ = listening(room, hub)
+    spoken(heard, (2500, 100))
+    answers.set()  # By now it should have been asked twice more.
+    for _ in range(3):
+        time.sleep(0.2)
+        spoken(heard, (100, 100))
+    assert device.refused == 1 and not device.proposed and not device.looks
+
+
+def test_a_fault_of_the_program_itself_is_named_in_the_log(
+    room: Room, hub: Hub, capsys: Any,
+) -> None:
+    heard, _ = listening(room, hub)
+    heard(tone(10, 100))
+    room.detectors[-1].feed = lambda pcm: [][0]  # type: ignore[method-assign]
+    with pytest.raises(IndexError):
+        heard(tone(10, 100))
+    assert '"event": "fault", "error": "IndexError"' in capsys.readouterr().err
+
+
 def test_a_phrase_waits_for_an_answer_of_a_slow_recognizer(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:

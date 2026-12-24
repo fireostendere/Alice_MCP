@@ -185,6 +185,7 @@ class Room:
             if len(sound) >= rate * 2 // 5:
                 begin()
         if hush.is_set() or not sound:
+            self.silenced += [True] * any(begun is sound for _, begun in self.played)
             return {"outcome": "applied"}
         begin()
         while self.notes:

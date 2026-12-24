@@ -1,5 +1,7 @@
 """The satellite's player and its session; a synthetic card and station, never a real device."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math

@@ -111,13 +111,13 @@ port. It runs beside the MCP server, on the host where Home Assistant runs:
 ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   python -m alice_mcp.satellite --client /PRIVATE/io-channel-levels-armhf \
   --mww /PRIVATE/mww-detect-vega --recognizer http://localhost:10306/v1/audio/transcriptions \
-  --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --state /PRIVATE/satellite \
-  kitchen=10701 bedroom=10702
+  --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
+  --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
 `--state` is a private folder where they and timers outlive a restart. `--ear` is a small
-recognizer in this process, because «стоп» cannot wait for `--recognizer`:
+recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:
 [vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in
 four files) in [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The SHA-256 of its encoder is
 `75653125bf3621d86a2b140ffd84a1c3b7610fc8cd49f2b6d70cf5786be0d085`.
@@ -134,24 +134,41 @@ In Home Assistant add *Wyoming Protocol* once per port (host `localhost`), then 
 device its area: «включи свет» means the area of the station that heard it. Every device
 has its own microphone switch, Assist pipeline choice and microphone gain.
 
+The port of `--scribe` is a speech-to-text service: add it in the same way, choose it as
+*Speech-to-text* of the pipeline and set *Finished speaking detection* of each device to *Relaxed*.
+The satellite itself finds the end of a phrase and has its words by then, so Home Assistant gets
+them without asking for them again. What another device sends there, like a phone, goes to
+`--recognizer`.
+
 - Stock Alice and her name are untouched. «Вега» is recognized on this host, and only the
   phrase after it goes to Home Assistant. The microphone is open only while Home Assistant is
   connected and the device is not muted there, and without Home Assistant while an alarm or
   timer rings.
 - **Two steps hear the name.** A short word cannot be both rarely missed and rarely
   mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
-  detector only proposes. Then `--recognizer`, any OpenAI-compatible
-  `/v1/audio/transcriptions`, must find the whole word: in the last second at once, 0.15 s
-  and 0.3 s later, and if it found nothing, 0.9 s later in the 2.2 s and the 1.4 s around
-  that moment. The first yes lights the ring and is logged (`wake`, with the milliseconds
-  since the proposal). Nothing is lost meanwhile: the command is sent from the end of the
-  name on. While the recognizer is down nobody wakes, and the log says so.
-- **Called but asked for nothing, it goes back to sleep.** 3 s after the ring lit, if
-  nothing since the name was a fifth as loud as the name and Home Assistant has noticed no
-  speech, the run is cancelled and the ring goes dark: no answer, one `nothing said` in the
-  log. If something did sound, Home Assistant gets one more second to notice speech; a word
-  too short for it, like «стоп», is then sent as it is. With recordings, when the wait was
-  still 1.2 s, the name alone never led to an answer (100 of 100).
+  detector only proposes. Then `--ear` must find the whole word in the last second, at once and
+  every 0.1 s after that; if it has not after 0.15 s, `--recognizer`, any OpenAI-compatible
+  `/v1/audio/transcriptions`, is asked, too, once more after 0.3 s, and after 0.9 s about the
+  2.2 s and the 1.4 s around that moment. The first yes lights the ring and is logged (`wake`,
+  with the milliseconds since the proposal: 36–92 in rehearsals on a busy mini PC). Of 270
+  recordings of synthetic voices close by `--ear` had the name in 183 at once and in 233 after
+  0.3 s, with noise 10 dB below the voice in 123 and 177; in 2.2 h of other people's speech it
+  took none of 535 proposals for it. Nothing is lost meanwhile: the command is sent from the end
+  of the name on. While `--recognizer` is down, fewer names are heard, and the log says so.
+- **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
+  nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
+  is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did
+  sound, there is one more second to notice speech; a word too short for it is then sent as it is.
+- **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that must
+  go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
+  In every pause of 0.25 s `--recognizer` writes down what was said so far, so the words are mostly
+  known by then. Of 313 recordings of requests by nine synthetic voices, half of them with noise
+  10 dB below the voice, 3 were cut too early, two of those at half a second of silence inside, and
+  in 5 only Home Assistant's own detector found the end. In a rehearsal with the real Home
+  Assistant and recognizer on a busy six-core mini PC seven requests were over 0.74–0.94 s after
+  their last sound, and the home's voice had the first sound of the answer 0.04–0.5 s later.
+- **After a question of her own she listens again without the name**, for the same 5.2 s, at most
+  ten times in a row.
 - **The name may be said again while Home Assistant still thinks about the last phrase.**
   Home Assistant 2026.12.3 loses the sound of a run that begins during another, so the
   satellite first ends the old one with a run that has no input. Home Assistant then notes
@@ -238,11 +255,9 @@ phrase counts: «сделай телевизор погромче» and everythi
 - A level is 0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
   inventory does not say otherwise. Alice does not know that ceiling, so a Mini 3 with one below
   100 gets presses of its keys instead of her orders.
-- **A short command is carried out 0.3 s after its last sound**; Home Assistant waits 0.7 s
-  for the end of a phrase. With recordings of four synthetic voices in quiet rooms 95 of the 99
-  commands that woke it were understood that early, 0.2 s after the voice ended; with noise
-  10 dB below the voice 25 of 39, 5 dB below it 3 of 33. None was taken for another command,
-  and what is not understood that early waits for Home Assistant.
+- **A short command is carried out as soon as `--recognizer` has written it down**, which is
+  asked 0.25 s after its last word: 0.5 s after its last sound in a rehearsal. Anything else waits
+  for the end of the phrase.
 - **«Вега, стоп», «хватит», «замолчи» and «пауза» do not wait for `--recognizer`**, not even to
   confirm the name: they are carried out when `--ear` has heard nothing but the name and such a
   word for 0.3 s. Of 270 recordings by fifteen synthetic voices, a third each close by, in a room

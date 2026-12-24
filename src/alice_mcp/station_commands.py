@@ -87,6 +87,13 @@ HEAD = r'''exec 2>/dev/null
 LC_ALL=C; export LC_ALL
 # Levels here are halves of Alice's.
 order=$1; most=$2; scale=$3; asked=$4; size=$5; pin=$6; words=$7
+log=/data/quasar/daemons_logs/maind.log
+if [ "$order" = hush ]; then  # Only if Alice thinks, speaks or listens now.
+ case "$(cat "$log.1" "$log" | grep -ao 'onAliceStateChanged: [A-Z]*' | tail -n 1)" in
+  ''|*IDLE) printf '{"outcome":"idle"}\n'; exit 0;;
+ esac
+ [ "$size" != 0 ] || { printf '{"outcome":"busy"}\n'; exit 0; }
+fi
 no() {
  printf '{"outcome":"%s","error_code":"%s"%s}\n' "$1" "$2" "${was:+,\"before\":$was}"; exit 0
 }
@@ -112,7 +119,6 @@ KEYS = HEAD + r'''at() {
  for value in $scale; do [ "$value" -lt "$raw" ] || break; now=$((now + 1)); done
 }
 if [ "$asked" = 1 ]; then  # Alice does it herself, if the order came through.
- log=/data/quasar/daemons_logs/maind.log
  since=$(date -u -d "@$(($(date +%s) - 4))" '+%Y-%m-%d %H:%M:%S')
  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   if { tail -c 65536 "$log.1"; tail -c 65536 "$log"; } | awk -v since="$since" '
@@ -222,7 +228,8 @@ def _run(controller: Controller, station: Station, order: str, asked: bool = Fal
         if rt._keys(result, {"outcome", "error_code"}) and result["error_code"] in ERRORS:
             return {"outcome": "blocked" if result["outcome"] == "blocked" else "unknown",
                     "error_code": result["error_code"], **levels}
-        if result == {"outcome": "applied"} and "now" in levels or result == {"outcome": "sent"}:
+        if result == {"outcome": "applied"} and "now" in levels or result in (
+                {"outcome": "sent"}, {"outcome": "idle"}, {"outcome": "busy"}):
             return {**result, **levels}
         raise ValueError
     except (ValueError, TypeError, KeyError, UnicodeError):
@@ -277,6 +284,17 @@ def ask(controller: Controller, station_id: str, request: str, relay: str = "") 
              "media_player.play_media")
         sent = {"outcome": "sent"}
     return sent | {"answers_s": ANSWERS_S[station.model]}
+
+
+def interrupt(controller: Controller, station_id: str, relay: str) -> bool:
+    """What the station's own Alice says ends, and what she listens for after it, as at her own
+    name. Whether there was any of that."""
+    station = _allowed(controller, station_id)
+    # On a Mini 1 the music goes on, which «стоп» would end; to this she says nothing there.
+    result = _run(controller, station, "hush", words="ничего" if station.model == MINI1 else "")
+    if result["outcome"] == "busy":
+        _hub(relay, station_id, {"command": "sendText", "text": WORDS["stop"]})
+    return result["outcome"] in {"busy", "sent"}
 
 
 def _tell(controller: Controller, station: Station, words: str, relay: str) -> dict[str, Any]:

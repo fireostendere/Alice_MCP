@@ -190,6 +190,11 @@ class Room:
         assert paused is None or 0.5 < paused < 10
         self.music.append("pauses" if paused is None else "goes on")
 
+    def interrupt(self, controller: Any, station_id: str, relay: str) -> bool:
+        assert (station_id, relay) == ("kitchen", "http://hub/webhook")
+        self.music.append("alice falls silent")
+        return True
+
     def makes_way(self, *music: str) -> None:
         """Exactly this happened to the music since the last time, in this order."""
         deadline = time.monotonic() + 5
@@ -354,6 +359,7 @@ def room(monkeypatch: Any) -> Room:
     monkeypatch.setattr(sat.station_commands, "say", room.say)
     monkeypatch.setattr(sat.station_commands, "ask", room.say)
     monkeypatch.setattr(sat.station_commands, "music", room.pause)
+    monkeypatch.setattr(sat.station_commands, "interrupt", room.interrupt)
     return room
 
 
@@ -1925,6 +1931,21 @@ def test_the_ring_thinks_on_until_alice_begins_to_answer(
     room.shows(thinking=True)
     asked.join()
     room.shows("again", thinking=True)
+
+
+def test_her_name_ends_what_alice_says_but_not_what_she_is_asked_then(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.refers, room.fires, room.sounds = True, [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    room.makes_way("pauses", "alice falls silent")
+    hub.send("voice-stopped", {"timestamp": 1})
+    hub.send("transcript", {"text": "выключи музыку через час"})
+    room.makes_way("goes on", "выключи музыку через час")
+    device.hold(True)  # Meant for the light that has just gone out.
+    time.sleep(sat.CALM_S + 0.1)
+    room.makes_way()
 
 
 def test_the_music_ends_by_alices_timer_and_she_may_know_of_other_alarms(

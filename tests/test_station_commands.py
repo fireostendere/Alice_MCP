@@ -151,7 +151,8 @@ def typed(tmp_path: Path, monkeypatch: Any) -> House:
     """A Mini 1 at level 4: no keys, but it obeys what the pinned client types."""
     (tmp_path / "level").write_text("4000\n")
     monkeypatch.setattr(sc, "TYPED", sc.TYPED.replace("/data/quasar/last_vendor_volume",
-                                                      f"{tmp_path}/level"))
+                                                      f"{tmp_path}/level")
+                        .replace("/data/quasar/daemons_logs", str(tmp_path)))
     house = House(tmp_path, sc.MINI1)
     house.tool("pidof", "#!/bin/sh\necho 1\n")
     client = house.tool("client", CLIENT.format(typed=tmp_path / "typed",
@@ -329,6 +330,23 @@ def test_the_other_models_get_them_through_home_assistant(keyed: House, hub: Any
     assert hub.asked == [for_alice(command="sendText", text="дальше")]
     with pytest.raises(SafetyError):
         sc.say(keyed.controller, "kitchen", "закажи такси", hub.url)
+
+
+def test_alice_falls_silent_only_if_she_is_busy(house: House, hub: Any) -> None:
+    typed, log = house.path / "typed", house.path / "maind.log"
+    now = "[1:2] [sdk] [info] [alice_state_machine.cpp:414] onAliceStateChanged: {}, \xff\n"
+    for state, busy in (("", False), ("LISTENING", True), ("SPEAKING", True), ("IDLE", False),
+                        ("BUSY", True)):
+        if state:
+            with log.open("a", encoding="latin-1") as notes:
+                notes.write(now.format(state))
+        assert sc.interrupt(house.controller, "kitchen", hub.url) is busy, state
+    log.rename(house.path / "maind.log.1")  # Rotated while she thinks.
+    assert sc.interrupt(house.controller, "kitchen", hub.url)
+    if house.station.model == sc.MINI1:
+        assert typed.read_text().splitlines() == ["--send-text ничего"] * 4 and not hub.asked
+    else:
+        assert hub.asked == [for_alice(command="sendText", text="стоп")] * 4
 
 
 def test_music_goes_on_only_if_it_has_paused_for_her(keyed: House, hub: Any) -> None:

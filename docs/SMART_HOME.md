@@ -428,6 +428,10 @@ own Alice, who answers there as if she had been asked:
   the Mini 1, and then listened for 5 s for more, without her name. The ring thinks on until then.
   In a rehearsal with the real Home Assistant and recognizer such requests were on their way
   0.15–0.95 s after their last word. No person has tried it yet.
+- **«Вега» ends what Alice says or listens for**, as her own name does. Else both would answer what
+  is said to «Вега» in those 5 s. The station's log tells whether Alice is busy; only then a word is
+  typed to her, and the music is as before afterwards. With the volume at zero she stopped 0.4 s
+  after the order on the Mini 3 Pro and 0.8 s after it on the Mini 1.
 
 ### Whose voice it is
 

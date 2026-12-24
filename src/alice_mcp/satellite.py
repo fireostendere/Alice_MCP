@@ -579,7 +579,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """While she listens, thinks, speaks or rings, the music of the station's own Alice is
         softer, as it is for that Alice herself."""
         while not self.closing.is_set():
-            dark = time.monotonic() - max(wishes.until for wishes in self.wishes)
+            dark = self.unlit()
             if dark < 0 or dark >= CALM_S:
                 self.hold(dark < 0)
             if dark >= CALM_S:
@@ -589,11 +589,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.hold(False)
 
     def hold(self, on: bool, *, ends: bool = False) -> None:
-        """It becomes softer, or pauses where her voice would be softer, too. Then it is as it
-        was before, unless it was told to end."""
+        """It becomes softer, or pauses where her voice would be softer, too, and that Alice falls
+        silent. Then it is as it was before, unless it was told to end."""
         with self.holding:
             held = self.held
-            if on == (held is not None):
+            if on == (held is not None) or on and self.unlit() >= 0:  # It is Alice's turn by now.
                 return
             self.held = time.monotonic() if on else None
             try:
@@ -601,8 +601,15 @@ class Satellite(socketserver.ThreadingTCPServer):
                     station_commands.music(
                         self.controller, self.station_id, self.relay,
                         None if held is None else time.monotonic() - held + 0.5)
+                if on and self.refers and station_commands.interrupt(
+                        self.controller, self.station_id, self.relay):
+                    self.log("interrupted alice")
             except Exception as error:
                 self.log("music not changed", error=_reason(error))
+
+    def unlit(self) -> float:
+        """For how long no effect of the ring has been on, less than 0 while one is."""
+        return time.monotonic() - max(wishes.until for wishes in self.wishes)
 
     def glow(self, wishes: Wishes, effect: str, wanted: Callable[[], object]) -> None:
         """One effect of the ring, in a thread of its own. Its player takes seconds to start, so
@@ -827,7 +834,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def calm(self, hush: threading.Event) -> bool:
         """Once she has said all that. Not if somebody has called or silenced her before."""
         while not (hush.is_set() or self.closing.is_set()):
-            if time.monotonic() - max(wishes.until for wishes in self.wishes) > 0.1:
+            if self.unlit() > 0.1:
                 return True
             self.closing.wait(0.05)
         return False

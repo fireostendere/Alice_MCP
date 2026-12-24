@@ -161,7 +161,6 @@ class Answer:
         self.pcm, self.room = bytearray(), rate * 2 * ANSWER_S
         self.calm = 0  # Bytes of silence at its end.
         self.pause = 0, 0  # Where the last whole sentence ends and the next one begins.
-        self.peak = 0  # Unknown sentences follow, and one answer has one level.
         self.until = time.monotonic() + PATIENCE_S  # Then there is nothing left to say.
 
     def add(self, payload: bytes) -> bytes:
@@ -181,7 +180,7 @@ class Answer:
             return b""
         sentences = bytes(self.pcm[:end])
         del self.pcm[:after]
-        self.pause, self.peak = (0, 0), PEAK
+        self.pause = 0, 0
         self.until = time.monotonic() + end / self.rate / 2
         return sentences
 
@@ -233,9 +232,9 @@ def synthesized(address: tuple[str, int], text: str) -> tuple[int, bytes]:
                 rate = event[1]["rate"]
             pcm += event[2]
             if event[0] == "audio-stop":
-                # The Mini 1's player fails at 24 kHz, the rate of the home's voice.
-                return ((48000, realtime_voice.playback_wav(bytes(pcm))[44:]) if rate == 24000
-                        else (rate, bytes(pcm)))
+                if rate == 24000:  # The Mini 1's player fails at it, the rate of the home's voice.
+                    return 48000, realtime_voice.doubled(array("h", pcm)).tobytes()
+                return rate, bytes(pcm)
     raise OSError
 
 
@@ -320,9 +319,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
-        # The first is told whether it was spoken, None if some of it may have been.
+        # The first is told whether it was spoken, None if some of it may have been. The last:
+        # her next sentences are being made.
         self.speech: queue.SimpleQueue[tuple[
-            Callable[[bool | None], object] | None, int, bytes, threading.Event, int]
+            Callable[[bool | None], object] | None, int, bytes, threading.Event, bool]
         ] = queue.SimpleQueue()
         self.talking = threading.Event()  # From the first sound of an answer to its last.
         self.script: set[str] = set()  # The words that she says herself.
@@ -419,13 +419,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.answer.hush.set()
         elif kind == "audio-chunk":
             if sentences := self.answer.add(payload):
-                self.speech.put((None, self.answer.rate, sentences, self.answer.hush, PEAK))
+                self.speech.put((None, self.answer.rate, sentences, self.answer.hush, True))
         elif kind == "audio-stop":
             answer = self.answer
             if self.known or not answer.hush.is_set():
                 self.free.set()  # Else the next question has begun, and waits for its own.
             self.speech.put((lambda spoken: peer.send("played"), answer.rate, bytes(answer.pcm),
-                             answer.hush, answer.peak))
+                             answer.hush, False))
         elif kind in {"timer-started", "timer-updated", "timer-cancelled", "timer-finished"}:
             self.alarms.timer(kind, data)
 
@@ -502,16 +502,15 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Answers and announcements in turn; a failed one is never played again."""
         while True:
             try:
-                done, rate, pcm, hush, peak = self.speech.get(
+                done, rate, pcm, hush, more = self.speech.get(
                     timeout=LOST_S if self.talking.is_set() else None)
             except queue.Empty:
                 self.fall_silent()
                 continue
-            more = done is None and peak > 0  # Her next sentences are being made.
             spoken: bool | None = False
             try:
                 samples = array("h", pcm[:len(pcm) & ~1])
-                for part in parts(local_tts.quiet(samples, peak), rate) if samples else ():
+                for part in parts(self.voiced(samples), rate) if samples else ():
                     if hush.is_set():
                         break
                     result = speech_stream.play(self.controller, self.station_id,
@@ -529,6 +528,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.fall_silent()
             if done is not None:
                 done(spoken)
+
+    def voiced(self, samples: array[int]) -> array[int]:
+        """As loud as stock Alice, if this station's player takes that: the same for every
+        sentence, because the rest of an answer may be louder than its beginning."""
+        peak = max(PEAK, max(samples), -min(samples))
+        most = speech_stream.loudest(self.controller.station(self.station_id))
+        return array("h", (sample * most // peak for sample in samples))
 
     def fall_silent(self) -> None:
         self.talking.clear()
@@ -704,7 +710,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             if text:
                 sound = self.synthesized(text)
                 self.script = _words(text)
-                self.speech.put((None, *sound, hush, 0))
+                self.speech.put((None, *sound, hush, False))
         except (OSError, ValueError, KeyError):
             self.log("no voice")
 
@@ -714,7 +720,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         rate, pcm = self.synthesized(text)
         self.script = _words(text)
         told: queue.SimpleQueue[bool | None] = queue.SimpleQueue()
-        self.speech.put((told.put, rate, pcm, hush or self.hush, 0))
+        self.speech.put((told.put, rate, pcm, hush or self.hush, False))
         return told.get()
 
     def acquaint(self, people: owners.Owners, wish: str, name: str, pcm: bytes,

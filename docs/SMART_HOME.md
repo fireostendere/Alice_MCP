@@ -200,6 +200,12 @@ has its own microphone switch, Assist pipeline choice and microphone gain.
   never ended themselves; in 44 minutes of other people's speech it heard 14 such words, and 12 of
   them had been said. Nobody has tried this version aloud yet, and how much of her voice a
   station's microphone still hears is not measured.
+- **She is as loud as stock Alice at the same level** on the Mini 3 and Mini 3 Pro: a voice whose
+  usual sentence peaks at 20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of
+  Alice that lie on the station. On the Mini 1 she is 10 dB quieter, because the resident agent's
+  player refuses samples above 8,191. That was compared in files, not by ear. Alice's own «smart
+  volume» also raises the level for an answer in a loud room, on both Mini 3 models from 3 to 5;
+  «Вега» keeps the level that is set.
 - An answer longer than 19 s has a short gap where the next part starts. So has one that the
   home's voice needs more than a second for: the station then begins with the sentences that are
   whole instead of waiting for the last one. Give the voice no more threads than the host has

@@ -28,7 +28,7 @@ from alice_mcp import device_runtime as rt
 from alice_mcp.core import SafetyError, _check_ssh_file, _unique
 
 
-def wav_parameters(audio: bytes) -> dict[str, str]:
+def wav_parameters(audio: bytes, loudest: int = 8191) -> dict[str, str]:
     """Only bounded, quiet, canonical WAV crosses the resident TLS boundary."""
     try:
         if type(audio) is not bytes or not 46 <= len(audio) <= 1920044:
@@ -39,7 +39,7 @@ def wav_parameters(audio: bytes) -> dict[str, str]:
             != (b"RIFF", b"WAVE", b"fmt ", 16, 1, 1, 2, 16, b"data")
             or size != len(audio) - 8 or pcm != len(audio) - 44 or pcm % 2
             or not 16000 <= rate <= 48000 or byte_rate != rate * 2 or pcm > rate * 2 * 20
-            or any(abs(sample) > 8191 for (sample,) in struct.iter_unpack("<h", audio[44:]))):
+            or any(abs(sample) > loudest for (sample,) in struct.iter_unpack("<h", audio[44:]))):
             raise ValueError
         return {"wav_base64": base64.b64encode(audio).decode("ascii"),
                 "sha256": hashlib.sha256(audio).hexdigest()}

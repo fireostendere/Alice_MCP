@@ -24,6 +24,9 @@ from alice_mcp.pcm_pilot import PLAYER_SHA256
 ERRORS = frozenset({"not_owner", "runtime_tools_missing", "firmware_mismatch",
                     "quasar_not_running", "preview_state_changed", "player_missing"})
 PLAYER = "/data/opt/alice-mcp-agent/pcm-player"
+# The highest sample of a hub's voice, where it is not the 8191 of the resident's player: then
+# it is as loud as stock Alice's own phrases, -19 LUFS, at the same level of the station.
+LOUDEST = {"station-mini3": 26000, "station-mini3-pro": 26000}
 # shortcut: the 26 s watchdog and run_ssh's fixed 30 s leave little room around a 20 s
 # utterance; give this path its own SSH timeout if long phrases end as `unknown`.
 SCRIPT = r'''OWNER_UID=0
@@ -173,6 +176,10 @@ def invoke(controller: Controller, station: Station, request: dict[str, Any]) ->
     return result
 
 
+def loudest(station: Station) -> int:
+    return LOUDEST.get(station.model, 8191)
+
+
 def play(controller: Controller, station_id: str, audio: bytes,
          stop: threading.Event | None = None,
          told: Callable[[str], None] | None = None) -> dict[str, Any]:
@@ -182,8 +189,8 @@ def play(controller: Controller, station_id: str, audio: bytes,
     Quasar changes the volume."""
     from alice_mcp import controls
 
-    local_tts.wav_parameters(audio)
     station = controller.station(station_id)
+    local_tts.wav_parameters(audio, loudest(station))
     controls._check_permission(controller, station, "speech.say")
     if not station.preauthorize_all_actions:
         raise SafetyError("Station has no standing authorization; nothing was played")

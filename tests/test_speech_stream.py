@@ -7,6 +7,7 @@ import os
 import threading
 import time
 import wave
+from array import array
 from pathlib import Path
 from typing import Any
 
@@ -301,6 +302,24 @@ def test_a_hubs_audio_plays_after_one_inspection_that_every_play_rechecks(
     # Rebooted: the station refused before any sound, so this one is inspected and played.
     assert speech_stream.play(controller, "desk", audio)["outcome"] == "applied"
     assert [c.data for c in seen[3:]] == [audio, b"", audio] and replies == []
+
+
+@pytest.mark.parametrize("model,loudest", [
+    ("station-mini", 8191), ("station-lite", 8191), ("station-mini3", 26000),
+    ("station-mini3-pro", 26000)])
+def test_a_hubs_audio_is_no_louder_than_the_player_or_stock_alice(
+    tmp_path: Path, monkeypatch: Any, model: str, loudest: int,
+) -> None:
+    monkeypatch.setattr(speech_stream, "_ready", {})
+    controller = _controller(tmp_path, lambda station, command: PLAYED if command.data else READY,
+                             model)
+
+    def sound(peak: int) -> bytes:
+        return local_tts._wav(22050, array("h", [peak, -peak] * 11025).tobytes())
+
+    assert speech_stream.play(controller, "desk", sound(loudest))["outcome"] == "applied"
+    with pytest.raises(SafetyError):
+        speech_stream.play(controller, "desk", sound(loudest + 1))
 
 
 def test_a_hubs_audio_is_bounded_permitted_and_never_replayed(

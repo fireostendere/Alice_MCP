@@ -280,8 +280,9 @@ def voice(text: str) -> tuple[int, bytes]:
 
 
 @pytest.fixture
-def device(room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
-    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id=station_id))
+def device(request: Any, room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
+    station = SimpleNamespace(id="kitchen", model=getattr(request, "param", "station-mini3"))
+    controller = SimpleNamespace(station=lambda station_id: station)
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "kitchen", b"client", room.detector, room.named,
                            room.recognized, room.quick, voice, tmp_path, "http://hub/webhook")
@@ -795,12 +796,20 @@ def samples(audio: bytes) -> array[int]:
         return array("h", wav.readframes(wav.getnframes()))
 
 
-def test_the_answer_plays_on_this_station_and_is_reported_played(room: Room, hub: Hub) -> None:
+@pytest.mark.parametrize("device,loudest", [
+    ("station-mini", 8191), ("station-mini3", 26000), ("station-mini3-pro", 26000),
+], indirect=["device"])  # The Mini 1's player refuses more; on the others that is stock Alice.
+def test_the_answer_plays_on_this_station_and_is_reported_played(
+    device: sat.Satellite, room: Room, hub: Hub, loudest: int,
+) -> None:
     listening(room, hub)
-    reply(hub, tone(1000, 32000, 22050))
-    assert hub.read()[0] == "played"
-    assert len(room.played) == 1
-    assert max(samples(room.played[0])) == 8191  # The player's own bound; never louder.
+    for level in (32000, 20000, 10000):  # A loud sentence, a usual one and a quiet one.
+        reply(hub, tone(1000, level, 22050))
+        assert hub.read()[0] == "played"
+    assert [max(samples(audio)) for audio in room.played] == [loudest, loudest, loudest // 2]
+    device.synthesized = lambda text: (22050, tone(1000, 10000, 22050))
+    assert device.tell("семь утра")  # What the program says by itself is as loud.
+    assert max(samples(room.played[-1])) == loudest // 2
 
 
 def test_a_long_answer_is_cut_in_a_pause_and_a_failed_part_is_not_replayed(
@@ -813,7 +822,7 @@ def test_a_long_answer_is_cut_in_a_pause_and_a_failed_part_is_not_replayed(
     first, second = (samples(audio) for audio in room.played)
     assert 15 * 22050 <= len(first) <= 15.3 * 22050
     assert len(first) + len(second) == len(pcm) // 2
-    assert max(first) == 8191 and abs(max(second) - 4095) <= 1  # One level for the whole answer.
+    assert (max(first), max(second)) == (26000, 13000)  # One level for the whole answer.
     room.played.clear()
     room.outcome = "unknown"
     reply(hub, pcm)
@@ -849,7 +858,7 @@ def test_a_slow_answer_begins_with_the_sentences_that_are_whole(
     assert len(first) / 2 <= len(began) <= len(first) / 2 + 1024  # Without the pause, and the
     assert (len(second) + len(third)) / 2 < len(rest) < (len(second) + len(third)) / 2 + 5000
     # rest begins at once. Both are as loud as they would be in one piece, or nearly.
-    assert max(began) == pytest.approx(5000 * 8191 / 20000, abs=2) and max(rest) <= 8191
+    assert max(began) == 5000 * 26000 // 20000 and max(rest) == 26000
 
 
 def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
@@ -1575,7 +1584,8 @@ def test_the_voice_of_the_home_is_asked_as_the_hub_asks_it() -> None:
     threading.Thread(target=serve, daemon=True).start()
     address = server.getsockname()[:2]
     rate, pcm = sat.synthesized(address, "семь утра")
-    assert (rate, len(pcm)) == (48000, 2 * len(tone(100, 0, 24000)))  # For the Mini 1's player.
+    assert (rate, len(pcm)) == (48000, 2 * len(tone(100, 0, 24000)))  # For the Mini 1's player,
+    assert max(array("h", pcm)) == 20000  # and as loud as it was.
     assert sat.synthesized(address, "семь") == (22050, tone(100, 20000, 22050))
     with pytest.raises(OSError):
         sat.synthesized(address, "семь")
@@ -1590,7 +1600,8 @@ def test_a_station_without_a_proven_microphone_is_still_a_speaker(
         raise SafetyError("not authorized")
 
     monkeypatch.setattr(sat.iop, "_permitted", refused)
-    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id=station_id))
+    station = SimpleNamespace(id="hall", model="station-mini3-pro")
+    controller = SimpleNamespace(station=lambda station_id: station)
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "hall", b"client", room.detector, room.named,
                            lambda pcm: "", lambda pcm: "", voice, tmp_path, "")

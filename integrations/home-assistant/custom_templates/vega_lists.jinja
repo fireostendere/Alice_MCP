@@ -1,0 +1,45 @@
+{#- Wording and reading of the lists in packages/vega_lists.yaml. -#}
+
+{#- «молоко, хлеб и яйца». -#}
+{%- macro several(names) -%}
+{{- names[:-1] | join(', ') ~ (' и ' if names | length > 1 else '') ~ names[-1] -}}
+{%- endmacro -%}
+
+{#- What was named, as JSON. One thing to do is one entry, but purchases are said in a row, and the recognizer writes no
+    commas: «молоко хлеб туалетную бумагу и корм для кота» are four. A number, a measure, an adjective and a preposition
+    belong to the word that follows, a preposition also to the one before it.
+    shortcut: endings instead of a dictionary, so «кока кола» are two entries; use a real one if that is often wrong. -#}
+{%- set LEANS = '^(?:\\d+|(?:од(?:ин|ну)|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|пару|пол\\w*|немного|много)'
+      ~ '|(?:литр|кило|грамм|пач[ке]|бутыл|бан[ко]|упаков|пакет|короб|буханк|кус[ок]|штук|десят|рулон|тюбик|голов|пуч)\\w*'
+      ~ '|(?!морожен|пирожн)\\w+(?:[ыи]й|ой|[ая]я|[ое]е|[ыи]е|[ую]ю|[ое]го|[ыи]х)|мытья|стирки|чистки|уборки)$' -%}
+{%- set BINDS = '^(?:для|из|с|со|без|на|от|в|во|под|по|к)$' -%}
+{%- macro items(said, list) -%}
+{%- set ns = namespace(named=[], leaned=false) -%}
+{%- for row in ([said] if list == 'todo.dela' else said.split(' и ')) -%}
+{%- for word in ([row] if list == 'todo.dela' else row.split()) -%}
+{%- set binds, leans = word is search(BINDS), word is search(LEANS, ignorecase=True) -%}
+{%- if not loop.first and (binds or ns.leaned or leans and loop.last) -%}
+{%- set ns.named = ns.named[:-1] + [ns.named[-1] ~ ' ' ~ word] -%}
+{%- else -%}
+{%- set ns.named = ns.named + [word[:1] | upper ~ word[1:]] -%}
+{%- endif -%}
+{%- set ns.leaned = binds or leans -%}
+{%- endfor -%}
+{%- endfor -%}
+{{- ns.named | to_json -}}
+{%- endmacro -%}
+
+{#- Which entries of a list were named, by the whole text or else as a part of it, and which are missing. -#}
+{%- macro chosen(named, entries) -%}
+{%- set ns = namespace(uids=[], names=[], missing=[]) -%}
+{%- for name in named | from_json -%}
+{%- set same = entries | selectattr('summary', 'search', '^' ~ name ~ '$', ignorecase=True) | list
+      or entries | selectattr('summary', 'search', name, ignorecase=True) | list -%}
+{%- if same -%}
+{%- set ns.uids, ns.names = ns.uids + [same[0].uid], ns.names + [same[0].summary] -%}
+{%- else -%}
+{%- set ns.missing = ns.missing + [name] -%}
+{%- endif -%}
+{%- endfor -%}
+{{- {'uids': ns.uids, 'names': ns.names, 'missing': ns.missing} | to_json -}}
+{%- endmacro -%}

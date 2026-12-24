@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from alice_mcp import reminders
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 
@@ -885,6 +886,30 @@ def test_the_volume_needs_no_name_while_she_speaks_and_moves_one_step_only(
     time.sleep(0.6)
     assert room.orders == [] and room.silenced == []
     room.falls_silent(0)
+
+
+def test_a_reminder_is_understood_here_and_spoken_at_its_time(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, capfd: Any,
+) -> None:
+    monkeypatch.setattr(reminders, "RETRY_S", 0.05)
+    hub.send("run-satellite")
+    hub.send("transcript", {"text": "Напомни через час выключить духовку"})
+    assert hub.read()[1] == {"start_stage": "tts", "end_stage": "tts"}  # The hub forgets it.
+    room.speaks(1)
+    assert {"хорошо", "напомню", "сегодня"} < device.script or "завтра" in device.script
+    (key,) = device.reminders.due
+    room.outcome = "unknown"
+    device.reminders.change(set(), {key: time.time() - 1})
+    room.speaks(2)
+    time.sleep(1)  # The station did not play it: it is tried again, also without a hub.
+    assert device.reminders.due and len(room.played) > 2
+    room.outcome = "applied"
+    hub.close()
+    deadline = time.monotonic() + 5
+    while device.reminders.due and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not device.reminders.due and device.script == {"напоминаю", "выключить", "духовку"}
+    assert "духовку" not in capfd.readouterr().err
 
 
 def test_her_name_ends_what_she_says_and_what_waits(room: Room, hub: Hub) -> None:

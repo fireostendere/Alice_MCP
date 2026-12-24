@@ -171,7 +171,7 @@ def test_only_what_is_on_disk_is_called_set(station: Station) -> None:
     station.path = station.path.parent / "gone" / "kitchen.json"
     station.alarms = station.started()
     assert station.say("разбуди меня в семь") == "Не могу сохранить будильник, он не поставлен."
-    assert station.alarms.due == {} and station.logged[0] == "alarms not saved"
+    assert station.alarms.due == {} and station.logged[0] == "not saved"
     station.alarms.timer("timer-started", {"id": "a", "total_seconds": 60})
     assert set(station.alarms.due) == {"a"}  # A timer rings all the same.
 
@@ -223,7 +223,7 @@ def test_a_restart_loses_nothing_that_can_still_ring(station: Station) -> None:
 @pytest.mark.parametrize("content", ["", "{", "[]", '{"a": "x"}', '{"a": null}'])
 def test_a_broken_file_does_not_stop_the_program(station: Station, content: str) -> None:
     station.path.write_text(content)
-    assert station.started().due == {} and station.logged == ["saved alarms unreadable"]
+    assert station.started().due == {} and station.logged == ["unreadable"]
 
 
 def test_it_rings_until_somebody_says_stop(station: Station) -> None:

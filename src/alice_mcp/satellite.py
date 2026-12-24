@@ -45,6 +45,7 @@ from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
 from alice_mcp.alarms import Alarms
 from alice_mcp.core import Controller, SafetyError
+from alice_mcp.reminders import Reminders
 from alice_mcp.wake_simulate import read_pinned
 
 WORD, MODEL = "вега", "vega"
@@ -78,6 +79,9 @@ HEARD_LEVEL = 3  # «Включи звук» after a mute that this program know
 QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "пауза": "stop", "тише": "quieter",
          "потише": "quieter", "громче": "louder", "погромче": "louder"}
 OVERLAP = SECOND * 4 // 5
+# All stations share one recognizer, and a name waits for its answer: only one station at a time
+# is searched for those words, and for a third of the time.
+IDLE_EAR = threading.Lock()
 STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
 FIRST_S = 0.5  # and it has this long to be the first.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
@@ -267,8 +271,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
-        self.speech: queue.SimpleQueue[
-            tuple[_Connection | None, int, bytes, threading.Event, int]] = queue.SimpleQueue()
+        self.speech: queue.SimpleQueue[tuple[  # The first is told whether it was spoken.
+            Callable[[bool], object] | None, int, bytes, threading.Event, int]
+        ] = queue.SimpleQueue()
         self.talking = threading.Event()  # From the first sound of an answer to its last.
         self.script: set[str] = set()  # The words that she says herself.
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
@@ -278,6 +283,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.alarms = Alarms(state / f"{station_id}.json", self.ring, self.raised,
                              self.overheard, lambda: self.known or self.asking, self.log,
                              self.closing)
+        self.reminders = Reminders(state / f"{station_id}.reminders.json", self.tell,
+                                   lambda: self.known or self.asking, self.log, self.closing)
         self.lamps = [threading.Thread(target=self.glow, args=args, daemon=True) for args in (
             (self.light, "alice_listening", PHRASE_S, lambda: self.known or self.asking),
             (self.mouth, "alice_speaking", SPEAK_S,
@@ -285,7 +292,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.listener = threading.Thread(target=self.listen, daemon=True)
 
     def start(self) -> None:
-        for target in (self.serve_forever, self.speak, self.overhear, self.alarms.run):
+        for target in (self.serve_forever, self.speak, self.overhear, self.alarms.run,
+                       self.reminders.run):
             threading.Thread(target=target, daemon=True).start()
         for thread in (*self.lamps, self.listener):
             thread.start()
@@ -362,7 +370,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             answer = self.answer
             if self.known or not answer.hush.is_set():
                 self.free.set()  # Else the next question has begun, and waits for its own.
-            self.speech.put((peer, answer.rate, bytes(answer.pcm), answer.hush, answer.peak))
+            self.speech.put((lambda spoken: peer.send("played"), answer.rate, bytes(answer.pcm),
+                             answer.hush, answer.peak))
         elif kind in {"timer-started", "timer-updated", "timer-cancelled", "timer-finished"}:
             self.alarms.timer(kind, data)
 
@@ -433,12 +442,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Answers and announcements in turn; a failed one is never played again."""
         while True:
             try:
-                hub, rate, pcm, hush, peak = self.speech.get(
+                done, rate, pcm, hush, peak = self.speech.get(
                     timeout=LOST_S if self.talking.is_set() else None)
             except queue.Empty:
                 self.fall_silent()
                 continue
-            more = hub is None and peak > 0  # Her next sentences are still being made.
+            more, spoken = done is None and peak > 0, False  # Her next sentences are being made.
             try:
                 samples = array("h", pcm[:len(pcm) & ~1])
                 for part in parts(local_tts.quiet(samples, peak), rate) if samples else ():
@@ -451,13 +460,14 @@ class Satellite(socketserver.ThreadingTCPServer):
                     if result["outcome"] != "applied":
                         more = False
                         break
+                    spoken = True
             except Exception as error:
                 more = False
                 self.log("not spoken", error=_reason(error))
             if not more or hush.is_set():
                 self.fall_silent()
-            if hub is not None:
-                hub.send("played")
+            if done is not None:
+                done(spoken)
 
     def fall_silent(self) -> None:
         self.talking.clear()
@@ -493,18 +503,23 @@ class Satellite(socketserver.ThreadingTCPServer):
         while not self.closing.is_set():
             self.talking.wait(1)
             since = looked = self.fed
-            while self.talking.is_set() and not self.closing.wait(0.1):
-                now = self.fed
+            pause = 0.1
+            while self.talking.is_set() and not self.closing.wait(pause):
+                now, pause = self.fed, 0.1
                 if now < looked:  # A new detector counts from zero.
                     since = looked = now
-                if now - looked < SECOND * 2 // 5 or self.known or self.asking:
+                if (now - looked < SECOND * 2 // 5 or self.known or self.asking or self.proposed
+                        or not IDLE_EAR.acquire(blocking=False)):
                     continue
-                looked = now
+                looked, began = now, time.monotonic()
                 try:
                     said = self.recognized(bytes(self.recent[since - now:]))
-                except Exception:
-                    self.closing.wait(ASK_S)
+                except Exception:  # One that hangs has used up this time already.
+                    pause = max(pause, ASK_S - (time.monotonic() - began))
                     continue
+                finally:
+                    IDLE_EAR.release()
+                pause = max(pause, 2 * (time.monotonic() - began))
                 since = max(since, now - OVERLAP)
                 for word in re.findall(r"\w+", said.casefold()):
                     if word not in QUICK or word in self.script or not self.talking.is_set():
@@ -521,7 +536,8 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def own(self, said: str) -> Callable[[], None] | None:
         """What this program does about a phrase by itself, without the hub or the internet."""
-        if (answer := self.alarms.said(_ends(said))) is not None:
+        if ((answer := self.reminders.said(said)) is not None
+                or (answer := self.alarms.said(_ends(said))) is not None):
             return partial(self.say, answer, self.hush)
         order = station_commands.understood(said)
         return None if order is None else partial(self.obey, *order)
@@ -603,6 +619,14 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.speech.put((None, *sound, hush, 0))
         except (OSError, ValueError, KeyError):
             self.log("no voice")
+
+    def tell(self, text: str) -> bool:
+        """A reminder, in turn with everything else that is said here. Whether it was spoken."""
+        rate, pcm = self.synthesized(text)
+        self.script = _words(text)
+        told: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        self.speech.put((told.put, rate, pcm, self.hush, 0))
+        return told.get()
 
     def ring(self, pcm: bytes) -> None:
         def told(note: str) -> None:

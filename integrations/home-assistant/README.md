@@ -13,25 +13,31 @@ among them. No account, no key.
 | «курс доллара», «курсы валют» | Bank of Russia, National Bank of Serbia | the same |
 | «какой сегодня день», «сколько времени в Токио», «когда закат» | Home Assistant itself | the same |
 | «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта» | nine RSS feeds, named in the file | `vega_news.yaml` |
+| «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок» | Home Assistant's shopping list | `vega_lists.yaml` |
+| «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
 | «таймер на час», «сколько осталось» | Home Assistant's timers | none, only sentences |
 
-The phrases are in `custom_sentences/ru/`, one file for each package, and the wording of weather
-and news is in `custom_templates/vega.jinja`.
+The phrases are in `custom_sentences/ru/`, one file for each package, and the wording is in
+`custom_templates/`: weather and news in `vega.jinja`, lists in `vega_lists.jinja`. Alarms and
+reminders are not here: the stations' program keeps them itself.
 
 ## Install
 
 1. For the news, install [Feedparser](https://github.com/custom-components/feedparser), for
    example with HACS. It was read and used here in version 1.5.0.
-2. `configuration.yaml` must load packages:
+2. For the lists, add the integrations *Shopping List* and *Local To-do*, the second with a list
+   named «Дела»; the entities must be `todo.shopping_list` and `todo.dela`. Both lists are also
+   in Home Assistant's app, under *To-do lists*.
+3. `configuration.yaml` must load packages:
 
    ```yaml
    homeassistant:
      packages: !include_dir_named packages
    ```
 
-3. Copy `packages/`, `custom_sentences/` and `custom_templates/` into the configuration folder.
-4. Check the configuration in *Developer tools → YAML* and restart Home Assistant.
+4. Copy `packages/`, `custom_sentences/` and `custom_templates/` into the configuration folder.
+5. Check the configuration in *Developer tools → YAML* and restart Home Assistant.
 
 To undo it, delete the copied files and restart.
 
@@ -54,6 +60,8 @@ To undo it, delete the copied files and restart.
   change without notice. Google News, behind politics and Belgrade, is for personal use and
   sometimes refuses a request; the headlines before it stay.
 - Weather and probability of rain come from two forecasts and can disagree.
+- A recognizer that writes no commas gives «молоко хлеб туалетную бумагу» in one row. It is cut by
+  the endings of the words, so «кока кола» becomes two entries.
 
 **Status 2026-12-24, Home Assistant 2026.12.3:** about a hundred phrases given as text are
 understood; answers with live data came within 0.07 s, the first news within 0.4 s, and stayed the

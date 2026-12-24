@@ -115,8 +115,8 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   kitchen=10701 bedroom=10702
 ```
 
-`--voice` is the home's Wyoming speech synthesis, which answers for alarms; `--state` is a
-private folder where timers and alarms outlive a restart.
+`--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
+`--state` is a private folder where they and timers outlive a restart.
 
 In Home Assistant add *Wyoming Protocol* once per port (host `localhost`), then give each
 device its area: «включи свет» means the area of the station that heard it. Every device
@@ -199,6 +199,7 @@ phrase counts: «сделай телевизор погромче» and everythi
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
 | «поставь таймер на час», «сколько осталось», «отмени таймер» | Home Assistant's timers, which it keeps only in memory: the satellite keeps a copy | the same |
 | «поставь будильник на семь утра», «какие будильники стоят», «отмени будильник» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
 
 - Quasar itself changes the level, so its ring, click and saved level stay right. A level is
   0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
@@ -214,6 +215,14 @@ phrase counts: «сделай телевизор погромче» and everythi
   device that is muted in Home Assistant nobody hears that. What came due while the program was
   down still rings if it is less than an hour late. An alarm is for one time; a repeating one
   is refused aloud. No ring has sounded on a station yet.
+- **A reminder is spoken on the station where it was asked for.** The words about the time may
+  stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
+  месяц пятого числа». Without a part of the day it is the next such hour, on another day one
+  between seven in the morning and six in the evening, and only a day means nine o'clock; the
+  answer says which time was understood. A station that is off at that moment is tried again
+  until it has spoken, so a reminder comes late rather than never. It is spoken at the station's
+  own volume, so a muted one is not heard. In a rehearsal with the real recognizer and voice one
+  was set, listed and spoken in its minute; none has been heard on a loudspeaker yet.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
   Assistant restarts, until its Yandex integration has fetched the station's token once.
 - Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and

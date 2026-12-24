@@ -94,12 +94,17 @@ def _spell(number: int) -> str:
     return NAMES.get(number) or f"{NAMES[number // 10 * 10]} {NAMES[number % 10]}"
 
 
-def spoken(at: datetime, now: datetime) -> str:
-    """«завтра, семь тридцать утра»: in words, whatever the voice makes of digits."""
+def hours(at: datetime) -> str:
+    """«семь тридцать утра»: in words, whatever the voice makes of digits."""
     return " ".join([
-        "сегодня," if at.date() == now.date() else "завтра,", HOURS[at.hour % 12],
+        HOURS[at.hour % 12],
         *(["ноль"] if 0 < at.minute < 10 else []), *([_spell(at.minute)] if at.minute else []),
         "ночи" if at.hour < 4 else "утра" if at.hour < 12 else "дня" if at.hour < 17 else "вечера"])
+
+
+def spoken(at: datetime, now: datetime) -> str:
+    """«завтра, семь тридцать утра»."""
+    return ("сегодня, " if at.date() == now.date() else "завтра, ") + hours(at)
 
 
 def siren(elapsed: float) -> bytes:
@@ -109,34 +114,26 @@ def siren(elapsed: float) -> bytes:
     return array("h", (int(sample * loud) for sample in samples)).tobytes() * 3
 
 
-class Alarms:
-    """What one station has to ring for, and the ringing.
+class Kept:
+    """What one station must not forget, by name and time, in a small private file."""
 
-    `play` rings once on that station, `loud` keeps it loud enough for that, `hear` tells what
-    was said there in the last seconds, `busy` whether somebody is talking to it right now.
-    """
-
-    def __init__(self, path: Path, play: Callable[[bytes], object],
-                 loud: Callable[[], AbstractContextManager[None]], hear: Callable[[], str],
-                 busy: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
-                 now: Callable[[], float] = time.time) -> None:
-        self.path, self.play, self.loud, self.hear, self.busy = path, play, loud, hear, busy
-        self.log, self.closing, self.now = log, closing, now
+    def __init__(self, path: Path, log: Callable[..., None], now: Callable[[], float],
+                 late: float) -> None:
+        self.path, self.log, self.now = path, log, now
         self.lock = threading.Lock()
-        self.hushed = -ECHO_S
         self.due: dict[str, float] = {}  # Replaced, never changed: any thread may read it.
         try:
             saved = {key: float(due) for key, due in json.loads(path.read_text()).items()}
-            self.due = {key: due for key, due in saved.items() if due > now() - LATE_S}
+            self.due = {key: due for key, due in saved.items() if due > now() - late}
             if len(self.due) < len(saved):
                 log("came due too long ago", count=len(saved) - len(self.due))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, AttributeError):
-            log("saved alarms unreadable")
+            log("unreadable", file=path.name)
 
     def change(self, drop: set[str], add: dict[str, float] | None = None) -> bool:
-        """Whether it is on disk. If not it rings all the same, but not after a restart."""
+        """Whether it is on disk. If not it is due all the same, but not after a restart."""
         with self.lock:
             self.due = {key: due for key, due in self.due.items() if key not in drop} | (add or {})
             draft = self.path.with_suffix(".new")
@@ -147,9 +144,26 @@ class Alarms:
                     os.fsync(file.fileno())  # A power cut must not leave an empty file.
                 draft.replace(self.path)
             except OSError:
-                self.log("alarms not saved")
+                self.log("not saved", file=self.path.name)
                 return False
             return True
+
+
+class Alarms(Kept):
+    """What one station has to ring for, and the ringing.
+
+    `play` rings once on that station, `loud` keeps it loud enough for that, `hear` tells what
+    was said there in the last seconds, `busy` whether somebody is talking to it right now.
+    """
+
+    def __init__(self, path: Path, play: Callable[[bytes], object],
+                 loud: Callable[[], AbstractContextManager[None]], hear: Callable[[], str],
+                 busy: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
+                 now: Callable[[], float] = time.time) -> None:
+        super().__init__(path, log, now, LATE_S)
+        self.play, self.loud, self.hear, self.busy = play, loud, hear, busy
+        self.closing = closing
+        self.hushed = -ECHO_S
 
     def timer(self, kind: str, data: dict[str, Any]) -> None:
         """What the hub reports of its timers."""

@@ -1,0 +1,47 @@
+# For custom_sentences/ru/. Shopping list and to-do list; the answers are in packages/vega_lists.yaml.
+language: ru
+lists:
+  vega_text:
+    wildcard: true
+  vega_list:
+    values:
+      - {in: "[мой|моем|моём|моего] спис(ок|ке|ка) покупок", out: "todo.shopping_list"}
+      - {in: "(покупки|покупках|покупок)", out: "todo.shopping_list"}
+      - {in: "[мой|моем|моём|моего] спис(ок|ке|ка) (дел|задач)", out: "todo.dela"}
+      - {in: "(дела|делах|дел|задачи|задачах|задач)", out: "todo.dela"}
+expansion_rules:
+  vega_put: "(добавь|запиши|внеси|занеси|допиши)"
+  vega_read: "(прочитай|прочти|покажи|скажи|расскажи|назови|зачитай|перечисли|огласи) [мне]"
+intents:
+  VegaListAdd:
+    data:
+      - sentences:
+          - "<vega_put> {vega_text:item} в {vega_list:list}"
+          - "<vega_put> в {vega_list:list} {vega_text:item}"
+      - sentences: ["[мне|нам] (нужно|надо) купить {vega_text:item}"]
+        slots: {list: "todo.shopping_list"}
+      - sentences: ["(<vega_put>|создай|поставь) [новую|новое] (дело|задачу) {vega_text:item}"]
+        slots: {list: "todo.dela"}
+  VegaListRead:
+    data:
+      - sentences:
+          - "[а] что [у (меня|нас)] [сейчас|есть|записано|осталось] в {vega_list:list}"
+          - "<vega_read> [весь|все] {vega_list:list}"
+          - "какой [у (меня|нас)] {vega_list:list}"
+      - sentences: ["[скажи] что [мне|нам] (нужно|надо) купить"]
+        slots: {list: "todo.shopping_list"}
+      - sentences:
+          - "какие [у (меня|нас)] [есть|сегодня] (дела|задачи) [есть|на сегодня|сегодня]"
+          - "[скажи] что [мне|нам] (нужно|надо) сделать [сегодня]"
+        slots: {list: "todo.dela"}
+  VegaListDone:
+    data:
+      - sentences: ["(вычеркни|отметь) {vega_text:item} (в|из) {vega_list:list}"]
+        slots: {gone: "no"}
+      - sentences: ["(удали|убери|сотри) {vega_text:item} из {vega_list:list}"]
+        slots: {gone: "yes"}
+  VegaListClear:
+    data:
+      - sentences:
+          - "(очисти|сотри|удали|сбрось) [весь|все] {vega_list:list}"
+          - "(удали|убери|сотри|вычеркни) вс(е|ё) (в|из) {vega_list:list}"

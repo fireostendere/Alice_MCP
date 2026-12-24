@@ -342,6 +342,11 @@ Home Assistant's.
   is no timer: Home Assistant says yes to any words before «через десять минут» and forgets those
   that it does not understand. As with her, music and the like cannot wait. If Home Assistant is
   away at that time, it is asked again for an hour.
+- **A whisper is answered in a whisper**, some 8 dB softer, as by stock Alice. She whispers if no
+  pitch is found even in the loud moments of a phrase: so with 120 of 120 whispers in a quiet
+  room, made from synthetic voices, and with 2 of 9842 recordings of ordinary speech. Beside a
+  humming fan she mostly answers aloud. The recognizer read her whisper without a mistake; no
+  person has heard it yet. Reminders, rings and announcements are never whispered.
 - **Two requests in one phrase** are cut at «и», «потом» or «затем» if both halves begin like
   requests, or if one verb is for two things or places. They are done in turn, but what only Alice
   can do comes last, for she would talk at the same time; if that is both, she gets the phrase as

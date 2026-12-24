@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from alice_mcp import loudness, owners, reminders
+from alice_mcp import loudness, owners, reminders, whispers
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 
@@ -1104,6 +1104,29 @@ def reply(hub: Hub, pcm: bytes, rate: int = 22050) -> None:
     hub.send("audio-stop", {"timestamp": 1})
 
 
+def test_a_whisper_is_answered_in_a_whisper(
+    device: sat.Satellite, room: Room, hub: Hub, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    listening(room, hub)
+    low = threading.Event()
+    monkeypatch.setattr(whispers, "whispered", lambda pcm: low.is_set())
+    answer = tone(300, 26000, 22050)
+    for whispered in (False, True):
+        (low.set if whispered else low.clear)()
+        device.asking = True
+        device.enough()
+        device.mind.put("on")
+        reply(hub, answer)
+        assert hub.read()[0] == "played"
+        assert (room.played.pop()[1] == answer) is not whispered
+    deadline = time.monotonic() + 5  # Whatever is announced later is no answer to that.
+    while device.low() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    reply(hub, answer)
+    assert hub.read()[0] == "played"
+    assert room.played.pop()[1] == answer
+
+
 def test_the_answer_plays_on_this_station_and_is_reported_played(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
@@ -1795,7 +1818,9 @@ def passed_on(device: sat.Satellite, hub: Hub, words: str, answer: str) -> None:
         if data == sat.NOTHING:
             hub.send("error", {"code": "validation-error", "text": "synthetic"})
         kind, data, sound = hub.read()
-    assert device.text.result() == words and hub.read()[0] == "audio-stop"
+    assert device.text.result() == words
+    while (kind := hub.read()[0]) != "audio-stop":
+        assert kind == "played"  # Only now has the hub's last answer come to its end.
     hub.send("transcript", {"text": words})
     hub.send("synthesize", {"text": answer})
     reply(hub, tone(300, 8000, 22050))
@@ -1865,6 +1890,9 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
 ) -> None:
     device.refers = True
+    asked, log = threading.Semaphore(0), device.log
+    device.log = lambda event, **fields: (  # type: ignore[method-assign]
+        log(event, **fields), event == "asked alice" and asked.release())[0]
     listening(room, hub)
     for request, answer in [("включи джаз", UNKNOWN),
                             ("включи торшер", "Отсутствует объект торшер"),
@@ -1876,10 +1904,8 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     room.obeys(("kitchen", "включи джаз", "http://hub/webhook"),
                ("kitchen", "включи торшер", "http://hub/webhook"))
     room.speaks(1)  # Only the last one is an answer.
-    log, deadline = "", time.monotonic() + 5
-    while log.count('"asked alice"') < 2 and time.monotonic() < deadline:
-        log += capfd.readouterr().err
-    assert log.count('"asked alice"') == 2 and "джаз" not in log
+    assert asked.acquire(timeout=5) and asked.acquire(timeout=5)
+    assert "джаз" not in capfd.readouterr().err
 
 
 def test_the_music_ends_by_alices_timer_and_she_may_know_of_other_alarms(

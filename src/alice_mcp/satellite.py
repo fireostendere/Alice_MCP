@@ -55,6 +55,7 @@ from alice_mcp import (
     station_commands,
     timers,
     voice_player,
+    whispers,
 )
 from alice_mcp import io_channel_pilot as iop
 from alice_mcp import voice_indicator as vi
@@ -379,6 +380,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.level = 0  # How loud she was called.
         self.people = people  # The voices that she knows, the same for all stations.
         self.clip = b""  # How the last phrase sounded.
+        # Whether it was whispered: so is the answer.
+        self.low: Callable[[], bool] = lambda: False
         # Where the reply to a question of her own goes, if this program has asked it.
         self.replies: queue.SimpleQueue[tuple[str, bytes]] | None = None
         self.replying = self.called = False  # What this phrase is, and whether by her name.
@@ -563,6 +566,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if ended:
             before = NAME if self.called else LEAD
             self.clip = bytes(self.recent[-(self.fed - self.name + before):])
+            self.low = self.asker.submit(whispers.whispered, self.clip).result
             self.light.put("off")
         return ended
 
@@ -573,6 +577,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             dark = time.monotonic() - max(wishes.until for wishes in self.wishes)
             if dark < 0 or dark >= CALM_S:
                 self.hold(dark < 0)
+            if dark >= CALM_S:
+                self.low = lambda: False  # An announcement is no answer to it any more.
             self.stirred.wait(None if dark >= CALM_S else CALM_S - dark)
             self.stirred.clear()
         self.hold(False)
@@ -653,8 +659,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             try:
                 # Whoever has just set the volume gets that one, whatever the room is like.
                 room = b"" if self.voice.by_hand() else bytes(self.recent)
-                result = self.voice.play(answer.rate, answer, answer.hush, self.told,
-                                         answer.loud or partial(loudness.answer, room))
+                low = answer.loud is None and self.low()
+                result = self.voice.play(
+                    answer.rate, whispers.softly(answer, answer.rate) if low else answer,
+                    answer.hush, self.told, answer.loud or partial(loudness.answer, room))
                 self.log("spoke", **result)
                 if self.talking.is_set():
                     spoken = True if result["outcome"] == "applied" else None

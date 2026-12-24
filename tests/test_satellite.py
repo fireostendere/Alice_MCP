@@ -1,5 +1,7 @@
 """One Wyoming satellite per station, over real local sockets; station, sound and wake synthetic."""
 
+from __future__ import annotations
+
 import email
 import email.message
 import io

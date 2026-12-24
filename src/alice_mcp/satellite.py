@@ -120,6 +120,7 @@ STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
 FIRST_S = 0.5  # and it has this long to be the first.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
 SPEAK_S = 150  # The light of such an answer, with the gaps that a slow voice makes.
+THINK_S = 60  # And that of one still in the making, which a hub may never give.
 LOST_S = 5.0  # The rest of an answer is late by then, or will never come.
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
@@ -342,9 +343,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.talking = threading.Event()  # From the first sound of an answer to its last.
         self.script: set[str] = set()  # The words that she says herself.
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
-        # What the two effects of the ring shall do, see `glow`.
+        # What the three effects of the ring shall do, see `glow`: she listens, speaks, thinks.
         self.light: queue.SimpleQueue[str] = queue.SimpleQueue()
         self.mouth: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self.mind: queue.SimpleQueue[str] = queue.SimpleQueue()
         self.alarms = Alarms(state / f"{station_id}.json", self.ring, self.raised,
                              self.overheard, lambda: self.known or self.asking, self.log,
                              self.closing)
@@ -353,7 +355,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.lamps = [threading.Thread(target=self.glow, args=args, daemon=True) for args in (
             (self.light, "alice_listening", PHRASE_S, lambda: self.known or self.asking),
             (self.mouth, "alice_speaking", SPEAK_S,
-             lambda: self.talking.is_set() and not (self.known or self.asking)))]
+             lambda: self.talking.is_set() and not (self.known or self.asking)),
+            (self.mind, "alice_thinking", THINK_S,
+             lambda: not (self.talking.is_set() or self.known or self.asking)))]
         self.listener = threading.Thread(target=self.listen, daemon=True)
 
     def start(self) -> None:
@@ -363,12 +367,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         for thread in (*self.lamps, self.listener):
             thread.start()
         self.mouth.put("ready")  # She may speak while the microphone is closed.
+        self.mind.put("ready")
 
     def stop(self) -> None:
         self.closing.set()
         self.idle.set()
-        self.light.put("stop")
-        self.mouth.put("stop")
+        for wishes in (self.light, self.mouth, self.mind):
+            wishes.put("stop")
         self.shutdown()
 
     def join(self) -> None:
@@ -419,6 +424,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.write_down()
             if kind == "error":
                 self.free.set()
+                if data.get("code") != "validation-error":  # That one only answers NOTHING.
+                    self.mind.put("off")
             if (replies := self.replies) is not None:
                 if kind != "voice-stopped":
                     self.free.set()  # The hub only had to write it down.
@@ -510,7 +517,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                         hold, lit = None, False
                     if hold is None and here:
                         hold = vi.ready(self.controller, self.station_id, GLOW, seconds, effect)
-                    if hold is not None and wish == "on" and wanted():
+                    if hold is not None and wish == "on" and wishes.empty() and wanted():
                         if not hold.start():
                             raise SafetyError("Light player did not start")
                         lit = True
@@ -554,6 +561,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def fall_silent(self) -> None:
         self.talking.clear()
         self.mouth.put("off")
+        self.mind.put("off")  # A failed answer never sounded.
 
     def told(self, note: str) -> None:
         """What the station notes while she speaks. Its own ear hears quick words over her voice
@@ -561,6 +569,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if note == "playing":
             self.talking.set()
             self.mouth.put("on")
+            self.mind.put("off")
         elif note == "hushed":
             self.log("hushed", by="station")
             self.silence()
@@ -579,6 +588,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             hush, self.hush = self.hush, threading.Event()
             hush.set()
         self.voice.cut(hush)
+        self.mind.put("off")
 
     def overhear(self) -> None:
         """While she speaks or rings, «хватит», «тише» and «громче» need no name, as with stock
@@ -691,6 +701,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def write_down(self) -> None:
         """The words of a phrase that is over: mostly they were asked for in its last pause."""
+        self.mind.put("on")
         command = self.command
         if (command is None or self.words[0] > self.asked - SECOND // 10
                 or self.fed - self.asked > SECOND * 3 // 2):
@@ -699,6 +710,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""
+        self.mind.put("off")  # The ring is Quasar's, which shows the new volume there.
         if order in station_commands.WORDS:
             try:
                 self.log("told", order=order, **station_commands.say(
@@ -749,8 +761,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         try:
             if text:
                 self.utter(text, hush)
+                return
         except (OSError, ValueError, KeyError):
             self.log("no voice")
+        self.mind.put("off")
 
     def tell(self, text: str, hush: threading.Event | None = None) -> bool | None:
         """The same. Whether it was spoken, None if some of it may have been."""
@@ -779,6 +793,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.say(people.answer(wish, name, pcm, self.ask), hush)
         except Exception as error:
             self.log("not acquainted", error=type(error).__name__)
+            self.mind.put("off")
 
     def ask(self, text: str) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None

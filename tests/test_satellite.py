@@ -152,7 +152,8 @@ class Room:
         self.level = 4.0
         self.opened = threading.Semaphore(0)
         self.ring: list[str] = []  # What happened to the light of listening,
-        self.mouth: list[str] = []  # and to that of speaking.
+        self.mouth: list[str] = []  # to that of speaking,
+        self.mind: list[str] = []  # and to that of thinking.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
 
     def keep(self) -> None:
@@ -198,6 +199,8 @@ class Room:
         if effect == "alice_speaking":
             assert seconds >= sat.ANSWER_S
             return Light(self.mouth)
+        if effect == "alice_thinking":
+            return Light(self.mind)
         assert effect == "alice_listening" and seconds >= sat.PHRASE_S
         works = self.lights.pop(0) if self.lights else True
         if isinstance(works, Exception):
@@ -206,9 +209,9 @@ class Room:
         self.lamp = Light(self.ring, works)
         return self.lamp
 
-    def shows(self, *ring: str, speaking: bool = False) -> None:
+    def shows(self, *ring: str, speaking: bool = False, thinking: bool = False) -> None:
         """Exactly this happened to the ring since the last time, in this order."""
-        did = self.mouth if speaking else self.ring
+        did = self.mouth if speaking else self.mind if thinking else self.ring
         deadline = time.monotonic() + 5
         while len(did) < len(ring) and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -482,6 +485,42 @@ def test_the_ring_glows_only_while_a_phrase_is_heard(room: Room, hub: Hub) -> No
     hub.send("pause-satellite")
     assert stop.wait(5)
     room.shows("dark")
+
+
+@pytest.mark.parametrize("then", ["an answer", "nothing understood", "a failure of the station",
+                                  "her name", "a command", "a question of time"])
+def test_the_ring_shows_that_she_thinks_until_she_answers(
+    room: Room, device: sat.Satellite, hub: Hub, then: str,
+) -> None:
+    room.shows("ready", thinking=True)
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    room.shows(thinking=True)  # She still listens.
+    hub.send("voice-stopped", {"timestamp": 1})
+    room.shows("on", thinking=True)
+    room.shows("ready", "on", "again")
+    if then == "nothing understood":
+        hub.send("error", {"code": "stt-no-text-recognized", "text": "synthetic"})
+    elif then == "her name":
+        device.detector = room.detector
+        room.detectors[-1].at = room.detectors[-1].audio_ms + 100
+        said(heard)
+        assert device.known or device.asking
+    elif then == "a command":
+        hub.send("transcript", {"text": "громкость пять"})
+        room.obeys(("kitchen", 5))
+    elif then == "a question of time":  # Answered by this program itself.
+        hub.send("transcript", {"text": "какие будильники стоят"})
+        while hub.read()[1] != sat.NOTHING:
+            pass
+        hub.send("error", {"code": "validation-error", "text": "synthetic"})  # To that.
+        room.shows(thinking=True)
+        room.speaks(1)
+    else:
+        room.outcome = "off" if then == "a failure of the station" else "applied"
+        reply(hub, tone(400, 8000, 22050))
+    room.shows("again", thinking=True)
 
 
 @pytest.mark.parametrize(("after", "ends"), [

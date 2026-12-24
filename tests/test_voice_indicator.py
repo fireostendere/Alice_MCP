@@ -37,6 +37,7 @@ LISTENING = ("gammacorrection\nloop\n"
              "35087f 35087f 35087f 35087f 35087f 35087f 40\n"
              "000000 000000 000000 000000 000000 000000 80\n")
 SPEAKING = "loop\n330fff 6b0fff 330fff 330fff 6b0fff 330fff 20\n" + "140665 " * 6 + "60\n"
+THINKING = "loop\n610ee8 000000 040109 5d0ddd 6b0fff 6b0fff 20\n" + "040109 " * 6 + "30\n"
 
 
 @pytest.fixture(autouse=True)
@@ -124,6 +125,7 @@ def station(tmp_path: Path, monkeypatch: Any) -> Any:
     (quasar / "maind").write_bytes(b"synthetic")
     (quasar / "ledpatterns/alice_listening.led").write_text(LISTENING)
     (quasar / "ledpatterns/alice_speaking.led").write_text(SPEAKING)
+    (quasar / "ledpatterns/alice_thinking.led").write_text(THINKING)
     log = tmp_path / "led-util.log"
     (quasar / "led_util").write_text(f"""#!{sys.executable}
 import os, signal, sys, time
@@ -151,8 +153,9 @@ for pid in os.listdir("/proc"):
     if not pid.isdigit():
         continue
     try:
-        with open("/proc/" + pid + "/comm") as comm:
-            if comm.read().strip() == sys.argv[1]:
+        with open("/proc/" + pid + "/comm") as comm, open("/proc/" + pid + "/cmdline") as line:
+            # Another test may run beside this one, with a synthetic station of its own.
+            if comm.read().strip() == sys.argv[1] and {str(root)!r} in line.read():
                 print(pid, end=" ")
     except OSError:
         pass
@@ -313,36 +316,47 @@ time.sleep(60)
     assert not (station["root"] / "tmp/alice-mcp-indicator").exists() and not players(station)
 
 
-def test_two_effects_wait_side_by_side_and_listening_ends_speaking_at_once(
+def test_the_effects_wait_side_by_side_and_each_puts_out_the_one_before(
         station: Any, monkeypatch: Any) -> None:
     allowed = native_station(station["root"], "led.show")
     controller = Controller(None, writes=True, runner=station["runner"])
     monkeypatch.setattr(controller, "station", lambda _: allowed)
     monkeypatch.setattr(vi, "_spawn", station["spawn"])
-    speaking = vi.ready(controller, "mini1", "#00ffff", 150, "alice_speaking")
-    listening = vi.ready(controller, "mini1", "#00ffff", 20)
-    folder = station["root"] / "tmp/alice-mcp-speaking"
-    assert (folder / "indicator.led").read_text() == vi.recolor(SPEAKING, "#00ffff")
+    speaking, thinking, listening = (vi.ready(controller, "mini1", "#00ffff", 20, effect) for effect
+                                     in ("alice_speaking", "alice_thinking", "alice_listening"))
+    folders = {name: station["root"] / f"tmp/alice-mcp-{name}"
+               for name in ("speaking", "thinking", "indicator")}
+    assert (folders["speaking"] / "indicator.led").read_text() == vi.recolor(SPEAKING, "#00ffff")
+    drawn: list[str] = []  # The last frame of each effect that was shown, in turn.
 
-    def shown() -> list[str]:
-        """The effects whose player runs: a waiting one has read nothing yet."""
-        wait(lambda: len(lines(station)) == count)
-        return [line.split()[-1] for line in lines(station)]
+    def shows(frame: str, *, ends: str = "") -> None:
+        def seen() -> list[str]:
+            return [line.split()[-1] for line in lines(station) if line.startswith("start")]
 
-    assert speaking.start()
-    count = 1
-    assert shown() == ["60"]
-    assert listening.start()  # Somebody says her name while she speaks.
-    count = 2
-    assert shown() == ["60", "80"]
-    assert not subprocess.run(["pgrep", "-f", str(folder)], capture_output=True).stdout
-    assert speaking.again()  # Told a moment later: it waits anew, and draws no dark frame.
-    assert not any(line.startswith("start off.led") for line in lines(station))
-    assert listening.again()
-    count = len(lines(station)) + 1
-    assert speaking.start()
-    assert shown()[-1] == "60"
-    for hold in (speaking, listening):
+        drawn.append(frame)
+        wait(lambda: len(seen()) >= len(drawn))
+        assert seen() == drawn
+        if ends:  # The one before it is gone at once.
+            assert not subprocess.run(["pgrep", "-f", str(folders[ends])],
+                                      capture_output=True).stdout
+
+    for _ in range(2):
+        assert listening.start()  # Somebody says her name,
+        shows("80")
+        assert listening.process.stdin is not None
+        listening.process.stdin.write(b"again\n")  # and the phrase is over. Even if that is
+        listening.process.stdin.flush()
+        assert thinking.start()  # told first, there is no dark frame between the two.
+        shows("30")
+        assert listening.wait_started(prepared=True)
+        assert speaking.start()
+        shows("60", ends="thinking")
+        assert thinking.again()
+        assert listening.start()  # Her name again while she speaks.
+        shows("80", ends="speaking")
+        assert speaking.again() and listening.again()
+        shows("100")  # Dark, now that nothing else is shown.
+    for hold in (speaking, thinking, listening):
         assert hold.release() == {"outcome": "applied", "left_running": False}
     assert not players(station) and not list((station["root"] / "tmp").iterdir())
 

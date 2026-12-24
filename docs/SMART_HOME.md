@@ -204,10 +204,13 @@ them without asking for them again. What another device sends there, like a phon
   `led.show` and the standing permission. One that fails is logged and never holds up the
   voice; one whose connection to its station broke while it waited is replaced within 2 s.
 - **While she speaks, it shows stock Alice's speaking effect in cyan**, from the first sound to
-  the last. This light waits on the station
-  beside the other one: with digital silence it came 22–33 ms after the player began on both
-  Mini 3 models (on Mini 1 the player confirmed after 11–13 ms), and her name took the ring at
-  once.
+  the last. This light waits on the station beside the other one: with digital silence it came
+  22–33 ms after the player began on both Mini 3 models (on Mini 1 the player confirmed after
+  11–13 ms), and her name took the ring at once.
+- **In between it shows stock Alice's thinking effect in cyan**, from the end of the phrase to the
+  first sound of the answer. On all three stations it took the ring from the light of listening
+  0.06–0.21 s after the order, and that of speaking took it over; the third waiting player costs
+  about 3 MB of memory. A command that needs no answer, like «громче», shows none.
 - One reader gets a station's audio: do not run the `voice` listener on the same station.
 - **«Вега» interrupts her own speech.** The confirmed name ends the answer or announcement
   that plays, drops those that wait, and holds a ring back while somebody talks. With digital

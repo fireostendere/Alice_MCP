@@ -49,9 +49,12 @@ PATTERN_LIMIT = 32768
 HEADERS = frozenset({"gammacorrection", "loop"})
 FRAME = re.compile(r"(?:(?:[0-9A-Fa-f]{6}[ \t]+){6}|(?:[0-9A-Fa-f]{6}[ \t]+){16})[0-9]{1,6}")
 STOCK = {"station-mini": "", "station-mini3": "oknix/", "station-mini3-pro": "ring/"}
-# The stock effects that can wait side by side, and the station's folder of each. Listening goes
-# first: its light ends the other one at once.
-EFFECTS = {"alice_listening": "indicator", "alice_speaking": "speaking"}
+# The stock effects that can wait side by side, and the station's folder of each.
+EFFECTS = {"alice_listening": "indicator", "alice_speaking": "speaking",
+           "alice_thinking": "thinking"}
+# Whose light each of them puts out when it begins: her name comes before everything.
+ENDS = {"alice_listening": "speaking thinking", "alice_speaking": "thinking",
+        "alice_thinking": "indicator"}
 COLORS = {"red": "ff0000"}
 ERRORS = frozenset({"not_owner", "invalid_request", "runtime_tools_missing", "firmware_mismatch",
                     "led_util_missing", "pattern_missing", "tmpfs_unavailable",
@@ -116,7 +119,6 @@ for t in /tmp /run /dev/shm /var/run; do
 done
 [ -n "$TMPFS" ] && [ -d "$TMPFS" ] && [ ! -L "$TMPFS" ] || blocked tmpfs_unavailable
 DIR=$TMPFS/alice-mcp-__FOLDER__
-SPEAKING=$TMPFS/alice-mcp-speaking
 darken=1
 ours() {
     for p in $(pidof led_util); do
@@ -124,10 +126,15 @@ ours() {
         tr '\000' ' ' < "/proc/$p/cmdline" | grep -qF "${1:-$DIR}/" && echo "$p"
     done
 }
+shown() {  # The players of these effects of ours, unless they only wait.
+    for effect in "$@"; do
+        [ ! -e "$TMPFS/alice-mcp-$effect/on" ] || ours "$TMPFS/alice-mcp-$effect"
+    done
+}
 foreign() {
     for p in $(pidof led_util); do
         case "$(tr '\000' ' ' < "/proc/$p/cmdline")" in
-        ''|*"$TMPFS/alice-mcp-indicator/"*|*"$SPEAKING/"*) ;;  # Gone, or one of our effects.
+        ''|*"$TMPFS/alice-mcp-"[ist]*/*.led*) ;;  # Gone, or one of our effects.
         *) echo "$p";;
         esac
     done
@@ -153,13 +160,14 @@ quit() {
     [ -z "$(ours)" ]
 }
 stop() {
-    # Stop our players, then one dark frame (led_util keeps its last frame lit).
+    # Stop our players, then one dark frame (led_util keeps its last frame lit), unless the
+    # ring is another effect's by now.
     if [ -n "$(ours)" ]; then
         preserve=${dark_player:-}
         quit || return 1
         preserve=
         private_dir || return 1
-        if [ "$darken" = 1 ]; then
+        if [ "$darken" = 1 ] && [ -z "$(shown __OTHERS__)" ]; then
             if [ -n "${dark_player:-}" ]; then
                 kill -0 "$dark_player" 2>/dev/null || return 1
                 (
@@ -285,7 +293,7 @@ ALICE_LED_PATTERN
             "$PLAYER" "$DIR/indicator.led" </dev/null >/dev/null 2>&1 &
         fi
         : > "$DIR/on"
-        [ "$DIR" = "$SPEAKING" ] || [ ! -e "$SPEAKING/on" ] || kill -KILL $(ours "$SPEAKING")
+        kill -KILL $(shown __ENDS__)
         printf 'outcome=started\n'
         if [ -n "${player:-}" ]; then
             mkfifo "$DIR/off.led" || exit 0
@@ -348,7 +356,9 @@ def _command(station: Station, mode: str, seconds: int = 1, pattern: str = "", *
     args = [mode, str(seconds), station.controls["firmware_sha256"], state_pin]
     source = SCRIPT.replace("__STOCK__", STOCK[station.model]).replace(
         "__DARK__", "000000 " * rt.LED_ZONES[station.model] + "100").replace(
-        "__EFFECT__", effect).replace("__FOLDER__", EFFECTS[effect])
+        "__EFFECT__", effect).replace("__FOLDER__", EFFECTS[effect]).replace(
+        "__ENDS__", ENDS[effect]).replace(
+        "__OTHERS__", " ".join(EFFECTS[other] for other in EFFECTS if other != effect))
     return SSHInput("sh -s -- " + " ".join(shlex.quote(a) for a in args),
                     source.replace("__PATTERN__", pattern.rstrip("\n")).encode())
 

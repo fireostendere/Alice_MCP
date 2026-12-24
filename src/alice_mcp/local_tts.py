@@ -28,7 +28,7 @@ from alice_mcp import device_runtime as rt
 from alice_mcp.core import SafetyError, _check_ssh_file, _unique
 
 
-def wav_parameters(audio: bytes, loudest: int = 8191) -> dict[str, str]:
+def wav_parameters(audio: bytes) -> dict[str, str]:
     """Only bounded, quiet, canonical WAV crosses the resident TLS boundary."""
     try:
         if type(audio) is not bytes or not 46 <= len(audio) <= 1920044:
@@ -39,7 +39,7 @@ def wav_parameters(audio: bytes, loudest: int = 8191) -> dict[str, str]:
             != (b"RIFF", b"WAVE", b"fmt ", 16, 1, 1, 2, 16, b"data")
             or size != len(audio) - 8 or pcm != len(audio) - 44 or pcm % 2
             or not 16000 <= rate <= 48000 or byte_rate != rate * 2 or pcm > rate * 2 * 20
-            or any(abs(sample) > loudest for (sample,) in struct.iter_unpack("<h", audio[44:]))):
+            or any(abs(sample) > 8191 for (sample,) in struct.iter_unpack("<h", audio[44:]))):
             raise ValueError
         return {"wav_base64": base64.b64encode(audio).decode("ascii"),
                 "sha256": hashlib.sha256(audio).hexdigest()}
@@ -64,15 +64,6 @@ def _wav(rate: int, pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-def quiet(samples: array[int], peak: int = 0) -> array[int]:
-    """The player rejects audio peaking above 8191: attenuate, never amplify. `peak` is how loud
-    the rest of the same speech may be."""
-    peak = max(peak, max(samples), -min(samples))
-    if peak <= 8191:
-        return samples
-    return array("h", (int(sample * 8191 / peak) for sample in samples))
-
-
 def canonical(raw: bytes) -> bytes:
     """Any mono 16-bit PCM WAV as the quiet canonical form the resident player accepts."""
     try:
@@ -87,7 +78,10 @@ def canonical(raw: bytes) -> bytes:
     samples = array("h", data[:len(data) & ~1])
     if not samples or len(samples) > rate * 20:
         raise SpeechCommandError("TTS command output is empty or longer than 20 s")
-    return _wav(rate, quiet(samples).tobytes())
+    peak = max(max(samples), -min(samples))
+    if peak > 8191:  # The player rejects louder audio: attenuate, never amplify.
+        samples = array("h", (int(sample * 8191 / peak) for sample in samples))
+    return _wav(rate, samples.tobytes())
 
 
 def command_wav(text: str, command: list[str]) -> bytes:

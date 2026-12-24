@@ -191,17 +191,10 @@ class SSHInput:
             raise SafetyError("Bundled helper exceeds SSH input bounds")
 
 
-@dataclass(frozen=True)
 class SSHStream(SSHInput):
-    """One canonical utterance (20 s of 48 kHz mono S16) for the fixed player command. Its input
-    stays open behind the audio until the command ends; `stop` closes it, which ends the sound.
-    Lines that begin with NOTE come before the answer, which is without them: `told` gets each
-    at once."""
+    """One canonical utterance (20 s of 48 kHz mono S16) for the fixed player command."""
 
     LIMIT = 1920044
-    NOTE: ClassVar[bytes] = b"note "
-    stop: threading.Event | None = None
-    told: Callable[[str], None] | None = None
 
 
 def confirm(answer: str, word: str) -> dict[str, str] | None:
@@ -503,12 +496,7 @@ def run_ssh(station: Station, command: str | SSHInput) -> str:
             input_failed: list[bool] = []
 
             def drain() -> None:
-                line = b""
-                while (isinstance(command, SSHStream)
-                       and (line := stream.readline(MAX_OUTPUT)).startswith(command.NOTE)):
-                    if command.told is not None:
-                        command.told(line[len(command.NOTE):].decode("utf-8", "replace").strip())
-                content = line + stream.read(MAX_OUTPUT + 1)
+                content = stream.read(MAX_OUTPUT + 1)
                 output.append(content)
                 if len(content) > MAX_OUTPUT:
                     process.kill()
@@ -523,17 +511,7 @@ def run_ssh(station: Station, command: str | SSHInput) -> str:
                 def feed() -> None:
                     try:
                         with sink:
-                            if not isinstance(command, SSHStream):
-                                sink.write(payload)
-                                return
-                            stop = command.stop or threading.Event()
-                            for at in range(0, len(payload), 65536):
-                                if stop.is_set():
-                                    return
-                                sink.write(payload[at:at + 65536])
-                            sink.flush()
-                            while not stop.wait(0.05) and process.poll() is None:
-                                pass
+                            sink.write(payload)
                     except OSError:
                         input_failed.append(True)
 

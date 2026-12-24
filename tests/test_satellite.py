@@ -13,7 +13,7 @@ import threading
 import time
 import wave
 from array import array
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -131,7 +131,10 @@ class Room:
 
     def __init__(self) -> None:
         self.sessions: list[tuple[Callable[[bytes], None], Any]] = []
-        self.played: list[bytes] = []
+        self.played: list[tuple[int, bytearray]] = []  # Every sound that has begun, by its rate.
+        self.hush: Any = None  # What the one that sounds now belongs to,
+        self.cuts = threading.Event()  # and whether it was cut short.
+        self.kept = 0  # How often the player was asked to wait for the next one.
         self.notes: list[str] = []  # What the station notes in the middle of the next sound.
         self.lasts = 0.0  # Seconds that each sound takes.
         self.silenced: list[bool] = []  # Whether each ended sound was cut short.
@@ -151,6 +154,43 @@ class Room:
         self.ring: list[str] = []  # What happened to the light of listening,
         self.mouth: list[str] = []  # and to that of speaking.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
+
+    def keep(self) -> None:
+        self.kept += 1
+        if self.outcome == "off":
+            raise SafetyError("synthetic")
+
+    def cut(self, hush: Any) -> None:
+        if hush is self.hush:
+            self.cuts.set()
+
+    def play(self, rate: int, pieces: Iterable[bytes], hush: Any,
+             told: Callable[[str], None]) -> dict[str, Any]:
+        """voice_player.Voice's surface. It begins with 0.2 s of a sound, or with all of it."""
+        if self.outcome == "off":
+            self.unheard += 1
+            raise SafetyError("synthetic")
+        sound = bytearray()
+        self.hush = hush
+        self.cuts.clear()
+
+        def begin() -> None:
+            if not self.played or self.played[-1][1] is not sound:
+                self.played.append((rate, sound))
+                told("playing")
+
+        for piece in pieces:
+            sound += piece
+            if len(sound) >= rate * 2 // 5:
+                begin()
+        if hush.is_set() or not sound:
+            return {"outcome": "applied"}
+        begin()
+        while self.notes:
+            time.sleep(0.05)
+            told(self.notes.pop(0))
+        self.silenced.append(self.cuts.wait(self.lasts))
+        return {"outcome": self.outcome}
 
     def light(self, controller: Any, station_id: str, color: str, seconds: int,
               effect: str) -> Light:
@@ -255,42 +295,27 @@ class Room:
 def room(monkeypatch: Any) -> Room:
     room = Room()
 
-    def play(controller: Any, station_id: str, audio: bytes, stop: Any,
-             told: Callable[[str], None]) -> dict[str, Any]:
-        if room.outcome == "off":
-            room.unheard += 1
-            return {"outcome": "unknown"}
-        told("playing")
-        room.played.append(audio)
-        while room.notes:
-            time.sleep(0.05)
-            told(room.notes.pop(0))
-        room.silenced.append(stop.wait(room.lasts))
-        return {"outcome": room.outcome}
-
     monkeypatch.setattr(sat.iop, "_permitted", lambda controller, station, models: None)
     monkeypatch.setattr(sat.ws, "preview", lambda controller, station_id, item: {
         "plan_id": "plan", "expected_sha256": "digest"})
     monkeypatch.setattr(sat.ws, "apply", room.microphone)
-    monkeypatch.setattr(sat.speech_stream, "play", play)
     monkeypatch.setattr(sat.vi, "ready", room.light)
     monkeypatch.setattr(sat.station_commands, "volume", room.volume)
     monkeypatch.setattr(sat.station_commands, "say", room.say)
     return room
 
 
-def voice(text: str) -> tuple[int, bytes]:
+def voice(text: str) -> Iterator[tuple[int, bytes]]:
     """A slow voice of the home, whose sound is as long as its text."""
     time.sleep(0.3)
-    return 16000, tone(len(text) * 10, 1000)
+    yield 16000, tone(len(text) * 10, 1000)
 
 
 @pytest.fixture
-def device(request: Any, room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
-    station = SimpleNamespace(id="kitchen", model=getattr(request, "param", "station-mini3"))
-    controller = SimpleNamespace(station=lambda station_id: station)
+def device(room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
+    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id="kitchen"))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
-                           "kitchen", b"client", room.detector, room.named,
+                           "kitchen", b"client", room, room.detector, room.named,
                            room.recognized, room.quick, voice, tmp_path, "http://hub/webhook")
     device.asker = AtOnce()
     device.start()
@@ -965,75 +990,65 @@ def reply(hub: Hub, pcm: bytes, rate: int = 22050) -> None:
     hub.send("audio-stop", {"timestamp": 1})
 
 
-def samples(audio: bytes) -> array[int]:
-    with wave.open(io.BytesIO(audio), "rb") as wav:
-        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 22050)
-        return array("h", wav.readframes(wav.getnframes()))
-
-
-@pytest.mark.parametrize("device,loudest", [
-    ("station-mini", 8191), ("station-mini3", 26000), ("station-mini3-pro", 26000),
-], indirect=["device"])  # The Mini 1's player refuses more; on the others that is stock Alice.
 def test_the_answer_plays_on_this_station_and_is_reported_played(
-    device: sat.Satellite, room: Room, hub: Hub, loudest: int,
+    device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
     listening(room, hub)
     for level in (32000, 20000, 10000):  # A loud sentence, a usual one and a quiet one.
         reply(hub, tone(1000, level, 22050))
         assert hub.read()[0] == "played"
-    assert [max(samples(audio)) for audio in room.played] == [loudest, loudest, loudest // 2]
-    device.synthesized = lambda text: (22050, tone(1000, 10000, 22050))
+    assert room.played == [(22050, tone(1000, level, 22050)) for level in (26000, 26000, 13000)]
+    device.synthesized = lambda text: [(24000, tone(1000, 10000, 24000))] * 2
     assert device.tell("семь утра")  # What the program says by itself is as loud.
-    assert max(samples(room.played[-1])) == loudest // 2
+    assert room.played[-1] == (24000, tone(2000, 13000, 24000))
+    device.synthesized = lambda text: []
+    assert device.tell("…") is False
 
 
-def test_a_long_answer_is_cut_in_a_pause_and_a_failed_part_is_not_replayed(
-    room: Room, hub: Hub,
+def test_an_answer_sounds_while_it_is_still_being_made(
+    device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
     listening(room, hub)
-    pcm = tone(15000, 20000, 22050) + tone(300, 0, 22050) + tone(15000, 10000, 22050)
-    reply(hub, pcm)
-    assert hub.read()[0] == "played"
-    first, second = (samples(audio) for audio in room.played)
-    assert 15 * 22050 <= len(first) <= 15.3 * 22050
-    assert len(first) + len(second) == len(pcm) // 2
-    assert (max(first), max(second)) == (26000, 13000)  # One level for the whole answer.
-    room.played.clear()
-    room.outcome = "unknown"
-    reply(hub, pcm)
-    assert hub.read()[0] == "played"  # Home Assistant must not wait for it forever.
-    assert len(room.played) == 1
-
-
-def test_a_slow_answer_begins_with_the_sentences_that_are_whole(
-        room: Room, hub: Hub, monkeypatch: Any) -> None:
-    monkeypatch.setattr(sat, "PATIENCE_S", 0)
-    listening(room, hub)
-    first, pause, second, third = (tone(200, 5000, 22050), tone(700, 0, 22050),
-                                   tone(300, 28000, 22050), tone(100, 9000, 22050))
-
-    def more(pcm: bytes) -> None:
-        for i in range(0, len(pcm), 1024):
-            hub.send("audio-chunk", {"rate": 22050, "width": 2, "channels": 1}, pcm[i:i + 1024])
-
+    first, louder = tone(300, 5000, 22050), tone(300, 32500, 22050)
     hub.send("audio-start", {"rate": 22050, "width": 2, "channels": 1, "timestamp": 0})
-    more(first)
-    assert hub.quiet() and room.played == []  # The sentence may go on.
-    more(pause)
-    more(second)
+    hub.send("audio-chunk", {}, first)
     room.speaks(1)
     assert hub.quiet()  # Home Assistant hears `played` once, at the end.
-    time.sleep(0.2)
-    more(tone(150, 0, 22050))  # A comma ends no sentence.
-    more(third)
-    assert hub.quiet() and len(room.played) == 1
+    hub.send("audio-chunk", {}, louder)
+    hub.send("audio-chunk", {}, first)
     hub.send("audio-stop", {"timestamp": 1})
-    assert hub.read()[0] == "played"
-    began, rest = map(samples, room.played)
-    assert len(first) / 2 <= len(began) <= len(first) / 2 + 1024  # Without the pause, and the
-    assert (len(second) + len(third)) / 2 < len(rest) < (len(second) + len(third)) / 2 + 5000
-    # rest begins at once. Both are as loud as they would be in one piece, or nearly.
-    assert max(began) == 5000 * 26000 // 20000 and max(rest) == 26000
+    assert hub.read()[0] == "played" and hub.quiet()
+    # As loud as stock Alice, but never louder than her loudest.
+    assert room.played == [(22050, tone(300, 6500, 22050) + tone(300, 26000, 22050)
+                            + tone(300, 4000, 22050))]
+
+    def fails(text: str) -> Iterator[tuple[int, bytes]]:
+        yield 22050, first
+        raise OSError
+
+    device.synthesized = fails
+    with pytest.raises(OSError):  # A reminder is said again, then.
+        device.tell("семь утра")
+    room.speaks(2)
+
+
+def test_a_failed_answer_is_not_replayed_and_its_player_is_kept_ready(
+    room: Room, hub: Hub, monkeypatch: Any, capfd: Any,
+) -> None:
+    monkeypatch.setattr(sat, "ALIVE_S", 0.05)
+    listening(room, hub)
+    room.outcome = "unknown"
+    reply(hub, tone(1000, 10000, 22050))
+    assert hub.read()[0] == "played"  # Home Assistant must not wait for it forever.
+    time.sleep(0.5)
+    assert len(room.played) == 1 and room.kept > 3
+    room.outcome, room.kept = "off", 0
+    time.sleep(0.5)
+    assert room.kept <= 2  # That is tried again after a while.
+    reply(hub, tone(1000, 10000, 22050))
+    assert hub.read()[0] == "played" and len(room.played) == 1
+    log = capfd.readouterr().err
+    assert '"event": "no player"' in log and '"event": "not spoken"' in log
 
 
 def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
@@ -1042,16 +1057,13 @@ def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
     room.shows("ready", speaking=True)  # Without a microphone, too: a muted device still speaks.
     hub.send("run-satellite")
     reply(hub, tone(40000, 8000, 22050))
-    room.speaks(4)
-    room.shows("on", "again", speaking=True)  # One light over the gaps between its four parts.
-    monkeypatch.setattr(sat, "PATIENCE_S", 0.0)
+    room.speaks(1)
+    room.shows("on", "again", speaking=True)
     monkeypatch.setattr(sat, "LOST_S", 0.5)
     hub.send("audio-start", {"rate": 22050, "width": 2, "channels": 1})
-    for sentence in (tone(700, 8000, 22050), bytes(22050), tone(700, 8000, 22050)):
-        for at in range(0, len(sentence), 2048):
-            hub.send("audio-chunk", {}, sentence[at:at + 2048])
-    room.speaks(5)
-    room.shows("on", speaking=True)  # Her next sentence is not made yet,
+    hub.send("audio-chunk", {}, tone(700, 8000, 22050))
+    room.speaks(2)
+    room.shows("on", speaking=True)  # The rest is not made yet,
     room.shows("again", speaking=True)  # and the hub, whose voice has failed, never says so.
 
 
@@ -1098,7 +1110,7 @@ def test_enough_needs_no_name_while_she_speaks(
         aloud(heard, (300, 10))
         assert room.silenced == []  # Only what is said from now on ends her speech.
         aloud(heard, (200, 500))
-    room.falls_silent(1)  # Its other parts never begin.
+    room.falls_silent(1)
     assert hub.read()[0] == "played"
     room.shows("ready", "on", "again", speaking=True)
     log = capfd.readouterr().err
@@ -1475,7 +1487,7 @@ def test_without_a_speaker_model_the_hub_answers_these_phrases(
 def test_her_name_ends_what_she_says_and_what_waits(room: Room, hub: Hub) -> None:
     room.fires, room.lasts, room.sounds = [100], 30, {500: "вега"}
     heard, _ = listening(room, hub)
-    reply(hub, tone(25000, 100, 22050))  # Two parts.
+    reply(hub, tone(25000, 100, 22050))
     reply(hub, tone(100, 100, 22050))
     room.speaks(1)
     assert hub.quiet() and room.silenced == []
@@ -1577,8 +1589,8 @@ def test_a_finished_timer_rings_until_somebody_says_stop(
         if room.played:
             break
         time.sleep(0.1)
-    with wave.open(io.BytesIO(room.played[0]), "rb") as wav:
-        assert wav.getnframes() / wav.getframerate() == 3
+    rate, siren = room.played[0]
+    assert len(siren) == 3 * 2 * rate
     assert hub.quiet()  # Home Assistant expects no `played` for it.
     heard, _ = room.sessions[-1]
     heard(tone(100, 100))
@@ -1805,12 +1817,10 @@ def test_the_voice_of_the_home_is_asked_as_the_hub_asks_it() -> None:
 
     threading.Thread(target=serve, daemon=True).start()
     address = server.getsockname()[:2]
-    rate, pcm = sat.synthesized(address, "семь утра")
-    assert (rate, len(pcm)) == (48000, 2 * len(tone(100, 0, 24000)))  # For the Mini 1's player,
-    assert max(array("h", pcm)) == 20000  # and as loud as it was.
-    assert sat.synthesized(address, "семь") == (22050, tone(100, 20000, 22050))
+    for text, rate in (("семь утра", 24000), ("семь", 22050)):
+        assert list(sat.synthesized(address, text)) == [(rate, tone(100, 20000, rate))]
     with pytest.raises(OSError):
-        sat.synthesized(address, "семь")
+        list(sat.synthesized(address, "семь"))
     server.close()
     assert json.loads(asked[0]) == {"type": "synthesize", "data": {"text": "семь утра"}}
 
@@ -1825,7 +1835,7 @@ def test_a_station_without_a_proven_microphone_is_still_a_speaker(
     station = SimpleNamespace(id="hall", model="station-mini3-pro")
     controller = SimpleNamespace(station=lambda station_id: station)
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
-                           "hall", b"client", room.detector, room.named,
+                           "hall", b"client", room, room.detector, room.named,
                            lambda pcm: "", lambda pcm: "", voice, tmp_path, "")
     device.start()
     hub = Hub(device.server_address[1])
@@ -1891,14 +1901,14 @@ def test_the_command_line_names_stations_and_ports(monkeypatch: Any, tmp_path: P
     monkeypatch.setenv("ALICE_MCP_INVENTORY", "/PRIVATE/inventory.json")
     for bad in ("kitchen", "kitchen=80", "kitchen=x", "=10701"):
         with pytest.raises(SystemExit):
-            sat.main(["--client", "/x", "--mww", "/x", "--recognizer", "http://x/", "--ear",
-                      "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe",
-                      "10710", bad])
+            sat.main(["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer",
+                      "http://x/", "--ear", "/x", "--voice", "localhost=10201", "--state", "/x",
+                      "--scribe", "10710", bad])
     monkeypatch.delenv("ALICE_MCP_INVENTORY")
     with pytest.raises(SystemExit):
-        sat.main(["--client", "/x", "--mww", "/x", "--recognizer", "http://x/", "--ear", "/x",
-                  "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
-                  "kitchen=10701"])
+        sat.main(["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
+                  "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe",
+                  "10710", "kitchen=10701"])
 
 
 def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> None:

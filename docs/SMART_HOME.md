@@ -93,14 +93,11 @@ assistant, which this project keeps enabled.
 
 ## Every station as a Home Assistant device
 
-**Status 2026-12-23: runs beside the owner's Home Assistant 2026.12.3, where a Mini 1, a
-Mini 3 and a Mini 3 Pro are three devices and all three listen.** The name has woken the
-Mini 1 and the Mini 3 in their rooms; the Mini 3 Pro has not woken yet. Recordings given to the
-installed program instead of the microphone woke it 10 times of 10. An earlier Home
-Assistant 2026.10.4 with synthetic stations recognized three spoken phrases word for word,
-the answer, an announcement and a finished timer reached the right station, and of two
-stations hearing one phrase only one answered. An answer's way to all three loudspeakers
-completes with digital silence; nobody has confirmed one by ear yet.
+**Status 2026-12-24: runs beside the owner's Home Assistant 2026.12.3, where a Mini 1, a
+Mini 3 and a Mini 3 Pro are three devices; the name has woken all three in their rooms, and all
+three have answered.** An earlier Home Assistant 2026.10.4 with synthetic stations recognized
+three spoken phrases word for word, the answer, an announcement and a finished timer reached the
+right station, and of two stations hearing one phrase only one answered.
 
 `satellite.py` gives every station one [Wyoming](https://github.com/OHF-Voice/wyoming)
 port. It runs beside the MCP server, on the host where Home Assistant runs:
@@ -110,9 +107,19 @@ port. It runs beside the MCP server, on the host where Home Assistant runs:
 . /PRIVATE/hub.env
 ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   python -m alice_mcp.satellite --client /PRIVATE/io-channel-levels-armhf \
-  --mww /PRIVATE/mww-detect-vega --recognizer http://localhost:10306/v1/audio/transcriptions \
+  --player /PRIVATE/voice-player-armhf --mww /PRIVATE/mww-detect-vega \
+  --recognizer http://localhost:10306/v1/audio/transcriptions \
   --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
   --state /PRIVATE/satellite kitchen=10701 bedroom=10702
+```
+
+`--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
+loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
+
+```sh
+zig cc -target arm-linux-gnueabihf.2.23 -std=c11 -O2 -Wall -Wextra -Werror -Wconversion \
+  -Wshadow -Wstrict-prototypes -s src/alice_mcp/native/voice_player.c -ldl -lm \
+  -o /PRIVATE/voice-player-armhf
 ```
 
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
@@ -166,7 +173,14 @@ them without asking for them again. What another device sends there, like a phon
   10 dB below the voice, 3 were cut too early, two of those at half a second of silence inside, and
   in 5 only Home Assistant's own detector found the end. In a rehearsal with the real Home
   Assistant and recognizer on a busy six-core mini PC seven requests were over 0.74–0.94 s after
-  their last sound, and the home's voice had the first sound of the answer 0.04–0.5 s later.
+  their last sound.
+- **Her answer begins while the rest of it is still being made.** A small player (1 MB) waits in
+  the memory of each station, and the sound goes to it as it comes: with digital silence the first
+  of it was in the card 0.02–0.07 s after the satellite had it, on all three. In a rehearsal with
+  the real Home Assistant, recognizer and voice seven answers began 0.46–1.17 s after the last
+  word of the question. A voice that is slower than speech makes gaps: give it no more threads
+  than the host has free cores. On a busy six-core one, 8 s of speech took 10 s with four threads
+  and 1.3 s with two.
 - **After a question of her own she listens again without the name**, for the same 5.2 s, at most
   ten times in a row.
 - **The name may be said again while Home Assistant still thinks about the last phrase.**
@@ -190,20 +204,20 @@ them without asking for them again. What another device sends there, like a phon
   `led.show` and the standing permission. One that fails is logged and never holds up the
   voice; one whose connection to its station broke while it waited is replaced within 2 s.
 - **While she speaks, it shows stock Alice's speaking effect in cyan**, from the first sound to
-  the last and over the gaps between the parts of a long answer. This light waits on the station
+  the last. This light waits on the station
   beside the other one: with digital silence it came 22–33 ms after the player began on both
   Mini 3 models (on Mini 1 the player confirmed after 11–13 ms), and her name took the ring at
   once.
 - One reader gets a station's audio: do not run the `voice` listener on the same station.
 - **«Вега» interrupts her own speech.** The confirmed name ends the answer or announcement
   that plays, drops those that wait, and holds a ring back while somebody talks. With digital
-  silence the player was gone 70–91 ms after the order on all three stations. Whether a
-  station's microphone hears the name over her voice was not tried.
+  silence the player had closed the card 10–39 ms after the order on all three stations. Whether
+  a station's microphone hears the name over her voice was not tried.
 - **While she speaks or rings, «стоп», «хватит», «замолчи» and «пауза» need no name**, and while
   she speaks «тише» and «громче» need none either, as with stock Alice. Two listen: Quasar's own
-  quick words, which the player's script reads from Quasar's log, and `--ear`, which is asked
+  quick words, which the player reads from Quasar's log, and `--ear`, which is asked
   eight times a second about the last 1.2 s of sound. Quasar changes the volume by itself, and
-  then it is not changed again; its «хватит» would end only its own sound, so the script ends
+  then it is not changed again; its «хватит» would end only its own sound, so the player ends
   hers. Quasar was seen to hear one such word over her voice on the Mini 1; its log has shown
   none on the other two yet.
 - **She falls silent when the word ends.** In a rehearsal on a six-core mini PC that other work
@@ -217,17 +231,15 @@ them without asking for them again. What another device sends there, like a phon
   never ended themselves; in 44 minutes of other people's speech it heard 14 such words, and 12 of
   them had been said. Nobody has tried this version aloud yet, and how much of her voice a
   station's microphone still hears is not measured.
-- **She is as loud as stock Alice at the same level** on the Mini 3 and Mini 3 Pro: a voice whose
-  usual sentence peaks at 20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of
-  Alice that lie on the station. On the Mini 1 she is 10 dB quieter, because the resident agent's
-  player refuses samples above 8,191. That was compared in files, not by ear. Alice's own «smart
-  volume» also raises the level for an answer in a loud room, on both Mini 3 models from 3 to 5;
-  «Вега» keeps the level that is set.
-- An answer longer than 19 s has a short gap where the next part starts. So has one that the
-  home's voice needs more than a second for: the station then begins with the sentences that are
-  whole instead of waiting for the last one. Give the voice no more threads than the host has
-  free cores: on a busy six-core one, 8 s of speech took 10 s with four threads and 1.3 s with
-  two.
+- **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
+  20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
+  station. That was compared in files, not by ear. Alice's own «smart volume» also raises the
+  level for an answer in a loud room, on both Mini 3 models from 3 to 5; «Вега» keeps the level
+  that is set.
+- **Never kill a program that plays on a Mini 3 or a Mini 3 Pro.** All programs share one channel
+  there (dmix), and what a killed one leaves behind mutes the next sound, stock Alice's too: seen
+  on a real Mini 3 Pro for half an hour, and repeated with digital silence on both. This player
+  always closes the card itself, and starts a channel that somebody else has left like that.
 - It is a voice device, not a media player: Wyoming has no music playback.
 - Wyoming has no password. Whoever reaches a port can listen to that microphone after the
   name is said and play sound, so the default address is `localhost`.
@@ -272,7 +284,8 @@ phrase counts: «сделай телевизор погромче» and everythi
   back. «Стоп» or «хватит» ends it in the middle of a ring, without the name and while Home
   Assistant is away too; on a device that is muted in Home Assistant nobody hears that. What came
   due while the program was down still rings if it is less than an hour late. An alarm is for one
-  time; a repeating one is refused aloud. No ring has sounded on a station yet.
+  time; a repeating one is refused aloud. One timer has rung on a Mini 3 Pro, at level 7, until
+  somebody said «хватит» or the like.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one

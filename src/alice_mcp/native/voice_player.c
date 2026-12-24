@@ -1,0 +1,342 @@
+/* The satellite's player (docs/SMART_HOME.md): it waits on a station, loaded, and plays what
+ * comes over standard input while the rest of it is still being made.
+ *
+ *     voice_player LOG LIBASOUND [own]
+ *
+ * Input: a letter, a little-endian 32-bit number and, after 'A', that many bytes.
+ *     B rate   an utterance begins: mono S16, which goes out at 48 kHz
+ *     A bytes  some of it
+ *     E 0      this was the end of it
+ *     F 0      silence, now; what still comes of it is dropped
+ *     K 0      the host is still there
+ * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
+ * between them what Quasar's own quick words did: hushed, louder, quieter.
+ *
+ * The card is open only while something sounds: on a Mini 1 one program has it at a time, and
+ * stock Alice needs it, too. The end of the input ends the sound. It must never be killed with
+ * the card open: the next sound of a Mini 3 would not begin (see `awake`). No capture, no mixer.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <sound/asound.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
+
+enum {
+    OUT = 48000,
+    RING = 1 << 19, /* Samples: 11 s at the highest rate. The host sends 8 s ahead. */
+    TAPS = 32,
+    LEAD = (TAPS / 2 - 1) * 2, /* Bytes of silence, so that the first sample is heard whole. */
+    PHASES = 320, /* 48000 / 150: what 22050 Hz needs. */
+    PART = 480
+};
+
+/* The Mini 1's own configuration names other devices; this geometry is proven there. */
+static const char route[] =
+    "pcm.alice_playback { type plug route_policy duplicate slave { "
+    "pcm { type hw card 0 device 0 } format S32_LE channels 2 rate 48000 } }";
+
+typedef struct _snd_pcm snd_pcm_t;
+static struct {
+    int (*update)(void);
+    int (*top)(void **);
+    int (*input)(void **, const char *, long);
+    int (*load)(void *, void *);
+    int (*open)(snd_pcm_t **, const char *, int, int);
+    int (*open_lconf)(snd_pcm_t **, const char *, int, int, void *);
+    int (*set_params)(snd_pcm_t *, int, int, unsigned, unsigned, int, unsigned);
+    long (*avail)(snd_pcm_t *);
+    long (*writei)(snd_pcm_t *, const void *, unsigned long);
+    int (*prepare)(snd_pcm_t *);
+    int (*drop)(snd_pcm_t *);
+    int (*close)(snd_pcm_t *);
+} alsa;
+static void *own; /* The route above, or the station's default device. */
+static snd_pcm_t *pcm;
+static long memory, silent; /* What the card holds, and the silence behind the last word. */
+static double moved;
+
+static union { int16_t at[RING]; unsigned char bytes[RING * 2]; } ring; /* Little-endian, too. */
+static size_t in, out; /* Bytes that came and samples that went. */
+static float filter[PHASES][TAPS];
+static unsigned rate, up, down, phase;
+static bool speaks, ends, flows, heard;
+static size_t enough; /* Samples that must wait before the sound begins. */
+
+static const char *journal;
+static int ear = -1;
+static char line[4096];
+static size_t length;
+
+static volatile sig_atomic_t over;
+static void end(int number) { over = number; }
+
+static void say(const char *text) { dprintf(STDOUT_FILENO, "%s\n", text); }
+
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+static bool load(const char *library, bool mini1) {
+    void *lib = dlopen(library, RTLD_NOW | RTLD_LOCAL), *config = NULL, *text = NULL;
+    if (!lib) return false;
+#define LOAD(target, name) \
+    do { \
+        *(void **)(&alsa.target) = dlsym(lib, name); \
+        if (!alsa.target) return false; \
+    } while (0)
+    LOAD(update, "snd_config_update");
+    LOAD(top, "snd_config_top");
+    LOAD(input, "snd_input_buffer_open");
+    LOAD(load, "snd_config_load");
+    LOAD(open, "snd_pcm_open");
+    LOAD(open_lconf, "snd_pcm_open_lconf");
+    LOAD(set_params, "snd_pcm_set_params");
+    LOAD(avail, "snd_pcm_avail_update");
+    LOAD(writei, "snd_pcm_writei");
+    LOAD(prepare, "snd_pcm_prepare");
+    LOAD(drop, "snd_pcm_drop");
+    LOAD(close, "snd_pcm_close");
+    if (!mini1) return alsa.update() >= 0; /* Read now, not when she begins to speak. */
+    if (alsa.top(&config) < 0 || alsa.input(&text, route, (long)strlen(route)) < 0 ||
+        alsa.load(config, text) < 0) return false;
+    own = config;
+    return true;
+}
+
+/* One utterance has one end. */
+static void finish(const char *word) {
+    if (pcm) {
+        alsa.drop(pcm);
+        alsa.close(pcm);
+        pcm = NULL;
+    }
+    if (ear >= 0) close(ear);
+    ear = -1;
+    speaks = ends = flows = heard = false;
+    say(word);
+}
+
+static void fail(const char *stage, long code) {
+    char text[64];
+    snprintf(text, sizeof text, "failed %s %ld", stage, code);
+    finish(text);
+}
+
+/* A windowed sinc for every place that an output sample takes between two of the input. */
+static bool begin(uint32_t wanted) {
+    unsigned a = OUT, b = wanted;
+    while (b) {
+        unsigned rest = a % b;
+        a = b;
+        b = rest;
+    }
+    if (wanted < 16000 || wanted > OUT || OUT / a > PHASES) return false;
+    if (wanted != rate) {
+        rate = wanted;
+        up = OUT / a;
+        down = wanted / a;
+        for (unsigned p = 0; p < up; p++) {
+            double sum = 0, values[TAPS];
+            for (int k = 0; k < TAPS; k++) {
+                double x = k - (TAPS / 2 - 1) - (double)p / up, turn = 3.14159265358979 * x;
+                values[k] = fabs(x) < 1e-9 ? 1 : sin(.95 * turn) / (.95 * turn);
+                values[k] *= .5 + .5 * cos(turn / (TAPS / 2));
+                sum += values[k];
+            }
+            for (int k = 0; k < TAPS; k++) filter[p][k] = (float)(values[k] / sum);
+        }
+    }
+    in = LEAD;
+    memset(ring.bytes, 0, LEAD);
+    out = 0;
+    phase = 0;
+    enough = rate / 5;
+    speaks = true;
+    return true;
+}
+
+static bool add(const unsigned char *data, size_t size) {
+    if (in / 2 - out + size / 2 + 1 >= RING) return false;
+    while (size--) ring.bytes[in++ % sizeof ring.bytes] = data ? *data++ : 0;
+    return true;
+}
+
+static bool take(const unsigned char *data, size_t size) {
+    static unsigned char head[5];
+    static size_t have;
+    static uint32_t left;
+    while (size) {
+        if (left) {
+            size_t part = left < size ? left : size;
+            if (speaks && !ends && !add(data, part)) return false;
+            left -= (uint32_t)part;
+            data += part;
+            size -= part;
+            continue;
+        }
+        head[have++] = *data++;
+        size--;
+        if (have < sizeof head) continue;
+        have = 0;
+        uint32_t number = (uint32_t)head[1] | (uint32_t)head[2] << 8 | (uint32_t)head[3] << 16 |
+                          (uint32_t)head[4] << 24;
+        if (head[0] == 'A' && number <= 1u << 20 && number % 2 == 0) left = number;
+        else if (head[0] == 'E') {
+            if (speaks && in == LEAD) finish("done"); /* She had nothing to say. */
+            if (speaks && !ends && !add(NULL, TAPS * 2)) return false;
+            ends = speaks;
+        } else if (head[0] == 'B' || head[0] == 'F') {
+            if (speaks) finish("cut");
+            if (head[0] == 'B' && !begin(number)) return false;
+        } else if (head[0] != 'K') return false;
+    }
+    return true;
+}
+
+static long open_card(void) {
+    /* Public enums: playback=0, nonblock=1, S16_LE=2, RW_INTERLEAVED=3. */
+    int code = own ? alsa.open_lconf(&pcm, "alice_playback", 0, 1, own)
+                   : alsa.open(&pcm, "default", 0, 1);
+    if (code < 0) pcm = NULL;
+    else code = alsa.set_params(pcm, 2, 3, 2, OUT, 1, 100000);
+    if (code < 0) return code;
+    silent = 0;
+    return memory = alsa.avail(pcm);
+}
+
+/* The programs of a Mini 3 share one stream (dmix). One that was killed leaves it to the next
+ * opened, but not started, and then none of them is heard, stock Alice neither. Harmless to a
+ * stream that runs. Tried on both stations: their library never looks. */
+static void awake(void) {
+    int card = open("/dev/snd/pcmC0D0p", O_RDWR | O_APPEND | O_NONBLOCK | O_CLOEXEC);
+    if (card < 0) return;
+    ioctl(card, SNDRV_PCM_IOCTL_START);
+    close(card);
+}
+
+static void play(void) {
+    long code, count;
+    if (!flows) {
+        if (!ends && in / 2 - out < enough) return;
+        if (!pcm && (code = open_card()) < 0) {
+            fail("card", code);
+            return;
+        }
+        flows = true;
+        moved = now();
+    }
+    for (; (code = alsa.avail(pcm)) > 0; moved = now()) {
+        int16_t part[PART * 2] = {0};
+        for (count = 0; count < PART && count < code && in / 2 - out >= TAPS; count++) {
+            float sum = 0;
+            for (size_t k = 0; k < TAPS; k++) sum += filter[phase][k] * ring.at[(out + k) % RING];
+            sum = sum > 32767 ? 32767 : sum < -32767 ? -32767 : sum;
+            part[count * 2] = part[count * 2 + 1] = (int16_t)lrintf(sum);
+            for (phase += down; phase >= up; phase -= up) out++;
+        }
+        if (ends) { /* It pushes the last word out, and fills a card that begins only when full. */
+            silent -= count;
+            count = code < PART ? code : PART;
+            silent += count;
+        }
+        if (!count) return;
+        if ((code = alsa.writei(pcm, part, (unsigned long)count)) != count) {
+            fail("write", code);
+            return;
+        }
+        if (silent >= memory) {
+            finish("done");
+            return;
+        }
+        if (!heard) {
+            heard = true;
+            say("playing");
+            if ((ear = open(journal, O_RDONLY | O_CLOEXEC)) >= 0) lseek(ear, 0, SEEK_END);
+            length = 0;
+        }
+    }
+    if (code == -EPIPE) { /* Its next words are late. Better one long gap than many. */
+        if ((code = alsa.prepare(pcm)) < 0) fail("prepare", code);
+        flows = false;
+        enough = rate;
+    } else if (code < 0) fail("state", code);
+    else if (now() - moved > .3) {
+        awake();
+        moved = now();
+    }
+}
+
+/* Quasar hears its own quick words over this sound, too, and logs them. The volume it sets by
+ * itself, but its «хватит» ends no sound except its own. */
+static void quick(const char *text) {
+    const char *word = strstr(text, "spotted");
+    if (!word) return;
+    if (strstr(word, "стоп") || strstr(word, "хватит") || strstr(word, "пауза")) {
+        say("hushed");
+        finish("cut");
+    } else if (strstr(word, "громче")) say("louder");
+    else if (strstr(word, "тише")) say("quieter");
+}
+
+static void listen(void) {
+    ssize_t got;
+    while (ear >= 0 && (got = read(ear, line + length, sizeof line - 1 - length)) > 0) {
+        char *from = line, *end;
+        length += (size_t)got;
+        line[length] = '\0';
+        while (ear >= 0 && (end = strchr(from, '\n'))) {
+            *end = '\0';
+            quick(from);
+            from = end + 1;
+        }
+        length = strlen(from);
+        memmove(line, from, length + 1);
+        if (length == sizeof line - 1) { /* Longer than anything that matters here. */
+            quick(line);
+            length = 0;
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    static unsigned char buffer[8192];
+    if (argc < 3 || !load(argv[2], argc > 3)) {
+        say("failed library 0");
+        return 1;
+    }
+    journal = argv[1];
+    signal(SIGTERM, end);
+    signal(SIGPIPE, SIG_IGN); /* Then its input ends, too. */
+    say("ready");
+    for (double seen = now(); !over;) {
+        struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+        alarm(30); /* A driver that never answers ends this program, and so the sound. */
+        int some = poll(&input, 1, speaks ? 10 : 10000);
+        if (some > 0) {
+            ssize_t got = read(STDIN_FILENO, buffer, sizeof buffer);
+            if (got <= 0) break; /* The host is gone, */
+            seen = now();
+            if (!take(buffer, (size_t)got)) {
+                say("failed input 0");
+                return 2;
+            }
+        } else if (now() - seen > 120) break; /* or its connection. */
+        if (speaks) play();
+        if (speaks) listen();
+    }
+    if (speaks) finish("cut");
+    return 0;
+}

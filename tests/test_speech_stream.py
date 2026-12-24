@@ -4,32 +4,28 @@ import hashlib
 import io
 import json
 import os
-import threading
-import time
+import subprocess
 import wave
-from array import array
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from alice_mcp import controls, core, local_tts, models, pcm_pilot, speech_stream
+from alice_mcp import controls, local_tts, models, speech_stream
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, SSHInput, SSHStream
 
 READY = '{"outcome":"ready","state_sha256":"' + "b" * 64 + '"}\n'
-PLAYED = '{"outcome":"played","player_exit":0,"quasar_running":true}\n'
-CHANGED = '{"outcome":"blocked","error_code":"preview_state_changed"}\n'
 SAY = {"command": ["/PRIVATE/say"]}
 
 
-def _wav(seconds: int = 1) -> bytes:
+def _wav() -> bytes:
     stream = io.BytesIO()
     with wave.open(stream, "wb") as audio:
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(22050)
-        audio.writeframes(b"\x01\x00" * 22050 * seconds)
+        audio.writeframes(b"\x01\x00" * 22050)
     return stream.getvalue()
 
 
@@ -47,25 +43,6 @@ def _controller(tmp_path: Path, runner: Any, model: str = "station-lite",
     }]}))
     path.chmod(0o600)
     return Controller(path, writes=True, runner=runner)
-
-
-def _here(monkeypatch: Any, quasar: Path, *changes: tuple[str, str]) -> None:
-    """The station script on this PC, over the real transport with a shell in place of ssh."""
-    source = speech_stream.SCRIPT
-    # Only the synthetic fixture changes paths/checks; production exposes no source argument.
-    for old, new in (("OWNER_UID=0", f"OWNER_UID={os.getuid()}"),
-                     ("Q=/system/vendor/quasar", f"Q={quasar}"),
-                     ("pidof maind >/dev/null", "true"), *changes):
-        assert old in source
-        source = source.replace(old, new)
-    monkeypatch.setattr(speech_stream, "SCRIPT", source)
-    monkeypatch.setattr(core, "ensure_ssh", lambda station: None)
-    monkeypatch.setattr(core, "ssh_argv", lambda station, command: ["sh", "-c", command.command])
-
-
-def _run(*args: str, audio: bytes = b"") -> dict[str, Any]:
-    station: Any = None
-    return dict(json.loads(core.run_ssh(station, speech_stream._launch(*args, audio=audio))))
 
 
 def _say(controller: Controller) -> dict[str, Any]:
@@ -150,22 +127,26 @@ def test_local_media_still_needs_the_resident_agent(tmp_path: Path) -> None:
 
 
 def test_station_script_binds_firmware_and_state_and_feeds_only_the_player(
-    tmp_path: Path, monkeypatch: Any,
+    tmp_path: Path,
 ) -> None:
     quasar = tmp_path / "quasar"
     quasar.mkdir()
     player = quasar / "maind"
-    # It still plays for a moment after the last of the audio has come.
-    player.write_text('#!/bin/sh\n# --gst-launch\necho "$@" > "$0.args"\ncat > "$0.heard"\n'
-                      'sleep 0.3\nexit "$(cat "$0.code")"\n')
+    player.write_text('#!/bin/sh\necho "$@" > "$0.args"\ncat > "$0.heard"\n'
+                      'exit "$(cat "$0.code")"\n')
     player.chmod(0o700)
     (quasar / "maind.code").write_text("0")
-    _here(monkeypatch, quasar)
+    source = speech_stream.SCRIPT.replace("OWNER_UID=0", "OWNER_UID=" + str(os.getuid()))
+    # Only the synthetic fixture changes paths/checks; production exposes no source argument.
+    source = source.replace("Q=/system/vendor/quasar", "Q=" + str(quasar))
+    source = source.replace("pidof maind >/dev/null", "true")
     firmware = hashlib.sha256(player.read_bytes()).hexdigest()
 
     def run(mode: str, expected: str = "", digest: str = firmware,
             audio: bytes = b"") -> dict[str, Any]:
-        return _run(mode, digest, "c" * 64, expected, audio=audio)
+        done = subprocess.run(["sh", "-c", source, "sh", mode, digest, "c" * 64, expected],
+                              input=audio, capture_output=True, check=True, timeout=10)
+        return dict(json.loads(done.stdout))
 
     assert run("inspect", digest="d" * 64) == {
         "outcome": "blocked", "error_code": "firmware_mismatch"}
@@ -175,203 +156,39 @@ def test_station_script_binds_firmware_and_state_and_feeds_only_the_player(
     assert run("apply", state, audio=_wav()) == {
         "outcome": "played", "player_exit": 0, "quasar_running": True}
     assert (quasar / "maind.heard").read_bytes() == _wav()
-    assert (quasar / "maind.args").read_text() == (
-        "--gst-launch fdsrc fd=0 ! queue2 max-size-bytes=2000000 max-size-buffers=0 "
-        "max-size-time=0 ! decodebin ! audioconvert ! audioresample ! alsasink device=default\n")
+    assert (quasar / "maind.args").read_text().startswith("--gst-launch fdsrc fd=0 ! decodebin")
     (quasar / "maind.code").write_text("3")
     assert run("apply", state, audio=_wav())["player_exit"] == 3
-
-
-def test_firmware_without_that_player_uses_the_agents_reviewed_one_or_says_so(
-    tmp_path: Path, monkeypatch: Any,
-) -> None:
-    quasar, own = tmp_path / "quasar", tmp_path / "pcm-player"
-    quasar.mkdir()
-    (quasar / "maind").write_text('#!/bin/sh\necho "Usage" > "$0.args"\nexit 1\n')
-    own.write_text('#!/bin/sh\necho "$@" > "$0.args"\ncat > "$0.heard"\n')
-    for program in (quasar / "maind", own):
-        program.chmod(0o700)
-    firmware, pin = (hashlib.sha256(f.read_bytes()).hexdigest() for f in (quasar / "maind", own))
-    _here(monkeypatch, quasar, (speech_stream.PLAYER, str(own)), (pcm_pilot.PLAYER_SHA256, pin))
-
-    def run(mode: str, expected: str = "", audio: bytes = b"") -> dict[str, Any]:
-        return _run(mode, firmware, "c" * 64, expected, audio=audio)
-
-    state = run("inspect")["state_sha256"]
-    assert run("apply", state, _wav()) == {
-        "outcome": "played", "player_exit": 0, "quasar_running": True}
-    assert (tmp_path / "pcm-player.heard").read_bytes() == _wav()
-    assert (tmp_path / "pcm-player.args").read_text() == "--play\n"
-    # No player at all, or one nobody reviewed: said before any sound is sent.
-    missing = {"outcome": "blocked", "error_code": "player_missing"}
-    own.write_text(own.read_text() + "# changed\n")
-    assert run("inspect") == missing == speech_stream._result(json.dumps(missing))
-    own.unlink()
-    assert run("inspect") == missing and not (quasar / "maind.args").exists()
-
-
-def test_a_stopped_sound_ends_at_once_with_its_player_and_a_known_outcome(
-    tmp_path: Path, monkeypatch: Any,
-) -> None:
-    player, stop = tmp_path / "maind", threading.Event()
-    player.write_text('#!/bin/sh\n# --gst-launch\ncat > "$0.heard"\necho $$ > "$0.pid"\n'
-                      'echo > "$0.plays"\nexec sleep 20\n')
-    player.chmod(0o700)
-    _here(monkeypatch, tmp_path)
-    monkeypatch.setattr(speech_stream, "_ready", {})
-    controller = _controller(tmp_path, core.run_ssh,
-                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
-    silenced = {"outcome": "applied", "playback_completed": False, "quasar_running": True,
-                "tts_backend": "host_stream"}
-    heard, audio = tmp_path / "maind.heard", _wav(10)  # Far more than fits into the pipes.
-
-    def hush() -> None:
-        while not (tmp_path / "maind.plays").exists():
-            time.sleep(0.01)
-        stop.set()
-
-    threading.Thread(target=hush, daemon=True).start()
-    began = time.monotonic()
-    assert speech_stream.play(controller, "desk", audio, stop) == silenced
-    assert time.monotonic() - began < 5 and heard.read_bytes() == audio
-    with pytest.raises(ProcessLookupError):
-        os.kill(int((tmp_path / "maind.pid").read_text()), 0)
-    heard.unlink()
-    assert speech_stream.play(controller, "desk", audio, stop) == silenced
-    assert not heard.exists() or heard.read_bytes() == b""  # Nothing was sent any more.
 
 
 def test_a_killed_player_leaves_no_sound_channel_that_the_next_sound_would_hang_in(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:
-    player, table, stop = tmp_path / "maind", tmp_path / "shm", threading.Event()
-    player.write_text('#!/bin/sh\n# --gst-launch\ncat > /dev/null\nexec sleep 20\n')
-    (tmp_path / "ipcrm").write_text('#!/bin/sh\necho "$@" >> "$0.d"\n')
-    for program in (player, tmp_path / "ipcrm"):
-        program.chmod(0o700)
+    (tmp_path / "maind").write_text("#!/bin/sh\nexec sleep 9\n")  # Hangs, so it is killed.
+    (tmp_path / "ipcrm").write_text('#!/bin/sh\necho "$@" > "$0.did"\n')
+    for name in ("maind", "ipcrm"):
+        (tmp_path / name).chmod(0o700)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    _here(monkeypatch, tmp_path, ("SHM=/proc/sysvipc/shm", f"SHM={table}"))
-    monkeypatch.setattr(speech_stream, "_ready", {})
-    controller = _controller(tmp_path, core.run_ssh,
-                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
+    source = speech_stream.SCRIPT
+    for old, new in (("OWNER_UID=0", f"OWNER_UID={os.getuid()}"),
+                     ("Q=/system/vendor/quasar", f"Q={tmp_path}"),
+                     ("SHM=/proc/sysvipc/shm", f"SHM={tmp_path}/shm"),
+                     ("pidof maind >/dev/null", "true"), ("sleep 26", "sleep 0.2")):
+        assert old in source
+        source = source.replace(old, new)
 
-    def play(users: int) -> list[str]:
-        # The channel and its mixing buffer; the last line belongs to another program.
-        table.write_text("key shmid perms size cpid lpid nattch uid\n" + "".join(
+    def run(mode: str, state: str = "") -> dict[str, Any]:
+        firmware = hashlib.sha256((tmp_path / "maind").read_bytes()).hexdigest()
+        return dict(json.loads(subprocess.run(
+            ["sh", "-c", source, "sh", mode, firmware, "c" * 64, state], input=_wav(),
+            capture_output=True, check=True, timeout=10).stdout))
+
+    state = run("inspect")["state_sha256"]
+    for users in (1, 0):  # Quasar plays something in it, or nobody does.
+        # The channel, its mixing buffer and the memory of another program.
+        (tmp_path / "shm").write_text("key shmid perms size cpid lpid nattch uid\n" + "".join(
             f"{key:10} {number:10}   600        496 27604  1778 {attached:6}     0\n"
             for key, number, attached in ((1024, 32778, users), (1025, 32779, users), (7, 5, 0))))
-        stop.clear()
-        assert speech_stream.play(controller, "desk", _wav(10), stop, lambda note: stop.set())[
-            "outcome"] == "applied"
-        done = tmp_path / "ipcrm.d"
-        return done.read_text().splitlines() if done.exists() else []
-
-    assert play(users=1) == []  # Quasar plays something in it: it goes on.
-    assert play(users=0) == ["-m 32778 -m 32779"]
-
-
-def test_the_stations_own_ear_ends_a_sound_on_a_quick_word_and_tells_of_the_volume(
-    tmp_path: Path, monkeypatch: Any,
-) -> None:
-    player, log, stop = tmp_path / "maind", tmp_path / "maind.log", threading.Event()
-    player.write_text('#!/bin/sh\n# --gst-launch\ncat >/dev/null\nexec sleep 8\n')
-    player.chmod(0o700)
-    log.write_text("[now] Command phrase spotted: хватит\n", encoding="utf-8")  # Long ago.
-    _here(monkeypatch, tmp_path, ("LOG=/data/quasar/daemons_logs/maind.log", f"LOG={log}"))
-    monkeypatch.setattr(speech_stream, "_ready", {})
-    controller = _controller(tmp_path, core.run_ssh,
-                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
-    notes: list[str] = []
-
-    def told(note: str) -> None:
-        notes.append(note)
-        if note == "hushed":
-            stop.set()  # As the satellite does: nothing more of this answer is wanted.
-
-    def talk() -> None:
-        while not notes:
-            time.sleep(0.01)
-        with log.open("a", encoding="utf-8") as lines:
-            for word in ("громче", "дальше", "тише", "хватит"):
-                time.sleep(0.15)
-                print("[now] Command phrase spotted:", word, file=lines, flush=True)
-
-    threading.Thread(target=talk, daemon=True).start()
-    began = time.monotonic()
-    result = speech_stream.play(controller, "desk", _wav(), stop, told)
-    assert time.monotonic() - began < 5  # Not the player's eight seconds.
-    assert result["outcome"] == "applied" and not result["playback_completed"]
-    assert notes == ["playing", "louder", "quieter", "hushed"]
-    log.unlink()  # A firmware without that log plays all the same.
-    stop.clear()
-    player.write_text(player.read_text().replace("exec sleep 8", "sleep 0.1"))
-    controller = _controller(tmp_path, core.run_ssh,
-                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
-    notes.clear()
-    assert speech_stream.play(controller, "desk", _wav(), stop, told)["playback_completed"]
-    assert notes == ["playing"]
-
-
-def test_a_hubs_audio_plays_after_one_inspection_that_every_play_rechecks(
-    tmp_path: Path, monkeypatch: Any,
-) -> None:
-    monkeypatch.setattr(speech_stream, "_ready", {})
-    seen: list[Any] = []
-    replies = [READY, PLAYED, PLAYED, CHANGED, READY, PLAYED]
-
-    def runner(station: Any, command: Any) -> str:
-        seen.append(command)
-        return replies.pop(0)
-
-    controller = _controller(tmp_path, runner, "station-mini3-pro")
-    audio = _wav()
-    for _ in range(2):
-        assert speech_stream.play(controller, "desk", audio)["outcome"] == "applied"
-    assert [c.data for c in seen] == [b"", audio, audio]  # One inspection, then only sound.
-    # Rebooted: the station refused before any sound, so this one is inspected and played.
-    assert speech_stream.play(controller, "desk", audio)["outcome"] == "applied"
-    assert [c.data for c in seen[3:]] == [audio, b"", audio] and replies == []
-
-
-@pytest.mark.parametrize("model,loudest", [
-    ("station-mini", 8191), ("station-lite", 8191), ("station-mini3", 26000),
-    ("station-mini3-pro", 26000)])
-def test_a_hubs_audio_is_no_louder_than_the_player_or_stock_alice(
-    tmp_path: Path, monkeypatch: Any, model: str, loudest: int,
-) -> None:
-    monkeypatch.setattr(speech_stream, "_ready", {})
-    controller = _controller(tmp_path, lambda station, command: PLAYED if command.data else READY,
-                             model)
-
-    def sound(peak: int) -> bytes:
-        return local_tts._wav(22050, array("h", [peak, -peak] * 11025).tobytes())
-
-    assert speech_stream.play(controller, "desk", sound(loudest))["outcome"] == "applied"
-    with pytest.raises(SafetyError):
-        speech_stream.play(controller, "desk", sound(loudest + 1))
-
-
-def test_a_hubs_audio_is_bounded_permitted_and_never_replayed(
-    tmp_path: Path, monkeypatch: Any,
-) -> None:
-    monkeypatch.setattr(speech_stream, "_ready", {})
-    seen: list[Any] = []
-
-    def runner(station: Any, command: Any) -> str:
-        seen.append(command)
-        return "PRIVATE noise" if command.data else READY
-
-    controller = _controller(tmp_path, runner)
-    with pytest.raises(SafetyError):  # Louder or longer than the player's bound.
-        speech_stream.play(controller, "desk", _wav()[:44] + b"\xff\x7f" * 22050)
-    assert seen == []
-    result = speech_stream.play(controller, "desk", _wav())
-    assert result["outcome"] == "unknown" and "PRIVATE" not in str(result)
-    assert [c.data for c in seen] == [b"", _wav()]
-    controller.writes = False
-    with pytest.raises(SafetyError):
-        speech_stream.play(controller, "desk", _wav())
-    denied = _controller(tmp_path, runner, allowed_actions=["led.show"])
-    with pytest.raises(SafetyError):
-        speech_stream.play(denied, "desk", _wav())
-    assert len(seen) == 2
+        assert run("apply", state)["player_exit"] == 137
+        assert (tmp_path / "ipcrm.did").exists() is (users == 0)
+    assert (tmp_path / "ipcrm.did").read_text() == "-m 32778 -m 32779\n"

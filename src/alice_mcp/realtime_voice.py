@@ -148,23 +148,19 @@ class Resampler:
         return _bytes(out)
 
 
-def doubled(samples: array.array[int]) -> array.array[int]:
-    """Mini 1's vendor rate converter fails on 24 kHz; feed its verified 48 kHz rate."""
-    output: array.array[int] = array.array("h")
-    for i, sample in enumerate(samples):
-        following = samples[min(i + 1, len(samples) - 1)]
-        output.extend((sample, (sample + following) // 2))
-    return output
-
-
 def playback_wav(pcm: bytes) -> bytes:
     samples = array.array("h", (max(-8191, min(8191, s // 4)) for s in _samples(pcm)))
+    # Mini 1's vendor rate converter fails on 24 kHz; feed its verified 48 kHz rate.
+    output_samples: array.array[int] = array.array("h")
+    for i, sample in enumerate(samples):
+        following = samples[min(i + 1, len(samples) - 1)]
+        output_samples.extend((sample, (sample + following) // 2))
     output = io.BytesIO()
     with wave.open(output, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(RATE * 2)
-        wav.writeframes(_bytes(doubled(samples)))
+        wav.writeframes(_bytes(output_samples))
     return output.getvalue()
 
 

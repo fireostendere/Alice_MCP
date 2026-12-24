@@ -1,7 +1,8 @@
 """Every station as a voice satellite of its own in Home Assistant (docs/SMART_HOME.md).
 
-    python -m alice_mcp.satellite --client IO_CLIENT --mww MWW --recognizer URL --ear FOLDER \\
-        --voice HOST=PORT --scribe PORT --state FOLDER [--owners MODEL] ALIAS=PORT [...]
+    python -m alice_mcp.satellite --client IO_CLIENT --player VOICE_PLAYER --mww MWW \\
+        --recognizer URL --ear FOLDER --voice HOST=PORT --scribe PORT --state FOLDER \\
+        [--owners MODEL] ALIAS=PORT [...]
 
 One Wyoming TCP server per station: Home Assistant connects to it and shows a device with a
 microphone and a speaker, while stock Alice keeps answering to her own name. «Вега» is
@@ -36,7 +37,7 @@ import urllib.request
 import uuid
 from array import array
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, InvalidStateError, ThreadPoolExecutor
 from functools import partial
 from io import BufferedIOBase
@@ -44,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from alice_mcp import io_channel_pilot as iop
-from alice_mcp import local_tts, owners, realtime_voice, speech_stream, station_commands
+from alice_mcp import local_tts, owners, station_commands, voice_player
 from alice_mcp import voice_indicator as vi
 from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
@@ -118,15 +119,14 @@ CALLED = re.compile(rf"\w*[еэ][гк][ао] ?{_QUICK}")
 STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
 FIRST_S = 0.5  # and it has this long to be the first.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
-SPEAK_S = 150  # The light of such an answer, with the gaps between its parts.
-LOST_S = 5.0  # The next sentence of an answer is late by then, or will never come.
-PATIENCE_S = 1.0  # An answer that is not whole by then begins with its first sentences.
-BREATH_S, SILENT = 0.4, 330  # A pause between two sentences; the voice's commas last 0.2 s.
+SPEAK_S = 150  # The light of such an answer, with the gaps that a slow voice makes.
+LOST_S = 5.0  # The rest of an answer is late by then, or will never come.
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
-ALIVE_S = 2.0  # How often it is checked that it still waits: a connection may break at any time.
-RETRY_S = 30.0  # Before a station whose microphone or light failed is tried again.
+# How often it is checked that it still waits, and the player, too: a connection may break at any
+ALIVE_S = 2.0  # time.
+RETRY_S = 30.0  # Before a station whose microphone, light or player failed is tried again.
 FRAME = 64 * 1024  # The port has no password: bound whatever a peer announces.
 Event = tuple[str, dict[str, Any], bytes]
 
@@ -157,48 +157,39 @@ def peaks(pcm: bytes | bytearray) -> list[int]:
     return [max(map(abs, samples[at:at + 256])) for at in range(0, len(samples), 256)]
 
 
-def parts(samples: array[int], rate: int) -> Iterator[array[int]]:
-    """At most 19 s each (the station player's bound is 20), cut at the quietest 0.1 s."""
-    step = rate // 10
-    while len(samples) > 19 * rate:
-        cut = min(range(9 * rate, 19 * rate, step),
-                  key=lambda at: max(map(abs, samples[at:at + step])))
-        yield samples[:cut]
-        samples = samples[cut:]
-    yield samples
-
-
 class Answer:
-    """Speech that may still be arriving. The home's voice can be slower than speech: what is
-    whole is spoken while the next sentences come."""
+    """What she says, which may still be in the making: it is spoken as it comes."""
 
     def __init__(self, rate: int, hush: threading.Event) -> None:
-        self.rate, self.hush = rate, hush
-        self.pcm, self.room = bytearray(), rate * 2 * ANSWER_S
-        self.calm = 0  # Bytes of silence at its end.
-        self.pause = 0, 0  # Where the last whole sentence ends and the next one begins.
-        self.until = time.monotonic() + PATIENCE_S  # Then there is nothing left to say.
+        self.rate, self.hush, self.room = rate, hush, rate * 2 * ANSWER_S
+        self.pieces: queue.SimpleQueue[bytes] = queue.SimpleQueue()
+        # Whether it was spoken, None if some of it may have been.
+        self.over: Future[bool | None] = Future()
 
-    def add(self, payload: bytes) -> bytes:
-        """The sentences that are to be spoken now, if any."""
-        if len(payload) > self.room:
-            return b""
-        self.room -= len(payload)
-        if max(map(abs, array("h", payload[:len(payload) & ~1])), default=0) < SILENT:
-            self.calm += len(payload)
-        else:
-            if self.calm >= self.rate * 2 * BREATH_S:
-                self.pause = (len(self.pcm) - self.calm) & ~1, len(self.pcm) & ~1
-            self.calm = 0
-        self.pcm += payload
-        end, after = self.pause
-        if not end or time.monotonic() < self.until:
-            return b""
-        sentences = bytes(self.pcm[:end])
-        del self.pcm[:after]
-        self.pause = 0, 0
-        self.until = time.monotonic() + end / self.rate / 2
-        return sentences
+    def add(self, pcm: bytes) -> None:
+        if len(pcm) % 2:
+            raise ValueError
+        if 0 < len(pcm) <= self.room:
+            self.room -= len(pcm)
+            self.pieces.put(pcm)
+
+    def end(self) -> None:
+        self.pieces.put(b"")
+
+    def __iter__(self) -> Iterator[bytes]:
+        """As loud as stock Alice, as far as it is known yet: the rest may be louder."""
+        peak, late = PEAK, time.monotonic() + LOST_S
+        while not self.hush.is_set() and time.monotonic() < late:
+            try:
+                pcm = self.pieces.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if not pcm:
+                return
+            samples = array("h", pcm)
+            peak = max(peak, max(samples), -min(samples))
+            yield array("h", (each * voice_player.LOUDEST // peak for each in samples)).tobytes()
+            late = time.monotonic() + LOST_S
 
 
 def recognized(url: str, pcm: bytes) -> str:
@@ -237,21 +228,21 @@ def small_recognizer(folder: Path) -> Callable[[bytes], tuple[str, float]]:
     return hears
 
 
-def synthesized(address: tuple[str, int], text: str) -> tuple[int, bytes]:
-    """This text in the voice of the home, a Wyoming service like the hub's: rate and PCM."""
+def synthesized(address: tuple[str, int], text: str) -> Iterator[tuple[int, bytes]]:
+    """This text in the voice of the home, a Wyoming service like the hub's, as it is made: rate
+    and PCM."""
     with (socket.create_connection(address, timeout=ASK_S) as link,
           link.makefile("rwb") as stream):
         stream.write(json.dumps({"type": "synthesize", "data": {"text": text}}).encode() + b"\n")
         stream.flush()
-        rate, pcm = 0, bytearray()
+        rate = 0
         while (event := read_event(stream)) is not None and event[0] != "error":
             if event[0] == "audio-start":
                 rate = event[1]["rate"]
-            pcm += event[2]
+            if event[2]:
+                yield rate, event[2]
             if event[0] == "audio-stop":
-                if rate == 24000:  # The Mini 1's player fails at it, the rate of the home's voice.
-                    return 48000, realtime_voice.doubled(array("h", pcm)).tobytes()
-                return rate, bytes(pcm)
+                return
     raise OSError
 
 
@@ -287,13 +278,14 @@ class Satellite(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], controller: Controller, station_id: str,
-                 client: bytes, detector: Callable[[], Any], named: Callable[[bytes], bool],
-                 recognized: Callable[[bytes], str], quick: Callable[[bytes], tuple[str, float]],
-                 synthesized: Callable[[str], tuple[int, bytes]], state: Path,
+                 client: bytes, voice: voice_player.Voice, detector: Callable[[], Any],
+                 named: Callable[[bytes], bool], recognized: Callable[[bytes], str],
+                 quick: Callable[[bytes], tuple[str, float]],
+                 synthesized: Callable[[str], Iterable[tuple[int, bytes]]], state: Path,
                  relay: str, people: owners.Owners | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
-        self.client, self.detector, self.named = client, detector, named
+        self.client, self.voice, self.detector, self.named = client, voice, detector, named
         self.recognized, self.quick, self.synthesized = recognized, quick, synthesized
         self.relay = relay  # The hub's webhook for the words of station_commands.say.
         self.turning = threading.Lock()
@@ -346,11 +338,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
-        # The first is told whether it was spoken, None if some of it may have been. The last:
-        # her next sentences are being made.
-        self.speech: queue.SimpleQueue[tuple[
-            Callable[[bool | None], object] | None, int, bytes, threading.Event, bool]
-        ] = queue.SimpleQueue()
+        self.speech: queue.SimpleQueue[Answer] = queue.SimpleQueue()
         self.talking = threading.Event()  # From the first sound of an answer to its last.
         self.script: set[str] = set()  # The words that she says herself.
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
@@ -443,27 +431,28 @@ class Satellite(socketserver.ThreadingTCPServer):
         elif kind == "audio-start":
             if (data["width"], data["channels"]) != (2, 1) or not 16000 <= data["rate"] <= 48000:
                 raise ValueError
+            self.answer.end()
             self.answer = Answer(data["rate"], self.hush)
             if self.known and not self.free.is_set():  # Her name was said since that question.
                 self.answer.hush = threading.Event()
                 self.answer.hush.set()
+            self.speech.put(self.answer)
         elif kind == "audio-chunk":
-            if sentences := self.answer.add(payload):
-                self.speech.put((None, self.answer.rate, sentences, self.answer.hush, True))
+            self.answer.add(payload)
         elif kind == "audio-stop":
             answer = self.answer
             if self.known or not answer.hush.is_set():
                 self.free.set()  # Else the next question has begun, and waits for its own.
-            self.speech.put((partial(self.played, peer, self.question, answer.hush), answer.rate,
-                             bytes(answer.pcm), answer.hush, False))
+            answer.end()
+            answer.over.add_done_callback(partial(self.played, peer, self.question, answer.hush))
         elif kind in {"timer-started", "timer-updated", "timer-cancelled", "timer-finished"}:
             self.alarms.timer(kind, data)
 
     def played(self, hub: _Connection, question: bool, hush: threading.Event,
-               spoken: bool | None) -> None:
+               over: Future[bool | None]) -> None:
         """The hub's answer has ended. After a question she listens again without her name."""
         hub.send("played")
-        if question and spoken and self.turns < TURNS and not (
+        if question and over.result() and self.turns < TURNS and not (
                 self.closing.wait(TAIL_S) or hush.is_set()):
             self.turns += 1
             self.prompted = "tts"
@@ -539,41 +528,28 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def speak(self) -> None:
         """Answers and announcements in turn; a failed one is never played again."""
+        late = 0.0
         while True:
             try:
-                done, rate, pcm, hush, more = self.speech.get(
-                    timeout=LOST_S if self.talking.is_set() else None)
+                answer = self.speech.get(timeout=ALIVE_S)
             except queue.Empty:
-                self.fall_silent()
+                if time.monotonic() > late:
+                    try:
+                        self.voice.keep()
+                    except Exception as error:
+                        self.log("no player", error=_reason(error))
+                        late = time.monotonic() + RETRY_S
                 continue
             spoken: bool | None = False
             try:
-                samples = array("h", pcm[:len(pcm) & ~1])
-                for part in parts(self.voiced(samples), rate) if samples else ():
-                    if hush.is_set():
-                        break
-                    result = speech_stream.play(self.controller, self.station_id,
-                                                local_tts._wav(rate, part.tobytes()), hush,
-                                                self.told)
-                    self.log("spoke", **result)
-                    if result["outcome"] != "applied":
-                        more, spoken = False, None if self.talking.is_set() else spoken
-                        break
-                    spoken = True
+                result = self.voice.play(answer.rate, answer, answer.hush, self.told)
+                self.log("spoke", **result)
+                if self.talking.is_set():
+                    spoken = True if result["outcome"] == "applied" else None
             except Exception as error:
-                more = False
                 self.log("not spoken", error=_reason(error))
-            if not more or hush.is_set():
-                self.fall_silent()
-            if done is not None:
-                done(spoken)
-
-    def voiced(self, samples: array[int]) -> array[int]:
-        """As loud as stock Alice, if this station's player takes that: the same for every
-        sentence, because the rest of an answer may be louder than its beginning."""
-        peak = max(PEAK, max(samples), -min(samples))
-        most = speech_stream.loudest(self.controller.station(self.station_id))
-        return array("h", (sample * most // peak for sample in samples))
+            self.fall_silent()
+            answer.over.set_result(spoken)
 
     def fall_silent(self) -> None:
         self.talking.clear()
@@ -600,8 +576,9 @@ class Satellite(socketserver.ThreadingTCPServer):
     def silence(self) -> None:
         """All that she says or is about to say ends; what she is asked from now on does not."""
         with self.ending:
-            self.hush.set()
-            self.hush = threading.Event()
+            hush, self.hush = self.hush, threading.Event()
+            hush.set()
+        self.voice.cut(hush)
 
     def overhear(self) -> None:
         """While she speaks or rings, «хватит», «тише» and «громче» need no name, as with stock
@@ -771,20 +748,29 @@ class Satellite(socketserver.ThreadingTCPServer):
         """An answer of this program's own."""
         try:
             if text:
-                sound = self.synthesized(text)
-                self.script = _words(text)
-                self.speech.put((None, *sound, hush, False))
+                self.utter(text, hush)
         except (OSError, ValueError, KeyError):
             self.log("no voice")
 
     def tell(self, text: str, hush: threading.Event | None = None) -> bool | None:
-        """In turn with everything else that is said here. Whether it was spoken, None if some
-        of it may have been."""
-        rate, pcm = self.synthesized(text)
-        self.script = _words(text)
-        told: queue.SimpleQueue[bool | None] = queue.SimpleQueue()
-        self.speech.put((told.put, rate, pcm, hush or self.hush, False))
-        return told.get()
+        """The same. Whether it was spoken, None if some of it may have been."""
+        answer = self.utter(text, hush or self.hush)
+        return False if answer is None else answer.over.result()
+
+    def utter(self, text: str, hush: threading.Event) -> Answer | None:
+        """In turn with everything else that is said here."""
+        answer = None
+        try:
+            for rate, pcm in self.synthesized(text):
+                if answer is None:
+                    self.script = _words(text)
+                    answer = Answer(rate, hush)
+                    self.speech.put(answer)
+                answer.add(pcm)
+        finally:
+            if answer is not None:
+                answer.end()
+        return answer
 
     def acquaint(self, people: owners.Owners, wish: str, name: str, pcm: bytes,
                  hush: threading.Event) -> None:
@@ -819,8 +805,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.alarms.hush("stopped")
                 self.silence()
 
-        self.log("rang", **speech_stream.play(self.controller, self.station_id,
-                                              local_tts._wav(wl.RATE, pcm), self.hush, told))
+        self.log("rang", **self.voice.play(wl.RATE, [pcm], self.hush, told))
 
     def overheard(self) -> str:
         """What was said in the last seconds: nothing while the microphone is closed."""
@@ -1166,6 +1151,8 @@ def main(argv: list[str] | None = None) -> int:
                              "port can use its microphone, so keep Home Assistant on this host")
     parser.add_argument("--client", required=True, type=Path,
                         help="Pinned ARM IO-channel client")
+    parser.add_argument("--player", required=True, type=Path,
+                        help="Pinned ARM build of native/voice_player.c")
     parser.add_argument("--mww", required=True, type=Path, help="Pinned x86 mww-detect build")
     parser.add_argument("--recognizer", required=True, metavar="URL",
                         help="The home's own /v1/audio/transcriptions: it confirms the name")
@@ -1191,6 +1178,7 @@ def main(argv: list[str] | None = None) -> int:
     controller = Controller(Path(inventory), writes=True)
     try:
         client = read_pinned(args.client, iop.HELPER_SHA256, 64 * 1024)
+        player = read_pinned(args.player, voice_player.PLAYER_SHA256, 64 * 1024)
         wl.Mww(args.mww, MODEL).close()  # The pinned build is there and starts.
         for alias, _ in args.stations:
             controller.station(alias)
@@ -1205,6 +1193,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         parser.error("A speech model cannot be used; both need alice-mcp[voices]")
     devices = [Satellite((args.listen, port), controller, alias, client,
+                         voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), args.state,

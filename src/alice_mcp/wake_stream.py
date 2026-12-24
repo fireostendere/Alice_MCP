@@ -58,6 +58,17 @@ class _Backlog(queue.Queue[Any]):
         self.size -= len(item[1]) or 1
         return item
 
+# A place in the station's memory that only its owner can write to; needs a `blocked`.
+TMPFS = r'''TMPFS=
+for t in /tmp /run /dev/shm /var/run; do
+    if awk -v m="$t" '$2 == m && $3 == "tmpfs" { f = 1 } END { if (!f) exit 1 }' /proc/mounts
+    then TMPFS=$t; break; fi
+done
+[ -n "$TMPFS" ] && [ -d "$TMPFS" ] && [ ! -L "$TMPFS" ] || blocked tmpfs_unavailable
+set -- $(ls -ldn "$TMPFS")
+[ "$3" = "$(id -u)" ] || blocked tmpfs_unavailable
+case "$1" in d????????t|d????-??-?) ;; *) blocked tmpfs_unavailable;; esac
+'''
 # Fixed wrapper; only validated numbers, pins and a setup identity digest are arguments.
 # Chunk metadata goes to the session's stderr, so its stdout is raw PCM only.
 SCRIPT = r'''
@@ -90,16 +101,7 @@ for c in awk cat chmod cut grep id kill ls mkdir od pidof readlink rm rmdir sha2
     sleep sort tr; do
     command -v "$c" >/dev/null 2>&1 || blocked runtime_tools_missing
 done
-''' + iop.IDENTITY + r'''TMPFS=
-for t in /tmp /run /dev/shm /var/run; do
-    if awk -v m="$t" '$2 == m && $3 == "tmpfs" { f = 1 } END { if (!f) exit 1 }' /proc/mounts
-    then TMPFS=$t; break; fi
-done
-[ -n "$TMPFS" ] && [ -d "$TMPFS" ] && [ ! -L "$TMPFS" ] || blocked tmpfs_unavailable
-set -- $(ls -ldn "$TMPFS")
-[ "$3" = "$(id -u)" ] || blocked tmpfs_unavailable
-case "$1" in d????????t|d????-??-?) ;; *) blocked tmpfs_unavailable;; esac
-DIR=$TMPFS/alice-mcp-stream
+''' + iop.IDENTITY + TMPFS + r'''DIR=$TMPFS/alice-mcp-stream
 running() { ls -l /proc/[0-9]*/exe | grep -F " -> $DIR/client" >/dev/null; }
 if [ "$mode" = cleanup ]; then
     i=0

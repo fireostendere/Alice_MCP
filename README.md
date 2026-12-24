@@ -32,6 +32,10 @@ For Home Assistant and other clients that cannot spawn a process, `ALICE_MCP_HTT
 with `ALICE_MCP_HTTP_TOKEN` serves the same tools over Streamable HTTP on a secret
 URL path; a private `voice.agent_tools` list lets the voice answer agent call
 another MCP server's tools. See [stations as smart-home terminals](docs/SMART_HOME.md).
+Beside stock Alice, a Mini 1, Mini 3 or Mini 3 Pro can also be a
+[voice device of Home Assistant](docs/SMART_HOME.md#every-station-as-a-home-assistant-device)
+that answers to «Вега», with [weather, news and rates](integrations/home-assistant/README.md)
+that need no Yandex.
 
 ### OpenCode V2
 

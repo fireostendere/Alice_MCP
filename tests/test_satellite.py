@@ -151,6 +151,13 @@ class Room:
             time.sleep(0.01)
         assert len(self.played) == sounds
 
+    def falls_silent(self, sounds: int) -> None:
+        """So many sounds were cut short, and none has ended by itself."""
+        deadline = time.monotonic() + 5
+        while len(self.silenced) < sounds and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert self.silenced == [True] * sounds
+
     def microphone(self, controller: Any, plan_id: str, expected: str, item: Any,
                    sink: Callable[[bytes], None], *, stop: Any) -> dict[str, Any]:
         assert (plan_id, expected) == ("plan", "digest")
@@ -651,7 +658,7 @@ def test_the_recognizer_gets_a_recording_and_only_the_whole_name_counts() -> Non
 
     server = HTTPServer(("localhost", 0), Recognizer)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://localhost:{server.server_address[1]}/v1/audio/transcriptions"
+    url = f"http://localhost:{server.server_port}/v1/audio/transcriptions"
     try:
         assert [sat.named(url, tone(500, 700)) for _ in texts] == [
             True, True, False, False, False, False]
@@ -735,6 +742,37 @@ def test_a_long_answer_is_cut_in_a_pause_and_a_failed_part_is_not_replayed(
     reply(hub, pcm)
     assert hub.read()[0] == "played"  # Home Assistant must not wait for it forever.
     assert len(room.played) == 1
+
+
+def test_a_slow_answer_begins_with_the_sentences_that_are_whole(
+        room: Room, hub: Hub, monkeypatch: Any) -> None:
+    monkeypatch.setattr(sat, "PATIENCE_S", 0)
+    listening(room, hub)
+    first, pause, second, third = (tone(200, 5000, 22050), tone(700, 0, 22050),
+                                   tone(300, 28000, 22050), tone(100, 9000, 22050))
+
+    def more(pcm: bytes) -> None:
+        for i in range(0, len(pcm), 1024):
+            hub.send("audio-chunk", {"rate": 22050, "width": 2, "channels": 1}, pcm[i:i + 1024])
+
+    hub.send("audio-start", {"rate": 22050, "width": 2, "channels": 1, "timestamp": 0})
+    more(first)
+    assert hub.quiet() and room.played == []  # The sentence may go on.
+    more(pause)
+    more(second)
+    room.speaks(1)
+    assert hub.quiet()  # Home Assistant hears `played` once, at the end.
+    time.sleep(0.2)
+    more(tone(150, 0, 22050))  # A comma ends no sentence.
+    more(third)
+    assert hub.quiet() and len(room.played) == 1
+    hub.send("audio-stop", {"timestamp": 1})
+    assert hub.read()[0] == "played"
+    began, rest = map(samples, room.played)
+    assert len(first) / 2 <= len(began) <= len(first) / 2 + 1024  # Without the pause, and the
+    assert (len(second) + len(third)) / 2 < len(rest) < (len(second) + len(third)) / 2 + 5000
+    # rest begins at once. Both are as loud as they would be in one piece, or nearly.
+    assert max(began) == pytest.approx(5000 * 8191 / 20000, abs=2) and max(rest) <= 8191
 
 
 def test_her_name_ends_what_she_says_and_what_waits(room: Room, hub: Hub) -> None:
@@ -863,7 +901,9 @@ def test_her_name_silences_a_ring_while_somebody_talks(
         room.detectors[-1].at = room.detectors[-1].audio_ms + 100
         heard(tone(1000, 500))
         assert [hub.read()[0] for _ in range(3)] == ["detection", "run-pipeline", "audio-chunk"]
-        assert hub.quiet() and room.silenced == [True] * rung and len(room.played) == rung
+        assert hub.quiet()
+        room.falls_silent(rung)
+        assert len(room.played) == rung
         hub.send("transcript", {"text": said})
         hub.send("error", {})
     assert hub.read()[0] == "run-pipeline"

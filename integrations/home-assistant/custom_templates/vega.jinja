@@ -1,0 +1,158 @@
+{#- Wording shared by the answers in packages/vega_services.yaml and packages/vega_news.yaml. -#}
+
+{%- macro plural(n, one, few, many) -%}
+{%- set n = n | abs -%}
+{{- many if n % 100 in range(11, 15) else one if n % 10 == 1 else few if n % 10 in (2, 3, 4) else many -}}
+{%- endmacro -%}
+
+{%- macro degrees(t) -%}
+{{- t | abs }} {{ plural(t, 'градус', 'градуса', 'градусов') }}{{ ' тепла' if t > 0 else ' мороза' if t < 0 -}}
+{%- endmacro -%}
+
+{%- macro between(low, high) -%}
+{%- if low == high -%}
+{{- degrees(low) -}}
+{%- elif low >= 0 -%}
+от {{ low }} до {{ high }} {{ plural(high, 'градуса', 'градусов', 'градусов') }} тепла
+{%- elif high <= 0 -%}
+от {{ high | abs }} до {{ low | abs }} {{ plural(low, 'градуса', 'градусов', 'градусов') }} мороза
+{%- else -%}
+от {{ low }} до +{{ high }} {{ plural(high, 'градуса', 'градусов', 'градусов') }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The highest hourly probability of rain between two hours of a day; -1 when it is not known. -#}
+{%- macro chance(date, since, until) -%}
+{%- set hourly = (state_attr('sensor.vega_facts', 'known') or {}).get('hourly') or {} -%}
+{%- set ns = namespace(top=-1) -%}
+{%- for at, percent in zip(hourly.get('time', []), hourly.get('precipitation_probability', [])) -%}
+{%- if percent is not none and date ~ 'T%02d' % since <= at < date ~ 'T%02d' % until -%}
+{%- set ns.top = [ns.top, percent] | max -%}
+{%- endif -%}
+{%- endfor -%}
+{{- ns.top -}}
+{%- endmacro -%}
+
+{#- when: '' (now and the day ahead), now, 0…2 (days from today), w0…w6 (weekday), weekend, week.
+    part: 1 night, 2 morning, 3 day, 4 evening, as Gismeteo counts them; 0 is the whole day.
+    ask: '' (everything), rain, umbrella, chance. -#}
+{%- macro weather(when='', part=0, ask='') -%}
+{%- set known = state_attr('sensor.vega_facts', 'known') or {} -%}
+{%- set hour = now().hour -%}
+{%- set today = now().weekday() -%}
+{%- set ns = namespace(said=[], dry=false) -%}
+
+{%- if when == 'week' -%}{%- set days = range(7) | list -%}
+{%- elif when == 'weekend' -%}{%- set days = [0] if today == 6 else [5 - today, 6 - today] -%}
+{%- elif when[:1] == 'w' -%}{%- set days = [(when[1:] | int - today) % 7] -%}
+{%- elif when in ('1', '2') -%}{%- set days = [when | int] -%}
+{%- elif part -%}{%- set days = [1 if hour >= 6 * part else 0] -%}
+{%- elif when == '' -%}{%- set days = [1 if hour >= (22 if ask else 20) else 0] -%}
+{%- else -%}{%- set days = [0] -%}
+{%- endif -%}
+
+{%- set fact = known.get('fact') or {} -%}
+{%- if when in ('', '0', 'now') and not part and not ask -%}
+{%- if fact.get('@valid', '') > (now() - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%S') -%}
+{%- set t = fact['values']['@t'] | int -%}
+{%- set feels = fact['values']['@tflt'] | float(t) | round | int -%}
+{%- set ns.said = ['Сейчас ' ~ degrees(t) ~ ', ' ~ fact['values']['@descr'] | lower
+      ~ (', ощущается как ' ~ degrees(feels) if (feels - t) | abs > 2 else '')] -%}
+{%- elif when == 'now' -%}
+{%- set ns.said = ['Свежих данных о погоде пока нет'] -%}
+{%- endif -%}
+{%- endif -%}
+
+{%- for ahead in (days if when != 'now' or part or ask else []) -%}
+{%- set date = (now() + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
+{%- set day = (known.get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
+{%- if '@tmin' in day -%}
+{%- set name = ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else
+      ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[(today + ahead) % 7] -%}
+{%- set parts = ('', 'ночью', 'утром', 'днём', 'вечером') -%}
+{%- set steps = day.get('forecast') or [] -%}
+{%- set steps = ([steps] if steps is mapping else steps)
+      | selectattr('@valid', 'gt', (now() - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')) | list -%}
+{%- if part -%}
+{%- set steps = steps | selectattr('@tod', 'eq', part | string) | list -%}
+{%- endif -%}
+
+{#- Gismeteo marks some dry hours with a kind of rain (pt); only pr above zero is rain. -#}
+{%- set rainy = steps | rejectattr('values.@pr', 'eq', '0') | list -%}
+{%- set wet = rainy | length > 0 if steps else day['@pr'] != '0' -%}
+{%- set sky = ((rainy | sort(attribute='values.@pr') | last)['values'] if rainy
+      else steps[steps | length // 2]['values'] if steps else day)['@descr'] | lower -%}
+{%- set hours = [] if part else rainy | map(attribute='@tod') | map('int') | unique | list -%}
+{%- set ns.at = ' весь день' if hours | length == 4 else '' -%}
+{%- for tod in hours if hours | length < 4 -%}
+{%- set ns.at = ns.at ~ (' ' if loop.first else ' и ' if loop.last else ', ') ~ parts[tod] -%}
+{%- endfor -%}
+{%- set p = chance(date, [6 * (part - 1) if part else 0, hour if ahead == 0 else 0] | max, 6 * part if part else 24) | int -%}
+{%- set odds = p ~ ' ' ~ plural(p, 'процент', 'процента', 'процентов') -%}
+{%- set name = name ~ (' ' ~ parts[part] if part else '') -%}
+
+{%- if not ask -%}
+{%- set temperatures = steps | map(attribute='values.@t') | map('int') | list if part and steps else [day['@tmin'] | int, day['@tmax'] | int] -%}
+{%- set gusts = day.get('@gust_speed', 0) | int -%}
+{%- set text = name ~ ' ' ~ between(temperatures | min, temperatures | max) ~ ', ' ~ sky ~ ns.at
+      ~ (', вероятность осадков ' ~ odds if when != 'week' and p >= (0 if wet else 30) else '')
+      ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if when != 'week' and gusts > 11 else '') -%}
+{%- else -%}
+{%- set rain = sky.split(', ') | select('search', 'дожд|лив|морос|снег|град|круп|гроз|осадк') | join(', ') or 'осадки' -%}
+{%- if ask == 'chance' and p >= 0 -%}
+{%- set text = 'вероятность осадков ' ~ name ~ ' ' ~ odds ~ (', ' ~ rain ~ ns.at if wet else '') -%}
+{%- else -%}
+{%- set text = name ~ ' ' ~ (rain ~ ns.at if wet else 'осадков не ожидается') ~ (', вероятность ' ~ odds if p >= 0 else '') -%}
+{%- if ask == 'umbrella' -%}
+{%- set text = ('зонт пригодится: ' if wet or p >= 50 else 'зонт не нужен: ') ~ text -%}
+{%- elif days | length == 1 -%}
+{%- set text = ('да, ' if wet else 'нет, ' if p < 50 else 'возможно, ') ~ text -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- if ask and days | length > 1 and not wet -%}
+{%- set ns.dry = true -%}
+{%- else -%}
+{%- set ns.said = ns.said + [text[0] | upper ~ text[1:]] -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{{- ns.said | join('. ') if ns.said else 'Осадков не ожидается' if ns.dry else 'Прогноз погоды пока не загрузился' -}}
+{%- endmacro -%}
+
+{%- macro outside(what) -%}
+{%- set fact = ((state_attr('sensor.vega_facts', 'known') or {}).get('fact') or {}).get('values') or {} -%}
+{%- if not fact -%}
+Свежих данных о погоде пока нет
+{%- elif what == 'pressure' -%}
+Давление {{ fact['@p'] }} {{ plural(fact['@p'] | int, 'миллиметр', 'миллиметра', 'миллиметров') }} ртутного столба
+{%- elif what == 'humidity' -%}
+Влажность на улице {{ fact['@hum'] }} {{ plural(fact['@hum'] | int, 'процент', 'процента', 'процентов') }}
+{%- elif fact['@ws'] | int == 0 -%}
+Ветра нет
+{%- else -%}
+Ветер {{ ('', 'северный', 'северо-восточный', 'восточный', 'юго-восточный', 'южный', 'юго-западный', 'западный',
+  'северо-западный')[fact['@wd'] | int] }}, {{ fact['@ws'] }} {{ plural(fact['@ws'] | int, 'метр', 'метра', 'метров') }} в секунду
+{%- endif -%}
+{%- endmacro -%}
+
+{#- A feed's newest headlines as JSON [[published, headline], …]; a story told by several publishers once. -#}
+{%- macro headlines(entries) -%}
+{%- set ns = namespace(kept=[], told=[], again=false) -%}
+{%- for entry in entries | selectattr('published', 'defined') | sort(attribute='published', reverse=true) if ns.kept | length < 8 -%}
+{%- set publisher = ' - ' ~ (entry.get('source') or {}).get('title', '') -%}
+{%- set headline = entry.title[:-(publisher | length)] if entry.title.endswith(publisher) else entry.title -%}
+{%- set headline = headline.split(' // ')[0] | trim -%}
+{%- set stems = headline | lower | regex_findall('\\b([а-яёa-z]{4})[а-яёa-z]*')
+      | difference(['росс', 'укра', 'серб', 'белг', 'през', 'прав']) -%}
+{%- set ns.again = false -%}
+{%- for told in ns.told if told | intersect(stems) | length > 1 -%}
+{%- set ns.again = true -%}
+{%- endfor -%}
+{%- if not ns.again -%}
+{%- set ns.kept = ns.kept + [[entry.published, headline]] -%}
+{%- set ns.told = ns.told + [stems] -%}
+{%- endif -%}
+{%- endfor -%}
+{{- ns.kept | to_json -}}
+{%- endmacro -%}

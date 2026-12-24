@@ -164,6 +164,17 @@ def test_opencode_integration_allows_reviewed_source_but_no_local_configuration(
         assert path_rule(base + name) is not None
 
 
+def test_home_assistant_configuration_allows_only_packages_sentences_and_templates() -> None:
+    base = "integrations/home-assistant/"
+    for name in ("README.md", "packages/vega_services.yaml",
+                 "custom_sentences/ru/vega_timers.yaml", "custom_templates/vega.jinja"):
+        assert path_rule(base + name) is None
+    for name in ("secrets.yaml", "configuration.yaml", "packages/.env", "packages/nested/a.yaml",
+                 "packages/key.txt", ".storage/core.config_entries", "custom_sentences/a.yaml",
+                 "custom_templates/a.yaml", "packages/a.jinja", "custom_components/a/b.jinja"):
+        assert path_rule(base + name) is not None
+
+
 def test_agent_sessions_plugin_has_a_bounded_public_source_allowlist() -> None:
     base = "integrations/opencode/agent-sessions/"
     for name in ("README.md", "package.json", "index.js", "lib.js", "lib.test.js"):

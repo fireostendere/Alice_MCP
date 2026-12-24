@@ -72,6 +72,9 @@ NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only
 RING_LEVEL = 7  # Where stock Alice's alarms end, however quiet the station is.
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
+PATIENCE_S = 1.0  # An answer that is not whole by then begins with its first sentences.
+BREATH_S, SILENT = 0.4, 330  # A pause between two sentences; the voice's commas last 0.2 s.
+PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
 RETRY_S = 30.0  # Before the microphone of a station that failed is inspected again.
@@ -114,6 +117,40 @@ def parts(samples: array[int], rate: int) -> Iterator[array[int]]:
         yield samples[:cut]
         samples = samples[cut:]
     yield samples
+
+
+class Answer:
+    """Speech that may still be arriving. The home's voice can be slower than speech: what is
+    whole is spoken while the next sentences come."""
+
+    def __init__(self, rate: int, hush: threading.Event) -> None:
+        self.rate, self.hush = rate, hush
+        self.pcm, self.room = bytearray(), rate * 2 * ANSWER_S
+        self.calm = 0  # Bytes of silence at its end.
+        self.pause = 0, 0  # Where the last whole sentence ends and the next one begins.
+        self.peak = 0  # Unknown sentences follow, and one answer has one level.
+        self.until = time.monotonic() + PATIENCE_S  # Then there is nothing left to say.
+
+    def add(self, payload: bytes) -> bytes:
+        """The sentences that are to be spoken now, if any."""
+        if len(payload) > self.room:
+            return b""
+        self.room -= len(payload)
+        if max(map(abs, array("h", payload[:len(payload) & ~1])), default=0) < SILENT:
+            self.calm += len(payload)
+        else:
+            if self.calm >= self.rate * 2 * BREATH_S:
+                self.pause = (len(self.pcm) - self.calm) & ~1, len(self.pcm) & ~1
+            self.calm = 0
+        self.pcm += payload
+        end, after = self.pause
+        if not end or time.monotonic() < self.until:
+            return b""
+        sentences = bytes(self.pcm[:end])
+        del self.pcm[:after]
+        self.pause, self.peak = (0, 0), PEAK
+        self.until = time.monotonic() + end / self.rate / 2
+        return sentences
 
 
 def recognized(url: str, pcm: bytes) -> str:
@@ -216,11 +253,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fresh: bool | None = None
         self.phrase, self.left_bytes = bytearray(), 0
         self.lit = self.name = self.patience = 0  # On that clock; how long nothing may follow.
-        self.answer, self.rate = bytearray(), 0
         # Her name sets it, and another takes its place: all that began before falls silent.
-        self.hush = self.whose = threading.Event()  # The second is of the answer that arrives.
+        self.hush = threading.Event()
+        self.answer = Answer(0, self.hush)
         self.speech: queue.SimpleQueue[
-            tuple[_Connection | None, int, bytes, threading.Event]] = queue.SimpleQueue()
+            tuple[_Connection | None, int, bytes, threading.Event, int]] = queue.SimpleQueue()
         self.light: queue.SimpleQueue[str] = queue.SimpleQueue()
         self.alarms = Alarms(state / f"{station_id}.json", self.ring, self.raised,
                              self.overheard, lambda: self.known or self.asking, self.log,
@@ -290,17 +327,18 @@ class Satellite(socketserver.ThreadingTCPServer):
         elif kind == "audio-start":
             if (data["width"], data["channels"]) != (2, 1) or not 16000 <= data["rate"] <= 48000:
                 raise ValueError
-            self.answer, self.rate, self.whose = bytearray(), data["rate"], self.hush
+            self.answer = Answer(data["rate"], self.hush)
             if self.known and not self.free.is_set():  # Her name was said since that question.
-                self.whose = threading.Event()
-                self.whose.set()
+                self.answer.hush = threading.Event()
+                self.answer.hush.set()
         elif kind == "audio-chunk":
-            if len(self.answer) < self.rate * 2 * ANSWER_S:
-                self.answer += payload
+            if sentences := self.answer.add(payload):
+                self.speech.put((None, self.answer.rate, sentences, self.answer.hush, PEAK))
         elif kind == "audio-stop":
-            if self.known or not self.whose.is_set():
+            answer = self.answer
+            if self.known or not answer.hush.is_set():
                 self.free.set()  # Else the next question has begun, and waits for its own.
-            self.speech.put((peer, self.rate, bytes(self.answer), self.whose))
+            self.speech.put((peer, answer.rate, bytes(answer.pcm), answer.hush, answer.peak))
         elif kind in {"timer-started", "timer-updated", "timer-cancelled", "timer-finished"}:
             self.alarms.timer(kind, data)
 
@@ -365,10 +403,10 @@ class Satellite(socketserver.ThreadingTCPServer):
     def speak(self) -> None:
         """Answers and announcements in turn; a failed one is never played again."""
         while True:
-            hub, rate, pcm, hush = self.speech.get()
+            hub, rate, pcm, hush, peak = self.speech.get()
             try:
                 samples = array("h", pcm[:len(pcm) & ~1])
-                for part in parts(local_tts.quiet(samples), rate) if samples else ():
+                for part in parts(local_tts.quiet(samples, peak), rate) if samples else ():
                     if hush.is_set():
                         break
                     result = speech_stream.play(self.controller, self.station_id,
@@ -460,7 +498,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """An answer of this program's own."""
         try:
             if text:
-                self.speech.put((None, *self.synthesized(text), hush))
+                self.speech.put((None, *self.synthesized(text), hush, 0))
         except (OSError, ValueError, KeyError):
             self.log("no voice")
 

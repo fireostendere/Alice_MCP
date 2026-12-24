@@ -64,9 +64,10 @@ def _wav(rate: int, pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-def quiet(samples: array[int]) -> array[int]:
-    """The player rejects audio peaking above 8191: attenuate, never amplify."""
-    peak = max(max(samples), -min(samples))
+def quiet(samples: array[int], peak: int = 0) -> array[int]:
+    """The player rejects audio peaking above 8191: attenuate, never amplify. `peak` is how loud
+    the rest of the same speech may be."""
+    peak = max(peak, max(samples), -min(samples))
     if peak <= 8191:
         return samples
     return array("h", (int(sample * 8191 / peak) for sample in samples))

@@ -168,7 +168,11 @@ has its own microphone switch, Assist pipeline choice and microphone gain.
   that plays, drops those that wait, and holds a ring back while somebody talks. With digital
   silence the player was gone 70–91 ms after the order on all three stations. Whether a
   station's microphone hears the name over her voice was not tried.
-- An answer longer than 19 s has a short gap where the next part starts.
+- An answer longer than 19 s has a short gap where the next part starts. So has one that the
+  home's voice needs more than a second for: the station then begins with the sentences that are
+  whole instead of waiting for the last one. Give the voice no more threads than the host has
+  free cores: on a busy six-core one, 8 s of speech took 10 s with four threads and 1.3 s with
+  two.
 - It is a voice device, not a media player: Wyoming has no music playback.
 - Wyoming has no password. Whoever reaches a port can listen to that microphone after the
   name is said and play sound, so the default address is `localhost`.
@@ -234,10 +238,26 @@ automation:
                 'dislike': 'дизлайк'}[trigger.json.order] }}
 ```
 
-The built-in Russian sentences miss «таймер на час» and «сколько осталось»; add those as
-[custom sentences](https://www.home-assistant.io/voice_control/custom_sentences_yaml/). A
-`HassNevermind` sentence with «будильник» keeps Home Assistant from asking a language model
-about alarms before the satellite cancels its run.
+The built-in Russian sentences miss «таймер на час» and «сколько осталось»; they are in
+[`vega_timers.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_timers.yaml), with a
+`HassNevermind` sentence that keeps Home Assistant from asking a language model about alarms
+before the satellite cancels its run.
+
+### Weather, news and rates without Yandex
+
+[`integrations/home-assistant`](../integrations/home-assistant/README.md) is configuration for
+Home Assistant: weather and rain, news by topic, exchange rates and the time elsewhere are loaded
+in advance and answered without a language model.
+
+### Devices without Yandex's servers
+
+«Вега, включи …» reaches whatever entity Home Assistant has under that name, so the way depends
+on the integration behind the entity, not on the station. A device that came with a Yandex
+integration is switched through Yandex's cloud; the same device added by an integration of its
+own that works over the home network is not. Give the local entity the name and aliases people
+say, and stop exposing the cloud copy to Assist, or a phrase may reach the wrong one. An
+integration's page on home-assistant.io names its class: *Local push* and *Local polling* need no
+cloud. Infrared devices behind a Yandex remote have no such way; they need another transmitter.
 
 ## Room → home: events for automations
 

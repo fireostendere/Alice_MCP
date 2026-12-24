@@ -221,12 +221,13 @@ class Room:
         levels = [level for level, _ in groupby(map(abs, array("h", pcm)))]
         return " ".join(self.sounds[level] for level in levels if level in self.sounds)
 
-    def volume(self, controller: Any, station_id: str, order: str | float, *,
-               least: bool = False) -> dict[str, Any]:
+    def volume(self, controller: Any, station_id: str, order: str | float, relay: str, *,
+               least: bool = False, word: str = "") -> dict[str, Any]:
+        assert relay == "http://hub/webhook"
         before, step = self.level, {"louder": 1, "quieter": -1}
         self.level = before + step[order] if isinstance(order, str) else (
             max(before, order) if least else order)
-        self.orders.append((station_id, order))
+        self.orders.append((station_id, order, *filter(None, [word])))
         return {"outcome": "applied", "before": before, "now": self.level}
 
     def say(self, controller: Any, station_id: str, order: str, relay: str) -> dict[str, Any]:
@@ -974,6 +975,22 @@ def test_a_stop_word_after_her_name_waits_for_no_other_recognizer(
     assert not device.asking and hub.quiet()
 
 
+@pytest.mark.parametrize("sounds, order", [
+    (((100, 800), (700, 10)), "louder"),  # «Сделай погромче»
+    (((100, 800), (300, 10), (500, 900)), None),  # «Громче телевизор»
+    (((300, 900), (100, 800), (3000, 10)), None)])  # «Свет сделай погромче»: that is long ago.
+def test_a_step_of_the_volume_after_her_name_waits_for_no_other_recognizer(
+    room: Room, hub: Hub, sounds: tuple[tuple[int, int], ...], order: str | None,
+) -> None:
+    room.fires = [1000]
+    room.sounds = {1000: "вега", 800: "сделай погромче", 900: "телевизор"}
+    room.words = RuntimeError("synthetic")
+    heard, _ = listening(room, hub)
+    spoken(heard, (900, 1000))
+    aloud(heard, (240, 1000), *sounds)
+    room.obeys(*([("kitchen", order)] if order else []))
+
+
 @pytest.mark.parametrize("during", ["her speech", "the name"])
 def test_a_stop_word_does_not_wait_for_a_recognizer_that_hangs(
     room: Room, device: sat.Satellite, hub: Hub, during: str,
@@ -1420,8 +1437,8 @@ def test_a_command_to_the_station_is_carried_out_there_and_the_hub_forgets_it(
     listening(room, hub)
     for said, *orders in [
             ("Громче.", ("kitchen", "louder")), ("громкость семь", ("kitchen", 7)),
-            ("выключи звук", ("kitchen", 0)), ("включи звук", ("kitchen", 7)),
-            ("включи звук", ("kitchen", 3)),  # It is on, and louder than that.
+            ("выключи звук", ("kitchen", 0, "mute")), ("включи звук", ("kitchen", 7, "unmute")),
+            ("включи звук", ("kitchen", 3, "unmute")),  # It is on, and louder than that.
             ("пауза", ("kitchen", "pause", "http://hub/webhook")),
             ("дальше", ("kitchen", "next", "http://hub/webhook")),  # This one fails.
             ("тише", ("kitchen", "quieter"))]:
@@ -1443,7 +1460,7 @@ def test_sound_comes_back_after_a_mute_that_this_program_does_not_remember(
     listening(room, hub)
     room.level = 0
     hub.send("transcript", {"text": "включи звук"})
-    room.obeys(("kitchen", 3))
+    room.obeys(("kitchen", 3, "unmute"))
     assert room.level == 3
 
 

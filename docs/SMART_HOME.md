@@ -223,16 +223,21 @@ phrase counts: «сделай телевизор погромче» and everythi
 
 | Say | Mini 1 | Mini 3 and Mini 3 Pro |
 |---|---|---|
-| «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | presses of its own touch keys, half a level each |
+| «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
 | «поставь таймер на час», «сколько осталось», «отмени таймер» | Home Assistant's timers, which it keeps only in memory: the satellite keeps a copy | the same |
 | «поставь будильник на семь утра», «какие будильники стоят», «отмени будильник» | the satellite's own | the same |
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
 
-- Quasar itself changes the level, so its ring, click and saved level stay right. A level is
-  0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
-  inventory does not say otherwise. Seen on one unit of each model, asked from this program
-  and not by voice: 0.6–0.8 s from the request to the confirmed level.
+- **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
+  the same order that Alice gives it. Seen on one unit of each model, asked from this program and
+  not by voice: the level changed 5–10 ms after the order on both Mini 3 models, and the order
+  left Home Assistant 3–31 ms after it was asked. On the Mini 1 «громче» and «тише» need no
+  internet, and a jump of more than one level took 0.5 s through Alice's cloud, as when she is
+  asked herself; without the cloud it goes there level by level.
+- A level is 0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
+  inventory does not say otherwise. Alice does not know that ceiling, so a Mini 3 with one below
+  100 gets presses of its keys instead of her orders.
 - **A short command is carried out 0.3 s after its last sound**; Home Assistant waits 0.7 s
   for the end of a phrase. With recordings of four synthetic voices in quiet rooms 95 of the 99
   commands that woke it were understood that early, 0.2 s after the voice ended; with noise
@@ -245,6 +250,9 @@ phrase counts: «сделай телевизор погромче» and everythi
   of their end; the others wait as before. Of 540 recordings of twelve other commands, among them
   «стоп таймер» and «таймер на сто пятьдесят секунд», 6 were taken for one, five of them «хватит
   ли на сегодня молока».
+- **So are «громче», «потише» and «сделай погромче», after 0.5 s without another word**: of 270
+  such recordings 232, half of them within 0.4 s of their end. None of 270 others, like «тише
+  телевизор» and «сделай свет потише», was taken for one.
 - A timer or alarm rings for at most ten minutes at level 7 or higher, and the old level comes
   back. «Стоп» or «хватит» ends it in the middle of a ring, without the name and while Home
   Assistant is away too; on a device that is muted in Home Assistant nobody hears that. What came
@@ -267,10 +275,11 @@ phrase counts: «сделай телевизор погромче» and everythi
   name. Not tried: any of these words by a person in the room, during music or Bluetooth
   playback, or with the internet cut off.
 
-Both newer stations take the playback words through the
-[Yandex Station](https://github.com/AlexxIT/YandexStation) integration of Home Assistant.
-`ALICE_HUB_COMMANDS` is the address of this automation's webhook,
-`http://localhost:8123/api/webhook/<id>`; the id is the secret:
+Both newer stations take the volume and the playback words through the
+[Yandex Station](https://github.com/AlexxIT/YandexStation) integration of Home Assistant, over
+the home network. `ALICE_HUB_COMMANDS` is the address of this automation's webhook,
+`http://localhost:8123/api/webhook/<id>`. Keep that id private, for whoever knows it can give
+these stations any command.
 
 ```yaml
 automation:
@@ -280,17 +289,13 @@ automation:
         webhook_id: !secret alice_commands
         allowed_methods: [POST]
         local_only: true
+    conditions:
+      - "{{ trigger.json.action in ['yandex_station.send_command', 'media_player.play_media'] }}"
     actions:
-      - action: media_player.play_media
+      - action: "{{ trigger.json.action }}"
         target:
           entity_id: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"
-        data:
-          media_content_type: command
-          media_content_id: >-
-            {{ {'pause': 'пауза', 'stop': 'стоп', 'resume': 'продолжи', 'next': 'дальше',
-                'previous': 'назад', 'bluetooth_on': 'включи блютуз',
-                'bluetooth_off': 'выключи блютуз', 'like': 'лайк',
-                'dislike': 'дизлайк'}[trigger.json.order] }}
+        data: "{{ trigger.json.data }}"
 ```
 
 The built-in Russian sentences miss «таймер на час» and «сколько осталось»; they are in

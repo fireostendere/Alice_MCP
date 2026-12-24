@@ -87,7 +87,7 @@ QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "
 # It cannot wait for the home's recognizer, which other work may slow down. A small one in this
 # process is asked about the last sound over and over, and mostly knows a word before its end.
 EAR, EAR_S = SECOND * 6 // 5, 0.08
-NAMED_EAR = SECOND * 8 // 5  # After her name it needs more of it, for the name.
+NAMED_EAR = SECOND * 12 // 5  # After her name it is asked about all that was said since.
 SHORTEST = SECOND * 3 // 10  # It is not asked about less.
 # The first part of one of her own words may sound like one of these: «сто п…», «хватка». Then
 # only a word that is still there this much later counts.
@@ -95,10 +95,10 @@ DOUBT = SECOND // 5
 # After her name such a word is all that she is told if nothing follows it for so long, as in
 # «стоп таймер». The end of the name may stay before it; until the home's recognizer has
 # confirmed the name, it must be there as the small one writes it: «вега стоп», «бегастоп».
-ALL = SECOND * 3 // 10
-_STOPS = "|".join(word for word, way in QUICK.items() if way == "stop")
-ALONE = re.compile(rf"(?:\w{{1,4}} ?)?({_STOPS})")
-CALLED = re.compile(rf"\w*[еэ][гк][ао] ?({_STOPS})")
+ALL = {"stop": SECOND * 3 // 10, "louder": SECOND // 2, "quieter": SECOND // 2}
+_QUICK = rf"(?:(?:сделай|поставь|ещ[её]|чуть|немного) ?)*({'|'.join(QUICK)})"
+ALONE = re.compile(rf"(?:\w{{1,4}} ?)?{_QUICK}")
+CALLED = re.compile(rf"\w*[еэ][гк][ао] ?{_QUICK}")
 STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
 FIRST_S = 0.5  # and it has this long to be the first.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
@@ -579,8 +579,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             free = (ringing or self.talking.is_set()) and not awake
             if not free or now < since:
                 since = now  # What was said before she began is not meant for this.
-            start = (max(now - NAMED_EAR, name - (LEAD if awake else NAME)) if called
-                     else max(now - EAR, since))
+            first = name - (LEAD if awake else NAME) if called else since
+            start = max(now - (NAMED_EAR if called else EAR), first)
             if now - start < SHORTEST:  # So it is, too, while no word would mean anything.
                 other, none = now, max(none, now) if free else now
                 continue
@@ -590,9 +590,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.log("small recognizer failed", error=type(error).__name__)
                 continue
             only = (ALONE if awake else CALLED).fullmatch(" ".join(words)) if called else None
-            if only is None:
+            way = QUICK[only[1]] if only is not None else ""
+            # Of «сделай свет потише» only the end is left after a while.
+            if only is None or way != "stop" and start > first:
                 other = now
-            elif now - other >= ALL:
+            elif now - other >= ALL[way]:
                 self.ended = only[1]
             own = set() if ringing else self.script
             word = next((word for word in words if word in QUICK
@@ -667,19 +669,21 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.controller, self.station_id, order, self.relay))
             except Exception as error:
                 self.log("not told", order=order, error=_reason(error))
-        elif order != "unmute":
-            before = self.turn(0 if order == "mute" else order if level is None else level)
-            self.muted = (before or self.muted) if order == "mute" else None
+        elif order == "mute":
+            self.muted = self.turn(0, word=order) or self.muted
         else:
-            self.turn(self.muted or HEARD_LEVEL, least=True)
+            if order == "unmute":
+                self.turn(self.muted or HEARD_LEVEL, least=True, word=order)
+            else:
+                self.turn(order if level is None else level)
             self.muted = None
 
-    def turn(self, level: str | float, *, least: bool = False) -> float | None:
+    def turn(self, level: str | float, *, least: bool = False, word: str = "") -> float | None:
         """Changes the station's volume. The level before, None if that is not known."""
         try:
             with self.turning:
                 result = station_commands.volume(self.controller, self.station_id, level,
-                                                 least=least)
+                                                 self.relay, least=least, word=word)
             self.log("volume", **result)
             return result.get("before")
         except Exception as error:
@@ -1025,8 +1029,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owners", type=Path, metavar="MODEL",
                         help="A speaker model for sherpa-onnx: with it she gets to know the "
                              "voices of the home (docs/SMART_HOME.md)")
-    parser.epilog = ("ALICE_HUB_COMMANDS is Home Assistant's webhook that passes «пауза» and the "
-                     "like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md)")
+    parser.epilog = ("ALICE_HUB_COMMANDS is Home Assistant's webhook that passes the volume, "
+                     "«пауза» and the like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md)")
     args = parser.parse_args(argv)
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory or os.environ.get("ALICE_MCP_ALLOW_WRITES") != "1":

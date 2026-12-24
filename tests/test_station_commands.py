@@ -5,6 +5,8 @@ import json
 import struct
 import subprocess
 import threading
+import time
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,8 +79,10 @@ print(f"  Mono: Playback {{scale[level]}} [40%]")
 CLIENT = """#!/bin/sh
 echo "$*" >> {typed}
 [ -e {typed}.deaf ] && exit 0
-case "$2" in louder) by=1000;; quieter) by=-1000;; *) exit 0;; esac
-( sleep 0.05; level=$(($(cat {level}) + by)); [ $level -le 10000 ] || level=10000
+to='$(cat {level}) '
+case "$*" in *louder) to="$to + 1000";; *quieter) to="$to - 1000";;
+ --send-volume-level*) [ ! -e {typed}.offline ] || exit 0; to="$2 * 1000";; *) exit 0;; esac
+( sleep 0.05; eval "level=\\$(($to))"; [ $level -le 10000 ] || level=10000
   [ $level -ge 0 ] || level=0
   : > {level}; sleep 0.05; echo $level > {level} ) >/dev/null 2>&1 &  # Empty for a moment.
 """
@@ -106,8 +110,20 @@ class House:
                               capture_output=True, check=True, timeout=20,
                               env={"PATH": f"{self.path}:/usr/bin:/bin"}).stdout.decode()
 
-    def volume(self, order: str | float) -> dict[str, Any]:
-        return sc.volume(self.controller, "kitchen", order)
+    def volume(self, order: str | float, relay: str = "", **how: Any) -> dict[str, Any]:
+        return sc.volume(self.controller, "kitchen", order, relay, **how)
+
+    def stands(self, half: int) -> None:
+        """The mixer at this half level, whatever was pressed."""
+        self.tool("amixer", MIXER.format(level=half, scale=sc.KEYED[self.station.model],
+                                         keys=self.path / "dev/event1"))
+
+    def notes(self, source: str, ago: float = 0) -> None:
+        """Quasar's own log of a change of volume."""
+        with (self.path / "maind.log").open("a") as log:
+            log.write(time.strftime("[1:2] [%Y-%m-%d %H:%M:%S.034]", time.gmtime(time.time() - ago))
+                      + " [volume] [info] [volume_capability.cpp:506] onVolumeChanged: "
+                      f"platformVolume: 6, source: {source}, stream: MEDIA, isMuted: 0\n")
 
 
 @pytest.fixture(autouse=True)
@@ -123,9 +139,10 @@ def keys(path: Path, model: str, monkeypatch: Any) -> House:
     (path / "dev").mkdir()
     (path / "dev/event1").touch()
     monkeypatch.setattr(sc, "KEYS", sc.KEYS.replace("/sys/class/input", f"{path}/sys")
-                        .replace("/dev/input", f"{path}/dev"))
+                        .replace("/dev/input", f"{path}/dev")
+                        .replace("/data/quasar/daemons_logs", str(path)))
     house = House(path, model)
-    house.tool("amixer", MIXER.format(level=8, scale=sc.KEYED[model], keys=path / "dev/event1"))
+    house.stands(8)
     return house
 
 
@@ -155,6 +172,36 @@ def house(request: Any, tmp_path: Path, monkeypatch: Any) -> House:
         made: House = request.getfixturevalue("typed")
         return made
     return keys(tmp_path, request.param, monkeypatch)
+
+
+@pytest.fixture
+def hub() -> Iterator[Any]:
+    """Home Assistant's webhook: what it was asked for, and what the station does `then`."""
+    asked: list[dict[str, Any]] = []
+    made = SimpleNamespace(asked=asked, then=lambda: None)
+
+    class Hook(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            assert self.path == "/api/webhook/secret"
+            assert self.headers["Content-Type"] == "application/json"
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            made.then()
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    server = HTTPServer(("localhost", 0), Hook)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    made.url = f"http://localhost:{server.server_port}/api/webhook/secret"
+    yield made
+    server.shutdown()
+    server.server_close()
+
+
+def for_alice(**data: Any) -> dict[str, Any]:
+    return {"station": "kitchen", "action": "yandex_station.send_command", "data": data}
 
 
 def test_a_command_and_its_mishearings() -> None:
@@ -247,29 +294,60 @@ def test_the_mini_1_gets_only_fixed_words(typed: House) -> None:
     assert not list(Path("/tmp").glob("alice-mcp-quasar.*"))  # The client leaves the station.
 
 
-def test_the_other_models_get_them_through_home_assistant(keyed: House) -> None:
-    asked: list[tuple[str, dict[str, Any]]] = []
-
-    class Hook(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            asked.append((f"{self.path} {self.headers['Content-Type']}", body))
-            self.send_response(200)
-            self.end_headers()
-
-        def log_message(self, *_: Any) -> None:
-            pass
-
-    server = HTTPServer(("localhost", 0), Hook)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    relay = f"http://localhost:{server.server_port}/api/webhook/secret"
-    assert sc.say(keyed.controller, "kitchen", "next", relay) == {"outcome": "sent"}
-    assert asked == [("/api/webhook/secret application/json",
-                      {"station": "kitchen", "order": "next"})]
-    server.shutdown()
-    server.server_close()
+def test_the_other_models_get_them_through_home_assistant(keyed: House, hub: Any) -> None:
+    assert sc.say(keyed.controller, "kitchen", "next", hub.url) == {"outcome": "sent"}
+    assert hub.asked == [for_alice(command="sendText", text="дальше")]
     with pytest.raises(SafetyError):
-        sc.say(keyed.controller, "kitchen", "закажи такси", relay)
+        sc.say(keyed.controller, "kitchen", "закажи такси", hub.url)
+
+
+def test_alice_changes_the_volume_herself_in_one_jump(keyed: House, hub: Any) -> None:
+    for order, word, name, payload in (
+            ("louder", "", "sound_louder", {}), ("quieter", "", "sound_quiter", {}),
+            (7, "", "sound_set_level", {"payload": {"new_level": 7}}),
+            (0, "mute", "sound_mute", {}), (4.5, "unmute", "sound_unmute", {})):
+
+        def obeys() -> None:
+            keyed.stands(12)
+            keyed.notes("voice")
+
+        hub.then = obeys
+        assert keyed.volume(order, hub.url, word=word, least=word == "unmute") == {
+            "outcome": "applied", "now": 6}
+        assert hub.asked == [for_alice(external={"name": name, **payload})]
+        hub.asked.clear()
+        (keyed.path / "maind.log").unlink()
+    assert (keyed.path / "dev/event1").read_bytes() == b""  # No key was pressed.
+
+
+def test_a_volume_that_home_assistant_cannot_pass_on_is_set_by_keys(
+        keyed: House, hub: Any) -> None:
+    # What was changed a minute ago, or by the keys themselves, is no answer to this.
+    keyed.notes("voice", ago=60)
+    keyed.notes("physical_buttons")
+    assert keyed.volume(6, hub.url) == done(4, 6) and len(hub.asked) == 1
+    assert keyed.volume("louder", "http://localhost:9/off") == done(6, 7)  # Nobody is there.
+
+
+def test_only_alices_own_levels_go_that_way(keyed: House, hub: Any) -> None:
+    assert keyed.volume(3.5, hub.url) == done(4, 3.5)
+    assert keyed.volume(7, hub.url, least=True) == done(3.5, 7)  # A ring: she has no such order.
+    keyed.controls["max_volume"] = 80  # She does not know the private ceiling.
+    assert keyed.volume("louder", hub.url) == done(7, 8)
+    assert hub.asked == []
+
+
+def test_the_mini_1_jumps_and_without_the_internet_goes_by_steps(typed: House) -> None:
+    orders = typed.path / "typed"
+    assert typed.volume(7) == done(4, 7)
+    assert typed.volume(6) == done(7, 6)  # One step is a word that needs no internet.
+    assert orders.read_text().splitlines() == ["--send-volume-level 7",
+                                               "--send-volume-step quieter"]
+    orders.unlink()
+    (typed.path / "typed.offline").touch()
+    assert typed.volume(4) == done(6, 4)
+    assert orders.read_text().splitlines() == ["--send-volume-level 4",
+                                               *["--send-volume-step quieter"] * 2]
 
 
 def test_another_client_is_not_sent(typed: House) -> None:

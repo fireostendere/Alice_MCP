@@ -1,16 +1,18 @@
 """The stock station's own quick commands, asked for from here: what it does without the cloud.
 
 Quasar carries out each of them itself, so its ring, click and saved level stay right.
-Mini 3 and Mini 3 Pro: presses of their own touch keys set the volume, and Home Assistant's own
-link to the station (docs/SMART_HOME.md) passes the other words on. Mini 1 has no such keys: the
-pinned client (quasar_client) types all of them to its Alice. On every model her local quick
-commands get them before the cloud does. Nothing stays on a station, and no text but the fixed
-WORDS is ever sent. The caller has checked the firmware: the microphone that heard the command
-opens (wake_stream) on no other than the pinned one.
+Mini 3 and Mini 3 Pro get them over Home Assistant's own link to the station
+(docs/SMART_HOME.md): the volume as the very orders that Alice gives it, in one jump, and the
+rest as words. Without the link presses of their own touch keys set the volume. Mini 1 has
+neither: the pinned client (quasar_client) types all of them to its Alice. On every model her
+local quick commands get the words before the cloud does. Nothing stays on a station, and no text
+but the fixed WORDS is ever sent. The caller has checked the firmware: the microphone that heard
+the command opens (wake_stream) on no other than the pinned one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -26,6 +28,9 @@ from alice_mcp.quasar_client import CLIENT_SHA256
 from alice_mcp.wake_simulate import read_pinned
 
 MINI1 = "station-mini"
+# What stock Alice orders for a spoken volume: one jump, one number, one click.
+ALICE = {"louder": "sound_louder", "quieter": "sound_quiter", "level": "sound_set_level",
+         "mute": "sound_mute", "unmute": "sound_unmute"}
 # The mixer's value at every half level from 0 to 10, as Quasar sets it. A press is one half.
 KEYED = {
     "station-mini3": (0, *(round(33 + half * 222 / 19) for half in range(20))),
@@ -73,7 +78,7 @@ ERRORS = frozenset({"keys_missing", "level_unreadable", "not_confirmed", "quasar
                     "temporary_path_busy", "artifact_changed", "not_sent"})
 HEAD = r'''exec 2>/dev/null
 LC_ALL=C; export LC_ALL
-order=$1; most=$2; scale=$3; size=$4; pin=$5  # Levels here are halves of Alice's.
+order=$1; most=$2; scale=$3; asked=$4; size=$5; pin=$6  # Levels here are halves of Alice's.
 no() {
  printf '{"outcome":"%s","error_code":"%s"%s}\n' "$1" "$2" "${was:+,\"before\":$was}"; exit 0
 }
@@ -91,7 +96,28 @@ wanted() {
 '''
 DONE = r'''printf '{"outcome":"applied","before":%s,"now":%s}\n' "$was" "$now"
 '''
-KEYS = HEAD + r'''keys=$(grep -lx aw933xx /sys/class/input/event*/device/name | head -n 1)
+KEYS = HEAD + r'''at() {
+ raw=$(amixer sget Master | sed -n 's/^  [A-Za-z ]*: \(Playback \)*\([0-9]*\) \[.*/\2/p' |
+  head -n 1)
+ case "$raw" in ''|*[!0-9]*) return 1;; esac
+ now=0
+ for value in $scale; do [ "$value" -lt "$raw" ] || break; now=$((now + 1)); done
+}
+if [ "$asked" = 1 ]; then  # Alice does it herself, if the order came through.
+ log=/data/quasar/daemons_logs/maind.log
+ since=$(date -u -d "@$(($(date +%s) - 4))" '+%Y-%m-%d %H:%M:%S')
+ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  if { tail -c 65536 "$log.1"; tail -c 65536 "$log"; } | awk -v since="$since" '
+   /onVolumeChanged/ && /source: voice/ && match($0, /\[20[-0-9]* [:0-9]*/) &&
+    substr($0, RSTART + 1, RLENGTH - 1) >= since { found = 1 }
+   END { exit !found }'; then
+   at || no unknown level_unreadable
+   printf '{"outcome":"applied","now":%s}\n' "$now"; exit 0
+  fi
+  sleep 0.05
+ done
+fi
+keys=$(grep -lx aw933xx /sys/class/input/event*/device/name | head -n 1)
 [ -n "$keys" ] || no blocked keys_missing
 keys=${keys%/device/name}; keys=/dev/input/${keys##*/}
 [ -e "$keys" ] || no blocked keys_missing
@@ -102,13 +128,6 @@ case "$(dd if=/proc/$$/exe bs=1 skip=4 count=1 | od -An -tu1 | tr -d ' ')" in
  *) no blocked keys_missing;;
 esac
 end="$time"'\000\000\000\000\000\000\000\000'
-at() {
- raw=$(amixer sget Master | sed -n 's/^  [A-Za-z ]*: \(Playback \)*\([0-9]*\) \[.*/\2/p' |
-  head -n 1)
- case "$raw" in ''|*[!0-9]*) return 1;; esac
- now=0
- for value in $scale; do [ "$value" -lt "$raw" ] || break; now=$((now + 1)); done
-}
 at || no blocked level_unreadable
 wanted
 [ "$way" = louder ] && key=163 || key=162  # KEY_VOLUMEUP and KEY_VOLUMEDOWN, octal.
@@ -141,6 +160,13 @@ at() {  # The file is rewritten in place: for a moment it may be empty.
 }
 at || { sleep 0.2; at; } || no blocked level_unreadable
 wanted
+if [ "$left" -gt 2 ] && [ $((want % 2)) = 0 ]; then  # In one jump, which needs the cloud.
+ tell --send-volume-level $((want / 2))
+ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  if at && [ "$now" = "$want" ]; then left=0; break; fi
+  sleep 0.1
+ done
+fi
 while [ "$left" -gt 0 ]; do  # One word is a whole level; the next waits until it is reached.
  from=$now
  tell --send-volume-step "$way"
@@ -162,14 +188,24 @@ def _allowed(controller: Controller, station_id: str) -> Station:
     return station
 
 
-def _run(controller: Controller, station: Station, order: str) -> dict[str, Any]:
+def _hub(relay: str, station_id: str, **data: Any) -> None:
+    """One command to the station's own Alice, through the webhook of Home Assistant."""
+    body = json.dumps({"station": station_id, "action": "yandex_station.send_command",
+                       "data": data}).encode()
+    with urllib.request.urlopen(urllib.request.Request(
+            relay, body, {"Content-Type": "application/json"}), timeout=5):
+        pass
+
+
+def _run(controller: Controller, station: Station, order: str,
+         asked: bool = False) -> dict[str, Any]:
     client, scale = b"", KEYED.get(station.model, ())
     if station.model == MINI1:
         if "quasar_client" not in station.controls:
             raise SafetyError("Mini 1 needs the private quasar_client (docs/CONTROLS.md)")
         client = read_pinned(Path(station.controls["quasar_client"]), CLIENT_SHA256, 64 * 1024)
     args = (order, station.controls.get("max_volume", 30) // 5, " ".join(map(str, scale)),
-            len(client), CLIENT_SHA256)
+            int(asked), len(client), CLIENT_SHA256)
     raw = controller.runner(_ssh(station), SSHInput(
         "sh -c " + shlex.quote(TYPED if client else KEYS) + " sh "
         + " ".join(shlex.quote(str(arg)) for arg in args), client))
@@ -181,25 +217,35 @@ def _run(controller: Controller, station: Station, order: str) -> dict[str, Any]
         if rt._keys(result, {"outcome", "error_code"}) and result["error_code"] in ERRORS:
             return {"outcome": "blocked" if result["outcome"] == "blocked" else "unknown",
                     "error_code": result["error_code"], **levels}
-        if result == {"outcome": "applied"} and len(levels) == 2 or result == {"outcome": "sent"}:
+        if result == {"outcome": "applied"} and "now" in levels or result == {"outcome": "sent"}:
             return {**result, **levels}
         raise ValueError
     except (ValueError, TypeError, KeyError, UnicodeError):
         raise SafetyError("Station's answer invalid; inspect locally") from None
 
 
-def volume(controller: Controller, station_id: str, order: str | float, *,
-           least: bool = False) -> dict[str, Any]:
+def volume(controller: Controller, station_id: str, order: str | float, relay: str = "", *,
+           least: bool = False, word: str = "") -> dict[str, Any]:
     """`louder`, `quieter` or a level of 0-10 as stock Alice counts them; with `least` a station
-    that is louder already stays so. The answer has the levels before and now."""
+    that is louder already stays so. `word` is her own order that does the same: `mute` or
+    `unmute`. The answer has the levels now and, unless Alice did it herself, before."""
     station = _allowed(controller, station_id)
-    if order not in ("louder", "quieter"):
+    if order in ("louder", "quieter"):
+        word, level = str(order), str(order)
+    else:
         if type(order) not in (int, float) or not 0 <= (half := float(order) * 2) <= 20 or half % 1:
             raise SafetyError("Not a volume")
-        order = "+" * least + str(int(half))
+        level = "+" * least + str(int(half))
+        word = word or "level" * (not least and not half % 2)
     if station.model not in {MINI1, *KEYED}:
         raise SafetyError("The volume of this model is not known")
-    return _run(controller, station, str(order))
+    asked = False
+    if relay and word and station.model in KEYED and station.controls.get("max_volume", 30) == 100:
+        with contextlib.suppress(OSError):  # Home Assistant is away: the keys are here.
+            _hub(relay, station_id, external={"name": ALICE[word], **(
+                {"payload": {"new_level": int(order)}} if word == "level" else {})})
+            asked = True
+    return _run(controller, station, level, asked)
 
 
 def say(controller: Controller, station_id: str, order: str, relay: str = "") -> dict[str, Any]:
@@ -212,10 +258,8 @@ def say(controller: Controller, station_id: str, order: str, relay: str = "") ->
         return _run(controller, station, WORDS[order])
     if not relay:
         raise SafetyError("Home Assistant's link to this station is not configured")
-    body = json.dumps({"station": station_id, "order": order}).encode()
-    with urllib.request.urlopen(urllib.request.Request(
-            relay, body, {"Content-Type": "application/json"}), timeout=5):
-        return {"outcome": "sent"}
+    _hub(relay, station_id, command="sendText", text=WORDS[order])
+    return {"outcome": "sent"}
 
 
 def understood(text: str) -> tuple[str, int | None] | None:

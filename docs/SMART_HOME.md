@@ -247,7 +247,11 @@ them without asking for them again. What another device sends there, like a phon
   station's microphone still hears is not measured.
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
   20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
-  station. That was compared in files, not by ear.
+  station. That was compared in files, not by ear. On a Mini 1 the volume is not a part of the
+  card but of Quasar's own way to it, so the player takes the same way: written to a file there, a
+  sound at level 3 was 28 dB below full. Straight to the card, as `speech.say` plays, every sound
+  is as loud as Alice at level 10, and there is none while Quasar has the card, for minutes after
+  Alice spoke.
 - **She answers louder in a loud room and softer in a quiet one, as stock Alice does** with her
   «адаптивная громкость». `loudness.py` has the rules from the stations' own settings, and they
   give what the logs of a Mini 3 and a Mini 3 Pro show for Alice: a Mini 1 at level 10 in a quiet
@@ -259,9 +263,10 @@ them without asking for them again. What another device sends there, like a phon
   on all three: the mixer had the wanted value while she sounded and the old one after that. Its
   limit between «quiet» and «loud» on the Mini 3 Pro is taken from the Mini 3, for its settings do
   not name one.
-- **Never kill a program that plays on a Mini 3 or a Mini 3 Pro.** All programs share one channel
-  there (dmix), and what a killed one leaves behind mutes the next sound, stock Alice's too: seen
-  on a real Mini 3 Pro for half an hour, and repeated with digital silence on both. This player
+- **Never kill a program that plays on a station.** All programs share one channel there (dmix),
+  so she can speak while Alice's music plays, and what a killed one leaves behind mutes the next
+  sound, stock Alice's too: seen on a real Mini 3 Pro for half an hour, and repeated with digital
+  silence on both Mini 3 models. This player
   always closes the card itself, and starts a channel that somebody else has left like that.
 - It is a voice device, not a media player: Wyoming has no music playback.
 - Wyoming has no password. Whoever reaches a port can listen to that microphone after the

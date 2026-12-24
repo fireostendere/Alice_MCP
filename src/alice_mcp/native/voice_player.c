@@ -17,9 +17,9 @@
  * the mixer's value at first and whenever somebody else has changed it, and loud and its value
  * when that of V is in force.
  *
- * The card is open only while something sounds: on a Mini 1 one program has it at a time, and
- * stock Alice needs it, too. The end of the input ends the sound. It must never be killed with
- * the card open: the next sound of a Mini 3 would not begin (see `awake`). No capture.
+ * The card is open only while something sounds. The end of the input ends the sound. It must
+ * never be killed with the card open: the next sound of the station would not begin (see
+ * `awake`). No capture.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -47,10 +47,15 @@ enum {
     ANY = 0xffff
 };
 
-/* The Mini 1's own configuration names other devices; this geometry is proven there. */
+/* What Quasar itself plays through on a Mini 1 (`asoundrc` of its library), where the station's
+ * volume is a part of the way to the card: past it everything is as loud as can be. The default
+ * device there is another one. */
 static const char route[] =
-    "pcm.alice_playback { type plug route_policy duplicate slave { "
-    "pcm { type hw card 0 device 0 } format S32_LE channels 2 rate 48000 } }";
+    "pcm.alice_playback { type plug slave.pcm { type softvol "
+    "control { name Master card 0 } min_dB -60.0 max_dB 0.0 resolution 33 "
+    "slave.pcm { type dmix ipc_key 1024 slave { pcm { type hw card 0 device 0 } rate 48000 "
+    "format S16_LE period_time 0 period_size 1024 buffer_size 8192 } "
+    "bindings { 0 0 1 1 } } } }";
 
 typedef struct _snd_pcm snd_pcm_t;
 static struct {
@@ -122,7 +127,8 @@ static bool load(const char *library, bool mini1) {
     LOAD(prepare, "snd_pcm_prepare");
     LOAD(drop, "snd_pcm_drop");
     LOAD(close, "snd_pcm_close");
-    if (!mini1) return alsa.update() >= 0; /* Read now, not when she begins to speak. */
+    if (alsa.update() < 0) return false; /* Read now, not when she begins to speak. */
+    if (!mini1) return true;
     if (alsa.top(&config) < 0 || alsa.input(&text, route, (long)strlen(route)) < 0 ||
         alsa.load(config, text) < 0) return false;
     own = config;
@@ -297,9 +303,9 @@ static long open_card(void) {
     return memory = alsa.avail(pcm);
 }
 
-/* The programs of a Mini 3 share one stream (dmix). One that was killed leaves it to the next
+/* The programs of a station share one stream (dmix). One that was killed leaves it to the next
  * opened, but not started, and then none of them is heard, stock Alice neither. Harmless to a
- * stream that runs. Tried on both stations: their library never looks. */
+ * stream that runs. Tried on both Mini 3 models: their library never looks. */
 static void awake(void) {
     int card = open("/dev/snd/pcmC0D0p", O_RDWR | O_APPEND | O_NONBLOCK | O_CLOEXEC);
     if (card < 0) return;

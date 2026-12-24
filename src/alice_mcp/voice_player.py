@@ -25,7 +25,7 @@ from alice_mcp import controls, loudness
 from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, ssh_argv
 from alice_mcp.wake_stream import TMPFS
 
-PLAYER_SHA256 = "8957d0b18e4f75ab9087d9b215bce752c14178662827ef202cfa2e76d9972563"
+PLAYER_SHA256 = "bc42f783a5c30cd2a7ee5a88b445a344a39669c8a7980191d8d2cbac771ef3ba"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000

@@ -1,35 +1,35 @@
 """Timers and alarms that ring until somebody says «стоп» (docs/SMART_HOME.md).
 
-Home Assistant understands timers and answers for them, but keeps them only in its memory;
-alarms it does not know at all. Both are kept here, in a small file per station, and rung by
-this program's own clock: neither a restart nor a hub that is away loses one. Alarms are also
-understood and answered here, so only what is on disk is ever called set.
+Home Assistant keeps its timers only in memory, and alarms it does not know at all. Both are
+understood, answered and kept here, in a small file per station, and rung by this program's own
+clock: neither a restart nor a hub that is away loses one.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
-from alice_mcp import realtime_voice as rv
+from alice_mcp import loudness, moments, timers
 
 RING_S = 600.0  # As stock Alice's `alarmTimerTimeoutSec`: whoever is there has stopped it by then.
 PAUSE_S = 1.5  # So long after a ring that could not sound comes the next one.
 SOON_S = 15.0  # So long before it rings its light and the ear for «стоп» get ready.
 PHRASE_S = 20.0  # A ring waits while somebody talks to the station, but never longer.
-ECHO_S = 5.0  # The «стоп» that ended a ring may arrive once more, through the hub.
+ECHO_S = 5.0  # The «стоп» that ended a ring may arrive once more, as a phrase.
 LATE_S = 3600.0  # What came due while this program was down still rings, if not later than this.
-GRACE_S = 2.0  # The hub reports the end of its timers. Without it they ring this much later.
 MOST = 100  # As stock Alice's `alarmCountLimit`.
-ALARM = "alarm "  # Begins the key of an alarm. The key of a timer is the hub's id for it.
+ALARM = "alarm "  # Begins the key of an alarm; then come its time and how often it comes.
+LOUDEST = "loudest "  # An entry that is never due: the level to which an alarm rises.
+SNOOZE_S = 600  # «Дай поспать».
 
 # A lone «стоп» is often written «сток». «Выключи свет» must not end a ring.
 STOP = re.compile(r"\b(?:сто[пк]|хватит|замолчи|прекрати|остановись|выключись)\b"
@@ -37,71 +37,25 @@ STOP = re.compile(r"\b(?:сто[пк]|хватит|замолчи|прекрат
                   r"(?: таймер| будильник| звук| сигнал)?$")
 CANCEL = {"отмени", "отключи", "выключи", "удали", "убери", "сними", "сбрось"}
 ASK = {"какие", "какой", "сколько", "когда", "есть", "стоит", "стоят", "покажи", "проверь"}
-PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "установи", "сделай", "разбуди", "меня",
-         "мне", "еще", "будильник", "будильники", "все", "мой", "мои", "на", "в", "завтра",
-         "сегодня", "пожалуйста"}
-HINT = ("Не поняла, будильник не изменён. Я ставлю его на одно время, "
-        "например: поставь будильник на семь тридцать утра.")
-HOURS = ("двенадцать", "час", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
-         "десять", "одиннадцать")
-HALF = ("первого", "второго", "третьего", "четвертого", "пятого", "шестого", "седьмого",
-        "восьмого", "девятого", "десятого", "одиннадцатого", "двенадцатого")
-BEFORE = {"пяти": 5, "десяти": 10, "четверти": 15, "пятнадцати": 15, "двадцати": 20}
-NAMES = {number: word for word, number in (rv.UNITS | rv.TEENS | rv.TENS).items()}
+PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "установи", "сделай", "создай", "добавь",
+         "разбуди", "разбудить", "разбудишь", "меня", "мне", "нас", "еще", "один", "все", "всех",
+         "мой", "мои", "пожалуйста", "переведи", "перенеси", "передвинь", "измени"}
+MOVE = {"переведи", "перенеси", "передвинь", "измени"}
+SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b"
+                    r"|\bразбуди\w* .*(?:позже|через)\b"
+                    r"|^(?:вега |vega )?(?:ну )?(?:дай |давай |можно )?(?:мне )?еще (?:\w+ ){0,3}"
+                    r"(?:минут\w*|полчас\w*|час\w*|чуть чуть|немно\w+|чуток)$")
+NONE = "На этой станции будильников нет."
+UNSAVED = "Не могу сохранить будильник, он не поставлен."
 
 
 def _words(text: str) -> list[str]:
     return re.findall(r"\w+", text.casefold().replace("ё", "е"))
 
 
-def clock(words: list[str]) -> tuple[int, int] | None:
-    """The hour and minute in «семь тридцать утра», «половине восьмого», «без пяти восемь».
-
-    Without a part of the day it is what a clock shows: «семь» is in the morning. The answer
-    says what was understood.
-    """
-    part = words[-1] if words and words[-1] in {"утра", "дня", "вечера", "ночи"} else ""
-    words = words[:-1] if part else words
-    early = 0
-    if len(words) > 2 and words[0] == "без" and words[1] in BEFORE:
-        early, words = BEFORE[words[1]], words[2:]
-    if words[:1] == ["час"]:
-        words = ["один", *words[1:]]
-    if not {"час", "часа", "часов"}.isdisjoint(words):  # Otherwise «пять минут» stays a duration.
-        words = [word for word in words if not re.fullmatch("час(а|ов)?|минут[аы]?", word)]
-    half = re.fullmatch(r"(?:половин[ауе]|пол) ?(\w+)", " ".join(words))
-    if half and half[1] in HALF:
-        words = [*_spell(HALF.index(half[1])).split(), "тридцать"]
-    for size in (2, 1):  # «Двадцать два» is one hour, «двадцать тридцать» is not.
-        rest = words[size:]
-        if len(rest) > 1 and rest[0] == "ноль":
-            rest = rest[1:]
-        hour, minute = rv._number(words[:size]), rv._number(rest) if rest else 0
-        if hour is None or minute is None or hour > 23 or minute > 59:
-            continue
-        if part in {"дня", "вечера"} and hour < 12 or part == "ночи" and 8 < hour < 12:
-            hour += 12
-        elif part in {"вечера", "ночи"} and hour == 12:
-            hour = 0
-        return divmod((hour * 60 + minute - early) % 1440, 60)
-    return None
-
-
-def _spell(number: int) -> str:
-    return NAMES.get(number) or f"{NAMES[number // 10 * 10]} {NAMES[number % 10]}"
-
-
-def hours(at: datetime) -> str:
-    """«семь тридцать утра»: in words, whatever the voice makes of digits."""
-    return " ".join([
-        HOURS[at.hour % 12],
-        *(["ноль"] if 0 < at.minute < 10 else []), *([_spell(at.minute)] if at.minute else []),
-        "ночи" if at.hour < 4 else "утра" if at.hour < 12 else "дня" if at.hour < 17 else "вечера"])
-
-
-def spoken(at: datetime, now: datetime) -> str:
-    """«завтра, семь тридцать утра»."""
-    return ("сегодня, " if at.date() == now.date() else "завтра, ") + hours(at)
+def _often(key: str) -> str:
+    """How often this alarm comes: «» is once."""
+    return key[len(ALARM):].partition(" ")[2]
 
 
 def saved(path: Path, content: object) -> bool:
@@ -127,10 +81,10 @@ class Kept:
         self.lock = threading.Lock()
         self.due: dict[str, float] = {}  # Replaced, never changed: any thread may read it.
         try:
-            known = {key: float(due) for key, due in json.loads(path.read_text()).items()}
-            self.due = {key: due for key, due in known.items() if due > now() - late}
-            if len(self.due) < len(known):
-                log("came due too long ago", count=len(known) - len(self.due))
+            self.due = {key: float(due) for key, due in json.loads(path.read_text()).items()}
+            if missed := {key for key, due in self.due.items() if due <= now() - late}:
+                log("came due too long ago", count=len(missed))
+                self.over(missed)
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, AttributeError):
@@ -144,6 +98,15 @@ class Kept:
                 return True
             self.log("not saved", file=self.path.name)
             return False
+
+    def over(self, keys: set[str]) -> bool:
+        """These have had their time. What comes again is due then."""
+        now, again = datetime.fromtimestamp(self.now()), {}
+        for key in keys:
+            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d+)\b", key):
+                first = datetime.fromisoformat(match[1])
+                again[key] = moments.following(first, match[2], now).timestamp()
+        return self.change(keys, again)
 
 
 class Alarms(Kept):
@@ -166,73 +129,113 @@ class Alarms(Kept):
         self.closing = closing
         self.hushed = -ECHO_S
 
-    def timer(self, kind: str, data: dict[str, Any]) -> None:
-        """What the hub reports of its timers."""
-        # shortcut: a hub that restarted has forgotten them: they ring, but can no longer be
-        # cancelled or asked for; understand timers here as well if that happens often.
-        key, left = data["id"], data.get("total_seconds", 0)
-        if (type(key) is not str or type(left) is not int or not 0 <= left <= 10**6
-                or key not in self.due and len(self.due) >= MOST):
-            raise ValueError
-        if kind == "timer-cancelled" or not data.get("is_active", True):
-            self.change({key})  # Paused: it is reported anew when it goes on.
-        else:
-            wait = 0 if kind == "timer-finished" else left + GRACE_S
-            self.change(set(), {key: self.now() + wait})
-
     def said(self, text: str) -> str | None:
-        """The answer to a phrase, "" if it needs none, None if the hub is to answer it."""
+        """The answer to a phrase, "" if it needs none, None if the hub is to answer it. After a
+        question the phrase may be said again with the reply behind it."""
         words = _words(text)
-        if (STOP.search(" ".join(words))
-                and (self.ringing or time.monotonic() - self.hushed < ECHO_S)):
+        phrase = " ".join(words)
+        if STOP.search(phrase):
             if self.ringing:
-                self.hush("stopped through the hub")
-            return ""
-        if not any(word.startswith(("будильник", "разбуди")) for word in words):
+                self.hush("stopped by a phrase")
+                return ""
+            if (time.monotonic() - self.hushed < ECHO_S
+                    and not re.search("таймер|будильник", phrase)):
+                return ""
+        now = datetime.fromtimestamp(self.now())
+        rings = any(key.startswith(ALARM) for key in self.ringing)
+        if rings and SNOOZE.search(phrase):
+            seconds = (moments.duration(phrase) or (SNOOZE_S, ""))[0]
+            self.hush("snoozed")
+            return (f"Хорошо, разбужу через {moments.length(seconds)}."
+                    if self.add(now + timedelta(seconds=seconds), "") else UNSAVED)
+        named = " ".join(words[words[:1] in (["вега"], ["vega"]):])
+        if (answer := timers.said(self, named)) is not None:
+            return answer
+        if not any(word.startswith(("будильник", "разбуд")) for word in words):
             return None
-        rest = [word for word in words if word not in PLAIN | CANCEL]
-        at = clock(rest)
-        if at is None and rest and ASK.isdisjoint(words):
-            return HINT
+        rest = " ".join(word for word in words if word not in PLAIN | CANCEL
+                        and not word.startswith("будильник"))
+        if re.search(r"громкост\w* (?:(?:у|для|звука) )*будильник|будильник (?:по)?(?:громче|тише)"
+                     r"|(?:громче|тише) будильник", phrase):
+            return self.volume(rest)
+        if re.search(r"стандартн\w+|как(?:ая|ой) (?:музыка|мелодия|звук|сигнал)", phrase):
+            return "На будильнике стандартный звук."
+        what, at, every = moments.understood(rest, now, alarm=True)
         if not CANCEL.isdisjoint(words):
             return self.cancel(at, "все" in words)
-        if at is not None:
-            return self.add(*at, "завтра" in words)
-        return self.standing() if rest else HINT
+        stand = self.alarms()
+        if "осталось" in words and stand:
+            left = round(min(stand.values()).timestamp() - self.now())
+            return f"До будильника {moments.length(left, within=True)}."
+        if not ASK.isdisjoint(words):
+            return self.standing()
+        if set(what.split()) - {"на", "в", "с", "к"}:
+            return None  # Music, or something else that is not known here.
+        if at is None:
+            return "На какое время поставить будильник?"
+        old: set[str] = set()
+        if rings:
+            self.hush("moved")
+        elif not MOVE.isdisjoint(words) and stand:
+            if len(stand) > 1:
+                return f"{self.standing()} Отмените ненужный и поставьте новый."
+            old = set(stand)
+            every = every or _often(*old)
+        if not self.add(at, every, old):
+            return UNSAVED
+        return f"Разбужу {moments.spoken(at, every, now)}."
 
     def standing(self) -> str:
         now = datetime.fromtimestamp(self.now())
-        alarms = [spoken(at, now) for at in self.alarms().values()]
-        return f"Стоит: {'; '.join(alarms)}." if alarms else "На этой станции будильников нет."
+        alarms = [moments.spoken(at, _often(key), now) for key, at in self.alarms().items()]
+        return f"Разбужу {'; '.join(alarms)}." if alarms else NONE
 
     def alarms(self) -> dict[str, datetime]:
         return {key: datetime.fromtimestamp(due) for key, due in
                 sorted(self.due.items(), key=lambda item: item[1]) if key.startswith(ALARM)}
 
-    def add(self, hour: int, minute: int, tomorrow: bool) -> str:
-        now = datetime.fromtimestamp(self.now())
-        at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if at <= now or tomorrow and now.hour >= 4:  # At night «завтра» is still this morning.
-            at += timedelta(days=1)
-        key = ALARM + at.isoformat()
-        if self.change(set(), {key: at.timestamp()}):
-            return f"Будильник на {spoken(at, now)}."
-        self.change({key})
-        return "Не могу сохранить будильник, он не поставлен."
+    def add(self, at: datetime, every: str, instead: Iterable[str] = ()) -> bool:
+        key = f"{ALARM}{at.isoformat()} {every}".rstrip()
+        old = {key: self.due[key] for key in instead}
+        if len(self.due) < MOST and self.change(set(old), {key: at.timestamp()}):
+            return True
+        self.change({key}, old)
+        return False
 
-    def cancel(self, wanted: tuple[int, int] | None, every: bool) -> str:
+    def cancel(self, wanted: datetime | None, every: bool) -> str:
         stand = self.alarms()
         chosen = {key: at for key, at in stand.items()
-                  if wanted in (None, (at.hour, at.minute))}
+                  if wanted is None or (at.hour, at.minute) == (wanted.hour, wanted.minute)}
         if not chosen:
             return ("Такого будильника нет. " if stand else "") + self.standing()
         if len(chosen) > 1 and not every:
-            return f"{self.standing()} Скажите, какой отменить, или: отмени все будильники."
+            return f"{self.standing()} Какой отменить?"
+        now = datetime.fromtimestamp(self.now())
+        names = [moments.spoken(at, _often(key), now) for key, at in chosen.items()]
         self.change(set(chosen))
-        if every:
-            return "Все будильники отменены."
-        (at,) = chosen.values()
-        return f"Отменён будильник на {spoken(at, datetime.fromtimestamp(self.now()))}."
+        return ("Все будильники отменены." if len(chosen) > 1
+                else f"Будильник {names[0]} отменён.")
+
+    @property
+    def loudest(self) -> int:
+        """The level to which an alarm rises, 7 if nobody has chosen another."""
+        return next((int(key[len(LOUDEST):]) for key in self.due if key.startswith(LOUDEST)),
+                    loudness.LAST)
+
+    def volume(self, phrase: str) -> str:
+        """«Поставь громкость будильника на пять», «будильник погромче»."""
+        found = re.search(rf"\b(?:(?:по)?(?:громче|тише)|максим\w+|минимум|{moments.COUNT})(?!\w)",
+                          phrase)
+        if found:
+            said = found[0].removeprefix("по")
+            level = {"громче": min(self.loudest + 1, 10), "тише": max(self.loudest - 1, 1),
+                     "минимум": 1}.get(said) or (10 if said.startswith("макс") else int(
+                         moments.NUMBERS.get(said) or said))
+            if not 1 <= level <= 10:
+                return "Громкость будильника бывает от одного до десяти."
+            self.change({key for key in self.due if key.startswith(LOUDEST)},
+                        {f"{LOUDEST}{level}": math.inf})
+        return f"Громкость будильника {moments._spell(self.loudest)}."
 
     @property
     def ringing(self) -> set[str]:
@@ -247,7 +250,7 @@ class Alarms(Kept):
         """Ends what rings now; what is due later stays."""
         self.log(why)
         self.hushed = time.monotonic()
-        self.change(self.ringing)
+        self.over(self.ringing)
         self.silence()
 
     def run(self) -> None:

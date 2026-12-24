@@ -453,7 +453,7 @@ def test_a_muted_hub_may_be_silent_and_its_timer_still_rings(
     _, stop = listening(room, quick)
     quick.send("pause-satellite")
     time.sleep(2)  # No pings while muted.
-    quick.send("timer-finished", {"id": "1"})
+    due(device)
     assert quick.quiet()
     for _ in range(50):
         if room.played:
@@ -663,7 +663,7 @@ def silence_before_its_end(device: sat.Satellite, hub: Hub, level: int) -> int:
 
 @pytest.mark.parametrize("words, waits", [
     ("громкость", 1200),
-    ("Какая завтра погода", 600), ("поставь таймер на", 1200)])
+    ("Какая завтра погода", 600), ("включи свет на", 1200)])
 def test_a_request_is_over_soon_after_its_last_word(
     room: Room, device: sat.Satellite, hub: Hub, words: str, waits: int,
 ) -> None:
@@ -679,7 +679,7 @@ def test_a_request_goes_on_after_a_pause_and_ends_only_where_it_is_quiet(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
     room.fires = [1000]
-    room.sounds = {1000: "вега", 800: "поставь будильник на", 900: "семь тридцать"}
+    room.sounds = {1000: "вега", 800: "включи свет на", 900: "кухне и в спальне"}
     device.recognized = lambda pcm: device.quick(pcm)[0]
     heard = called(room, hub, (700, 800), (900, 100), (500, 900), (300, 10),
                    (900, 700))  # Something as loud as she was called: a word not understood.
@@ -700,8 +700,7 @@ def test_the_noise_of_a_room_is_no_request_whatever_the_small_recognizer_makes_o
     assert not device.asking and room.orders == []
 
 
-@pytest.mark.parametrize("words", ["поставь будильник на семь", "включи свет",
-                                   OSError("synthetic")])
+@pytest.mark.parametrize("words", ["включи свет", OSError("synthetic")])
 def test_anything_longer_is_left_to_the_hub_that_hears_all_of_it(
     room: Room, device: sat.Satellite, hub: Hub, words: str | Exception,
 ) -> None:
@@ -715,6 +714,24 @@ def test_anything_longer_is_left_to_the_hub_that_hears_all_of_it(
     while hub.read()[1] != {"start_stage": "tts", "end_stage": "tts"}:
         pass
     room.obeys(("kitchen", "quieter"))
+
+
+def test_the_hub_never_hears_of_what_is_done_here(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires = [1000]
+    room.sounds = {1000: "вега", 800: "поставь таймер", 900: "на пять минут"}
+    device.recognized = lambda pcm: device.quick(pcm)[0]
+    called(room, hub, (400, 800), (400, 900), (900, 100))
+    while (event := hub.read())[1] != sat.NOTHING:
+        assert event[0] in {"detection", "run-pipeline", "audio-chunk"}  # It would set one, too.
+    assert hub.quiet() and not device.text.done()
+    room.speaks(1)
+    assert device.script == {"поставила", "таймер", "на", "пять", "минут"}
+    (key,) = device.alarms.due
+    assert key.startswith("timer ")
+    hub.send("transcript", {"text": "поставь таймер на пять минут"})  # Nor does a late one count.
+    assert hub.quiet() and len(device.alarms.due) == 1
 
 
 def test_a_word_that_is_only_placed_later_is_not_asked_about_again(
@@ -1404,6 +1421,12 @@ def sounding(heard: Callable[[bytes], None]) -> Iterator[None]:
         thread.join()
 
 
+def due(device: sat.Satellite) -> None:
+    """A timer of this station has run down."""
+    now = time.time()
+    device.alarms.change(set(), {f"timer {now:.2f} 60 - ": now})
+
+
 def replies(hub: Hub, text: str) -> None:
     """She listens without her name; the hub writes down what it hears, and nothing else."""
     kind, data, _ = hub.read()
@@ -1547,6 +1570,22 @@ def test_a_reply_that_the_hub_does_not_notice_is_written_down_all_the_same(
         assert device.script == {"не", "расслышала", "как", "вас", "зовут"}
 
 
+@pytest.mark.parametrize("reply, then", [
+    ("на пять минут", {"поставила", "таймер", "на", "пять", "минут"}), ("не надо", {"хорошо"}),
+    ("синтетика", {"на", "сколько", "поставить", "таймер"})])
+def test_a_reply_to_her_question_ends_the_phrase(
+    room: Room, device: sat.Satellite, hub: Hub, reply: str, then: set[str],
+) -> None:
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "поставь таймер"})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, reply)
+        room.speaks(2)
+        assert device.script == then
+        assert len(device.alarms.due) == (reply == "на пять минут")
+
+
 def test_without_a_speaker_model_the_hub_answers_these_phrases(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
@@ -1654,8 +1693,7 @@ def test_a_finished_timer_rings_until_somebody_says_stop(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
     listening(room, hub)
-    hub.send("timer-started", {"id": "1", "total_seconds": 1})
-    hub.send("timer-finished", {"id": "1"})
+    due(device)
     for _ in range(50):
         if room.played:
             break
@@ -1675,7 +1713,7 @@ def test_a_stop_word_ends_a_ring_in_the_middle_of_its_sound(
     device.script = {"хватит"}  # The last that she said, long ago.
     heard, _ = listening(room, hub)
     heard(tone(100, 100))
-    hub.send("timer-finished", {"id": "1"})
+    due(device)
     room.speaks(1)
     aloud(heard, (400, 600))
     assert room.silenced == []
@@ -1690,7 +1728,7 @@ def test_her_name_silences_a_ring_while_somebody_talks(
     room.lasts = 30
     heard, _ = listening(room, hub)
     heard(tone(100, 100))
-    hub.send("timer-finished", {"id": "1"})
+    due(device)
     for rung, said in ((1, "включи свет"), (2, "стоп")):  # Only a «стоп» ends it.
         room.speaks(rung)
         room.detectors[-1].at = room.detectors[-1].audio_ms + 100
@@ -1711,7 +1749,7 @@ def test_a_stop_that_the_hub_understood_ends_a_ring_and_its_thinking(
 ) -> None:
     room.lasts = 30
     listening(room, hub)
-    hub.send("timer-finished", {"id": "1"})
+    due(device)
     room.speaks(1)
     hub.send("transcript", {"text": "стоп"})
     assert hub.read()[:2] == ("run-pipeline", {"start_stage": "tts", "end_stage": "tts"})
@@ -1731,7 +1769,7 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     listening(room, hub)
     for request, answer in [("включи джаз", UNKNOWN),
                             ("включи торшер", "Отсутствует объект торшер"),
-                            ("сколько таймеров", "Таймеры отсутствуют.")]:
+                            ("какие окна открыты", "Открытые окна отсутствуют.")]:
         hub.send("transcript", {"text": request})
         hub.send("synthesize", {"text": answer, "voice": None})
         reply(hub, tone(400, 8000, 22050))
@@ -1741,6 +1779,25 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     room.speaks(1)  # Only the last one is an answer.
     log = capfd.readouterr().err
     assert log.count('"asked alice"') == 2 and "джаз" not in log
+
+
+def test_the_music_ends_by_alices_timer_and_she_may_know_of_other_alarms(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    asked = ("Выключи музыку через час.", "поставь таймер сна на полчаса", "выключись в полночь",
+             "какие будильники стоят", "сколько осталось до таймера")
+    device.refers = True
+    for request in asked:
+        hub.send("transcript", {"text": request})
+        assert hub.read()[1] == sat.NOTHING
+        room.obeys(("kitchen", request, "http://hub/webhook"))
+    assert room.played == []
+    hub.send("transcript", {"text": "поставь будильник на семь утра"})
+    room.speaks(1)
+    hub.send("transcript", {"text": "какие будильники стоят"})
+    room.speaks(2)
+    assert room.orders == []  # This one stands here.
 
 
 def test_a_request_that_alice_cannot_get_is_answered_with_the_hubs_regret(
@@ -1813,11 +1870,11 @@ def test_whatever_means_stop_ends_a_ring_with_her_name_or_without_it(
     device: sat.Satellite, room: Room, hub: Hub, words: str,
 ) -> None:
     heard, _ = listening(room, hub)
-    hub.send("timer-finished", {"id": "1"})
+    due(device)
     room.speaks(1)
     hub.send("transcript", {"text": words})
     ended(device, room)
-    hub.send("timer-finished", {"id": "2"})
+    due(device)
     room.speaks(2)
     room.words = words
     heard(tone(100, 100))
@@ -1863,7 +1920,7 @@ def test_an_alarm_rises_a_timer_is_loud_and_both_have_a_light_of_their_own(
     device.alarms.hush("over")
     room.shows("dark", bell=True)
     ended(device, room)
-    hub.send("timer-finished", {"id": "1"})
+    due(device)
     room.speaks(2)
     assert room.loud[1] == (scale[14], True)
     device.alarms.hush("over")

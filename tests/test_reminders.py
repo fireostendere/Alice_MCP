@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from alice_mcp import reminders
+from alice_mcp import moments, reminders
 
 NONE = "На этой станции напоминаний нет."
 NOW = datetime(2026, 12, 23, 15, 40)  # A Wednesday.
@@ -69,6 +69,9 @@ NOW = datetime(2026, 12, 23, 15, 40)  # A Wednesday.
     ("каждый месяц пятого числа в десять заплатить", "заплатить", "5.1.2027 10:00", "month"),
     ("каждый год первого мая в полдень поздравить", "в полдень поздравить", "1.5.2027 9:00",
      "year"),
+    ("по будням в девять утра выпить таблетку", "выпить таблетку", "24 9:00", "01234"),
+    ("каждые выходные полить цветы", "полить цветы", "26 9:00", "56"),
+    ("по понедельникам и пятницам в десять к врачу", "к врачу", "25 10:00", "04"),
     # Numbers that are no time.
     ("завтра в девять два раза отжаться", "два раза отжаться", "24 9:00", ""),
     ("зайти в два банка завтра в девять", "зайти в два банка", "24 9:00", ""),
@@ -84,7 +87,7 @@ def test_when_and_what(said: str, what: str, when: str | None, every: str) -> No
         day, clock = when.split()
         date = [int(n) for n in day.split(".")] + [12, 2026][day.count("."):]
         then = datetime(date[2], date[1], date[0], *(int(n) for n in clock.split(":")))
-    assert reminders.understood(said, NOW) == (what, then, every)
+    assert moments.understood(said, NOW) == (what, then, every)
 
 
 class Station:
@@ -159,8 +162,7 @@ def test_reminders_are_listed_and_deleted(station: Station) -> None:
             "завтра в девять утра: позвонить маме.")
     assert station.say("перечисли все напоминания") == both
     assert station.say("о чем ты мне напомнишь") == both
-    assert station.say("удали напоминание") == (
-        both + " Скажите, какое удалить, или: удали все напоминания.")
+    assert station.say("удали напоминание") == both + " Какое удалить?"
     assert station.say("удали напоминание о враче") == "Такого напоминания нет. " + both
     assert station.say("удали напоминание про таблетки") == "Удалила напоминание: выпить таблетку."
     assert station.say("отмени напоминание") == "Удалила напоминание: позвонить маме."
@@ -211,5 +213,5 @@ def test_what_comes_again_is_said_once_after_a_long_absence(station: Station) ->
 
 def test_the_last_day_of_a_month_stays_the_last_day() -> None:
     first = datetime(2027, 1, 31, 10)
-    assert reminders._next(first, "month", datetime(2027, 2, 1)) == datetime(2027, 2, 28, 10)
-    assert reminders._next(first, "month", datetime(2027, 3, 1)) == datetime(2027, 3, 31, 10)
+    assert moments.following(first, "month", datetime(2027, 2, 1)) == datetime(2027, 2, 28, 10)
+    assert moments.following(first, "month", datetime(2027, 3, 1)) == datetime(2027, 3, 31, 10)

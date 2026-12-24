@@ -61,7 +61,7 @@ def test_every_value_of_the_mixer_has_a_level(model: str) -> None:
 
 def test_an_alarm_rises_as_hers_and_a_timer_is_loud_at_once() -> None:
     scale = loudness.SCALE[MINI3]
-    assert [scale.index(loudness.rising(seconds, MINI3, 200)) / 2
+    assert [scale.index(loudness.rising(seconds, 7, MINI3, 200)) / 2
             for seconds in (0, 9.6, 19.4, 60, 117, 600)] == [1, 1.5, 2, 4, 7, 7]
     assert [loudness.least(MINI3, scale[half]) for half in (0, 6, 14, 18)] == [
         scale[14], scale[14], scale[14], scale[18]]

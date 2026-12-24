@@ -270,15 +270,16 @@ them without asking for them again. What another device sends there, like a phon
 ### What «Вега» does without the internet
 
 A stock station changes its volume, controls playback and rings its alarms offline. After
-«Вега» the satellite does the same by itself and cancels Home Assistant's run. Only a whole
-phrase counts: «сделай телевизор погромче» and everything else stays Home Assistant's.
+«Вега» the satellite does the same by itself and cancels Home Assistant's run before that has
+heard the words. Only a whole phrase counts: «сделай телевизор погромче» and everything else stays
+Home Assistant's.
 
 | Say | Mini 1 | Mini 3 and Mini 3 Pro |
 |---|---|---|
 | «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
-| «поставь таймер на час», «сколько осталось», «отмени таймер» | Home Assistant's timers, which it keeps only in memory: the satellite keeps a copy | the same |
-| «поставь будильник на семь утра», «какие будильники стоят», «отмени будильник» | the satellite's own | the same |
+| «поставь таймер на пиццу на десять минут», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
+| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
 
 - **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
@@ -309,8 +310,14 @@ phrase counts: «сделай телевизор погромче» and everythi
   back. The light and the ear for «стоп» are ready 15 s before; the ring begins at once. It ends
   after ten minutes. «Стоп» or «хватит» ends it in the middle of its sound, without the name and
   while Home Assistant is away too; on a device that is muted in Home Assistant nobody hears that.
-  What came due while the program was down still rings if it is less than an hour late. An alarm is
-  for one time; a repeating one is refused aloud. Not heard by a person yet.
+  What came due while the program was down still rings if it is less than an hour late. An alarm
+  comes once, every day or on chosen days of the week. «Дай поспать» is ten more minutes. Not heard
+  by a person yet.
+- **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
+  напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing.
+- An alarm that plays music and the timer that ends it, «выключи музыку через час», are the
+  station's own Alice's: with [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these
+  words, and the question about timers, alarms or reminders if none stands here.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
@@ -351,10 +358,9 @@ automation:
         data: "{{ trigger.json.data }}"
 ```
 
-The built-in Russian sentences miss «таймер на час» and «сколько осталось»; they are in
-[`vega_timers.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_timers.yaml), with a
-`HassNevermind` sentence that keeps Home Assistant from asking a language model about alarms
-before the satellite cancels its run.
+Other voice devices have Home Assistant's timers. Its built-in Russian sentences miss «таймер на
+час» and «сколько осталось»; they are in
+[`vega_timers.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_timers.yaml).
 
 ### What nobody at home can answer
 

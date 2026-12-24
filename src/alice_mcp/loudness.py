@@ -73,6 +73,6 @@ def least(model: str, value: int) -> int:
     return max(value, SCALE[model][LAST * 2])
 
 
-def rising(seconds: float, model: str, value: int) -> int:
+def rising(seconds: float, most: int, model: str, value: int) -> int:
     """An alarm that has rung for so long, however loud the station is."""
-    return SCALE[model][min(FIRST * 2 + round(seconds / RISE_S), LAST * 2)]
+    return SCALE[model][min(FIRST * 2 + round(seconds / RISE_S), most * 2)]

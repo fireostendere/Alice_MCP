@@ -1,5 +1,6 @@
 # For custom_sentences/ru/. Timer phrasings the built-in Russian intents miss: «таймер на час»
-# was taken for a song, «сколько осталось» for a question to the language model.
+# was taken for a song, «сколько осталось» for a question to the language model. For phones and
+# other voice devices: a station keeps its timers and alarms itself (timers.py, alarms.py).
 language: ru
 expansion_rules:
   vega_timer: "((поставь|включи|заведи|запусти|установи) [мне ]таймер|[мне ]таймер|засеки) [на ]"
@@ -28,10 +29,3 @@ intents:
   HassTimerStatus:
     data:
       - sentences: ["сколько [времени ]осталось [времени] [(до конца|на|у) таймер(а|е)]", "какие [у меня ]таймеры [стоят|запущены]"]
-  # Alarms are the satellite's own business (alarms.py): it hears the same words and answers.
-  HassNevermind:
-    data:
-      - sentences: ["[{vega_before} ]будильник[а|у|ом|и|ов|ы] [{vega_after}]", "[{vega_before} ]разбуди {vega_after}"]
-lists:
-  vega_before: {wildcard: true}
-  vega_after: {wildcard: true}

@@ -16,11 +16,11 @@ among them. No account, no key.
 | «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
-| «таймер на час», «сколько осталось» | Home Assistant's timers | none, only sentences |
+| «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
 
 The phrases are in `custom_sentences/ru/`, one file for each package, and the wording is in
-`custom_templates/`: weather and news in `vega.jinja`, lists in `vega_lists.jinja`. Alarms and
-reminders are not here: the stations' program keeps them itself.
+`custom_templates/`: weather and news in `vega.jinja`, lists in `vega_lists.jinja`. Alarms,
+reminders and a station's timers are not here: the stations' program keeps them itself.
 
 ## Install
 

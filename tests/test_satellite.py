@@ -810,7 +810,8 @@ def test_the_hub_gets_the_words_that_are_already_known_when_a_request_is_over(
         return room.recognized(pcm)
 
     device.recognized = recognized
-    room.fires, room.words = [1000], "Га, какая завтра погода?"
+    room.fires = [1000]  # That is how it was written, too.
+    room.words = f"{'Га,' if ends == 'here' else 'ga'} какая завтра погода?"
     room.sounds = {1000: "вега", 800: "какая завтра погода"} if ends == "here" else {}
     heard = called(room, hub, (300, 100), (700, 800), (300, 100))
     recorder = Recorder(scribe)
@@ -1785,6 +1786,79 @@ def test_a_stop_that_the_hub_understood_ends_a_ring_and_its_thinking(
 
 
 UNKNOWN = "Обращение не распознано"  # As Home Assistant 2026.12 says it.
+
+
+def passed_on(device: sat.Satellite, hub: Hub, words: str, answer: str) -> None:
+    """The hub is given these words without anybody saying them now, and answers so."""
+    kind, data, sound = hub.read()
+    while kind != "audio-chunk" or sound[:sat.LEAD] != device.head:
+        if data == sat.NOTHING:
+            hub.send("error", {"code": "validation-error", "text": "synthetic"})
+        kind, data, sound = hub.read()
+    assert device.text.result() == words and hub.read()[0] == "audio-stop"
+    hub.send("transcript", {"text": words})
+    hub.send("synthesize", {"text": answer})
+    reply(hub, tone(300, 8000, 22050))
+
+
+@pytest.mark.parametrize("two, passes, told", [
+    ("поставь лайк и сделай громче", [], ["like", "louder"]),
+    # What only Alice can do comes last: she would talk at the same time.
+    ("Включи музыку и сделай громкость 2.", [("Включи музыку", "Обращение не распознано")],
+     [2, "Включи музыку"]),
+    ("включи джаз и закажи такси и расскажи сказку",
+     [("включи джаз и закажи такси", "Обращение не распознано"),
+      ("расскажи сказку", "Обращение не распознано")],
+     ["включи джаз и закажи такси и расскажи сказку"]),
+    ("запусти пылесос и сколько время", [("запусти пылесос", "Уборка"), ("сколько время", "Час")],
+     []),
+    # She does all of that, or it is kept here.
+    ("включи ночник на полчаса", [("включи ночник", "Отсутствует объект ночник")],
+     ["включи ночник на полчаса"]),
+    ("включи осушитель на полчаса", [("включи осушитель", "Включила"),
+                                     ("знаком ли тебе осушитель", "Да")], [])])
+def test_two_requests_in_one_phrase_are_done_one_after_the_other(
+    room: Room, device: sat.Satellite, hub: Hub, two: str, passes: list[tuple[str, str]],
+    told: list[str | int],
+) -> None:
+    listening(room, hub)
+    device.refers = True
+    hub.send("transcript", {"text": two})
+    for words, answer in passes:
+        passed_on(device, hub, words, answer)
+    if not passes:
+        assert hub.read()[1] == sat.NOTHING
+        hub.send("error", {"code": "validation-error", "text": "synthetic"})
+    room.speaks(sum(not sat.UNABLE.match(answer) for _, answer in passes))
+    deadline = time.monotonic() + 5
+    while len(room.orders) < len(told) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.3)
+    assert [order for _, order, *_ in room.orders] == told
+    assert len(device.later.due) == (two == "включи осушитель на полчаса")
+
+
+def test_a_request_for_later_is_kept_here_only_if_the_hub_can_carry_it_out(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    listening(room, hub)
+    device.refers = True
+    hub.send("transcript", {"text": "Выключи свет в спальне через час."})
+    passed_on(device, hub, "знаком ли тебе свет в спальне", "Отсутствует объект")
+    room.obeys(("kitchen", "Выключи свет в спальне через час.", "http://hub/webhook"))
+    device.taken = False  # Another phrase.
+    hub.send("transcript", {"text": "выключи осушитель через минуту"})
+    passed_on(device, hub, "знаком ли тебе осушитель", "Да")
+    room.speaks(1)  # Her own promise, not the hub's «да».
+    assert len(room.played[0][1]) == len(
+        "Хорошо, выключу осушитель через минуту.") * 320
+    device.later.change(set(device.later.due), dict.fromkeys(device.later.due, time.time()))
+    passed_on(device, hub, "выключи осушитель", "Выключено")
+    deadline = time.monotonic() + 5
+    while device.later.due and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not device.later.due and len(room.played) == 1 and room.orders == []
+    assert "осушитель" not in capfd.readouterr().err
 
 
 def test_what_the_hub_does_not_understand_is_asked_of_alice(

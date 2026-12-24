@@ -296,6 +296,8 @@ Home Assistant's.
 | «поставь таймер на пиццу на десять минут», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
 | «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
+| «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
+| two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор» | one after the other | the same |
 
 - **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
   the same order that Alice gives it. Seen on one unit of each model, asked from this program and
@@ -333,6 +335,17 @@ Home Assistant's.
 - An alarm that plays music and the timer that ends it, «выключи музыку через час», are the
   station's own Alice's: with [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these
   words, and the question about timers, alarms or reminders if none stands here.
+- **What is to be switched later waits here like a reminder**, and goes to Home Assistant at that
+  time as if it had been said then, but nothing is spoken. First Home Assistant is asked whether it
+  has such a thing ([`vega_devices.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_devices.yaml));
+  if not, the station's own Alice gets the whole phrase, as anything else with «через … минут» that
+  is no timer: Home Assistant says yes to any words before «через десять минут» and forgets those
+  that it does not understand. As with her, music and the like cannot wait. If Home Assistant is
+  away at that time, it is asked again for an hour.
+- **Two requests in one phrase** are cut at «и», «потом» or «затем» if both halves begin like
+  requests, or if one verb is for two things or places. They are done in turn, but what only Alice
+  can do comes last, for she would talk at the same time; if that is both, she gets the phrase as
+  it was said. Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one

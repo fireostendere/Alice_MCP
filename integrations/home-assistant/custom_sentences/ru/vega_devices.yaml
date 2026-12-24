@@ -1,5 +1,6 @@
 # For custom_sentences/ru/. Commands to the vacuum that the built-in Russian intents miss.
-# «Выключи» sends it home and «останови» pauses it, as stock Alice does.
+# «Выключи» sends it home and «останови» pauses it, as stock Alice does. VegaKnows is never said by
+# a person: before a station keeps «выключи свет через час», it asks whether that can be done here.
 language: ru
 intents:
   HassVacuumStart:
@@ -13,3 +14,6 @@ intents:
   VegaVacuumPause:
     data:
       - sentences: ["(останови|приостанови) (пылесос|уборку)", "(поставь|ставь) (пылесос|уборку) на паузу"]
+  VegaKnows:
+    data:
+      - sentences: ["знаком ли тебе {name}", "знаком ли тебе [весь ]свет[ [(в|во|на) ]{area}]"]

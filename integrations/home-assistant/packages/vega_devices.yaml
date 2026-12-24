@@ -8,3 +8,10 @@ intent_script:
           entity_id: "{{ states.vacuum | map(attribute='entity_id') | list }}"
     speech:
       text: "Пылесос на паузе"
+
+  VegaKnows:
+    speech:
+      text: >-
+        {% set lights = states.light | rejectattr('state', 'eq', 'unavailable') | map(attribute='entity_id') | list %}
+        {% if area is defined %}{% set lights = lights | select('in', area_entities(area)) | list %}{% endif %}
+        {{ 'Да' if name is defined or lights else 'Отсутствует объект' }}

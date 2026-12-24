@@ -77,14 +77,12 @@ class Kept:
 
     def __init__(self, path: Path, log: Callable[..., None], now: Callable[[], float],
                  late: float) -> None:
-        self.path, self.log, self.now = path, log, now
+        self.path, self.log, self.now, self.late = path, log, now, late
         self.lock = threading.Lock()
         self.due: dict[str, float] = {}  # Replaced, never changed: any thread may read it.
         try:
             self.due = {key: float(due) for key, due in json.loads(path.read_text()).items()}
-            if missed := {key for key, due in self.due.items() if due <= now() - late}:
-                log("came due too long ago", count=len(missed))
-                self.over(missed)
+            self.miss()
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, AttributeError):
@@ -98,6 +96,11 @@ class Kept:
                 return True
             self.log("not saved", file=self.path.name)
             return False
+
+    def miss(self) -> None:
+        if missed := {key for key, due in self.due.items() if due <= self.now() - self.late}:
+            self.log("came due too long ago", count=len(missed))
+            self.over(missed)
 
     def over(self, keys: set[str]) -> bool:
         """These have had their time. What comes again is due then."""

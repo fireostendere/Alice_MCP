@@ -20,7 +20,8 @@ among them. No account, no key.
 
 The phrases are in `custom_sentences/ru/`, one file for each package, and the wording is in
 `custom_templates/`: weather and news in `vega.jinja`, lists in `vega_lists.jinja`. Alarms,
-reminders and a station's timers are not here: the stations' program keeps them itself.
+reminders and a station's timers are not here: the stations' program keeps them itself. So does
+it with «выключи свет через час», but only if «знаком ли тебе свет» is answered with «Да» here.
 
 ## Install
 

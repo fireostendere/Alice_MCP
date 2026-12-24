@@ -241,6 +241,35 @@ def test_a_stopped_sound_ends_at_once_with_its_player_and_a_known_outcome(
     assert not heard.exists() or heard.read_bytes() == b""  # Nothing was sent any more.
 
 
+def test_a_killed_player_leaves_no_sound_channel_that_the_next_sound_would_hang_in(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    player, table, stop = tmp_path / "maind", tmp_path / "shm", threading.Event()
+    player.write_text('#!/bin/sh\n# --gst-launch\ncat > /dev/null\nexec sleep 20\n')
+    (tmp_path / "ipcrm").write_text('#!/bin/sh\necho "$@" >> "$0.d"\n')
+    for program in (player, tmp_path / "ipcrm"):
+        program.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    _here(monkeypatch, tmp_path, ("SHM=/proc/sysvipc/shm", f"SHM={table}"))
+    monkeypatch.setattr(speech_stream, "_ready", {})
+    controller = _controller(tmp_path, core.run_ssh,
+                             firmware_sha256=hashlib.sha256(player.read_bytes()).hexdigest())
+
+    def play(users: int) -> list[str]:
+        # The channel and its mixing buffer; the last line belongs to another program.
+        table.write_text("key shmid perms size cpid lpid nattch uid\n" + "".join(
+            f"{key:10} {number:10}   600        496 27604  1778 {attached:6}     0\n"
+            for key, number, attached in ((1024, 32778, users), (1025, 32779, users), (7, 5, 0))))
+        stop.clear()
+        assert speech_stream.play(controller, "desk", _wav(10), stop, lambda note: stop.set())[
+            "outcome"] == "applied"
+        done = tmp_path / "ipcrm.d"
+        return done.read_text().splitlines() if done.exists() else []
+
+    assert play(users=1) == []  # Quasar plays something in it: it goes on.
+    assert play(users=0) == ["-m 32778 -m 32779"]
+
+
 def test_the_stations_own_ear_ends_a_sound_on_a_quick_word_and_tells_of_the_volume(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:

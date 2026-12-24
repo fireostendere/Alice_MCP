@@ -32,6 +32,7 @@ LOUDEST = {"station-mini3": 26000, "station-mini3-pro": 26000}
 SCRIPT = r'''OWNER_UID=0
 Q=/system/vendor/quasar
 LOG=/data/quasar/daemons_logs/maind.log
+SHM=/proc/sysvipc/shm
 P=''' + PLAYER + r'''
 exec 2>/dev/null
 LC_ALL=C; export LC_ALL
@@ -100,6 +101,10 @@ audioresample ! alsasink device=default" <&5 3<&- 4>&- 5<&- >/dev/null &
     guard=$!
     wait "$player"; code=$?
     kill "$guard" "$feeder" "$ear"
+    # Both Mini 3 mix the sound of all programs in one place (dmix, ipc_key 1024). Its last user,
+    # when killed, leaves it behind, and the next sound, stock Alice's too, never begins.
+    left=$(awk '($1 == 1024 || $1 == 1025) && $7 == 0 { print "-m", $2 }' "$SHM")
+    [ -z "$left" ] || ipcrm $left
     running=false; if pidof maind >/dev/null; then running=true; fi
     printf '{"outcome":"played","player_exit":%s,"quasar_running":%s}\n' "$code" "$running"
 }

@@ -248,26 +248,36 @@ them without asking for them again. What another device sends there, like a phon
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
   20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
   station. That was compared in files, not by ear. On a Mini 1 the volume is not a part of the
-  card but of Quasar's own way to it, so the player takes the same way: written to a file there, a
-  sound at level 3 was 28 dB below full. Straight to the card, as `speech.say` plays, every sound
-  is as loud as Alice at level 10, and there is none while Quasar has the card, for minutes after
-  Alice spoke.
+  card: every program turns itself down, and so does the player, by the same rule. The station's
+  own sound library made a sound at level 3 28 dB softer than full. `speech.say` does not, so
+  there every sound of it is as loud as Alice at level 10, and there is none while Quasar has the
+  card, for minutes after Alice spoke.
 - **She answers louder in a loud room and softer in a quiet one, as stock Alice does** with her
   «адаптивная громкость». `loudness.py` has the rules from the stations' own settings, and they
   give what the logs of a Mini 3 and a Mini 3 Pro show for Alice: a Mini 1 at level 10 in a quiet
   room answers at 7, a Mini 3 at level 3 with a loud television at 5. The noise is what the
   microphone hears in the quietest moments of the last 6 s. Only the mixer changes, from her first
-  sound to her last, without a click or a number, and what somebody else has set meanwhile stays.
+  sound to her last, without a click or a number, and what somebody else has set meanwhile stays;
+  on a Mini 1 only her own voice does.
   For five minutes after somebody set the volume she keeps to it. «Тише» and «громче» while she
   speaks count from what is heard, and that is then the station's level. Seen with digital silence
   on all three: the mixer had the wanted value while she sounded and the old one after that. Its
   limit between «quiet» and «loud» on the Mini 3 Pro is taken from the Mini 3, for its settings do
   not name one.
+- **Music makes way for her**, from her name until 0.6 s after her answer or a ring. On a Mini 1
+  everything else becomes 20 dB softer. On a Mini 3 and a Mini 3 Pro the volume is that of the
+  amplifier, so she would be softer, too: there Home Assistant pauses what plays, through the
+  webhook below, and lets it go on only if it has paused for her. After «пауза» or «стоп» it stays
+  paused, and Alice finds it as it was when a request is hers. Seen on a Mini 3 whose volume was
+  held at 0 meanwhile: the music paused 9–13 ms after the order and began again 0.6 s after the
+  other one; neither did anything when nothing had played. On a Mini 1 the volume was back at once
+  when the program had ended or its connection was cut. How far stock Alice turns her own music
+  down was not measured, and nobody has listened to this yet.
 - **Never kill a program that plays on a station.** All programs share one channel there (dmix),
-  so she can speak while Alice's music plays, and what a killed one leaves behind mutes the next
+  so she can speak while something else sounds, and what a killed one leaves behind mutes the next
   sound, stock Alice's too: seen on a real Mini 3 Pro for half an hour, and repeated with digital
-  silence on both Mini 3 models. This player
-  always closes the card itself, and starts a channel that somebody else has left like that.
+  silence on both Mini 3 models. This player always closes the card itself, and starts a channel
+  that somebody else has left like that.
 - It is a voice device, not a media player: Wyoming has no music playback.
 - Wyoming has no password. Whoever reaches a port can listen to that microphone after the
   name is said and play sound, so the default address is `localhost`.
@@ -354,12 +364,21 @@ automation:
         webhook_id: !secret alice_commands
         allowed_methods: [POST]
         local_only: true
+    variables:
+      player: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"
     conditions:
-      - "{{ trigger.json.action in ['yandex_station.send_command', 'media_player.play_media'] }}"
+      - >-
+        {{ trigger.json.action in ['yandex_station.send_command', 'media_player.media_pause',
+                                   'media_player.media_play'] }}
+      # Music pauses only if it plays, and goes on only if it has paused for her.
+      - >-
+        {{ trigger.json.state is not defined or is_state(player, trigger.json.state)
+           and now().timestamp() - states[player].last_changed.timestamp()
+               < trigger.json.within | default(1e9) }}
     actions:
       - action: "{{ trigger.json.action }}"
         target:
-          entity_id: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"
+          entity_id: "{{ player }}"
         data: "{{ trigger.json.data }}"
 ```
 

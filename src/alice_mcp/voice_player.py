@@ -25,7 +25,7 @@ from alice_mcp import controls, loudness
 from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, ssh_argv
 from alice_mcp.wake_stream import TMPFS
 
-PLAYER_SHA256 = "bc42f783a5c30cd2a7ee5a88b445a344a39669c8a7980191d8d2cbac771ef3ba"
+PLAYER_SHA256 = "07e04ebb555ad7d65d0c4798c5e657615c48d957ec745ae7289b33930bd06ee5"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -172,6 +172,17 @@ class Voice:
             pass  # The connection has ended, and so has the sound.
         finally:
             self.lock.release()
+
+    def duck(self, on: bool) -> bool:
+        """Everything else that sounds there becomes softer, or as loud as it was. False where
+        the volume is that of the card: her voice would be softer, too."""
+        station = self.controller.station(self.station_id)
+        if station.model not in OWN:
+            return False
+        if self._most(station) is not None:
+            with contextlib.suppress(OSError):
+                self._send(b"D", on)
+        return True
 
     def _volume(self, station: Station, loud: Callable[[str, int], int],
                 ring: bool) -> int | None:

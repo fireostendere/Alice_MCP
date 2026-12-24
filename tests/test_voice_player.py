@@ -291,6 +291,40 @@ def test_a_step_counts_from_what_is_heard_and_not_from_the_stations_own_volume(
     assert player.says() == "level 24"
 
 
+def test_on_a_mini_1_she_and_the_others_have_a_volume_each(card: Card) -> None:
+    volume = card.folder / "volume"
+    volume.write_text("24  ")
+    card.environment["LD_PRELOAD"] = str(card.library)
+    player = Player(card, "own", first="level 24")
+    assert player.says() == "ready"
+    for turn, order, level, says in ((0, 0, 24, []), (1, 0, 24, []), (1, 13, 13, ["loud 13"])):
+        (card.folder / "sound").write_bytes(b"")
+        player.hears("D", turn)
+        player.hears("B", 22050)
+        if order:
+            player.hears("V", 24 << 16 | order)
+        player.sound(tone(0.3))
+        player.hears("E")
+        assert [player.says() for _ in range(2 + len(says))] == [*says, "playing", "done"]
+        # She is as loud as softvol would make her, whatever the others are meanwhile.
+        assert max(card.sound()) == pytest.approx(8000 * 10 ** ((level - 32) * 1.875 / 20), rel=.02)
+        assert volume.read_text() == ("13  " if turn else "24  ")
+    player.hears("D", 0)
+    player.hears("K")
+    time.sleep(0.1)
+    assert volume.read_text() == "24  "
+    player.hears("D", 1)
+    time.sleep(0.1)
+    volume.write_text("20  ")  # Somebody has set it: that is the volume now.
+    player.hears("D", 0)
+    player.hears("K")
+    assert player.says() == "level 20" and volume.read_text() == "20  "
+    player.hears("D", 1)
+    assert player.process.stdin is not None
+    player.process.stdin.close()  # The host is lost.
+    assert player.process.wait(timeout=2) == 0 and volume.read_text() == "20  "
+
+
 @pytest.fixture
 def player(card: Card) -> Iterator[Player]:
     player = Player(card)

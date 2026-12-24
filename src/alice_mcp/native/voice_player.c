@@ -11,6 +11,7 @@
  *              the middle of it is there to stay
  *     E 0      this was the end of it
  *     F 0      silence, now; what still comes of it is dropped
+ *     D 1      on a Mini 1 all other programs become softer, until D 0
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
  * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
@@ -47,15 +48,13 @@ enum {
     ANY = 0xffff
 };
 
-/* What Quasar itself plays through on a Mini 1 (`asoundrc` of its library), where the station's
- * volume is a part of the way to the card: past it everything is as loud as can be. The default
- * device there is another one. */
+/* What Quasar itself plays through on a Mini 1 (`asoundrc` of its library), without its softvol:
+ * there every program turns itself down by the station's volume, and this one does so in `share`.
+ * The default device there is another one. */
 static const char route[] =
-    "pcm.alice_playback { type plug slave.pcm { type softvol "
-    "control { name Master card 0 } min_dB -60.0 max_dB 0.0 resolution 33 "
-    "slave.pcm { type dmix ipc_key 1024 slave { pcm { type hw card 0 device 0 } rate 48000 "
-    "format S16_LE period_time 0 period_size 1024 buffer_size 8192 } "
-    "bindings { 0 0 1 1 } } } }";
+    "pcm.alice_playback { type plug slave.pcm { type dmix ipc_key 1024 slave { "
+    "pcm { type hw card 0 device 0 } rate 48000 format S16_LE period_time 0 period_size 1024 "
+    "buffer_size 8192 } bindings { 0 0 1 1 } } }";
 
 typedef struct _snd_pcm snd_pcm_t;
 static struct {
@@ -90,6 +89,7 @@ static unsigned channels;
 static long told = -1, wish = -1, instead, mine = -1, before; /* What V has set, and what was. */
 static double held; /* Until then nobody else changes it. */
 static bool others; /* Something sounded already. */
+static long turned = -1, low; /* The volume before D has turned the others down, and since. */
 
 static const char *journal;
 static int ear = -1;
@@ -154,12 +154,32 @@ static void find_volume(void) {
 
 static long level(void) {
     if (!channels || ioctl(mixer, SNDRV_CTL_IOCTL_ELEM_READ, &volume)) return -1;
-    return volume.value.integer.value[0];
+    if (volume.value.integer.value[0] != low) turned = -1; /* Somebody has set it since. */
+    return turned < 0 ? volume.value.integer.value[0] : turned;
 }
 
 static void set(long value) {
     for (unsigned i = 0; i < channels; i++) volume.value.integer.value[i] = value;
     ioctl(mixer, SNDRV_CTL_IOCTL_ELEM_WRITE, &volume);
+}
+
+/* 20 dB for all the others: hers is only her own share. On a Mini 3 the volume is that of the
+ * card, and she would be softer, too. */
+static void duck(bool on) {
+    long value = level();
+    if (own && on && turned < 0 && value > 11) {
+        set(low = value - 11);
+        turned = value;
+    } else if (!on && turned >= 0) {
+        set(turned);
+        turned = -1;
+    }
+}
+
+/* As softvol has it: 32 steps up to full, 60 dB. Level 3 if nobody knows the volume. */
+static float share(void) {
+    long value = !own ? 32 : mine >= 0 ? mine : level();
+    return value ? powf(10, (float)((value < 0 ? 17 : value) - 32) * .09375f) : 0;
 }
 
 static void look(void) {
@@ -174,7 +194,10 @@ static void look(void) {
  * station's own volume, and that may be louder than this. */
 static void loud(void) {
     long value = level();
-    if (mine >= 0) {
+    if (own) {
+        if (mine < 0) dprintf(STDOUT_FILENO, "loud %ld\n", wish);
+        mine = wish;
+    } else if (mine >= 0) {
         set(before = mine = wish);
         held = now() + 1;
     } else if (value >= 0 && (instead == ANY || (value == instead && !others))) {
@@ -192,7 +215,7 @@ static void finish(const char *word) {
         alsa.close(pcm);
         pcm = NULL;
     }
-    if (mine >= 0 && level() == mine) set(before);
+    if (!own && mine >= 0 && level() == mine) set(before);
     mine = wish = -1;
     if (ear >= 0) close(ear);
     ear = -1;
@@ -273,7 +296,8 @@ static bool take(const unsigned char *data, size_t size) {
             wish = speaks ? (long)(number & ANY) : -1;
             instead = (long)(number >> 16);
             if (flows) loud();
-        } else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
+        } else if (head[0] == 'D') duck(number);
+        else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
             if (speaks && head[0] != 'K') finish("cut");
             look();
             if (head[0] == 'B' && !begin(number)) return false;
@@ -325,11 +349,13 @@ static void play(void) {
         moved = now();
         if (wish >= 0) loud();
     }
+    float full = share();
     for (; (code = alsa.avail(pcm)) > 0; moved = now()) {
         int16_t part[PART * 2] = {0};
         for (count = 0; count < PART && count < code && in / 2 - out >= TAPS; count++) {
             float sum = 0;
             for (size_t k = 0; k < TAPS; k++) sum += filter[phase][k] * ring.at[(out + k) % RING];
+            sum *= full;
             sum = sum > 32767 ? 32767 : sum < -32767 ? -32767 : sum;
             part[count * 2] = part[count * 2 + 1] = (int16_t)lrintf(sum);
             for (phase += down; phase >= up; phase -= up) out++;
@@ -428,5 +454,6 @@ int main(int argc, char **argv) {
         if (mine >= 0 && now() < held && level() != mine) set(mine);
     }
     if (speaks) finish("cut");
+    duck(false);
     return 0;
 }

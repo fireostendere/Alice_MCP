@@ -154,6 +154,8 @@ class Room:
         self.looks = 0
         self.orders: list[tuple[Any, ...]] = []  # What the station itself was told to do.
         self.level = 4.0
+        self.ducks = False  # Whether the music there becomes softer without her voice.
+        self.music: list[str] = []  # What happened to it, and what Alice was told.
         self.opened = threading.Semaphore(0)
         self.ring: list[str] = []  # What happened to the light of listening,
         self.mouth: list[str] = []  # to that of speaking,
@@ -175,6 +177,27 @@ class Room:
 
     def touched(self) -> None:
         self.hand = True
+
+    def duck(self, on: bool) -> bool:
+        if self.ducks:
+            self.music.append("softer" if on else "as before")
+        return self.ducks
+
+    def pause(self, controller: Any, station_id: str, relay: str,
+              paused: float | None = None) -> None:
+        """What Home Assistant does about it, if it plays."""
+        assert (station_id, relay) == ("kitchen", "http://hub/webhook")
+        assert paused is None or 0.5 < paused < 10
+        self.music.append("pauses" if paused is None else "goes on")
+
+    def makes_way(self, *music: str) -> None:
+        """Exactly this happened to the music since the last time, in this order."""
+        deadline = time.monotonic() + 5
+        while len(self.music) < len(music) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.05)
+        assert self.music == list(music)
+        self.music.clear()
 
     def close(self) -> None:
         self.closed = True
@@ -303,6 +326,7 @@ class Room:
 
     def say(self, controller: Any, station_id: str, order: str, relay: str) -> dict[str, Any]:
         self.orders.append((station_id, order, relay))
+        self.music.append(order)
         if order in {"next", "дальше некуда"}:
             raise SafetyError("synthetic")
         return {"outcome": "sent"}
@@ -329,6 +353,7 @@ def room(monkeypatch: Any) -> Room:
     monkeypatch.setattr(sat.station_commands, "volume", room.volume)
     monkeypatch.setattr(sat.station_commands, "say", room.say)
     monkeypatch.setattr(sat.station_commands, "ask", room.say)
+    monkeypatch.setattr(sat.station_commands, "music", room.pause)
     return room
 
 
@@ -1837,6 +1862,49 @@ def test_a_command_to_the_station_is_carried_out_there_and_the_hub_forgets_it(
     assert '"told", "order": "pause", "outcome": "sent"' in log
     assert '"volume", "outcome": "applied", "before": 7, "now": 6' in log
     assert not any(word in log.casefold() for word in ("громче", "тише", "свет"))
+
+
+@pytest.mark.parametrize("ducks", [False, True])
+@pytest.mark.parametrize("words", ["какая погода", "поставь таймер", "пауза", "лайк", "громче"])
+def test_the_music_makes_way_for_her_and_goes_on_unless_it_was_told_to_end(
+    room: Room, device: sat.Satellite, hub: Hub, words: str, ducks: bool,
+) -> None:
+    room.ducks = ducks
+    softer, before = ("softer", "as before") if ducks else ("pauses", "goes on")
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    room.makes_way()
+    said(heard, (600, 100))
+    room.makes_way(softer)
+    hub.send("voice-stopped", {"timestamp": 1})
+    time.sleep(sat.CALM_S + 0.1)
+    room.makes_way()  # She thinks.
+    if words == "какая погода":
+        room.lasts = 1.0
+        reply(hub, tone(400, 8000, 22050))
+        room.speaks(1)
+        room.makes_way()
+        assert hub.read()[0] == "detection"
+        while hub.read()[0] != "played":
+            pass
+        room.makes_way()  # She might have asked something.
+        room.makes_way(before)
+        return
+    hub.send("transcript", {"text": words})
+    while hub.read()[1] != sat.NOTHING:
+        pass
+    hub.send("error", {"code": "validation-error", "text": "synthetic"})  # To that.
+    if words == "поставь таймер":
+        room.speaks(1)
+        aloud(heard, (1000, 100))
+        assert device.replying  # She has asked for how long, and listens without her name.
+        room.makes_way()
+        hub.send("error", {"code": "stt-no-text-recognized", "text": "synthetic"})
+        room.makes_way(before)
+    elif words == "пауза":
+        room.makes_way("pause", *["as before"] * ducks)
+    else:
+        room.makes_way(before, *["like"] * (words == "лайк"))
 
 
 def test_sound_comes_back_after_a_mute_that_this_program_does_not_remember(

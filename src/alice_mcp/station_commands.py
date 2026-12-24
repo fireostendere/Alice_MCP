@@ -188,10 +188,10 @@ def _allowed(controller: Controller, station_id: str, action: str = "quasar.volu
     return station
 
 
-def _hub(relay: str, station_id: str, **data: Any) -> None:
+def _hub(relay: str, station_id: str, data: dict[str, Any],
+         action: str = "yandex_station.send_command", **only: Any) -> None:
     """One command to the station's own Alice, through the webhook of Home Assistant."""
-    body = json.dumps({"station": station_id, "action": "yandex_station.send_command",
-                       "data": data}).encode()
+    body = json.dumps({"station": station_id, "action": action, "data": data, **only}).encode()
     with urllib.request.urlopen(urllib.request.Request(
             relay, body, {"Content-Type": "application/json"}), timeout=5):
         pass
@@ -242,8 +242,8 @@ def volume(controller: Controller, station_id: str, order: str | float, relay: s
     asked = False
     if relay and word and station.model in KEYED and station.controls.get("max_volume", 30) == 100:
         with contextlib.suppress(OSError):  # Home Assistant is away: the keys are here.
-            _hub(relay, station_id, external={"name": ALICE[word], **(
-                {"payload": {"new_level": int(order)}} if word == "level" else {})})
+            _hub(relay, station_id, {"external": {"name": ALICE[word], **(
+                {"payload": {"new_level": int(order)}} if word == "level" else {})}})
             asked = True
     return _run(controller, station, level, asked)
 
@@ -269,8 +269,22 @@ def _tell(controller: Controller, station: Station, words: str, relay: str) -> d
         return _run(controller, station, "", words=words)
     if not relay:
         raise SafetyError("Home Assistant's link to this station is not configured")
-    _hub(relay, station.id, command="sendText", text=words)
+    _hub(relay, station.id, {"command": "sendText", "text": words})
     return {"outcome": "sent"}
+
+
+def music(controller: Controller, station_id: str, relay: str,
+          paused: float | None = None) -> None:
+    """What plays on a Mini 3 or Mini 3 Pro pauses, or goes on if it has paused in the last so
+    many seconds: Home Assistant knows that, and does nothing otherwise."""
+    _allowed(controller, station_id)
+    if not relay:
+        return
+    if paused is None:
+        _hub(relay, station_id, {}, "media_player.media_pause", state="playing")
+    else:
+        _hub(relay, station_id, {}, "media_player.media_play", state="paused",
+             within=round(paused, 1))
 
 
 def understood(text: str) -> tuple[str, int | None] | None:

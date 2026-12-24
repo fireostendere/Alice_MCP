@@ -141,6 +141,7 @@ SPEAK_S = 150  # The light of such an answer, with the gaps that a slow voice ma
 THINK_S = 60  # And that of one still in the making, which a hub may never give.
 CHIME_S = 150  # Longer than a ring; if that goes on, the light begins anew with the next one.
 LOST_S = 5.0  # The rest of an answer is late by then, or will never come.
+CALM_S = 0.6  # The music goes on so long after the ring went dark: a question may follow.
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
@@ -212,6 +213,20 @@ class Answer:
             peak = max(peak, max(samples), -min(samples))
             yield array("h", (each * voice_player.LOUDEST // peak for each in samples)).tobytes()
             late = time.monotonic() + LOST_S
+
+
+class Wishes(queue.SimpleQueue[str]):
+    """What one effect of the ring shall do, and until when it is lit at most."""
+
+    def __init__(self, seconds: int, stirred: threading.Event) -> None:
+        super().__init__()
+        self.seconds, self.stirred, self.until = seconds, stirred, 0.0
+
+    def put(self, item: str, block: bool = True, timeout: float | None = None) -> None:
+        now = time.monotonic()
+        self.until = now + self.seconds if item == "on" else min(self.until, now)
+        super().put(item)
+        self.stirred.set()
 
 
 def recognized(url: str, pcm: bytes) -> str:
@@ -370,10 +385,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
         # What the effects of the ring shall do, see `glow`: she listens, speaks, thinks, or a
         # timer rings.
-        self.light: queue.SimpleQueue[str] = queue.SimpleQueue()
-        self.mouth: queue.SimpleQueue[str] = queue.SimpleQueue()
-        self.mind: queue.SimpleQueue[str] = queue.SimpleQueue()
-        self.bell: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self.stirred = threading.Event()
+        self.wishes = self.light, self.mouth, self.mind, self.bell = [
+            Wishes(seconds, self.stirred) for seconds in (PHRASE_S, SPEAK_S, THINK_S, CHIME_S)]
+        self.holding = threading.RLock()
+        self.held: float | None = None  # Since when the music is softer or pauses for her.
         self.alarms = alarms.Alarms(state / f"{station_id}.json", self.ring, self.silence,
                              self.attentive, self.overheard, lambda: self.known or self.asking or (
                                  self.hub is not None and not self.free.is_set()),
@@ -381,15 +397,16 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.reminders = reminders.Reminders(state / f"{station_id}.reminders.json",
                                    partial(self.tell, loud=loudness.least),
                                    lambda: self.known or self.asking, self.log, self.closing)
-        self.lamps = [threading.Thread(target=self.glow, args=args, daemon=True) for args in (
-            (self.light, "alice_listening", PHRASE_S, lambda: self.known or self.asking),
-            (self.mouth, "alice_speaking", SPEAK_S,
-             lambda: self.talking.is_set() and not (self.known or self.asking)),
-            (self.mind, "alice_thinking", THINK_S,
-             lambda: not (self.talking.is_set() or self.known or self.asking)),
-            (self.bell, "timer", CHIME_S,
-             lambda: self.alarms.ringing and not (self.talking.is_set() or self.known
-                                                  or self.asking)))]
+        self.lamps = [threading.Thread(target=self.quieten, daemon=True), *(
+            threading.Thread(target=self.glow, args=args, daemon=True) for args in (
+                (self.light, "alice_listening", lambda: self.known or self.asking),
+                (self.mouth, "alice_speaking",
+                 lambda: self.talking.is_set() and not (self.known or self.asking)),
+                (self.mind, "alice_thinking",
+                 lambda: not (self.talking.is_set() or self.known or self.asking)),
+                (self.bell, "timer",
+                 lambda: self.alarms.ringing and not (self.talking.is_set() or self.known
+                                                      or self.asking))))]
         self.listener = threading.Thread(target=self.listen, daemon=True)
 
     def start(self) -> None:
@@ -404,7 +421,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def stop(self) -> None:
         self.closing.set()
         self.idle.set()
-        for wishes in (self.light, self.mouth, self.mind, self.bell):
+        for wishes in self.wishes:
             wishes.put("stop")
         self.shutdown()
 
@@ -531,8 +548,34 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.light.put("off")
         return ended
 
-    def glow(self, wishes: queue.SimpleQueue[str], effect: str, seconds: int,
-             wanted: Callable[[], object]) -> None:
+    def quieten(self) -> None:
+        """While she listens, thinks, speaks or rings, the music of the station's own Alice is
+        softer, as it is for that Alice herself."""
+        while not self.closing.is_set():
+            dark = time.monotonic() - max(wishes.until for wishes in self.wishes)
+            if dark < 0 or dark >= CALM_S:
+                self.hold(dark < 0)
+            self.stirred.wait(None if dark >= CALM_S else CALM_S - dark)
+            self.stirred.clear()
+        self.hold(False)
+
+    def hold(self, on: bool, *, ends: bool = False) -> None:
+        """It becomes softer, or pauses where her voice would be softer, too. Then it is as it
+        was before, unless it was told to end."""
+        with self.holding:
+            held = self.held
+            if on == (held is not None):
+                return
+            self.held = time.monotonic() if on else None
+            try:
+                if not self.voice.duck(on) and not ends:
+                    station_commands.music(
+                        self.controller, self.station_id, self.relay,
+                        None if held is None else time.monotonic() - held + 0.5)
+            except Exception as error:
+                self.log("music not changed", error=_reason(error))
+
+    def glow(self, wishes: Wishes, effect: str, wanted: Callable[[], object]) -> None:
         """One effect of the ring, in a thread of its own. Its player takes seconds to start, so
         the next one already waits on the station; the voice never waits for it."""
         hold: vi.Hold | None = None
@@ -556,8 +599,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                         self.dark(hold)
                         hold, lit = None, False
                     if hold is None and here:
-                        hold = vi.ready(self.controller, self.station_id,
-                                        "purple" if effect == "timer" else GLOW, seconds, effect)
+                        hold = vi.ready(self.controller, self.station_id, "purple" if effect ==
+                                        "timer" else GLOW, wishes.seconds, effect)
                     if hold is not None and wish == "on" and wishes.empty() and wanted():
                         if not hold.start():
                             raise SafetyError("Light player did not start")
@@ -750,6 +793,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def refer(self, request: str, regret: str, hush: threading.Event) -> None:
         """What nobody at home can answer is asked of the station's own Alice; its ring is hers."""
         self.mind.put("off")
+        self.hold(False)  # And so is its music.
         try:
             self.log("asked alice", **station_commands.ask(
                 self.controller, self.station_id, request, self.relay))
@@ -817,11 +861,16 @@ class Satellite(socketserver.ThreadingTCPServer):
         """A command to the station, which carries it out as if it had heard it itself."""
         self.mind.put("off")  # The ring is Quasar's, which shows the new volume there.
         if order in station_commands.WORDS:
-            try:
-                self.log("told", order=order, **station_commands.say(
-                    self.controller, self.station_id, order, self.relay))
-            except Exception as error:
-                self.log("not told", order=order, error=_reason(error))
+            with self.holding:
+                ends = order in {"pause", "stop"}
+                if not ends:
+                    self.hold(False)
+                try:
+                    self.log("told", order=order, **station_commands.say(
+                        self.controller, self.station_id, order, self.relay))
+                except Exception as error:
+                    self.log("not told", order=order, error=_reason(error))
+                self.hold(False, ends=ends)
         elif order == "mute":
             self.muted = self.turn(0, word=order) or self.muted
         else:

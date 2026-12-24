@@ -325,6 +325,20 @@ def test_the_other_models_get_them_through_home_assistant(keyed: House, hub: Any
         sc.say(keyed.controller, "kitchen", "закажи такси", hub.url)
 
 
+def test_music_goes_on_only_if_it_has_paused_for_her(keyed: House, hub: Any) -> None:
+    sc.music(keyed.controller, "kitchen", "")  # Without the link it plays on.
+    sc.music(keyed.controller, "kitchen", hub.url)
+    sc.music(keyed.controller, "kitchen", hub.url, 7.26)
+    assert hub.asked == [
+        {"station": "kitchen", "action": "media_player.media_pause", "data": {},
+         "state": "playing"},
+        {"station": "kitchen", "action": "media_player.media_play", "data": {},
+         "state": "paused", "within": 7.3}]
+    keyed.controls["allowed_actions"] = ["alice.ask"]
+    with pytest.raises(SafetyError):
+        sc.music(keyed.controller, "kitchen", hub.url)
+
+
 def test_alice_changes_the_volume_herself_in_one_jump(keyed: House, hub: Any) -> None:
     for order, word, name, payload in (
             ("louder", "", "sound_louder", {}), ("quieter", "", "sound_quiter", {}),

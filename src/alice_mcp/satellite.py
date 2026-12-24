@@ -93,10 +93,13 @@ PAUSE, OVER, OPEN = SECOND // 4, SECOND * 3 // 5, SECOND * 6 // 5
 GOES_ON = re.compile(
     r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
     r"|включи|выключи|поставь|сделай|установи|напомни|мне|меня|скажи|расскажи|добавь|разбуди"
-    r"|будильник|таймер|список|покупок)\W*$", re.IGNORECASE)
+    r"|будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
 ECHO = SECOND * 3 // 20  # So long after her name its last sound may still be taken for a word,
 ECHOED = re.compile(r"^\W*(?:в?е?[гк]а|vega|g)\b\W*", re.IGNORECASE)  # like one of these.
 NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only cancels.
+# How Home Assistant says that it knows no such request or no such thing: Alice may.
+UNABLE = re.compile(r"Обращение не распознано|Нет (?:зоны|этажа|объект)|Отсутству[ею]т |Доступ к "
+                    r"|Дублирование названий|Запросу соответствует|Функция не поддерживается")
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
 # What needs no name while she speaks or rings.
 QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "пауза": "stop", "тише": "quieter",
@@ -287,13 +290,15 @@ class Satellite(socketserver.ThreadingTCPServer):
                  quick: Callable[[bytes], tuple[str, float]],
                  synthesized: Callable[[str], Iterable[tuple[int, bytes]]],
                  chime: tuple[int, bytes], state: Path, relay: str,
-                 people: owners.Owners | None = None) -> None:
+                 people: owners.Owners | None = None, refers: bool = False) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
         self.recognized, self.quick, self.synthesized = recognized, quick, synthesized
         self.chime = chime  # The rate and sound of a ring.
-        self.relay = relay  # The hub's webhook for the words of station_commands.say.
+        self.relay = relay  # The hub's webhook for what station_commands says to Alice.
+        # Whether she is asked what the hub does not understand: this, whose regret is dropped.
+        self.refers, self.request, self.dropped = refers, "", False
         self.turning = threading.Lock()
         self.muted: float | None = None  # The level before «выключи звук».
         self.hub: _Connection | None = None  # The one connection that runs this satellite.
@@ -437,6 +442,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.write_down()
             if kind == "error":
                 self.free.set()
+                self.dropped = False
                 if data.get("code") != "validation-error":  # That one only answers NOTHING.
                     self.mind.put("off")
             if (replies := self.replies) is not None:
@@ -446,25 +452,33 @@ class Satellite(socketserver.ThreadingTCPServer):
             elif kind == "transcript" and not (self.taken or self.replying):
                 self.do(peer, str(data["text"]))
         elif kind == "synthesize":
-            self.script = _words(str(data["text"]))
-            self.question = str(data["text"]).rstrip(' "»)').endswith("?")
+            answer = str(data["text"])
+            self.script = _words(answer)
+            self.question = answer.rstrip(' "»)').endswith("?")
+            request, self.request = self.request, ""
+            if self.refers and request and UNABLE.match(answer):
+                self.dropped = True
+                threading.Thread(target=self.refer, args=(request, answer, self.hush),
+                                 daemon=True).start()
         elif kind == "audio-start":
             if (data["width"], data["channels"]) != (2, 1) or not 16000 <= data["rate"] <= 48000:
                 raise ValueError
             self.answer.end()
             self.answer = Answer(data["rate"], self.hush)
-            if self.known and not self.free.is_set():  # Her name was said since that question.
+            # Or her name was said since that question.
+            if self.dropped or self.known and not self.free.is_set():
                 self.answer.hush = threading.Event()
                 self.answer.hush.set()
+            self.dropped = False
             self.speech.put(self.answer)
         elif kind == "audio-chunk":
             self.answer.add(payload)
         elif kind == "audio-stop":
-            answer = self.answer
-            if self.known or not answer.hush.is_set():
+            spoken = self.answer
+            if self.known or not spoken.hush.is_set():
                 self.free.set()  # Else the next question has begun, and waits for its own.
-            answer.end()
-            answer.over.add_done_callback(partial(self.played, peer, self.question, answer.hush))
+            spoken.end()
+            spoken.over.add_done_callback(partial(self.played, peer, self.question, spoken.hush))
         elif kind in {"timer-started", "timer-updated", "timer-cancelled", "timer-finished"}:
             self.alarms.timer(kind, data)
 
@@ -686,10 +700,21 @@ class Satellite(socketserver.ThreadingTCPServer):
         return None if order is None else partial(self.obey, *order)
 
     def do(self, hub: _Connection, said: str) -> None:
+        self.request = said
         if (work := self.own(said)) is not None:
             hub.send("run-pipeline", NOTHING)  # The hub need not think about it.
             # In a thread: what the hub says to that must be read before the next phrase.
             threading.Thread(target=work, daemon=True).start()
+
+    def refer(self, request: str, regret: str, hush: threading.Event) -> None:
+        """What nobody at home can answer is asked of the station's own Alice; its ring is hers."""
+        self.mind.put("off")
+        try:
+            self.log("asked alice", **station_commands.ask(
+                self.controller, self.station_id, request, self.relay))
+        except Exception as error:
+            self.log("alice not asked", error=_reason(error))
+            self.say(regret, hush)
 
     def attend(self, hub: _Connection) -> None:
         """In every pause the home's recognizer writes down what was said so far. A command as
@@ -999,6 +1024,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.patience = REPLY if self.replying else QUIET
         self.command, self.asked, self.said = None, 0, False
         self.asking, self.taken = True, False
+        self.request, self.dropped = "", False
         self.forget()
         if called:
             hub.send("detection", {"name": WORD})
@@ -1230,6 +1256,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owners", type=Path, metavar="MODEL",
                         help="A speaker model for sherpa-onnx: with it she gets to know the "
                              "voices of the home (docs/SMART_HOME.md)")
+    parser.add_argument("--ask-alice", action="store_true",
+                        help="What Home Assistant does not understand is asked of the station's "
+                             "own Alice: the words of such a request go to Yandex")
     parser.epilog = ("ALICE_HUB_COMMANDS is Home Assistant's webhook that passes the volume, "
                      "«пауза» and the like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md)")
     args = parser.parse_args(argv)
@@ -1259,7 +1288,7 @@ def main(argv: list[str] | None = None) -> int:
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
-                         os.environ.get("ALICE_HUB_COMMANDS", ""), people)
+                         os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

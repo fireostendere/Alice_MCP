@@ -36,9 +36,13 @@ intents:
         slots: {list: "todo.dela"}
   VegaListDone:
     data:
-      - sentences: ["(вычеркни|отметь) {vega_text:item} (в|из) {vega_list:list}"]
+      - sentences:
+          - "(вычеркни|отметь) {vega_text:item} (в|из) {vega_list:list}"
+          - "(вычеркни|отметь) (в|из) {vega_list:list} {vega_text:item}"
         slots: {gone: "no"}
-      - sentences: ["(удали|убери|сотри) {vega_text:item} из {vega_list:list}"]
+      - sentences:
+          - "(удали|убери|сотри) {vega_text:item} из {vega_list:list}"
+          - "(удали|убери|сотри) из {vega_list:list} {vega_text:item}"
         slots: {gone: "yes"}
   VegaListClear:
     data:

@@ -113,6 +113,8 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --ring /PRIVATE/timer.wav --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
+`--ask-alice` is a choice of its own ([below](#what-nobody-at-home-can-answer)).
+
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
 loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
 
@@ -353,6 +355,27 @@ The built-in Russian sentences miss «таймер на час» and «скол�
 [`vega_timers.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_timers.yaml), with a
 `HassNevermind` sentence that keeps Home Assistant from asking a language model about alarms
 before the satellite cancels its run.
+
+### What nobody at home can answer
+
+This program is asked first, then Home Assistant. With `--ask-alice` what neither of them
+understands, like «включи джаз», «закажи такси» or «кто такой Пушкин», goes as text to the station's
+own Alice, who answers there as if she had been asked:
+
+- Give the stations an Assist pipeline of their own whose conversation agent is *Home Assistant*:
+  it says within 0.05 s that it does not understand. A language model has something to say about
+  everything, so with one as the agent nothing reaches Alice.
+- The sign is Home Assistant's own Russian sentence, like «Обращение не распознано» or «Отсутствует
+  объект …», which is then not spoken. A device that Home Assistant knows and cannot switch is
+  still reported by «Вега».
+- **The words of such a request go to Yandex**, as after «Алиса», and no others do. Without the
+  option «Вега» says that she did not understand.
+- A Mini 3 and a Mini 3 Pro get the words through the webhook above, a Mini 1 through
+  `quasar_client`, which takes 160 bytes, about 80 Russian letters. If they cannot be handed over,
+  she speaks Home Assistant's sentence after all.
+- In a rehearsal on 2026-12-24 with the real Home Assistant and recognizer four such requests were
+  on their way 0.15–0.95 s after their last word. How Alice answers them on a station has not been
+  heard yet.
 
 ### Whose voice it is
 

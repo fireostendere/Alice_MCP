@@ -303,7 +303,7 @@ class Room:
 
     def say(self, controller: Any, station_id: str, order: str, relay: str) -> dict[str, Any]:
         self.orders.append((station_id, order, relay))
-        if order == "next":
+        if order in {"next", "дальше некуда"}:
             raise SafetyError("synthetic")
         return {"outcome": "sent"}
 
@@ -328,6 +328,7 @@ def room(monkeypatch: Any) -> Room:
     monkeypatch.setattr(sat.vi, "ready", room.light)
     monkeypatch.setattr(sat.station_commands, "volume", room.volume)
     monkeypatch.setattr(sat.station_commands, "say", room.say)
+    monkeypatch.setattr(sat.station_commands, "ask", room.say)
     return room
 
 
@@ -572,6 +573,8 @@ def test_called_but_asked_for_nothing_it_goes_back_to_sleep(
             [sound if after == "noise" else 100] * 300):
         heard(tone(10, level))
         asking.append(device.asking)
+        if asking.count(True) == 1 and asking[-1]:  # As a rule the light has seconds to follow.
+            room.shows("ready", "on")
         if after == "speech" and len(asking) == 630:  # The hub is slow to notice it.
             hub.send("voice-started", {"timestamp": 1})
             events += until("noticed")
@@ -580,7 +583,7 @@ def test_called_but_asked_for_nothing_it_goes_back_to_sleep(
     slept = 10 * (asking.index(True) + asked.index(False) + 1) if False in asked else None
     assert slept == (ends and 1000 + ends)  # Counted from the moment the ring lit.
     assert room.asked == []
-    room.shows("ready", "on", *(["again"] if ends else []))
+    room.shows(*(["again"] if ends else []))
     # Finished, the hub would answer the last sound of the name: that run is cancelled.
     cancelled = {"start_stage": "tts", "end_stage": "tts"}
     last = {"speech": "audio-chunk", "a short word": "audio-stop"}.get(after, cancelled)
@@ -659,6 +662,7 @@ def silence_before_its_end(device: sat.Satellite, hub: Hub, level: int) -> int:
 
 
 @pytest.mark.parametrize("words, waits", [
+    ("громкость", 1200),
     ("Какая завтра погода", 600), ("поставь таймер на", 1200)])
 def test_a_request_is_over_soon_after_its_last_word(
     room: Room, device: sat.Satellite, hub: Hub, words: str, waits: int,
@@ -1715,6 +1719,44 @@ def test_a_stop_that_the_hub_understood_ends_a_ring_and_its_thinking(
     ended(device, room)
     hub.send("transcript", {"text": "включи свет"})
     assert hub.quiet()  # Anything else is the hub's to answer.
+
+
+UNKNOWN = "Обращение не распознано"  # As Home Assistant 2026.12 says it.
+
+
+def test_what_the_hub_does_not_understand_is_asked_of_alice(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    device.refers = True
+    listening(room, hub)
+    for request, answer in [("включи джаз", UNKNOWN),
+                            ("включи торшер", "Отсутствует объект торшер"),
+                            ("сколько таймеров", "Таймеры отсутствуют.")]:
+        hub.send("transcript", {"text": request})
+        hub.send("synthesize", {"text": answer, "voice": None})
+        reply(hub, tone(400, 8000, 22050))
+        assert hub.read()[0] == "played"  # The hub waits for that in any case.
+    room.obeys(("kitchen", "включи джаз", "http://hub/webhook"),
+               ("kitchen", "включи торшер", "http://hub/webhook"))
+    room.speaks(1)  # Only the last one is an answer.
+    log = capfd.readouterr().err
+    assert log.count('"asked alice"') == 2 and "джаз" not in log
+
+
+def test_a_request_that_alice_cannot_get_is_answered_with_the_hubs_regret(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    listening(room, hub)
+    for refers in (True, False):  # Or if this station may not ask her at all.
+        device.refers = refers
+        hub.send("transcript", {"text": "дальше некуда"})
+        hub.send("synthesize", {"text": UNKNOWN, "voice": None})
+        reply(hub, tone(400, 8000, 22050))
+        assert hub.read()[0] == "played"
+        room.speaks(1 if refers else 2)
+    room.obeys(("kitchen", "дальше некуда", "http://hub/webhook"))
+    assert capfd.readouterr().err.count("alice not asked") == 1
+    assert [rate for rate, _ in room.played] == [16000, 22050]  # In her own voice at first.
 
 
 def test_a_command_to_the_station_is_carried_out_there_and_the_hub_forgets_it(

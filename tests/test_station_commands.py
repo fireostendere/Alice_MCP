@@ -294,6 +294,30 @@ def test_the_mini_1_gets_only_fixed_words(typed: House) -> None:
     assert not list(Path("/tmp").glob("alice-mcp-quasar.*"))  # The client leaves the station.
 
 
+def test_a_request_reaches_alice_in_the_words_it_was_said_in(house: House, hub: Any) -> None:
+    # A number or a plus at its beginning is no volume.
+    for said, sent in [("92 евро — сколько в рублях?", "92 евро — сколько в рублях?"),
+                       ("+7 что за код", "+7 что за код"), ("громче", "громче"),
+                       (' включи "Чайф"\\\n', "включи Чайф")]:
+        assert sc.ask(house.controller, "kitchen", said, hub.url) == {"outcome": "sent"}
+        if house.station.model == sc.MINI1:
+            assert (house.path / "typed").read_text().splitlines()[-1] == f"--send-text {sent}"
+        else:
+            assert hub.asked[-1] == for_alice(command="sendText", text=sent)
+    long = "расскажи сказку " * 6
+    if house.station.model == sc.MINI1:  # Half a request may be another one.
+        with pytest.raises(SafetyError):
+            sc.ask(house.controller, "kitchen", long, hub.url)
+        assert len((house.path / "typed").read_text().splitlines()) == 4
+    else:
+        sc.ask(house.controller, "kitchen", long, hub.url)
+        with pytest.raises(SafetyError):
+            sc.ask(house.controller, "kitchen", "привет")
+    house.controls["allowed_actions"] = ["quasar.volume"]
+    with pytest.raises(SafetyError):
+        sc.ask(house.controller, "kitchen", "привет", hub.url)
+
+
 def test_the_other_models_get_them_through_home_assistant(keyed: House, hub: Any) -> None:
     assert sc.say(keyed.controller, "kitchen", "next", hub.url) == {"outcome": "sent"}
     assert hub.asked == [for_alice(command="sendText", text="дальше")]

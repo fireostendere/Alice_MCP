@@ -5,9 +5,10 @@ Mini 3 and Mini 3 Pro get them over Home Assistant's own link to the station
 (docs/SMART_HOME.md): the volume as the very orders that Alice gives it, in one jump, and the
 rest as words. Without the link presses of their own touch keys set the volume. Mini 1 has
 neither: the pinned client (quasar_client) types all of them to its Alice. On every model her
-local quick commands get the words before the cloud does. Nothing stays on a station, and no text
-but the fixed WORDS is ever sent. The caller has checked the firmware: the microphone that heard
-the command opens (wake_stream) on no other than the pinned one.
+local quick commands get the words before the cloud does. The same two ways carry a whole request
+(`ask`), which she answers through Yandex's cloud; nobody else sends anything but the fixed WORDS.
+Nothing stays on a station. The caller has checked the firmware: the microphone that heard the
+command opens (wake_stream) on no other than the pinned one.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ KEYED = {
 WORDS = {"pause": "пауза", "stop": "стоп", "resume": "продолжи", "next": "дальше",
          "previous": "назад", "bluetooth_on": "включи блютуз", "bluetooth_off": "выключи блютуз",
          "like": "лайк", "dislike": "дизлайк"}
+TYPED_MOST = 160  # Bytes that the pinned client takes.
 # How people say them, as the home's recognizer (GigaAM-v4) writes that, slips included.
 # «Да», «так», «га», «ка», «я» and «вау» are often all it hears of the end of «Вега».
 _EMPTY = {"пожалуйста", "вега", "vega", "ну", "а", "да", "так", "га", "ка", "я", "вау"}
@@ -78,7 +80,8 @@ ERRORS = frozenset({"keys_missing", "level_unreadable", "not_confirmed", "quasar
                     "temporary_path_busy", "artifact_changed", "not_sent"})
 HEAD = r'''exec 2>/dev/null
 LC_ALL=C; export LC_ALL
-order=$1; most=$2; scale=$3; asked=$4; size=$5; pin=$6  # Levels here are halves of Alice's.
+# Levels here are halves of Alice's.
+order=$1; most=$2; scale=$3; asked=$4; size=$5; pin=$6; words=$7
 no() {
  printf '{"outcome":"%s","error_code":"%s"%s}\n' "$1" "$2" "${was:+,\"before\":$was}"; exit 0
 }
@@ -149,10 +152,7 @@ head -c "$size" >"$dir/client"
 [ "$(sha256sum "$dir/client" | cut -d ' ' -f 1)" = "$pin" ] || no blocked artifact_changed
 chmod 500 "$dir/client"
 tell() { "$dir/client" "$1" "$2" >/dev/null || no unknown not_sent; }
-case "$order" in
- louder|quieter|+*|[0-9]*) ;;
- *) tell --send-text "$order"; printf '{"outcome":"sent"}\n'; exit 0;;
-esac
+[ -z "$words" ] || { tell --send-text "$words"; printf '{"outcome":"sent"}\n'; exit 0; }
 at() {  # The file is rewritten in place: for a moment it may be empty.
  raw=$(cat /data/quasar/last_vendor_volume)
  case "$raw" in ''|*[!0-9]*) return 1;; esac
@@ -180,9 +180,9 @@ done
 ''' + DONE
 
 
-def _allowed(controller: Controller, station_id: str) -> Station:
+def _allowed(controller: Controller, station_id: str, action: str = "quasar.volume") -> Station:
     station = controller.station(station_id)
-    controls._check_permission(controller, station, "quasar.volume")
+    controls._check_permission(controller, station, action)
     if not station.preauthorize_all_actions:
         raise SafetyError("Station has no standing authorization; nothing was changed")
     return station
@@ -197,15 +197,15 @@ def _hub(relay: str, station_id: str, **data: Any) -> None:
         pass
 
 
-def _run(controller: Controller, station: Station, order: str,
-         asked: bool = False) -> dict[str, Any]:
+def _run(controller: Controller, station: Station, order: str, asked: bool = False,
+         words: str = "") -> dict[str, Any]:
     client, scale = b"", KEYED.get(station.model, ())
     if station.model == MINI1:
         if "quasar_client" not in station.controls:
             raise SafetyError("Mini 1 needs the private quasar_client (docs/CONTROLS.md)")
         client = read_pinned(Path(station.controls["quasar_client"]), CLIENT_SHA256, 64 * 1024)
     args = (order, station.controls.get("max_volume", 30) // 5, " ".join(map(str, scale)),
-            int(asked), len(client), CLIENT_SHA256)
+            int(asked), len(client), CLIENT_SHA256, words)
     raw = controller.runner(_ssh(station), SSHInput(
         "sh -c " + shlex.quote(TYPED if client else KEYS) + " sh "
         + " ".join(shlex.quote(str(arg)) for arg in args), client))
@@ -251,14 +251,25 @@ def volume(controller: Controller, station_id: str, order: str | float, relay: s
 def say(controller: Controller, station_id: str, order: str, relay: str = "") -> dict[str, Any]:
     """One of the WORDS to the station's own Alice; `relay` is the webhook that passes it on to
     a Mini 3 or Mini 3 Pro. Only the sending is known: there is no state here to read back."""
-    station = _allowed(controller, station_id)
     if order not in WORDS:
         raise SafetyError("Not a quick command")
+    return _tell(controller, _allowed(controller, station_id), WORDS[order], relay)
+
+
+def ask(controller: Controller, station_id: str, request: str, relay: str = "") -> dict[str, Any]:
+    """This request to the station's own Alice, who answers it there as if she had heard it."""
+    words = " ".join(re.sub(r'[\x00-\x1f\x7f"\\]', " ", request).split())
+    return _tell(controller, _allowed(controller, station_id, "alice.ask"), words, relay)
+
+
+def _tell(controller: Controller, station: Station, words: str, relay: str) -> dict[str, Any]:
     if station.model == MINI1:
-        return _run(controller, station, WORDS[order])
+        if len(words.encode()) > TYPED_MOST:
+            raise SafetyError("Too long a request for this station")
+        return _run(controller, station, "", words=words)
     if not relay:
         raise SafetyError("Home Assistant's link to this station is not configured")
-    _hub(relay, station_id, command="sendText", text=WORDS[order])
+    _hub(relay, station.id, command="sendText", text=words)
     return {"outcome": "sent"}
 
 

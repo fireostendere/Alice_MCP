@@ -1876,7 +1876,9 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     room.obeys(("kitchen", "включи джаз", "http://hub/webhook"),
                ("kitchen", "включи торшер", "http://hub/webhook"))
     room.speaks(1)  # Only the last one is an answer.
-    log = capfd.readouterr().err
+    log, deadline = "", time.monotonic() + 5
+    while log.count('"asked alice"') < 2 and time.monotonic() < deadline:
+        log += capfd.readouterr().err
     assert log.count('"asked alice"') == 2 and "джаз" not in log
 
 

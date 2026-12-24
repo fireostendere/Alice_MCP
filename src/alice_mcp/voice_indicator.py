@@ -45,16 +45,17 @@ LOG = logging.getLogger(__name__)
 IDLE = "01" + "00" * 18
 STALE_S = 15.0  # The plugin rewrites its state every 5 s; older means no opencode is there.
 POLL_S = 0.25
-PATTERN_LIMIT = 32768
+PATTERN_LIMIT = 60000
 HEADERS = frozenset({"gammacorrection", "loop"})
 FRAME = re.compile(r"(?:(?:[0-9A-Fa-f]{6}[ \t]+){6}|(?:[0-9A-Fa-f]{6}[ \t]+){16})[0-9]{1,6}")
+FADE = re.compile(r"gradient 0 [0-9A-Fa-f]{6} 1 [0-9A-Fa-f]{6} [0-9]{1,6}|smooth [0-9]{1,3}")
 STOCK = {"station-mini": "", "station-mini3": "oknix/", "station-mini3-pro": "ring/"}
 # The stock effects that can wait side by side, and the station's folder of each.
 EFFECTS = {"alice_listening": "indicator", "alice_speaking": "speaking",
-           "alice_thinking": "thinking"}
+           "alice_thinking": "thinking", "timer": "timer"}
 # Whose light each of them puts out when it begins: her name comes before everything.
-ENDS = {"alice_listening": "speaking thinking", "alice_speaking": "thinking",
-        "alice_thinking": "indicator"}
+ENDS = {"alice_listening": "speaking thinking timer", "alice_speaking": "thinking timer",
+        "alice_thinking": "indicator", "timer": "speaking thinking"}
 COLORS = {"red": "ff0000"}
 ERRORS = frozenset({"not_owner", "invalid_request", "runtime_tools_missing", "firmware_mismatch",
                     "led_util_missing", "pattern_missing", "tmpfs_unavailable",
@@ -185,8 +186,8 @@ stop() {
                 "$PLAYER" "$DIR/off.led" </dev/null >/dev/null 2>&1 &
             fi
             sleep 1
-            quit || return 1
         fi
+        quit || return 1
     fi
     if [ -e "$DIR" ] || [ -L "$DIR" ]; then
         private_dir && rm -f "$DIR/indicator.led" "$DIR/off.led" "$DIR/wait.led" "$DIR/on" &&
@@ -206,7 +207,7 @@ read|read_verified)
     P=$Q/ledpatterns/__STOCK____EFFECT__.led
     [ -f "$P" ] && [ ! -L "$P" ] || blocked pattern_missing
     printf 'outcome=ready\n'
-    head -c 32769 "$P"
+    head -c 60001 "$P"
     ;;
 cleanup)
     if stop; then left=0; else left=1; fi
@@ -337,7 +338,8 @@ def recolor(text: str, color: str) -> str:
         if len(words) <= 1 and (not words or words[0] in HEADERS):
             out.append(" ".join(words))
             continue
-        if not FRAME.fullmatch(" ".join(words)):
+        if not FRAME.fullmatch(" ".join(words)) and (
+                target is not None or not FADE.fullmatch(" ".join(words))):
             raise ValueError("unknown pattern line")
         frames += 1
         if target is not None:
@@ -392,6 +394,7 @@ def read_pattern(runner: Runner, station: Station, *, verified: bool = False,
     head, _, text = raw.partition("\n")
     if head != "outcome=ready":
         raise SafetyError(_result(raw).get("error_code", "pattern_unavailable"))
+    text = re.sub("(?m)^#.*\n?", "", text)
     recolor(text, "purple")
     return text
 

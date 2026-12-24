@@ -13,20 +13,17 @@ import os
 import re
 import threading
 import time
-from array import array
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from alice_mcp import owned_jobs
 from alice_mcp import realtime_voice as rv
-from alice_mcp import wake_listen as wl
 
 RING_S = 600.0  # As stock Alice's `alarmTimerTimeoutSec`: whoever is there has stopped it by then.
-RISE_S = 120.0  # She takes two minutes to get loud, too.
-PAUSE_S = 1.5  # After each ring, to say «стоп» in.
+PAUSE_S = 1.5  # So long after a ring that could not sound comes the next one.
+SOON_S = 15.0  # So long before it rings its light and the ear for «стоп» get ready.
 PHRASE_S = 20.0  # A ring waits while somebody talks to the station, but never longer.
 ECHO_S = 5.0  # The «стоп» that ended a ring may arrive once more, through the hub.
 LATE_S = 3600.0  # What came due while this program was down still rings, if not later than this.
@@ -107,13 +104,6 @@ def spoken(at: datetime, now: datetime) -> str:
     return ("сегодня, " if at.date() == now.date() else "завтра, ") + hours(at)
 
 
-def siren(elapsed: float) -> bytes:
-    """Three seconds, at first an eighth as loud as the station's player allows."""
-    loud = 2 ** (3 * min(elapsed / RISE_S, 1) - 3)
-    samples = array("h", owned_jobs.siren_wav(wl.RATE)[44:])
-    return array("h", (int(sample * loud) for sample in samples)).tobytes() * 3
-
-
 def saved(path: Path, content: object) -> bool:
     """Whether it is on disk now, whole: a power cut must not leave an empty file."""
     draft = path.with_suffix(".new")
@@ -159,16 +149,20 @@ class Kept:
 class Alarms(Kept):
     """What one station has to ring for, and the ringing.
 
-    `play` rings once on that station, `loud` keeps it loud enough for that, `hear` tells what
-    was said there in the last seconds, `busy` whether somebody is talking to it right now.
+    `play` rings once on that station, and is told for how long an alarm has rung, or None for a
+    timer; `silence` ends that sound. `attentive` has its light and its ear ready from shortly
+    before, `hear` tells what was said there in the last seconds, `busy` whether somebody is
+    talking with it right now.
     """
 
-    def __init__(self, path: Path, play: Callable[[bytes], object],
-                 loud: Callable[[], AbstractContextManager[None]], hear: Callable[[], str],
+    def __init__(self, path: Path, play: Callable[[float | None], object],
+                 silence: Callable[[], None],
+                 attentive: Callable[[], AbstractContextManager[None]], hear: Callable[[], str],
                  busy: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
                  now: Callable[[], float] = time.time) -> None:
         super().__init__(path, log, now, LATE_S)
-        self.play, self.loud, self.hear, self.busy = play, loud, hear, busy
+        self.play, self.silence, self.attentive = play, silence, attentive
+        self.hear, self.busy = hear, busy
         self.closing = closing
         self.hushed = -ECHO_S
 
@@ -241,42 +235,56 @@ class Alarms(Kept):
         return f"Отменён будильник на {spoken(at, datetime.fromtimestamp(self.now()))}."
 
     @property
-    def ringing(self) -> bool:
-        return any(due <= self.now() for due in self.due.values())
+    def ringing(self) -> set[str]:
+        """The keys of all that rings now."""
+        return {key for key, due in self.due.items() if due <= self.now()}
+
+    @property
+    def soon(self) -> bool:
+        return any(due <= self.now() + SOON_S for due in self.due.values())
 
     def hush(self, why: str) -> None:
         """Ends what rings now; what is due later stays."""
         self.log(why)
         self.hushed = time.monotonic()
-        self.change({key for key, due in self.due.items() if due <= self.now()})
+        self.change(self.ringing)
+        self.silence()
 
     def run(self) -> None:
         """The clock, in a thread of its own."""
         while not self.closing.wait(0.2):
-            if self.ringing:
-                with self.loud():
-                    self.ring()
+            if self.soon:
+                with self.attentive():
+                    while self.soon and not self.closing.wait(0.02):
+                        if self.ringing:
+                            self.ring()
 
     def ring(self) -> None:
-        """Louder and louder, until somebody says «стоп», but never for ever."""
+        """Over and over, until somebody says «стоп», but never for ever."""
         self.log("ringing")
         began = time.monotonic()
-        while self.ringing and not self.closing.is_set():
+        while (ringing := self.ringing) and not self.closing.is_set():
             elapsed = time.monotonic() - began
             if elapsed > RING_S:
                 return self.hush("nobody stopped it")
             try:
-                self.play(siren(elapsed))
-                for pause in (0.0, PAUSE_S):  # What was said over the ring, then what after it.
-                    self.rest(pause)
-                    if self.ringing and STOP.search(" ".join(_words(self.hear()))):
-                        self.hush("stopped")
+                self.play(elapsed if all(key.startswith(ALARM) for key in ringing) else None)
+                threading.Thread(target=self.listen, daemon=True).start()
+                spoken = time.monotonic()
+                while self.ringing and self.busy() and time.monotonic() - spoken < PHRASE_S:
+                    if self.closing.wait(0.05):
+                        return
             except Exception as error:  # Whatever failed, the next ring may be heard.
                 self.log("ring failed", error=type(error).__name__)
-                self.closing.wait(PAUSE_S)
+            self.closing.wait(began + elapsed + PAUSE_S - time.monotonic())
 
-    def rest(self, pause: float) -> None:
-        began = time.monotonic()
-        while self.ringing and time.monotonic() - began < (PHRASE_S if self.busy() else pause):
-            if self.closing.wait(0.05):
-                return
+    def listen(self) -> None:
+        """What was said over the last ring: the ear beside it knows fewer words. The next one
+        does not wait for this."""
+        try:
+            stop = STOP.search(" ".join(_words(self.hear())))
+        except Exception as error:
+            self.log("not heard", error=type(error).__name__)
+        else:
+            if stop and self.ringing:
+                self.hush("stopped")

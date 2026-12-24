@@ -15,6 +15,7 @@ import time
 from array import array
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,13 +24,20 @@ from alice_mcp import voice_player
 from alice_mcp.core import Controller, SafetyError
 
 SOURCE = Path(voice_player.__file__).parent / "native/voice_player.c"
+SCALE = voice_player.loudness.SCALE["station-mini3"]
 # A card with about 0.1 s of memory that begins to sound, in real time, only when this is full,
 # as a Mini 1's does: what it was told and what it sounded.
 CARD = r'''
+#define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
+#include <sound/asound.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 enum { MEMORY = 5000 };
@@ -84,6 +92,43 @@ long snd_pcm_writei(void *pcm, const void *data, unsigned long frames) {
 int snd_pcm_prepare(void *pcm) { (void)pcm; note("late"); written = 0; began = 0; return 0; }
 int snd_pcm_drop(void *pcm) { (void)pcm; return 0; }
 int snd_pcm_close(void *pcm) { (void)pcm; note("closed"); return 0; }
+/* Preloaded, it is a mixer, too: its volume is a file, which the test may change as Quasar does. */
+static int mixer = -1;
+int open(const char *path, int flags, ...) {
+    va_list rest;
+    va_start(rest, flags);
+    int mode = va_arg(rest, int);
+    va_end(rest);
+    if (!strcmp(path, "/dev/snd/controlC0"))
+        return mixer = (int)syscall(SYS_openat, AT_FDCWD, getenv("CARD_VOLUME"), flags, mode);
+    if (!strcmp(path, "/proc/asound/card0/pcm0p/sub0/status")) path = getenv("CARD_STATUS");
+    return (int)syscall(SYS_openat, AT_FDCWD, path, flags, mode);
+}
+int ioctl(int file, unsigned long order, ...) {
+    va_list rest;
+    va_start(rest, order);
+    void *data = va_arg(rest, void *);
+    va_end(rest);
+    if (file < 0 || file != mixer) return (int)syscall(SYS_ioctl, file, order, data);
+    char text[16] = "", told[32];
+    struct snd_ctl_elem_info *about = data;
+    long *value = ((struct snd_ctl_elem_value *)data)->value.integer.value;
+    if (order == SNDRV_CTL_IOCTL_ELEM_INFO) {
+        if (strcmp((char *)about->id.name, "Master")) return errno = ENOENT, -1;
+        about->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+        about->count = 2;
+    } else if (order == SNDRV_CTL_IOCTL_ELEM_READ) {
+        if (pread(file, text, 15, 0) < 1) return -1;
+        value[0] = value[1] = atol(text);
+    } else {
+        if (order != SNDRV_CTL_IOCTL_ELEM_WRITE || value[0] != value[1]) return -1;
+        snprintf(told, sizeof told, "volume=%ld", value[0]);
+        note(told);
+        snprintf(text, sizeof text, "%-4ld", value[0]);
+        if (pwrite(file, text, 4, 0) != 4) return -1;
+    }
+    return 0;
+}
 '''
 
 
@@ -99,7 +144,9 @@ class Card:
         self.log.write_text("spotted стоп, long ago\n")
         self.environment = {**os.environ, "CARD_BUSY": str(folder / "busy"),
                             "CARD_NOTES": str(folder / "notes"),
-                            "CARD_SOUND": str(folder / "sound")}
+                            "CARD_SOUND": str(folder / "sound"),
+                            "CARD_STATUS": str(folder / "status"),
+                            "CARD_VOLUME": str(folder / "volume")}
 
     def notes(self) -> list[str]:
         return (self.folder / "notes").read_text().split()
@@ -134,11 +181,11 @@ def card(built: Path, tmp_path: Path) -> Card:
 class Player:
     """The program itself, without a host."""
 
-    def __init__(self, card: Card, *own: str) -> None:
+    def __init__(self, card: Card, *own: str, first: str = "ready") -> None:
         self.process = subprocess.Popen(
             [card.player, card.log, card.library, *own], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, env=card.environment)
-        assert self.says() == "ready"
+        assert self.says() == first
 
     def says(self) -> str:
         assert self.process.stdout is not None
@@ -152,6 +199,96 @@ class Player:
     def sound(self, pcm: bytes) -> None:
         for at in range(0, len(pcm), 2048):
             self.hears("A", len(pcm[at:at + 2048]), pcm[at:at + 2048])
+
+
+@pytest.fixture
+def mixer(card: Card) -> Iterator[tuple[Path, Player]]:
+    """A station at volume 32 of its own."""
+    volume = card.folder / "volume"
+    volume.write_text("32  ")
+    card.environment["LD_PRELOAD"] = str(card.library)
+    player = Player(card, first="level 32")
+    assert player.says() == "ready"
+    yield volume, player
+    player.process.kill()
+    player.process.wait()
+
+
+def test_an_answer_has_a_volume_of_its_own_and_leaves_the_stations_as_it_was(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    player.hears("B", 22050)
+    player.hears("V", 32 << 16 | 27)
+    assert card.notes() == []  # Not before she speaks.
+    player.sound(tone(0.3))
+    player.hears("E")
+    assert [player.says() for _ in range(3)] == ["loud 27", "playing", "done"]
+    assert card.notes() == ["default", "volume=27", "closed", "volume=32"]
+    player.hears("K")  # What it does itself is no news.
+    volume.write_text("20  ")
+    player.hears("K")
+    assert player.says() == "level 20"
+
+
+def test_a_volume_that_somebody_else_changes_is_left_to_them(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    volume.write_text("20  ")
+    for order, says in ((32 << 16 | 27, "level 20"),  # The host did not know that yet.
+                        (20 << 16 | 14, "loud 14")):
+        player.hears("B", 22050)
+        player.hears("V", order)
+        player.sound(tone(0.5))
+        player.hears("E")
+        assert [player.says(), player.says()] == [says, "playing"]
+        if says == "loud 14":
+            volume.write_text("25  ")
+        assert player.says() == "done"
+    assert card.notes() == ["default", "closed", "default", "volume=14", "closed"]
+    assert volume.read_text() == "25  "
+    player.hears("K")
+    assert player.says() == "level 25"
+
+
+def test_only_a_ring_changes_the_volume_of_what_already_sounds(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    for status, instead, loud in (("state: RUNNING\n", 32, False),
+                                  ("state: RUNNING\n", 0xffff, True), ("closed\n", 32, True)):
+        (card.folder / "status").write_text(status)
+        player.hears("B", 22050)
+        player.hears("V", instead << 16 | 11)
+        player.sound(tone(0.5))
+        assert not loud or player.says() == "loud 11"
+        assert player.says() == "playing" and volume.read_text() == ("11  " if loud else "32  ")
+        if status == "closed\n":
+            player.process.terminate()  # However it ends.
+        player.hears("F")
+        assert player.says() == "cut" and volume.read_text() == "32  "
+
+
+def test_a_step_counts_from_what_is_heard_and_not_from_the_stations_own_volume(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    player.hears("B", 22050)
+    player.hears("V", 32 << 16 | 27)
+    player.sound(tone(2))
+    player.hears("E")
+    assert [player.says(), player.says()] == ["loud 27", "playing"]
+    volume.write_text("31  ")  # Quasar has heard «тише», and was at ten.
+    player.hears("V", 24)
+    time.sleep(0.1)
+    assert volume.read_text() == "24  "
+    volume.write_text("31  ")  # Or it is later than the host.
+    time.sleep(0.1)
+    assert volume.read_text() == "24  "
+    assert player.says() == "done" and volume.read_text() == "24  "
+    player.hears("K")
+    assert player.says() == "level 24"
 
 
 @pytest.fixture
@@ -352,7 +489,8 @@ def test_one_session_carries_one_utterance_after_another(
         began = time.monotonic()
         # Made only a little faster than it sounds.
         assert voice.play(22050, pieces(tone(1), 0.03), hush, lambda note: told.append(
-            (note, time.monotonic()))) == {"outcome": "applied", "playback_completed": True}
+            (note, time.monotonic()))) == {
+                "outcome": "applied", "playback_completed": True, "mixer": None}
         note, at = told.pop()
         assert told == [] and note == "playing" and at - began < 0.4
         voice.keep()
@@ -361,6 +499,86 @@ def test_one_session_carries_one_utterance_after_another(
     process.wait()
     assert voice.play(16000, [tone(0.2, 16000)], hush, lambda note: None)["playback_completed"]
     assert voice.process is not process
+
+
+def allow(voice: voice_player.Voice, **policy: Any) -> None:
+    """The owner changes the private inventory."""
+    path = voice.controller.inventory
+    inventory = json.loads(path.read_text())
+    inventory["stations"][0]["controls"].update(policy)
+    path.write_text(json.dumps(inventory))
+
+
+def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
+    voice: voice_player.Voice, card: Card, monkeypatch: Any,
+) -> None:
+    volume = card.folder / "volume"
+    volume.write_text(str(SCALE[6]))
+    monkeypatch.setenv("LD_PRELOAD", str(card.library))
+
+    def said(half: int, ring: bool = False) -> int:
+        def loud(model: str, value: int) -> int:
+            assert (model, value) == ("station-mini3", SCALE[6])
+            return SCALE[half]
+
+        result = voice.play(22050, [tone(0.3)], threading.Event(), lambda note: None, loud, ring)
+        assert result["outcome"] == "applied" and int(volume.read_text()) == SCALE[6]
+        return SCALE.index(result["mixer"])
+
+    allow(voice, max_volume=100)
+    voice.keep()
+    assert [said(half) for half in (10, 4, 6)] == [10, 4, 6]
+    (card.folder / "status").write_text("RUNNING\n")  # Music, and it is not to get louder.
+    assert [said(10), said(10, ring=True)] == [6, 10]
+    allow(voice, max_volume=40)
+    assert [said(half, ring=True) for half in (10, 2)] == [8, 2]
+    allow(voice, max_volume=20)  # The station is above that already, and not by her doing.
+    assert said(10, ring=True) == 6
+    allow(voice, allowed_actions=["speech.say"])
+    assert said(2, ring=True) == 6
+
+
+def test_a_step_during_an_answer_is_from_its_own_volume(
+    voice: voice_player.Voice, card: Card, monkeypatch: Any,
+) -> None:
+    volume, steps = card.folder / "volume", list[Any]()
+    volume.write_text(str(SCALE[4]))
+    monkeypatch.setenv("LD_PRELOAD", str(card.library))
+    allow(voice, max_volume=100)
+
+    def told(note: str) -> None:
+        steps.extend(voice.beside(way) for way in ("quieter", "quieter", "louder"))
+
+    voice.keep()
+    assert voice.beside("louder") == "louder"  # Nothing sounds: Quasar takes it by itself.
+    assert voice.play(22050, [tone(0.5)], threading.Event(), told,
+                      lambda model, value: SCALE[8])["mixer"] == SCALE[6]
+    assert steps == [3, 2, 3] and int(volume.read_text()) == SCALE[6]
+
+
+def test_who_sets_the_volume_by_hand_is_told_from_stock_alice(
+    voice: voice_player.Voice, card: Card, monkeypatch: Any,
+) -> None:
+    volume, clock = card.folder / "volume", [1000.0]
+    monkeypatch.setenv("LD_PRELOAD", str(card.library))
+    monkeypatch.setattr(voice_player, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def is_now(value: int, after: float) -> bool:
+        clock[0] += after
+        volume.write_text(f"{value:<4}")
+        voice.keep()
+        deadline = time.monotonic() + 5
+        while voice.level != value:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        return voice.by_hand()
+
+    assert not is_now(66, 0)
+    assert is_now(100, 10) and not is_now(66, 3)  # She spoke louder for a moment.
+    assert is_now(100, 10) and is_now(100, 299) and not is_now(100, 2)
+    assert is_now(66, 10)
+    voice.touched()  # Set to what it was before, but set.
+    assert is_now(66, 299) and not is_now(66, 2)
 
 
 def test_a_player_whose_host_is_gone_makes_way_for_the_next(
@@ -386,10 +604,10 @@ def test_whoever_silences_it_waits_for_nothing(voice: voice_player.Voice, card: 
 
     # The host has sent only a part of these 20 s by then.
     assert voice.play(22050, pieces(tone(20)), hush, told) == {
-        "outcome": "applied", "playback_completed": False}
+        "outcome": "applied", "playback_completed": False, "mixer": None}
     assert time.monotonic() - silent[0] < 0.1 and 9000 < len(card.sound()) < 24000
     assert voice.play(22050, [tone(1)], hush, told) == {
-        "outcome": "applied", "playback_completed": False}
+        "outcome": "applied", "playback_completed": False, "mixer": None}
     assert len(silent) == 1  # What was silenced before it began is not even sent.
 
 

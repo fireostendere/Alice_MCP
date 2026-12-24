@@ -4,7 +4,6 @@ import contextlib
 import json
 import threading
 import time
-from array import array
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +22,9 @@ class Station:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.wall = datetime(2026, 12, 23, 22, 15).timestamp()
-        self.rung: list[bytes] = []
+        self.rung: list[float | None] = []  # For how long it had, each time.
+        self.attentive: list[bool] = []  # Whether its ear and light got ready, or were let go.
+        self.silenced: list[int] = []  # After how many rings the sound was ended.
         self.heard: list[str | Exception] = []  # After each look at the room, in turn.
         self.talking = False
         self.broken = False
@@ -33,13 +34,20 @@ class Station:
 
     def started(self) -> alarms.Alarms:
         """The program after a (re)start: only the file is left of the one before."""
-        return alarms.Alarms(self.path, self.play, contextlib.nullcontext, self.hear,
+        return alarms.Alarms(self.path, self.play, lambda: self.silenced.append(len(self.rung)),
+                             self.ready, self.hear,
                              lambda: self.talking,
                              lambda event, **fields: self.logged.append(event), self.closing,
                              now=lambda: self.wall)
 
-    def play(self, pcm: bytes) -> None:
-        self.rung.append(pcm)
+    @contextlib.contextmanager
+    def ready(self) -> Iterator[None]:
+        self.attentive.append(True)
+        yield
+        self.attentive.append(False)
+
+    def play(self, seconds: float | None) -> None:
+        self.rung.append(seconds)
         if self.broken:
             raise BrokenPipeError
 
@@ -232,11 +240,13 @@ def test_it_rings_until_somebody_says_stop(station: Station) -> None:
     station.run()
     time.sleep(0.3)
     assert station.rung == []
-    station.heard = ["да", "", "да", "", "да", "ну хватит"]
+    station.heard = ["да", "", "ну хватит"]
     station.at(7, 0, day=24)
     until(lambda: not station.alarms.ringing)
     time.sleep(0.3)
-    assert len(station.rung) == 3 and station.logged == ["ringing", "stopped"]
+    # One more may have begun before the recognizer answered.
+    assert 3 <= len(station.rung) <= 4 and station.logged == ["ringing", "stopped"]
+    assert station.silenced == [len(station.rung)]
     assert len(station.started().due) == 1  # The one at eight still stands.
 
 
@@ -266,9 +276,40 @@ def test_stop_belongs_to_the_hub_again_soon_after_a_ring(
     assert station.alarms.said("стоп") is None
 
 
-def test_a_ring_gets_twice_as_loud_three_times() -> None:
-    peaks = [max(map(abs, array("h", alarms.siren(seconds)))) for seconds in (0, 40, 80, 120, 500)]
-    assert [round(8191 / peak, 1) for peak in peaks] == [8, 4, 2, 1, 1]
+def test_its_light_and_ear_are_ready_when_it_begins(station: Station) -> None:
+    station.say("разбуди меня в семь")
+    station.run()
+    station.wall = datetime(2026, 12, 24, 6, 59, 40).timestamp()
+    time.sleep(0.3)
+    assert station.attentive == []
+    station.wall += 10
+    until(lambda: station.attentive)
+    time.sleep(0.1)
+    assert station.attentive == [True] and station.rung == []
+    station.heard = ["", "стоп"]
+    station.wall += 10
+    until(lambda: len(station.attentive) > 1)
+    rung = len(station.rung)
+    assert station.attentive == [True, False] and 2 <= rung <= 3
+    station.alarms.timer("timer-started", {"id": "a", "total_seconds": 5})
+    until(lambda: len(station.attentive) > 2)
+    station.alarms.timer("timer-cancelled", {"id": "a"})
+    until(lambda: len(station.attentive) > 3)
+    assert len(station.rung) == rung
+
+
+def test_an_alarm_is_told_apart_from_a_timer_which_is_loud_at_once(station: Station) -> None:
+    station.say("разбуди меня в семь")
+    station.heard = ["", "", ""]
+    station.run()
+    station.at(7, 0, day=24)
+    until(lambda: len(station.rung) > 2)
+    alone = station.rung[:3]
+    assert None not in alone and alone == sorted(alone, key=float)  # type: ignore[arg-type]
+    station.alarms.timer("timer-finished", {"id": "a"})
+    rung = len(station.rung)
+    until(lambda: len(station.rung) > rung + 1)
+    assert station.rung[-1] is None
 
 
 def test_it_never_rings_for_ever(station: Station, monkeypatch: Any) -> None:
@@ -287,6 +328,28 @@ def test_a_failing_player_or_recognizer_does_not_end_a_ring(station: Station) ->
     station.broken = False
     station.heard = [TimeoutError(), OSError(), "хватит"]
     until(lambda: not station.alarms.ringing)
+
+
+def test_the_next_ring_does_not_wait_for_a_slow_recognizer(station: Station) -> None:
+    answers = threading.Event()
+    station.alarms.hear = lambda: "выключи будильник" if answers.wait(5) else ""
+    station.alarms.timer("timer-finished", {"id": "a"})
+    station.run()
+    until(lambda: len(station.rung) > 3)
+    assert station.silenced == []
+    answers.set()
+    until(lambda: not station.alarms.ringing)
+    until(lambda: station.silenced)  # In the middle of the ring that has begun meanwhile.
+
+
+def test_a_ring_that_cannot_sound_is_not_tried_again_at_once(
+    station: Station, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.2)
+    station.alarms.timer("timer-finished", {"id": "a"})
+    station.run()
+    time.sleep(0.9)  # On a Mini 1 that plays music the card is taken, and it ends at once.
+    assert 3 <= len(station.rung) <= 5
 
 
 def test_a_ring_waits_for_a_phrase_but_not_for_ever(station: Station, monkeypatch: Any) -> None:

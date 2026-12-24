@@ -1,0 +1,67 @@
+"""How loud she answers and rings, against what stock Alice did on the same stations."""
+
+import math
+from array import array
+
+import pytest
+
+from alice_mcp import loudness
+from alice_mcp.station_commands import MINI1
+
+MINI3, PRO = "station-mini3", "station-mini3-pro"
+
+
+def room(model: str, decibels: float) -> bytes:
+    """A second of the microphone in a room that loud, a fifth of it still, the rest speech."""
+    full = 32768 * 10 ** ((decibels - loudness.MICROPHONE[model]) / 20) * math.sqrt(2)
+    return array("h", (round(full * (1 if at < 3200 else 50) * math.sin(at / 3)
+                             + (at * 7 % 10 / 10 if full < 10 else 0))
+                       for at in range(16000))).tobytes()
+
+
+@pytest.mark.parametrize("model", [MINI1, MINI3, PRO])
+def test_the_noise_of_a_room_is_what_is_left_between_the_words(model: str) -> None:
+    for decibels in (45, 60):
+        assert abs(loudness.noise(model, room(model, decibels)) - decibels) < 0.5
+    assert loudness.noise(model, bytes(9600)) < 45  # Still, but not a crash.
+
+
+@pytest.mark.parametrize("model, half, decibels, wanted", [
+    # As the stations' own logs have it: 35 % and 26.6 dB make 40, 95 % and 34.9 dB make 80.
+    (PRO, 7, 26.6, 4), (MINI3, 19, 34.9, 8), (MINI1, 20, 40, 7),
+    (PRO, 7, 50, 6), (PRO, 0, 30, 1), (PRO, 20, 80, 10),
+    (MINI3, 6, 40, 3), (MINI3, 6, 45, 5), (MINI3, 14, 50, 5), (MINI3, 14, 60, 7),
+    (MINI3, 0, 70, 1), (MINI3, 2, 45, 3), (MINI1, 20, 65, 10), (MINI1, 14, 50, 5)])
+def test_an_answer_fits_the_room(model: str, half: int, decibels: float, wanted: int) -> None:
+    scale = loudness.SCALE[model]
+    pcm = room(model, decibels) if decibels > 40 else bytes(32000)  # Too quiet for whole numbers.
+    assert loudness.answer(pcm, model, scale[half]) == scale[wanted * 2]
+
+
+def test_whoever_has_just_set_the_volume_gets_it() -> None:
+    for model in (MINI1, MINI3):
+        scale = loudness.SCALE[model]
+        assert [loudness.answer(b"", model, value) for value in scale[1:]] == list(scale[1:])
+        assert loudness.answer(b"", model, 0) == scale[2]
+    scale = loudness.SCALE[PRO]  # It answers at whole levels only.
+    assert [loudness.answer(b"", PRO, scale[half]) for half in (6, 7, 8)] == [
+        scale[6], scale[8], scale[8]]
+
+
+@pytest.mark.parametrize("model", [MINI1, MINI3, PRO])
+def test_every_value_of_the_mixer_has_a_level(model: str) -> None:
+    scale = loudness.SCALE[model]
+    assert len(scale) == 21 and list(scale) == sorted(scale) and scale[0] == 0
+    assert [loudness.level(model, scale[level * 2]) for level in range(10)] == list(range(10))
+    for value in range(scale[20] + 1):
+        assert 0 <= loudness.level(model, value) <= 10
+        for pcm in (b"", bytes(3200), room(model, 75)):
+            assert 0 < loudness.answer(pcm, model, value) <= scale[20]
+
+
+def test_an_alarm_rises_as_hers_and_a_timer_is_loud_at_once() -> None:
+    scale = loudness.SCALE[MINI3]
+    assert [scale.index(loudness.rising(seconds, MINI3, 200)) / 2
+            for seconds in (0, 9.6, 19.4, 60, 117, 600)] == [1, 1.5, 2, 4, 7, 7]
+    assert [loudness.least(MINI3, scale[half]) for half in (0, 6, 14, 18)] == [
+        scale[14], scale[14], scale[14], scale[18]]

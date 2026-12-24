@@ -38,6 +38,7 @@ LISTENING = ("gammacorrection\nloop\n"
              "000000 000000 000000 000000 000000 000000 80\n")
 SPEAKING = "loop\n330fff 6b0fff 330fff 330fff 6b0fff 330fff 20\n" + "140665 " * 6 + "60\n"
 THINKING = "loop\n610ee8 000000 040109 5d0ddd 6b0fff 6b0fff 20\n" + "040109 " * 6 + "30\n"
+TIMER = "loop\ngammacorrection\n\ngradient 0 000000 1 00ff45 180\n\nsmooth 10\n"
 
 
 @pytest.fixture(autouse=True)
@@ -93,6 +94,14 @@ def test_recolour_takes_the_sixteen_zone_ring_too() -> None:
             vi.recolor("0a022e " * zones + "20\n", "#00ffff")
 
 
+def test_an_effect_that_fades_is_taken_only_as_it_is() -> None:
+    assert vi.recolor(TIMER, "purple") == TIMER
+    for text, color in ((TIMER, "#00ffff"), (TIMER.replace("00ff45", "$(reboot)"), "purple"),
+                        (TIMER + "smooth 0 ; reboot\n", "purple"), (TIMER + "# note\n", "purple")):
+        with pytest.raises(ValueError):
+            vi.recolor(text, color)
+
+
 def test_indicator_policy_defaults_off_and_is_bounded(tmp_path: Path) -> None:
     def policy(**indicator: Any) -> dict[str, Any]:
         voice = {k: str(tmp_path / k) for k in ("client", "mww", "libvosk", "vosk_zip")}
@@ -126,6 +135,8 @@ def station(tmp_path: Path, monkeypatch: Any) -> Any:
     (quasar / "ledpatterns/alice_listening.led").write_text(LISTENING)
     (quasar / "ledpatterns/alice_speaking.led").write_text(SPEAKING)
     (quasar / "ledpatterns/alice_thinking.led").write_text(THINKING)
+    (quasar / "ledpatterns/timer.led").write_text(
+        TIMER + "# ————\ngradient 0 00ff45 1 000000 90\n")
     log = tmp_path / "led-util.log"
     (quasar / "led_util").write_text(f"""#!{sys.executable}
 import os, signal, sys, time
@@ -300,7 +311,7 @@ time.sleep(60)
     dark, light = f"dark {zones}", f"light {zones}"
     assert lines(station) == [dark]
     if fate == "dead":
-        subprocess.run(["pkill", "-KILL", "-f", "wait.led"], check=True)
+        subprocess.run(["pkill", "-KILL", "-f", f"{station['root']}.*wait.led"], check=True)
     times = {"unused": 0, "used twice": 2}.get(fate, 1)
     for used in range(times):
         if used:  # In the same session, and without a dark frame of its own.
@@ -324,8 +335,11 @@ def test_the_effects_wait_side_by_side_and_each_puts_out_the_one_before(
     monkeypatch.setattr(vi, "_spawn", station["spawn"])
     speaking, thinking, listening = (vi.ready(controller, "mini1", "#00ffff", 20, effect) for effect
                                      in ("alice_speaking", "alice_thinking", "alice_listening"))
+    timer = vi.ready(controller, "mini1", "purple", 20, "timer")
     folders = {name: station["root"] / f"tmp/alice-mcp-{name}"
-               for name in ("speaking", "thinking", "indicator")}
+               for name in ("speaking", "thinking", "indicator", "timer")}
+    assert (folders["timer"] / "indicator.led").read_text() == (
+        TIMER + "gradient 0 00ff45 1 000000 90\n")
     assert (folders["speaking"] / "indicator.led").read_text() == vi.recolor(SPEAKING, "#00ffff")
     drawn: list[str] = []  # The last frame of each effect that was shown, in turn.
 
@@ -354,9 +368,14 @@ def test_the_effects_wait_side_by_side_and_each_puts_out_the_one_before(
         assert thinking.again()
         assert listening.start()  # Her name again while she speaks.
         shows("80", ends="speaking")
-        assert speaking.again() and listening.again()
+        assert speaking.again()
+        assert timer.start() and listening.again()  # A ring goes on after that phrase,
+        shows("90")
+        assert listening.start()  # until somebody calls her once more.
+        shows("80", ends="timer")
+        assert timer.again() and listening.again()
         shows("100")  # Dark, now that nothing else is shown.
-    for hold in (speaking, thinking, listening):
+    for hold in (speaking, thinking, listening, timer):
         assert hold.release() == {"outcome": "applied", "left_running": False}
     assert not players(station) and not list((station["root"] / "tmp").iterdir())
 

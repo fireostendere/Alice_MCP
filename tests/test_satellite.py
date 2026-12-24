@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from alice_mcp import owners, reminders
+from alice_mcp import loudness, owners, reminders
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 
@@ -135,6 +135,10 @@ class Room:
         self.hush: Any = None  # What the one that sounds now belongs to,
         self.cuts = threading.Event()  # and whether it was cut short.
         self.kept = 0  # How often the player was asked to wait for the next one.
+        self.loud: list[tuple[int, bool]] = []  # How loud each was to be; whether it was a ring.
+        self.mine: int | None = None  # The level of the one that sounds now, if it has its own.
+        self.hand = False  # Somebody has just set the volume.
+        self.closed = False
         self.notes: list[str] = []  # What the station notes in the middle of the next sound.
         self.lasts = 0.0  # Seconds that each sound takes.
         self.silenced: list[bool] = []  # Whether each ended sound was cut short.
@@ -153,7 +157,8 @@ class Room:
         self.opened = threading.Semaphore(0)
         self.ring: list[str] = []  # What happened to the light of listening,
         self.mouth: list[str] = []  # to that of speaking,
-        self.mind: list[str] = []  # and to that of thinking.
+        self.mind: list[str] = []  # to that of thinking,
+        self.bell: list[str] = []  # and to that of a timer.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
 
     def keep(self) -> None:
@@ -165,8 +170,20 @@ class Room:
         if hush is self.hush:
             self.cuts.set()
 
-    def play(self, rate: int, pieces: Iterable[bytes], hush: Any,
-             told: Callable[[str], None]) -> dict[str, Any]:
+    def by_hand(self) -> bool:
+        return self.hand
+
+    def touched(self) -> None:
+        self.hand = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    def beside(self, way: str) -> str | int:
+        return way if self.mine is None else self.mine + (1 if way == "louder" else -1)
+
+    def play(self, rate: int, pieces: Iterable[bytes], hush: Any, told: Callable[[str], None],
+             loud: Callable[[str, int], int], ring: bool = False) -> dict[str, Any]:
         """voice_player.Voice's surface. It begins with 0.2 s of a sound, or with all of it."""
         if self.outcome == "off":
             self.unheard += 1
@@ -174,6 +191,7 @@ class Room:
         sound = bytearray()
         self.hush = hush
         self.cuts.clear()
+        self.loud.append((loud("station-mini3", loudness.SCALE["station-mini3"][6]), ring))
 
         def begin() -> None:
             if not self.played or self.played[-1][1] is not sound:
@@ -186,22 +204,24 @@ class Room:
                 begin()
         if hush.is_set() or not sound:
             self.silenced += [True] * any(begun is sound for _, begun in self.played)
-            return {"outcome": "applied"}
+            return {"outcome": "applied", "playback_completed": False}
         begin()
         while self.notes:
             time.sleep(0.05)
             told(self.notes.pop(0))
         self.silenced.append(self.cuts.wait(self.lasts))
-        return {"outcome": self.outcome}
+        return {"outcome": self.outcome, "playback_completed": not self.silenced[-1]}
 
     def light(self, controller: Any, station_id: str, color: str, seconds: int,
               effect: str) -> Light:
-        assert (station_id, color) == ("kitchen", "#00ffff")
+        assert (station_id, color) == ("kitchen", "purple" if effect == "timer" else "#00ffff")
         if effect == "alice_speaking":
             assert seconds >= sat.ANSWER_S
             return Light(self.mouth)
         if effect == "alice_thinking":
             return Light(self.mind)
+        if effect == "timer":
+            return Light(self.bell)
         assert effect == "alice_listening" and seconds >= sat.PHRASE_S
         works = self.lights.pop(0) if self.lights else True
         if isinstance(works, Exception):
@@ -210,9 +230,11 @@ class Room:
         self.lamp = Light(self.ring, works)
         return self.lamp
 
-    def shows(self, *ring: str, speaking: bool = False, thinking: bool = False) -> None:
+    def shows(self, *ring: str, speaking: bool = False, thinking: bool = False,
+              bell: bool = False) -> None:
         """Exactly this happened to the ring since the last time, in this order."""
-        did = self.mouth if speaking else self.mind if thinking else self.ring
+        did = (self.mouth if speaking else self.mind if thinking else self.bell if bell
+               else self.ring)
         deadline = time.monotonic() + 5
         while len(did) < len(ring) and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -320,12 +342,14 @@ def device(room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
     controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id="kitchen"))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "kitchen", b"client", room, room.detector, room.named,
-                           room.recognized, room.quick, voice, tmp_path, "http://hub/webhook")
+                           room.recognized, room.quick, voice, (CHIME[0], bytes(CHIME[1])),
+                           tmp_path, "http://hub/webhook")
     device.asker = AtOnce()
     device.start()
     yield device
     device.stop()
     device.join()
+    assert room.closed
 
 
 @pytest.fixture
@@ -337,6 +361,9 @@ def hub(device: sat.Satellite) -> Iterator[Hub]:
 
 def tone(milliseconds: int, level: int, rate: int = 16000) -> bytes:
     return array("h", [level, -level] * (rate * milliseconds // 2000)).tobytes()
+
+
+CHIME = 44100, bytearray(tone(300, 3000, 44100))  # What rings.
 
 
 def spoken(heard: Callable[[bytes], None], *sounds: tuple[int, int]) -> None:
@@ -1629,8 +1656,7 @@ def test_a_finished_timer_rings_until_somebody_says_stop(
         if room.played:
             break
         time.sleep(0.1)
-    rate, siren = room.played[0]
-    assert len(siren) == 3 * 2 * rate
+    assert room.played[0] == CHIME
     assert hub.quiet()  # Home Assistant expects no `played` for it.
     heard, _ = room.sessions[-1]
     heard(tone(100, 100))
@@ -1648,7 +1674,7 @@ def test_a_stop_word_ends_a_ring_in_the_middle_of_its_sound(
     hub.send("timer-finished", {"id": "1"})
     room.speaks(1)
     aloud(heard, (400, 600))
-    assert room.silenced == [] and room.orders == [("kitchen", 7)]
+    assert room.silenced == []
     aloud(heard, (200, 500))
     room.falls_silent(1)
     ended(device, room)
@@ -1679,10 +1705,13 @@ def test_her_name_silences_a_ring_while_somebody_talks(
 def test_a_stop_that_the_hub_understood_ends_a_ring_and_its_thinking(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
+    room.lasts = 30
     listening(room, hub)
     hub.send("timer-finished", {"id": "1"})
+    room.speaks(1)
     hub.send("transcript", {"text": "стоп"})
     assert hub.read()[:2] == ("run-pipeline", {"start_stage": "tts", "end_stage": "tts"})
+    room.falls_silent(1)
     ended(device, room)
     hub.send("transcript", {"text": "включи свет"})
     assert hub.quiet()  # Anything else is the hub's to answer.
@@ -1737,29 +1766,6 @@ def test_a_log_that_cannot_be_written_ends_nothing(
         ended(device, room)
 
 
-@pytest.mark.parametrize("fault", ["the raise is not confirmed", "the way back fails"])
-def test_the_level_comes_back_after_a_ring_whatever_failed(
-    device: sat.Satellite, room: Room, hub: Hub, monkeypatch: Any, fault: str,
-) -> None:
-    listening(room, hub)
-    room.level, tries = 3.0, []
-
-    def volume(*args: Any, **how: Any) -> dict[str, Any]:
-        tries.append(args)
-        if fault == "the way back fails" and len(tries) == 2:
-            raise SafetyError("synthetic")
-        result = room.volume(*args, **how)
-        if fault == "the raise is not confirmed" and len(tries) == 1:
-            return {"outcome": "unknown", "error_code": "not_confirmed", "before": 3.0}
-        return result
-
-    monkeypatch.setattr(sat.station_commands, "volume", volume)
-    hub.send("timer-finished", {"id": "1"})
-    room.speaks(1)
-    device.alarms.hush("over")
-    room.obeys(("kitchen", 7), ("kitchen", 3.0))
-
-
 @pytest.mark.parametrize("words", ["топ", "остановить", "без звука"])
 def test_whatever_means_stop_ends_a_ring_with_her_name_or_without_it(
     device: sat.Satellite, room: Room, hub: Hub, words: str,
@@ -1774,7 +1780,7 @@ def test_whatever_means_stop_ends_a_ring_with_her_name_or_without_it(
     room.words = words
     heard(tone(100, 100))
     ended(device, room)
-    room.obeys(*[("kitchen", 7), ("kitchen", 4.0)] * 2)  # And nothing else.
+    assert room.orders == []  # Only the ring was meant.
 
 
 @pytest.mark.parametrize("leaves", ["before the ring", "during it"])
@@ -1801,21 +1807,55 @@ def test_a_ring_can_be_stopped_by_voice_while_the_hub_is_away(
     assert stop.wait(5) and len(room.sessions) == (2 if leaves == "before the ring" else 1)
 
 
-def test_a_ring_is_as_loud_as_an_alarm_must_be_and_the_level_comes_back(
+def test_an_alarm_rises_a_timer_is_loud_and_both_have_a_light_of_their_own(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
     listening(room, hub)
-    for level, back in ((3.5, [("kitchen", 3.5)]), (9.0, [])):
-        room.level = level
-        hub.send("timer-finished", {"id": "1"})
-        while not room.played:
-            time.sleep(0.01)
-        assert room.level == max(level, 7)
-        hub.send("transcript", {"text": "стоп"})
-        assert hub.read()[0] == "run-pipeline"
-        ended(device, room)
-        room.obeys(("kitchen", 7), *back)
-        room.played.clear()
+    scale = loudness.SCALE["station-mini3"]
+    room.shows(bell=True)
+    device.alarms.change(set(), {"alarm x": time.time() + 1})
+    room.shows("ready", bell=True)
+    room.speaks(1)
+    room.shows("on", bell=True)
+    assert room.played == [CHIME] and room.loud == [(scale[2], True)]
+    device.alarms.hush("over")
+    room.shows("dark", bell=True)
+    ended(device, room)
+    hub.send("timer-finished", {"id": "1"})
+    room.speaks(2)
+    assert room.loud[1] == (scale[14], True)
+    device.alarms.hush("over")
+    ended(device, room)
+    assert room.orders == []  # No click, no number.
+
+
+def test_an_answer_fits_the_room_unless_somebody_has_just_set_the_volume(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    room.fires = [None]
+    heard, _ = listening(room, hub)
+    scale = loudness.SCALE["station-mini3"]
+    spoken(heard, (3000, 1))
+    reply(hub, tone(300, 5000, 22050))
+    room.speaks(1)
+    spoken(heard, (6000, 100))
+    reply(hub, tone(300, 5000, 22050))
+    room.speaks(2)
+    device.turn("louder")
+    assert room.by_hand()
+    reply(hub, tone(300, 5000, 22050))
+    room.speaks(3)
+    assert device.tell("семь утра", loud=loudness.least)
+    assert room.loud == [(scale[half], False) for half in (6, 10, 6, 14)]
+
+
+def test_a_step_that_the_station_takes_is_from_what_is_heard(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    room.lasts, room.mine, room.notes = 0.5, 5, ["quieter"]
+    listening(room, hub)
+    reply(hub, tone(300, 5000, 22050))
+    room.obeys(("kitchen", 4))
 
 
 def test_an_alarm_is_set_answered_here_and_rings_without_the_hub(
@@ -1876,7 +1916,7 @@ def test_a_station_without_a_proven_microphone_is_still_a_speaker(
     controller = SimpleNamespace(station=lambda station_id: station)
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "hall", b"client", room, room.detector, room.named,
-                           lambda pcm: "", lambda pcm: "", voice, tmp_path, "")
+                           lambda pcm: "", lambda pcm: "", voice, (16000, b""), tmp_path, "")
     device.start()
     hub = Hub(device.server_address[1])
     hub.send("run-satellite")
@@ -1943,12 +1983,30 @@ def test_the_command_line_names_stations_and_ports(monkeypatch: Any, tmp_path: P
         with pytest.raises(SystemExit):
             sat.main(["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer",
                       "http://x/", "--ear", "/x", "--voice", "localhost=10201", "--state", "/x",
-                      "--scribe", "10710", bad])
+                      "--ring", "/x", "--scribe", "10710", bad])
     monkeypatch.delenv("ALICE_MCP_INVENTORY")
     with pytest.raises(SystemExit):
         sat.main(["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
                   "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe",
-                  "10710", "kitchen=10701"])
+                  "10710", "--ring", "/x", "kitchen=10701"])
+
+
+def test_a_ring_takes_only_a_sound_that_a_station_can_play(tmp_path: Path) -> None:
+    path = tmp_path / "timer.wav"
+    for channels, rate, good in ((1, 44100, True), (2, 44100, False), (1, 11025, False)):
+        with wave.open(str(path), "wb") as file:
+            file.setnchannels(channels)
+            file.setsampwidth(2)
+            file.setframerate(rate)
+            file.writeframes(bytes(400))
+        if good:
+            assert sat._chime(path) == (rate, bytes(400))
+        else:
+            with pytest.raises(SafetyError):
+                sat._chime(path)
+    path.write_bytes(b"ID3 what the station has is an MP3")
+    with pytest.raises(SafetyError):
+        sat._chime(path)
 
 
 def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> None:

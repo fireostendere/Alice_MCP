@@ -110,7 +110,7 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --player /PRIVATE/voice-player-armhf --mww /PRIVATE/mww-detect-vega \
   --recognizer http://localhost:10306/v1/audio/transcriptions \
   --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
-  --state /PRIVATE/satellite kitchen=10701 bedroom=10702
+  --ring /PRIVATE/timer.wav --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
@@ -120,6 +120,14 @@ loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_pla
 zig cc -target arm-linux-gnueabihf.2.23 -std=c11 -O2 -Wall -Wextra -Werror -Wconversion \
   -Wshadow -Wstrict-prototypes -s src/alice_mcp/native/voice_player.c -ldl -lm \
   -o /PRIVATE/voice-player-armhf
+```
+
+`--ring` is what an alarm or a timer sounds like: stock Alice's own, the same file on all three
+models. It is an MP3 there, whatever its name says, and must be a mono S16 WAV here:
+
+```sh
+ssh -p 2222 root@STATION cat /system/vendor/quasar/sounds/common/timer.wav |
+  ffmpeg -i - -ac 1 -c:a pcm_s16le /PRIVATE/timer.wav
 ```
 
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
@@ -227,18 +235,28 @@ them without asking for them again. What another device sends there, like a phon
   kept fully busy, one look of `--ear` took 44–54 ms, 90 % of them at most 75 ms. Of 60 «стоп»
   and «хватит» of real people, from recordings of Golos and SOVA, this program heard all, half of
   them 0.1 s and 0.3 s before their end; with noise 10 dB below the voice 52; over her own voice
-  in a room 42, 32 and 11, when it was 10, 5 and 0 dB below; over the alarm's siren 58, 54 and 50.
+  in a room 42, 32 and 11, when it was 10, 5 and 0 dB below; over the sound of an alarm, which
+  pauses four times in nine seconds, 60, 60, 59 and 59, when that was 10, 5, 0 and −5 dB below.
   The home's recognizer, which listened for them before, took 1.2–1.8 s. The words of her own
   answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
-  be heard for 0.2 s. So 34 minutes of her voice, full of such words, and 6 minutes of the siren
+  be heard for 0.2 s. So 34 minutes of her voice, full of such words, and 14 minutes of the alarm
   never ended themselves; in 44 minutes of other people's speech it heard 14 such words, and 12 of
   them had been said. Nobody has tried this version aloud yet, and how much of her voice a
   station's microphone still hears is not measured.
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
   20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
-  station. That was compared in files, not by ear. Alice's own «smart volume» also raises the
-  level for an answer in a loud room, on both Mini 3 models from 3 to 5; «Вега» keeps the level
-  that is set.
+  station. That was compared in files, not by ear.
+- **She answers louder in a loud room and softer in a quiet one, as stock Alice does** with her
+  «адаптивная громкость». `loudness.py` has the rules from the stations' own settings, and they
+  give what the logs of a Mini 3 and a Mini 3 Pro show for Alice: a Mini 1 at level 10 in a quiet
+  room answers at 7, a Mini 3 at level 3 with a loud television at 5. The noise is what the
+  microphone hears in the quietest moments of the last 6 s. Only the mixer changes, from her first
+  sound to her last, without a click or a number, and what somebody else has set meanwhile stays.
+  For five minutes after somebody set the volume she keeps to it. «Тише» and «громче» while she
+  speaks count from what is heard, and that is then the station's level. Seen with digital silence
+  on all three: the mixer had the wanted value while she sounded and the old one after that. Its
+  limit between «quiet» and «loud» on the Mini 3 Pro is taken from the Mini 3, for its settings do
+  not name one.
 - **Never kill a program that plays on a Mini 3 or a Mini 3 Pro.** All programs share one channel
   there (dmix), and what a killed one leaves behind mutes the next sound, stock Alice's too: seen
   on a real Mini 3 Pro for half an hour, and repeated with digital silence on both. This player
@@ -283,20 +301,22 @@ phrase counts: «сделай телевизор погромче» and everythi
 - **So are «громче», «потише» and «сделай погромче», after 0.5 s without another word**: of 270
   such recordings 232, half of them within 0.4 s of their end. None of 270 others, like «тише
   телевизор» and «сделай свет потише», was taken for one.
-- A timer or alarm rings for at most ten minutes at level 7 or higher, and the old level comes
-  back. «Стоп» or «хватит» ends it in the middle of a ring, without the name and while Home
-  Assistant is away too; on a device that is muted in Home Assistant nobody hears that. What came
-  due while the program was down still rings if it is less than an hour late. An alarm is for one
-  time; a repeating one is refused aloud. One timer has rung on a Mini 3 Pro, at level 7, until
-  somebody said «хватит» or the like.
+- **An alarm rings as stock Alice's does**: her sound, her green light, from level 1 up by half a
+  level every ten seconds to 7 after two minutes, whatever level is set. A timer rings at level 7,
+  or at the station's own if that is higher. Neither changes that level, so nothing has to be put
+  back. The light and the ear for «стоп» are ready 15 s before; the ring begins at once. It ends
+  after ten minutes. «Стоп» or «хватит» ends it in the middle of its sound, without the name and
+  while Home Assistant is away too; on a device that is muted in Home Assistant nobody hears that.
+  What came due while the program was down still rings if it is less than an hour late. An alarm is
+  for one time; a repeating one is refused aloud. Not heard by a person yet.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
   between seven in the morning and six in the evening, and only a day means nine o'clock; the
   answer says which time was understood. A station that is off at that moment is tried again
   until it has spoken, so a reminder comes late rather than never; one that sounds without a
-  confirmed end is repeated twice. It is spoken at the station's
-  own volume, so a muted one is not heard. In a rehearsal with the real recognizer and voice one
+  confirmed end is repeated twice. It is spoken at level 7 or at the station's own if that is
+  higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
   was set, listed and spoken in its minute; none has been heard on a loudspeaker yet.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
   Assistant restarts, until its Yandex integration has fetched the station's token once.

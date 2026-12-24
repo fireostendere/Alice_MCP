@@ -6,15 +6,20 @@
  * Input: a letter, a little-endian 32-bit number and, after 'A', that many bytes.
  *     B rate   an utterance begins: mono S16, which goes out at 48 kHz
  *     A bytes  some of it
+ *     V value  this loud until it ends: the mixer's value, and in the upper half the one that it
+ *              takes the place of (ANY: whatever it is, and whoever else sounds). One more in
+ *              the middle of it is there to stay
  *     E 0      this was the end of it
  *     F 0      silence, now; what still comes of it is dropped
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
- * between them what Quasar's own quick words did: hushed, louder, quieter.
+ * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
+ * the mixer's value at first and whenever somebody else has changed it, and loud and its value
+ * when that of V is in force.
  *
  * The card is open only while something sounds: on a Mini 1 one program has it at a time, and
  * stock Alice needs it, too. The end of the input ends the sound. It must never be killed with
- * the card open: the next sound of a Mini 3 would not begin (see `awake`). No capture, no mixer.
+ * the card open: the next sound of a Mini 3 would not begin (see `awake`). No capture.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -38,7 +43,8 @@ enum {
     TAPS = 32,
     LEAD = (TAPS / 2 - 1) * 2, /* Bytes of silence, so that the first sample is heard whole. */
     PHASES = 320, /* 48000 / 150: what 22050 Hz needs. */
-    PART = 480
+    PART = 480,
+    ANY = 0xffff
 };
 
 /* The Mini 1's own configuration names other devices; this geometry is proven there. */
@@ -72,6 +78,13 @@ static float filter[PHASES][TAPS];
 static unsigned rate, up, down, phase;
 static bool speaks, ends, flows, heard;
 static size_t enough; /* Samples that must wait before the sound begins. */
+
+static int mixer = -1;
+static struct snd_ctl_elem_value volume; /* By its name. */
+static unsigned channels;
+static long told = -1, wish = -1, instead, mine = -1, before; /* What V has set, and what was. */
+static double held; /* Until then nobody else changes it. */
+static bool others; /* Something sounded already. */
 
 static const char *journal;
 static int ear = -1;
@@ -116,6 +129,56 @@ static bool load(const char *library, bool mini1) {
     return true;
 }
 
+/* The station's volume. Set here, it changes without a click or a number. Quasar keeps its own
+ * idea of it and does not mind; its «smart volume» is such a change, too. */
+static void find_volume(void) {
+    static const char *const names[] = {"Master Playback Volume", "Master"};
+    mixer = open("/dev/snd/controlC0", O_RDWR | O_CLOEXEC);
+    for (size_t i = 0; i < 2; i++) {
+        struct snd_ctl_elem_info about = {0};
+        about.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+        strcpy((char *)about.id.name, names[i]);
+        if (ioctl(mixer, SNDRV_CTL_IOCTL_ELEM_INFO, &about) ||
+            about.type != SNDRV_CTL_ELEM_TYPE_INTEGER || about.count > 8) continue;
+        volume.id = about.id;
+        channels = about.count;
+        return;
+    }
+}
+
+static long level(void) {
+    if (!channels || ioctl(mixer, SNDRV_CTL_IOCTL_ELEM_READ, &volume)) return -1;
+    return volume.value.integer.value[0];
+}
+
+static void set(long value) {
+    for (unsigned i = 0; i < channels; i++) volume.value.integer.value[i] = value;
+    ioctl(mixer, SNDRV_CTL_IOCTL_ELEM_WRITE, &volume);
+}
+
+static void look(void) {
+    long value = level();
+    if (mine >= 0 || value < 0 || value == told) return;
+    told = value;
+    dprintf(STDOUT_FILENO, "level %ld\n", value);
+}
+
+/* As loud as V says, unless somebody has changed the volume since, or something else sounds.
+ * One in the middle comes when somebody said «тише»: Quasar takes that step, too, but from the
+ * station's own volume, and that may be louder than this. */
+static void loud(void) {
+    long value = level();
+    if (mine >= 0) {
+        set(before = mine = wish);
+        held = now() + 1;
+    } else if (value >= 0 && (instead == ANY || (value == instead && !others))) {
+        before = value;
+        set(mine = wish);
+        dprintf(STDOUT_FILENO, "loud %ld\n", mine);
+    }
+    wish = -1;
+}
+
 /* One utterance has one end. */
 static void finish(const char *word) {
     if (pcm) {
@@ -123,6 +186,8 @@ static void finish(const char *word) {
         alsa.close(pcm);
         pcm = NULL;
     }
+    if (mine >= 0 && level() == mine) set(before);
+    mine = wish = -1;
     if (ear >= 0) close(ear);
     ear = -1;
     speaks = ends = flows = heard = false;
@@ -198,15 +263,30 @@ static bool take(const unsigned char *data, size_t size) {
             if (speaks && in == LEAD) finish("done"); /* She had nothing to say. */
             if (speaks && !ends && !add(NULL, TAPS * 2)) return false;
             ends = speaks;
-        } else if (head[0] == 'B' || head[0] == 'F') {
-            if (speaks) finish("cut");
+        } else if (head[0] == 'V') {
+            wish = speaks ? (long)(number & ANY) : -1;
+            instead = (long)(number >> 16);
+            if (flows) loud();
+        } else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
+            if (speaks && head[0] != 'K') finish("cut");
+            look();
             if (head[0] == 'B' && !begin(number)) return false;
-        } else if (head[0] != 'K') return false;
+        } else return false;
     }
     return true;
 }
 
+static bool sounds(void) {
+    char text[6] = "";
+    int file = open("/proc/asound/card0/pcm0p/sub0/status", O_RDONLY | O_CLOEXEC);
+    if (file < 0) return false;
+    bool some = read(file, text, 5) == 5 && strcmp(text, "close");
+    close(file);
+    return some;
+}
+
 static long open_card(void) {
+    others = sounds();
     /* Public enums: playback=0, nonblock=1, S16_LE=2, RW_INTERLEAVED=3. */
     int code = own ? alsa.open_lconf(&pcm, "alice_playback", 0, 1, own)
                    : alsa.open(&pcm, "default", 0, 1);
@@ -237,6 +317,7 @@ static void play(void) {
         }
         flows = true;
         moved = now();
+        if (wish >= 0) loud();
     }
     for (; (code = alsa.avail(pcm)) > 0; moved = now()) {
         int16_t part[PART * 2] = {0};
@@ -320,6 +401,8 @@ int main(int argc, char **argv) {
     journal = argv[1];
     signal(SIGTERM, end);
     signal(SIGPIPE, SIG_IGN); /* Then its input ends, too. */
+    find_volume();
+    look();
     say("ready");
     for (double seen = now(); !over;) {
         struct pollfd input = {STDIN_FILENO, POLLIN, 0};
@@ -336,6 +419,7 @@ int main(int argc, char **argv) {
         } else if (now() - seen > 120) break; /* or its connection. */
         if (speaks) play();
         if (speaks) listen();
+        if (mine >= 0 && now() < held && level() != mine) set(mine);
     }
     if (speaks) finish("cut");
     return 0;

@@ -190,10 +190,20 @@ class Room:
         return verdict
 
     def recognized(self, pcm: bytes) -> str:
+        words = self.words
         self.listened.append(pcm)
-        if isinstance(self.words, Exception):
-            raise self.words
-        return self.words
+        if isinstance(words, Exception):
+            raise words
+        return words
+
+    def hears(self, heard: Callable[[bytes], None], words: str) -> None:
+        """Somebody says this once, while the room sounds no faster than a real one."""
+        self.words, looks = words, len(self.listened)
+        deadline = time.monotonic() + 5
+        while len(self.listened) == looks and time.monotonic() < deadline:
+            heard(tone(10, 500))
+            time.sleep(0.01)
+        self.words = ""
 
     def volume(self, controller: Any, station_id: str, order: str | float, *,
                least: bool = False) -> dict[str, Any]:
@@ -850,14 +860,12 @@ def test_enough_needs_no_name_while_she_speaks(
     reply(hub, tone(40000, 8000, 22050))
     if ear == "recognizer":
         room.speaks(1)
-        room.words = "так хватит"
-        for _ in range(100):
-            heard(tone(10, 500))
+        room.hears(heard, "так хватит")
     room.falls_silent(1)  # Its other parts never begin.
     assert hub.read()[0] == "played"
     room.shows("ready", "on", "again", speaking=True)
     assert f'"event": "hushed", "by": "{ear}"' in capfd.readouterr().err
-    room.words, room.lasts = "", 0.0
+    room.lasts = 0.0
     reply(hub, tone(400, 8000, 22050))  # The next answer is spoken.
     room.speaks(2)
 
@@ -865,23 +873,16 @@ def test_enough_needs_no_name_while_she_speaks(
 def test_the_volume_needs_no_name_while_she_speaks_and_moves_one_step_only(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
-    room.lasts, room.words = 3, "сделай погромче"
+    room.lasts = 12
     heard, _ = listening(room, hub)
     hub.send("synthesize", {"text": "Станет тише", "voice": None})
     reply(hub, tone(400, 8000, 22050))
     room.speaks(1)
-    for _ in range(60):
-        heard(tone(10, 500))
+    room.hears(heard, "сделай погромче")
     room.obeys(("kitchen", "louder"))
     room.shows("ready", "on", "again", "on", speaking=True)  # Quasar shows the level meanwhile.
-    room.words = "станет тише"  # Her own words, heard over the loudspeaker.
-    for _ in range(60):
-        heard(tone(10, 500))
-    time.sleep(0.4)
-    room.words = "громче"
-    for _ in range(60):
-        heard(tone(10, 500))
-    time.sleep(0.4)
+    room.hears(heard, "станет тише")  # Her own words, over the loudspeaker.
+    room.hears(heard, "громче")
     device.told("louder")  # The station has heard it by itself, and is louder already.
     time.sleep(0.6)
     assert room.orders == [] and room.silenced == []

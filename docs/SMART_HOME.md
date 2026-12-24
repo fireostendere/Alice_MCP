@@ -383,11 +383,11 @@ automation:
         allowed_methods: [POST]
         local_only: true
     variables:
-      player: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"
+      player: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"  # Every station.
     conditions:
       - >-
-        {{ trigger.json.action in ['yandex_station.send_command', 'media_player.media_pause',
-                                   'media_player.media_play'] }}
+        {{ trigger.json.action in ['yandex_station.send_command', 'media_player.play_media',
+                                   'media_player.media_pause', 'media_player.media_play'] }}
       # Music pauses only if it plays, and goes on only if it has paused for her.
       - >-
         {{ trigger.json.state is not defined or is_state(player, trigger.json.state)
@@ -418,12 +418,16 @@ own Alice, who answers there as if she had been asked:
   still reported by «Вега».
 - **The words of such a request go to Yandex**, as after «Алиса», and no others do. Without the
   option «Вега» says that she did not understand.
-- A Mini 3 and a Mini 3 Pro get the words through the webhook above, a Mini 1 through
-  `quasar_client`, which takes 160 bytes, about 80 Russian letters. If they cannot be handed over,
-  she speaks Home Assistant's sentence after all.
-- In a rehearsal on 2026-12-24 with the real Home Assistant and recognizer four such requests were
-  on their way 0.15–0.95 s after their last word. How Alice answers them on a station has not been
-  heard yet.
+- A Mini 3 and a Mini 3 Pro get the words through the webhook above, over the home network. So
+  does a Mini 1, but its Alice is asked through Yandex's cloud, as the integration does it for a
+  station that it has no link to, and that takes at most 100 characters. Without the webhook
+  `quasar_client` types them to her: then she does what she is told, but answers without a word.
+  If they cannot be handed over, «Вега» speaks Home Assistant's sentence after all.
+- Seen on 2026-12-24 in the logs of one station of each model, with the volume at zero: Alice began
+  to answer 0.9 s after she was asked on the Mini 3 Pro, after 1.1 s on the Mini 3 and after 3 s on
+  the Mini 1, and then listened for 5 s for more, without her name. The ring thinks on until then.
+  In a rehearsal with the real Home Assistant and recognizer such requests were on their way
+  0.15–0.95 s after their last word. No person has tried it yet.
 
 ### Whose voice it is
 

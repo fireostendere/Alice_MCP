@@ -299,16 +299,22 @@ def test_a_request_reaches_alice_in_the_words_it_was_said_in(house: House, hub: 
     for said, sent in [("92 евро — сколько в рублях?", "92 евро — сколько в рублях?"),
                        ("+7 что за код", "+7 что за код"), ("громче", "громче"),
                        (' включи "Чайф"\\\n', "включи Чайф")]:
-        assert sc.ask(house.controller, "kitchen", said, hub.url) == {"outcome": "sent"}
+        assert sc.ask(house.controller, "kitchen", said, hub.url) == {
+            "outcome": "sent", "answers_s": sc.ANSWERS_S[house.station.model]}
         if house.station.model == sc.MINI1:
-            assert (house.path / "typed").read_text().splitlines()[-1] == f"--send-text {sent}"
+            assert hub.asked[-1] == {
+                "station": "kitchen", "action": "media_player.play_media",
+                "data": {"media_content_type": "command", "media_content_id": sent}}
         else:
             assert hub.asked[-1] == for_alice(command="sendText", text=sent)
-    long = "расскажи сказку " * 6
+    long = "расскажи сказку " * 7
     if house.station.model == sc.MINI1:  # Half a request may be another one.
         with pytest.raises(SafetyError):
             sc.ask(house.controller, "kitchen", long, hub.url)
-        assert len((house.path / "typed").read_text().splitlines()) == 4
+        assert len(hub.asked) == 4
+        # Without Home Assistant she hears it all the same, but answers without a word.
+        assert sc.ask(house.controller, "kitchen", "привет") == {"outcome": "sent"}
+        assert (house.path / "typed").read_text().splitlines()[-1] == "--send-text привет"
     else:
         sc.ask(house.controller, "kitchen", long, hub.url)
         with pytest.raises(SafetyError):

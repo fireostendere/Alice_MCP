@@ -5,8 +5,10 @@ Mini 3 and Mini 3 Pro get them over Home Assistant's own link to the station
 (docs/SMART_HOME.md): the volume as the very orders that Alice gives it, in one jump, and the
 rest as words. Without the link presses of their own touch keys set the volume. Mini 1 has
 neither: the pinned client (quasar_client) types all of them to its Alice. On every model her
-local quick commands get the words before the cloud does. The same two ways carry a whole request
-(`ask`), which she answers through Yandex's cloud; nobody else sends anything but the fixed WORDS.
+local quick commands get the words before the cloud does. A whole request (`ask`), which she
+answers through Yandex's cloud, takes the same way to a Mini 3 or Mini 3 Pro. On a Mini 1 she
+would answer what is typed without a word, so there Home Assistant's integration has the cloud ask
+her. Nobody else sends anything but the fixed WORDS.
 Nothing stays on a station. The caller has checked the firmware: the microphone that heard the
 command opens (wake_stream) on no other than the pinned one.
 """
@@ -41,7 +43,10 @@ KEYED = {
 WORDS = {"pause": "пауза", "stop": "стоп", "resume": "продолжи", "next": "дальше",
          "previous": "назад", "bluetooth_on": "включи блютуз", "bluetooth_off": "выключи блютуз",
          "like": "лайк", "dislike": "дизлайк"}
-TYPED_MOST = 160  # Bytes that the pinned client takes.
+TYPED_MOST = 160  # Bytes that the pinned client takes,
+CLOUD_MOST = 100  # and characters that Yandex's cloud does.
+# So long after she was asked she begins to answer, as seen once on each model on 2026-12-24.
+ANSWERS_S = {MINI1: 2.7, "station-mini3": 0.9, "station-mini3-pro": 0.9}
 # How people say them, as the home's recognizer (GigaAM-v4) writes that, slips included.
 # «Да», «так», «га», «ка», «я» and «вау» are often all it hears of the end of «Вега».
 _EMPTY = {"пожалуйста", "вега", "vega", "ну", "а", "да", "так", "га", "ка", "я", "вау"}
@@ -257,9 +262,21 @@ def say(controller: Controller, station_id: str, order: str, relay: str = "") ->
 
 
 def ask(controller: Controller, station_id: str, request: str, relay: str = "") -> dict[str, Any]:
-    """This request to the station's own Alice, who answers it there as if she had heard it."""
+    """This request to the station's own Alice, who answers it there as if she had heard it, and
+    after how many seconds. Without the `relay` a Mini 1 only does what it is told."""
     words = " ".join(re.sub(r'[\x00-\x1f\x7f"\\]', " ", request).split())
-    return _tell(controller, _allowed(controller, station_id, "alice.ask"), words, relay)
+    station = _allowed(controller, station_id, "alice.ask")
+    if station.model != MINI1:
+        sent = _tell(controller, station, words, relay)
+    elif not relay:
+        return _tell(controller, station, words, relay)
+    elif len(words) > CLOUD_MOST:
+        raise SafetyError("Too long a request for this station")
+    else:
+        _hub(relay, station_id, {"media_content_type": "command", "media_content_id": words},
+             "media_player.play_media")
+        sent = {"outcome": "sent"}
+    return sent | {"answers_s": ANSWERS_S[station.model]}
 
 
 def _tell(controller: Controller, station: Station, words: str, relay: str) -> dict[str, Any]:

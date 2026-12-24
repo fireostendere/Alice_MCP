@@ -234,6 +234,11 @@ class Wishes(queue.SimpleQueue[str]):
         super().put(item)
         self.stirred.set()
 
+    def linger(self) -> None:
+        """What is lit stays so, but the music need not wait for it any more."""
+        self.until = min(self.until, time.monotonic())
+        self.stirred.set()
+
 
 def recognized(url: str, pcm: bytes) -> str:
     """What the home's recognizer hears in this moment. It is neither kept nor logged."""
@@ -900,15 +905,19 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.say("Не поняла." if answer is None else answer, hush)
 
     def refer(self, request: str, regret: str, hush: threading.Event) -> None:
-        """What nobody at home can answer is asked of the station's own Alice; its ring is hers."""
-        self.mind.put("off")
-        self.hold(False)  # And so is its music.
+        """What nobody at home can answer is asked of the station's own Alice. Its music is hers at
+        once, and its ring when she begins to answer."""
+        self.mind.linger()
+        self.hold(False)
         try:
-            self.log("asked alice", **station_commands.ask(
-                self.controller, self.station_id, request, self.relay))
+            asked = station_commands.ask(self.controller, self.station_id, request, self.relay)
         except Exception as error:
             self.log("alice not asked", error=_reason(error))
             self.say(regret, hush)
+            return
+        self.log("asked alice", **asked)
+        hush.wait(asked.get("answers_s", 0))
+        self.mind.put("off")
 
     def attend(self, hub: _Connection) -> None:
         """In every pause the home's recognizer writes down what was said so far. A command as

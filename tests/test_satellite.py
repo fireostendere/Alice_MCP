@@ -1908,6 +1908,25 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     assert "джаз" not in capfd.readouterr().err
 
 
+def test_the_ring_thinks_on_until_alice_begins_to_answer(
+    room: Room, device: sat.Satellite, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sat.station_commands, "ask",
+                        lambda *_: {"outcome": "sent", "answers_s": 1.0})
+    room.shows("ready", thinking=True)
+    device.mind.put("on")
+    room.shows("on", thinking=True)
+    asked = threading.Thread(target=device.refer, args=("включи джаз", "", device.hush))
+    asked.start()
+    deadline = time.monotonic() + 0.8
+    while room.music[-1:] != ["goes on"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert room.music == ["pauses", "goes on"]  # Hers is not kept waiting.
+    room.shows(thinking=True)
+    asked.join()
+    room.shows("again", thinking=True)
+
+
 def test_the_music_ends_by_alices_timer_and_she_may_know_of_other_alarms(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:

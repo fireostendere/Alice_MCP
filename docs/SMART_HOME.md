@@ -262,6 +262,45 @@ The built-in Russian sentences miss «таймер на час» and «скол�
 `HassNevermind` sentence that keeps Home Assistant from asking a language model about alarms
 before the satellite cancels its run.
 
+### Whose voice it is
+
+«Вега, давай познакомимся»: she asks for the name, has four phrases repeated, and from then on
+tells this person from the others, on every station of the home. It takes about a minute. The
+replies need no name; the ring shows when she listens. «Нет» corrects a name that she misheard,
+«хватит» ends the conversation.
+
+| Say | She |
+|---|---|
+| «давай познакомимся», «запомни мой голос» | meets a new owner, or learns a known one anew |
+| «кто я», «как меня зовут», «ты меня узнаёшь» | says the name; if so short a phrase is not enough she asks for a longer one |
+| «кого ты знаешь» | names all owners |
+| «забудь мой голос», «забудь Сашу» | forgets that owner |
+
+It needs [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and one of its
+[speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models):
+
+```sh
+python -m pip install -e '.[voices]'
+... python -m alice_mcp.satellite ... --owners /PRIVATE/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+```
+
+- Without `--owners` these phrases are Home Assistant's, as before.
+- Kept are a name and 192 numbers for each owner, in `owners.json` of the private `--state`
+  folder: no recording, no words, and nothing of it is logged. Another model cannot use the
+  numbers, so after a change of the model everybody has to be met again.
+- **It is no lock.** A similar voice or a recording passes for the owner, so nothing is allowed or
+  refused by voice. Today the name is only said; reminders, lists and Home Assistant do not
+  know who speaks.
+- That model (CAM++ of [3D-Speaker](https://github.com/modelscope/3D-Speaker), 28 MB,
+  SHA-256 `53cab20b…4574b`) was the best of seven on 48 Russian speakers of
+  [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. In a home of three owners
+  2 s of speech were recognized in 89 %, 1.2 s, like «Вега, кто я?», in 74 %; one owner was taken
+  for another in 0.1 %, a stranger for an owner in 3–6 %. Measuring a phrase takes 0.1 s, and the
+  model 90 MB of memory.
+- Rehearsed with synthetic voices, the real Home Assistant, recognizer and voice, and stubs
+  instead of the stations: two met her at the same time, each within a minute, one of them was
+  then recognized on the other station, and a third voice was not. No person has met her yet.
+
 ### Weather, news and rates without Yandex
 
 [`integrations/home-assistant`](../integrations/home-assistant/README.md) is configuration for

@@ -114,6 +114,20 @@ def siren(elapsed: float) -> bytes:
     return array("h", (int(sample * loud) for sample in samples)).tobytes() * 3
 
 
+def saved(path: Path, content: object) -> bool:
+    """Whether it is on disk now, whole: a power cut must not leave an empty file."""
+    draft = path.with_suffix(".new")
+    try:
+        with draft.open("w") as file:
+            json.dump(content, file)
+            file.flush()
+            os.fsync(file.fileno())
+        draft.replace(path)
+    except OSError:
+        return False
+    return True
+
+
 class Kept:
     """What one station must not forget, by name and time, in a small private file."""
 
@@ -123,10 +137,10 @@ class Kept:
         self.lock = threading.Lock()
         self.due: dict[str, float] = {}  # Replaced, never changed: any thread may read it.
         try:
-            saved = {key: float(due) for key, due in json.loads(path.read_text()).items()}
-            self.due = {key: due for key, due in saved.items() if due > now() - late}
-            if len(self.due) < len(saved):
-                log("came due too long ago", count=len(saved) - len(self.due))
+            known = {key: float(due) for key, due in json.loads(path.read_text()).items()}
+            self.due = {key: due for key, due in known.items() if due > now() - late}
+            if len(self.due) < len(known):
+                log("came due too long ago", count=len(known) - len(self.due))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, AttributeError):
@@ -136,17 +150,10 @@ class Kept:
         """Whether it is on disk. If not it is due all the same, but not after a restart."""
         with self.lock:
             self.due = {key: due for key, due in self.due.items() if key not in drop} | (add or {})
-            draft = self.path.with_suffix(".new")
-            try:
-                with draft.open("w") as file:
-                    json.dump(self.due, file)
-                    file.flush()
-                    os.fsync(file.fileno())  # A power cut must not leave an empty file.
-                draft.replace(self.path)
-            except OSError:
-                self.log("not saved", file=self.path.name)
-                return False
-            return True
+            if saved(self.path, self.due):
+                return True
+            self.log("not saved", file=self.path.name)
+            return False
 
 
 class Alarms(Kept):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import email
 import email.message
 import io
@@ -21,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from alice_mcp import reminders
+from alice_mcp import owners, reminders
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 
@@ -911,6 +912,141 @@ def test_a_reminder_is_understood_here_and_spoken_at_its_time(
         time.sleep(0.01)
     assert not device.reminders.due and device.script == {"напоминаю", "выключить", "духовку"}
     assert "духовку" not in capfd.readouterr().err
+
+
+@contextlib.contextmanager
+def sounding(heard: Callable[[bytes], None]) -> Iterator[None]:
+    """A room that goes on sounding, as fast as a real one."""
+    over = threading.Event()
+
+    def feed() -> None:
+        while not over.wait(0.01):
+            heard(tone(10, 100))
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
+
+
+def replies(hub: Hub, text: str) -> None:
+    """She listens without her name; the hub writes down what it hears, and nothing else."""
+    kind, data, _ = hub.read()
+    while kind == "audio-chunk":  # The end of the last phrase.
+        kind, data, _ = hub.read()
+    assert (kind, data) == ("run-pipeline", {"start_stage": "asr", "end_stage": "asr"})
+    assert hub.read()[0] == "audio-chunk"
+    hub.send("voice-started", {"timestamp": 1})
+    hub.send("voice-stopped", {"timestamp": 2})
+    hub.send("transcript", {"text": text})
+
+
+def known_by(device: sat.Satellite, folder: Path) -> list[bytes]:
+    """Lets this satellite know voices, all of them alike; what it measures."""
+    measured: list[bytes] = []
+
+    def numbers(pcm: bytes) -> list[float]:
+        measured.append(pcm)
+        return [1.0, 2.0]
+
+    device.people = owners.Owners(folder / "owners.json", numbers, "synthetic", device.log)
+    return measured
+
+
+def test_a_new_owner_is_met_in_a_conversation_without_her_name(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, capfd: Any,
+) -> None:
+    measured = known_by(device, tmp_path)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "давай познакомимся"})
+        assert hub.read()[1] == {"start_stage": "tts", "end_stage": "tts"}  # The hub forgets it.
+        replies(hub, "меня зовут саша")
+        room.words = "погромче"  # Not a command now, whoever hears it.
+        for phrase in owners.PHRASES:
+            replies(hub, phrase)
+        room.speaks(len(owners.PHRASES) + 2)
+        assert device.script >= {"готово", "саша"} and room.orders == []
+        assert room.ring[:4] == ["ready", "on", "again", "on"]  # Whenever she listens.
+        # Asked with her name now, she measures that, too.
+        room.words = ""
+        room.detectors[-1].at = room.detectors[-1].audio_ms + 100
+        while (event := hub.read())[0] != "detection":
+            assert event[0] == "audio-chunk"
+        time.sleep(0.5)
+        hub.send("voice-stopped", {"timestamp": 3})
+        hub.send("transcript", {"text": "Кто я?"})
+        room.speaks(len(owners.PHRASES) + 3)
+    assert device.script == {"узнаю", "вас", "по", "голосу", "вы", "саша"}
+    assert len(measured) == len(owners.PHRASES) + 1
+    assert len(measured[-1]) >= sat.NAME + sat.SECOND * 2 // 5
+    assert max(map(len, measured[:-1])) < sat.NAME  # Nothing from before she listened.
+    log = capfd.readouterr().err
+    assert '"event": "met"' in log and "аша" not in log
+
+
+def test_a_question_that_is_too_short_for_the_hub_is_answered_at_once(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path,
+) -> None:
+    measured = known_by(device, tmp_path)
+    assert device.people is not None and device.people.change(set(), {"Саша": [0.4472, 0.8944]})
+    room.fires, room.words = [1000], "кто я"
+    heard, _ = listening(room, hub)
+    said(heard, (400, 800), (400, 100))
+    assert [hub.read()[0] for _ in range(2)] == ["detection", "run-pipeline"]
+    room.speaks(1)  # Without a word from the hub.
+    assert "саша" in device.script and not device.asking
+    assert tone(400, 1000) in measured[0] and tone(400, 800) in measured[0]  # With her name.
+
+
+def test_the_conversation_ends_when_somebody_calls_her(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path,
+) -> None:
+    known_by(device, tmp_path)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "давай познакомимся"})
+        hub.read()
+        room.speaks(1)
+        room.lasts = 5
+        replies(hub, "саша")
+        room.speaks(2)
+        room.detectors[-1].at = room.detectors[-1].audio_ms + 50  # While she asks the next.
+        while (event := hub.read())[0] != "detection":
+            assert event[0] == "audio-chunk"
+        assert hub.read()[1] == {"start_stage": "asr", "end_stage": "tts"}
+        hub.send("transcript", {"text": "какая погода"})  # The hub's, and no reply to her.
+        time.sleep(1)
+        assert device.replies is None and not device.prompted and not device.asking
+    assert device.people is not None and device.people.voices == {}
+
+
+def test_a_reply_that_the_hub_does_not_notice_is_written_down_all_the_same(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "REPLY", sat.SECOND // 2)
+    known_by(device, tmp_path)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "давай познакомимся"})
+        hub.read()
+        assert hub.read()[1] == {"start_stage": "asr", "end_stage": "asr"}
+        while (event := hub.read())[0] != "audio-stop":
+            assert event[0] == "audio-chunk"
+        hub.send("error", {"text": "nothing", "code": "stt-no-text-recognized"})
+        room.speaks(2)
+        assert device.script == {"не", "расслышала", "как", "вас", "зовут"}
+
+
+def test_without_a_speaker_model_the_hub_answers_these_phrases(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    hub.send("transcript", {"text": "давай познакомимся"})
+    assert hub.quiet() and room.played == []
 
 
 def test_her_name_ends_what_she_says_and_what_waits(room: Room, hub: Hub) -> None:

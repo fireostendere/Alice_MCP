@@ -1,7 +1,7 @@
 """Every station as a voice satellite of its own in Home Assistant (docs/SMART_HOME.md).
 
     python -m alice_mcp.satellite --client IO_CLIENT --mww MWW --recognizer URL \\
-        --voice HOST=PORT --state FOLDER ALIAS=PORT [ALIAS=PORT ...]
+        --voice HOST=PORT --state FOLDER [--owners MODEL] ALIAS=PORT [ALIAS=PORT ...]
 
 One Wyoming TCP server per station: Home Assistant connects to it and shows a device with a
 microphone and a speaker, while stock Alice keeps answering to her own name. «Вега» is
@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from alice_mcp import io_channel_pilot as iop
-from alice_mcp import local_tts, realtime_voice, speech_stream, station_commands
+from alice_mcp import local_tts, owners, realtime_voice, speech_stream, station_commands
 from alice_mcp import voice_indicator as vi
 from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
@@ -69,6 +69,9 @@ PHRASE_S = 20  # Home Assistant ends a phrase within 15 s; one it never ends sto
 # Called, but asked for nothing, it goes back to sleep 3 s after the ring lit. If something
 # sounds in the room, the hub first has the time it takes to notice speech.
 QUIET, NOISY = SECOND * 3, SECOND * 4
+REPLY = SECOND * 5  # The same for a question of her own,
+TAIL_S = 0.3  # which is answered once the last of her own voice is gone.
+NAME = SECOND * 3 // 5  # The name itself, which belongs to the voice that says it.
 KEPT = SECOND * 6  # Of the last sound: the name is still there when that has passed.
 PAUSE = SECOND * 3 // 10  # After it a command like «громче» is over; the hub waits longer.
 NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only cancels.
@@ -236,7 +239,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                  client: bytes, detector: Callable[[], Any], named: Callable[[bytes], bool],
                  recognized: Callable[[bytes], str],
                  synthesized: Callable[[str], tuple[int, bytes]], state: Path,
-                 relay: str) -> None:
+                 relay: str, people: owners.Owners | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.detector, self.named = client, detector, named
@@ -268,6 +271,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fresh: bool | None = None
         self.phrase, self.left_bytes = bytearray(), 0
         self.lit = self.name = self.patience = 0  # On that clock; how long nothing may follow.
+        self.people = people  # The voices that she knows, the same for all stations.
+        self.clip = b""  # How the last phrase sounded.
+        # Where the reply to a question of her own goes, and that it may begin now.
+        self.replies: queue.SimpleQueue[tuple[str, bytes]] | None = None
+        self.prompted = False
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
@@ -351,7 +359,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.enough()  # The phrase is over, or nobody wants it.
             if kind == "error":
                 self.free.set()
-            if (kind == "transcript" and not self.taken
+            if (replies := self.replies) is not None:
+                if kind != "voice-stopped":
+                    self.free.set()  # The hub only had to write it down.
+                    replies.put((str(data["text"]) if kind == "transcript" else "", self.clip))
+            elif (kind == "transcript" and not self.taken and self.patience != REPLY
                     and (mine := self.own(str(data["text"]))) is not None):
                 self.do(peer, mine)
         elif kind == "synthesize":
@@ -397,6 +409,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             ended, self.asking = self.asking, False
             self.taken |= ended and take
         if ended:
+            before = LEAD if self.patience == REPLY else NAME
+            self.clip = bytes(self.recent[-(self.fed - self.name + before):])
             self.light.put("off")
         return ended
 
@@ -539,6 +553,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         if ((answer := self.reminders.said(said)) is not None
                 or (answer := self.alarms.said(_ends(said))) is not None):
             return partial(self.say, answer, self.hush)
+        if self.people is not None and (wish := self.people.wish(said)) is not None:
+            return partial(self.acquaint, self.people, *wish, self.clip, self.hush)
         order = station_commands.understood(said)
         return None if order is None else partial(self.obey, *order)
 
@@ -548,8 +564,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         threading.Thread(target=work, daemon=True).start()
 
     def at_once(self, hub: _Connection) -> None:
-        """A short command is carried out as soon as it ends. Anything else is the hub's, which
-        waits for the end of «поставь будильник на семь… тридцать»."""
+        """A short command is carried out as soon as it ends, and the hub does not notice one as
+        short as «кто я». Anything else is the hub's, which waits for the end of «поставь
+        будильник на семь… тридцать»."""
         if self.fresh is None:
             return
         if self.loud(PAUSE, 5):
@@ -561,8 +578,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             except Exception:
                 self.fresh = None  # The hub hears it, too.
                 return
-            if (station_commands.understood(said) is not None and self.enough(take=True)
-                    and (work := self.own(said)) is not None):
+            if ((station_commands.understood(said) is not None
+                 or self.people is not None and self.people.wish(said) is not None)
+                    and self.enough(take=True) and (work := self.own(said)) is not None):
                 self.do(hub, work)
 
     def obey(self, order: str, level: int | None) -> None:
@@ -620,13 +638,40 @@ class Satellite(socketserver.ThreadingTCPServer):
         except (OSError, ValueError, KeyError):
             self.log("no voice")
 
-    def tell(self, text: str) -> bool:
-        """A reminder, in turn with everything else that is said here. Whether it was spoken."""
+    def tell(self, text: str, hush: threading.Event | None = None) -> bool:
+        """In turn with everything else that is said here. Whether it was spoken."""
         rate, pcm = self.synthesized(text)
         self.script = _words(text)
         told: queue.SimpleQueue[bool] = queue.SimpleQueue()
-        self.speech.put((told.put, rate, pcm, self.hush, 0))
+        self.speech.put((told.put, rate, pcm, hush or self.hush, 0))
         return told.get()
+
+    def acquaint(self, people: owners.Owners, wish: str, name: str, pcm: bytes,
+                 hush: threading.Event) -> None:
+        """Whose voice this is, or a conversation that teaches her a new one."""
+        try:
+            self.say(people.answer(wish, name, pcm, self.ask), hush)
+        except Exception as error:
+            self.log("not acquainted", error=type(error).__name__)
+
+    def ask(self, text: str) -> tuple[str, bytes] | None:
+        """Says this and listens, without her name: the words of the reply and their sound. None
+        if somebody called or silenced her meanwhile."""
+        hush = self.hush
+        if text and not self.tell(text, hush):
+            return None
+        self.closing.wait(TAIL_S)
+        if hush.is_set():
+            return None
+        self.replies = replies = queue.SimpleQueue[tuple[str, bytes]]()
+        self.prompted, late = True, time.monotonic() + PHRASE_S + 10
+        try:
+            while not (hush.is_set() or self.closing.is_set() or time.monotonic() > late):
+                with contextlib.suppress(queue.Empty):
+                    return replies.get(timeout=0.2)
+            return None
+        finally:
+            self.replies, self.prompted = None, False
 
     def ring(self, pcm: bytes) -> None:
         def told(note: str) -> None:
@@ -727,8 +772,28 @@ class Satellite(socketserver.ThreadingTCPServer):
         name = sorted(peaks(self.recent[-(since + SECOND * 9 // 20):-since]))[-6:] or [0]
         return sum(peak * part > name[0] for peak in peaks(self.recent[-length:])) > 2
 
+    def begin(self, hub: _Connection, at: int, last: str = "tts") -> None:
+        """What sounds from there on is a phrase for the hub, whose last work on it this is."""
+        self.name = at
+        self.phrase = self.recent[-(self.fed - at + LEAD):]
+        self.left_bytes, self.spoken = PHRASE_S * SECOND, False
+        if not self.free.is_set():
+            # Home Assistant 2026.12 cancels a run that still thinks only after the next has
+            # begun, and then drops the sound of that one. So the next is one that has no input:
+            # it only cancels, and is over with the error that it answers.
+            hub.send("run-pipeline", NOTHING)
+            self.free.wait(1)
+        self.free.clear()
+        named = last == "tts"  # In a reply to her there is no command to be carried out at once.
+        self.patience, self.fresh = (QUIET, True) if named else (REPLY, None)
+        self.asking, self.known, self.taken = True, False, False
+        if named:
+            hub.send("detection", {"name": WORD})
+        hub.send("run-pipeline", {"start_stage": "asr", "end_stage": last})
+
     def heard(self, pcm: bytes) -> None:
-        """A few milliseconds of the room: only what follows the name goes to the hub."""
+        """A few milliseconds of the room: only what follows the name goes to the hub, or what
+        replies to her."""
         if self.mww is None or (self.mww.audio_ms >= wl.ROTATE_MS
                                 and not self.asking and not self.proposed):
             if self.mww is None:  # Any other wish here would put off the light's renewal.
@@ -769,19 +834,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.look(cut, cut[AGAIN:])
             self.proposed.pop(0)
             if self.known:
-                self.name = self.surest(at)
-                self.phrase = self.recent[-(self.fed - self.name + LEAD):]
-                self.left_bytes, self.patience, self.spoken = PHRASE_S * SECOND, QUIET, False
-                if not self.free.is_set():
-                    # Home Assistant 2026.12 cancels a run that still thinks only after the next
-                    # has begun, and then drops the sound of that one. So the next is one that
-                    # has no input: it only cancels, and is over with the error that it answers.
-                    hub.send("run-pipeline", NOTHING)
-                    self.free.wait(1)
-                self.free.clear()
-                self.asking, self.known, self.taken, self.fresh = True, False, False, True
-                hub.send("detection", {"name": WORD})
-                hub.send("run-pipeline", {"start_stage": "asr", "end_stage": "tts"})
+                self.begin(hub, self.surest(at))
+        elif self.prompted and not (self.asking or self.known or self.proposed):
+            self.prompted, self.lit = False, self.fed
+            self.begin(hub, self.fed, "asr")
+            self.light.put("on")
         if self.asking and len(self.phrase) >= CHUNK:
             # Sent as it is: quiet speech is recognized, and the hub has a gain of its own.
             hub.send("audio-chunk", {"rate": wl.RATE, "width": 2, "channels": 1},
@@ -794,7 +851,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.at_once(hub)
         if self.asking and not self.spoken and self.fed - self.lit >= self.patience:
             after = self.fed - self.name - SECOND // 5  # The name's own echo does not count.
-            if self.patience == QUIET and self.loud(after, 5):
+            if self.patience == REPLY:
+                self.end_phrase()  # The hub writes down what it did not notice, too.
+            elif self.patience == QUIET and self.loud(after, 5):
                 self.patience = NOISY
             elif (self.patience == NOISY and self.loud(after, 3)
                     and not self.loud(SECOND * 7 // 10, 5)):
@@ -844,6 +903,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="The home's own Wyoming speech synthesis: it answers for alarms")
     parser.add_argument("--state", required=True, type=Path,
                         help="Private folder where timers and alarms outlive a restart")
+    parser.add_argument("--owners", type=Path, metavar="MODEL",
+                        help="A speaker model for sherpa-onnx: with it she gets to know the "
+                             "voices of the home (docs/SMART_HOME.md)")
     parser.epilog = ("ALICE_HUB_COMMANDS is Home Assistant's webhook that passes «пауза» and the "
                      "like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md)")
     args = parser.parse_args(argv)
@@ -858,11 +920,18 @@ def main(argv: list[str] | None = None) -> int:
             controller.station(alias)
     except (SafetyError, OSError) as error:
         parser.error(_reason(error))
+    try:
+        people = None if args.owners is None else owners.Owners(
+            args.state / "owners.json", *owners.model(args.owners),
+            lambda event, **fields: print(json.dumps({"event": event, **fields}),
+                                          file=sys.stderr, flush=True))
+    except Exception:
+        parser.error("The speaker model cannot be used; it needs alice-mcp[voices]")
     devices = [Satellite((args.listen, port), controller, alias, client,
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          partial(synthesized, args.voice), args.state,
-                         os.environ.get("ALICE_HUB_COMMANDS", ""))
+                         os.environ.get("ALICE_HUB_COMMANDS", ""), people)
                for alias, port in args.stations]
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     for device in devices:

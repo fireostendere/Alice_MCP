@@ -1,0 +1,234 @@
+"""The stock station's own quick commands, asked for from here: what it does without the cloud.
+
+Quasar carries out each of them itself, so its ring, click and saved level stay right.
+Mini 3 and Mini 3 Pro: presses of their own touch keys set the volume, and Home Assistant's own
+link to the station (docs/SMART_HOME.md) passes the other words on. Mini 1 has no such keys: the
+pinned client (quasar_client) types all of them to its Alice. On every model her local quick
+commands get them before the cloud does. Nothing stays on a station, and no text but the fixed
+WORDS is ever sent. The caller has checked the firmware: the microphone that heard the command
+opens (wake_stream) on no other than the pinned one.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from alice_mcp import controls
+from alice_mcp import device_runtime as rt
+from alice_mcp import realtime_voice as rv
+from alice_mcp.core import Controller, SafetyError, SSHInput, Station, _ssh
+from alice_mcp.quasar_client import CLIENT_SHA256
+from alice_mcp.wake_simulate import read_pinned
+
+MINI1 = "station-mini"
+# The mixer's value at every half level from 0 to 10, as Quasar sets it. A press is one half.
+KEYED = {
+    "station-mini3": (0, *(round(33 + half * 222 / 19) for half in range(20))),
+    "station-mini3-pro": tuple(int(half * 12.75 + 0.5) for half in range(21)),
+}
+# Phrases of the stock command model, besides the volume. The likes need Yandex's cloud.
+WORDS = {"pause": "пауза", "stop": "стоп", "resume": "продолжи", "next": "дальше",
+         "previous": "назад", "bluetooth_on": "включи блютуз", "bluetooth_off": "выключи блютуз",
+         "like": "лайк", "dislike": "дизлайк"}
+# How people say them, as the home's recognizer (GigaAM-v4) writes that, slips included.
+# «Да», «так», «га», «ка», «я» and «вау» are often all it hears of the end of «Вега».
+_EMPTY = {"пожалуйста", "вега", "vega", "ну", "а", "да", "так", "га", "ка", "я", "вау"}
+
+_SET = "((поставь|сделай|установи|выставь) )?"
+_ON, _OFF = "включи(ть)?", "((вы|от)ключи(ть)?|выруби)"
+_SOUND = "(звук|громкост[ьи])"
+_NEAR = "((с?делай|поставь|еще|чуть|немного|звук|музыку) )*(по)?"
+_PLAY, _TRACK = "((включи|поставь|давай|верни|переключи на) )?", "( (тр[еи]к|песн[яюи]))?"
+_BLUETOOTH = "(bluetooth|блюту[зс])"
+_WAYS: list[tuple[str, int | None, str]] = [
+    ("louder", None, f"{_NEAR}громче( звук)?|(прибавь|увелич(ь|и|ить)) {_SOUND}"),
+    ("quieter", None, f"{_NEAR}тише( звук)?|(убавь|уменьши(ть)?) {_SOUND}"),
+    ("level", 10, f"{_SET}({_SOUND} (на )?|на )максимум|{_SET}(максимальн|полн)(ая|ую) громкость"),
+    # The stock scale is 1-10; 0 is silence, and that is «выключи звук».
+    ("level", 1, f"{_SET}({_SOUND} (на )?|на )минимум|{_SET}минимальн(ая|ую) громкость"),
+    ("mute", None, f"({_OFF}|убери) звук|без звука"),
+    ("unmute", None, f"({_ON}|(по)?верни) (обратно )?звук( обратно)?"),
+    ("pause", None, "пауз[аы]|паза|((поставь|сделай) )?(музыку )?(на )?паузу"
+                    "|приостанови(ть)?( музыку)?"),
+    ("stop", None, f"стоп|сто|топ|хватит|замолчи|прекрати|останови(ть|сь)?|({_OFF}|останови) музыку"
+                   "|хватит (говорить|разговаривать)|(закончи|стоп) разговор"),
+    ("resume", None, "продолж(и|ай|им|ить)( играть| музыку)?|(по)?игра(й|ть|ет)?( дальше)?"
+                     "|(сними|с ними) с пауз[ыа]"),
+    ("next", None, f"дальше|{_PLAY}следующ(ий|ая|ую|ее){_TRACK}"
+                   "|(переключи|пропусти) (трек|песн[юи])"),
+    ("previous", None, f"назад|{_PLAY}предыдущ(ий|ая|ую|ее){_TRACK}"),
+    ("bluetooth_on", None, f"({_ON}|запусти|активируй) {_BLUETOOTH}|{_BLUETOOTH} включи"),
+    ("bluetooth_off", None, f"{_OFF} {_BLUETOOTH}|{_BLUETOOTH} выключи"),
+    # Not «мне (не) нравится»: one in seven recordings was written as its opposite.
+    ("like", None, "(поставь )?(лай[кф]?|like)"),
+    ("dislike", None, "(поставь )?дизлайк"),
+]
+_LEVEL = re.compile(_SET + r"громкость (на )?(?P<number>.+?)(?P<percent> процент\w*)?")
+ERRORS = frozenset({"keys_missing", "level_unreadable", "not_confirmed", "quasar_not_running",
+                    "temporary_path_busy", "artifact_changed", "not_sent"})
+HEAD = r'''exec 2>/dev/null
+LC_ALL=C; export LC_ALL
+order=$1; most=$2; scale=$3; size=$4; pin=$5  # Levels here are halves of Alice's.
+no() {
+ printf '{"outcome":"%s","error_code":"%s"%s}\n' "$1" "$2" "${was:+,\"before\":$was}"; exit 0
+}
+wanted() {
+ was=$now
+ case "$order" in
+  louder) want=$((was + 2));; quieter) want=$((was - 2));; *) want=${order#+};;
+ esac
+ [ "$want" -le "$most" ] || want=$most
+ [ "$want" -ge 0 ] || want=0
+ case "$order" in louder|+*) [ "$want" -ge "$was" ] || want=$was;; esac  # Already above.
+ left=$((want - was)); way=louder
+ [ "$left" -ge 0 ] || { left=$((-left)); way=quieter; }
+}
+'''
+DONE = r'''printf '{"outcome":"applied","before":%s,"now":%s}\n' "$was" "$now"
+'''
+KEYS = HEAD + r'''keys=$(grep -lx aw933xx /sys/class/input/event*/device/name | head -n 1)
+[ -n "$keys" ] || no blocked keys_missing
+keys=${keys%/device/name}; keys=/dev/input/${keys##*/}
+[ -e "$keys" ] || no blocked keys_missing
+# An input event begins with a time, two longs of this shell's own size, that nobody reads.
+case "$(dd if=/proc/$$/exe bs=1 skip=4 count=1 | od -An -tu1 | tr -d ' ')" in
+ 1) time='\000\000\000\000\000\000\000\000';;
+ 2) time='\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000';;
+ *) no blocked keys_missing;;
+esac
+end="$time"'\000\000\000\000\000\000\000\000'
+at() {
+ raw=$(amixer sget Master | sed -n 's/^  [A-Za-z ]*: \(Playback \)*\([0-9]*\) \[.*/\2/p' |
+  head -n 1)
+ case "$raw" in ''|*[!0-9]*) return 1;; esac
+ now=0
+ for value in $scale; do [ "$value" -lt "$raw" ] || break; now=$((now + 1)); done
+}
+at || no blocked level_unreadable
+wanted
+[ "$way" = louder ] && key=163 || key=162  # KEY_VOLUMEUP and KEY_VOLUMEDOWN, octal.
+down="\\001\\000\\$key\\000\\001\\000\\000\\000"; up="\\001\\000\\$key\\000\\000\\000\\000\\000"
+while [ "$left" -gt 0 ]; do
+ # Down and up in one write: a lost connection cannot leave the key held.
+ printf "$time$down$end$time$up$end" >>"$keys"
+ left=$((left - 1))
+done
+tries=0
+until at && [ "$now" = "$want" ]; do
+ tries=$((tries + 1)); [ "$tries" -le 40 ] || no unknown not_confirmed
+done
+''' + DONE
+TYPED = HEAD + r'''pidof maind >/dev/null || no blocked quasar_not_running
+dir=$(mktemp -d /tmp/alice-mcp-quasar.XXXXXX) || no blocked temporary_path_busy
+trap 'rm -rf "$dir"' EXIT
+head -c "$size" >"$dir/client"
+[ "$(sha256sum "$dir/client" | cut -d ' ' -f 1)" = "$pin" ] || no blocked artifact_changed
+chmod 500 "$dir/client"
+tell() { "$dir/client" "$1" "$2" >/dev/null || no unknown not_sent; }
+case "$order" in
+ louder|quieter|+*|[0-9]*) ;;
+ *) tell --send-text "$order"; printf '{"outcome":"sent"}\n'; exit 0;;
+esac
+at() {  # The file is rewritten in place: for a moment it may be empty.
+ raw=$(cat /data/quasar/last_vendor_volume)
+ case "$raw" in ''|*[!0-9]*) return 1;; esac
+ now=$((raw / 500))
+}
+at || { sleep 0.2; at; } || no blocked level_unreadable
+wanted
+while [ "$left" -gt 0 ]; do  # One word is a whole level; the next waits until it is reached.
+ from=$now
+ tell --send-volume-step "$way"
+ tries=0
+ until at && [ "$now" != "$from" ]; do
+  tries=$((tries + 1)); [ "$tries" -le 50 ] || no unknown not_confirmed
+  sleep 0.02
+ done
+ left=$((left - 2))
+done
+''' + DONE
+
+
+def _allowed(controller: Controller, station_id: str) -> Station:
+    station = controller.station(station_id)
+    controls._check_permission(controller, station, "quasar.volume")
+    if not station.preauthorize_all_actions:
+        raise SafetyError("Station has no standing authorization; nothing was changed")
+    return station
+
+
+def _run(controller: Controller, station: Station, order: str) -> dict[str, Any]:
+    client, scale = b"", KEYED.get(station.model, ())
+    if station.model == MINI1:
+        if "quasar_client" not in station.controls:
+            raise SafetyError("Mini 1 needs the private quasar_client (docs/CONTROLS.md)")
+        client = read_pinned(Path(station.controls["quasar_client"]), CLIENT_SHA256, 64 * 1024)
+    args = (order, station.controls.get("max_volume", 30) // 5, " ".join(map(str, scale)),
+            len(client), CLIENT_SHA256)
+    raw = controller.runner(_ssh(station), SSHInput(
+        "sh -c " + shlex.quote(TYPED if client else KEYS) + " sh "
+        + " ".join(shlex.quote(str(arg)) for arg in args), client))
+    try:
+        result = rt._json(raw.encode())
+        # The level before is known even of a change that was not confirmed.
+        levels = {key: result.pop(key) / 2 for key in ("before", "now")
+                  if rt._integer(result.get(key), 0, 20)}
+        if rt._keys(result, {"outcome", "error_code"}) and result["error_code"] in ERRORS:
+            return {"outcome": "blocked" if result["outcome"] == "blocked" else "unknown",
+                    "error_code": result["error_code"], **levels}
+        if result == {"outcome": "applied"} and len(levels) == 2 or result == {"outcome": "sent"}:
+            return {**result, **levels}
+        raise ValueError
+    except (ValueError, TypeError, KeyError, UnicodeError):
+        raise SafetyError("Station's answer invalid; inspect locally") from None
+
+
+def volume(controller: Controller, station_id: str, order: str | float, *,
+           least: bool = False) -> dict[str, Any]:
+    """`louder`, `quieter` or a level of 0-10 as stock Alice counts them; with `least` a station
+    that is louder already stays so. The answer has the levels before and now."""
+    station = _allowed(controller, station_id)
+    if order not in ("louder", "quieter"):
+        if type(order) not in (int, float) or not 0 <= (half := float(order) * 2) <= 20 or half % 1:
+            raise SafetyError("Not a volume")
+        order = "+" * least + str(int(half))
+    if station.model not in {MINI1, *KEYED}:
+        raise SafetyError("The volume of this model is not known")
+    return _run(controller, station, str(order))
+
+
+def say(controller: Controller, station_id: str, order: str, relay: str = "") -> dict[str, Any]:
+    """One of the WORDS to the station's own Alice; `relay` is the webhook that passes it on to
+    a Mini 3 or Mini 3 Pro. Only the sending is known: there is no state here to read back."""
+    station = _allowed(controller, station_id)
+    if order not in WORDS:
+        raise SafetyError("Not a quick command")
+    if station.model == MINI1:
+        return _run(controller, station, WORDS[order])
+    if not relay:
+        raise SafetyError("Home Assistant's link to this station is not configured")
+    body = json.dumps({"station": station_id, "order": order}).encode()
+    with urllib.request.urlopen(urllib.request.Request(
+            relay, body, {"Content-Type": "application/json"}), timeout=5):
+        return {"outcome": "sent"}
+
+
+def understood(text: str) -> tuple[str, int | None] | None:
+    """The command that this phrase is, for `level` with its number: 0-10. None if it is more or
+    other than a command: lights, television, timers and time stay with Home Assistant."""
+    words = re.findall(r"\w+", text.casefold().replace("ё", "е").replace("%", " процентов"))
+    said = " ".join(word for word in words if word not in _EMPTY)
+    for name, level, ways in _WAYS:
+        if re.fullmatch(ways, said):
+            return name, level
+    match = _LEVEL.fullmatch(said)
+    number = rv._number(match["number"].split()) if match else None
+    if match is None or number is None or number > 100:
+        return None
+    # Above 10 it can only be a percentage: «громкость пятьдесят» is the middle.
+    return "level", (number + 5) // 10 if match["percent"] or number > 10 else number

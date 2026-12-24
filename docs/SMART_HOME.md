@@ -13,6 +13,7 @@ A terminal works in two directions, and both go through MCP:
 |---|---|---|
 | Home → room | Home Assistant's MCP **client** calls this server over HTTP | Assist or an automation speaks, plays a registered sound, shows an LED effect, changes volume on any configured station |
 | Room → home | The voice answer agent calls Home Assistant's MCP **server** | «Компьютер, включи свет / какая погода / включи музыку» runs Home Assistant's Assist tools; the answer is spoken on the station that heard it |
+| Both | Each station is a voice satellite of its own ([below](#every-station-as-a-home-assistant-device)) | «Вега, …» goes to Home Assistant's own Assist pipeline; answers, announcements and timers sound on that station. Volume, playback words and alarms [work without the internet](#what-vega-does-without-the-internet) |
 | Room → home | The wake listener POSTs its events to a Home Assistant webhook | Automations triggered by the stock offline phrases, a finished exchange or the listener state |
 
 ## Home → room: the HTTP transport
@@ -89,6 +90,154 @@ scenarios on the Mini 1. Only the send is confirmed. It needs the current
 `quasar_client` build ([CONTROLS.md](CONTROLS.md#quasar-client-build)) and is not
 live-accepted. Room speech cannot request it: by voice, say «Алиса, …» to the stock
 assistant, which this project keeps enabled.
+
+## Every station as a Home Assistant device
+
+**Status 2026-12-23: runs beside the owner's Home Assistant 2026.12.3, where a Mini 1, a
+Mini 3 and a Mini 3 Pro are three devices and all three listen.** The name has woken the
+Mini 1 and the Mini 3 in their rooms; the Mini 3 Pro has not woken yet. Recordings given to the
+installed program instead of the microphone woke it 10 times of 10. An earlier Home
+Assistant 2026.10.4 with synthetic stations recognized three spoken phrases word for word,
+the answer, an announcement and a finished timer reached the right station, and of two
+stations hearing one phrase only one answered. An answer's way to all three loudspeakers
+completes with digital silence; nobody has confirmed one by ear yet.
+
+`satellite.py` gives every station one [Wyoming](https://github.com/OHF-Voice/wyoming)
+port. It runs beside the MCP server, on the host where Home Assistant runs:
+
+```sh
+# The private file exports ALICE_HUB_COMMANDS, the webhook described below.
+. /PRIVATE/hub.env
+ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
+  python -m alice_mcp.satellite --client /PRIVATE/io-channel-levels-armhf \
+  --mww /PRIVATE/mww-detect-vega --recognizer http://localhost:10306/v1/audio/transcriptions \
+  --voice localhost=10200 --state /PRIVATE/satellite \
+  kitchen=10701 bedroom=10702
+```
+
+`--voice` is the home's Wyoming speech synthesis, which answers for alarms; `--state` is a
+private folder where timers and alarms outlive a restart.
+
+In Home Assistant add *Wyoming Protocol* once per port (host `localhost`), then give each
+device its area: «включи свет» means the area of the station that heard it. Every device
+has its own microphone switch, Assist pipeline choice and microphone gain.
+
+- Stock Alice and her name are untouched. «Вега» is recognized on this host, and only the
+  phrase after it goes to Home Assistant. The microphone is open only while Home Assistant is
+  connected and the device is not muted there, and without Home Assistant while an alarm or
+  timer rings.
+- **Two steps hear the name.** A short word cannot be both rarely missed and rarely
+  mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
+  detector only proposes. Then `--recognizer`, any OpenAI-compatible
+  `/v1/audio/transcriptions`, must find the whole word: in the last second at once, 0.15 s
+  and 0.3 s later, and if it found nothing, 0.9 s later in the 2.2 s and the 1.4 s around
+  that moment. The first yes lights the ring and is logged (`wake`, with the milliseconds
+  since the proposal). Nothing is lost meanwhile: the command is sent from the end of the
+  name on. While the recognizer is down nobody wakes, and the log says so.
+- **Called but asked for nothing, it goes back to sleep.** 1.2 s after the ring lit, if
+  nothing since the name was a fifth as loud as the name and Home Assistant has noticed no
+  speech, the run is cancelled and the ring goes dark: no answer, one `nothing said` in the
+  log. So a command has to begin within about 0.9 s of the name. If something did sound,
+  Home Assistant gets one more second to notice speech; a word too short for it, like
+  «стоп», is then sent as it is. With recordings, the name alone never led to an answer
+  (100 of 100): it was ended 1.08–1.45 s after the word in 76 of 80 cases in four quiet
+  rooms, after 2.2–2.4 s in the rest and in noise. In those rooms 215 of 219 commands that
+  began up to 1 s after the name went on; the 4 that did not began a full second after it.
+- **The name may be said again while Home Assistant still thinks about the last phrase.**
+  Home Assistant 2026.12.3 loses the sound of a run that begins during another, so the
+  satellite first ends the old one with a run that has no input. Home Assistant then notes
+  one `validation-error`; without this the station waited for an answer for good.
+- **Microphone: Mini 1, Mini 3 and Mini 3 Pro**; any other station is only a speaker. The
+  newer two are quieter: silence is −91 and −96 dBFS there, −76 on the Mini 1, and the same
+  talk came at −51 dBFS from the Mini 1, −78 from the Mini 3 and hardly at all from the
+  Mini 3 Pro (their distances were not measured). With recordings, the name woke 20 times
+  of 20 down to −60 dBFS, 19 at −70 and 17 at −78, and Home Assistant found the end of
+  every phrase, so no gain is added.
+- **While it hears a phrase, the station shows stock Alice's listening effect in cyan**
+  instead of purple, from the name to the end of the phrase; there is no sound. The Mini 3
+  Pro lights its ring, not the small logo. The player for the next phrase already waits on
+  the station, on both Mini 3 models frozen in a dark frame, so the light came 13–29 ms after
+  the request there; on Mini 1 the player confirmed after 11–26 ms. One session serves one
+  phrase after another: told to end the light, the station was dark after 0.41–0.46 s
+  (Mini 3) and 0.22–0.25 s (Mini 3 Pro), and the next light could come at once again after
+  1.25–1.5 s on all three; a name said sooner is heard but lights late. The light takes
+  `led.show` and the standing permission. One that fails is logged and never holds up the
+  voice.
+- One reader gets a station's audio: do not run the `voice` listener on the same station.
+- **«Вега» interrupts her own speech.** The confirmed name ends the answer or announcement
+  that plays, drops those that wait, and holds a ring back while somebody talks. With digital
+  silence the player was gone 70–91 ms after the order on all three stations. Whether a
+  station's microphone hears the name over her voice was not tried.
+- An answer longer than 19 s has a short gap where the next part starts.
+- It is a voice device, not a media player: Wyoming has no music playback.
+- Wyoming has no password. Whoever reaches a port can listen to that microphone after the
+  name is said and play sound, so the default address is `localhost`.
+
+### What «Вега» does without the internet
+
+A stock station changes its volume, controls playback and rings its alarms offline. After
+«Вега» the satellite does the same by itself and cancels Home Assistant's run. Only a whole
+phrase counts: «сделай телевизор погромче» and everything else stays Home Assistant's.
+
+| Say | Mini 1 | Mini 3 and Mini 3 Pro |
+|---|---|---|
+| «громче», «тише», «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | presses of its own touch keys, half a level each |
+| «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
+| «поставь таймер на час», «сколько осталось», «отмени таймер» | Home Assistant's timers, which it keeps only in memory: the satellite keeps a copy | the same |
+| «поставь будильник на семь утра», «какие будильники стоят», «отмени будильник» | the satellite's own | the same |
+
+- Quasar itself changes the level, so its ring, click and saved level stay right. A level is
+  0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
+  inventory does not say otherwise. Seen on one unit of each model, asked from this program
+  and not by voice: 0.6–0.8 s from the request to the confirmed level.
+- **A short command is carried out 0.3 s after its last sound**; Home Assistant waits 0.7 s
+  for the end of a phrase. With recordings of four synthetic voices in quiet rooms 95 of the 99
+  commands that woke it were understood that early, 0.2 s after the voice ended; with noise
+  10 dB below the voice 25 of 39, 5 dB below it 3 of 33. None was taken for another command,
+  and what is not understood that early waits for Home Assistant.
+- A timer or alarm rings for at most ten minutes at level 7 or higher, and the old level comes
+  back. «Стоп» or «хватит» ends it, without the name and while Home Assistant is away too; on a
+  device that is muted in Home Assistant nobody hears that. What came due while the program was
+  down still rings if it is less than an hour late. An alarm is for one time; a repeating one
+  is refused aloud. No ring has sounded on a station yet.
+- Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
+  Assistant restarts, until its Yandex integration has fetched the station's token once.
+- Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and
+  voice, but stubs instead of the stations: a level, a step, mute and unmute, an alarm set,
+  asked for and cancelled, and a 20-second timer that rang and ended on «хватит» without the
+  name. Not tried: any of these words by a person in the room, during music or Bluetooth
+  playback, or with the internet cut off.
+
+Both newer stations take the playback words through the
+[Yandex Station](https://github.com/AlexxIT/YandexStation) integration of Home Assistant.
+`ALICE_HUB_COMMANDS` is the address of this automation's webhook,
+`http://localhost:8123/api/webhook/<id>`; the id is the secret:
+
+```yaml
+automation:
+  - mode: parallel
+    triggers:
+      - trigger: webhook
+        webhook_id: !secret alice_commands
+        allowed_methods: [POST]
+        local_only: true
+    actions:
+      - action: media_player.play_media
+        target:
+          entity_id: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"
+        data:
+          media_content_type: command
+          media_content_id: >-
+            {{ {'pause': 'пауза', 'stop': 'стоп', 'resume': 'продолжи', 'next': 'дальше',
+                'previous': 'назад', 'bluetooth_on': 'включи блютуз',
+                'bluetooth_off': 'выключи блютуз', 'like': 'лайк',
+                'dislike': 'дизлайк'}[trigger.json.order] }}
+```
+
+The built-in Russian sentences miss «таймер на час» and «сколько осталось»; add those as
+[custom sentences](https://www.home-assistant.io/voice_control/custom_sentences_yaml/). A
+`HassNevermind` sentence with «будильник» keeps Home Assistant from asking a language model
+about alarms before the satellite cancels its run.
 
 ## Room → home: events for automations
 
@@ -257,7 +406,7 @@ Limits:
 
 | Gap | Why it is not closed here |
 |---|---|
-| Only Mini 1 listens, one station at a time | Wake word, recognition and the direct voice client are pinned Mini 1 builds; Lite and Mini 3 only speak. Another model needs its own microphone path, build, pin and live acceptance ([MODELS.md](MODELS.md)). |
+| The `voice` listener is Mini 1 only, one station at a time | Its wake word, recognition and the direct voice client are pinned Mini 1 builds. Satellites run for all stations at once and also listen on Mini 3 and Mini 3 Pro; Lite only speaks. Another model needs its own microphone path, build, pin and live acceptance ([MODELS.md](MODELS.md)). |
 | Music only through stock Alice, Mini 1 only | `alice.ask` asks Alice to play; there is no playback state, pause or track control, and other models have no Quasar client build. `audio.play` stays 1–10 s of a registered asset. Stations are not Home Assistant media players through this server. |
 | `alice.ask` is not voice-requestable | `voice_service.VOICE_ACTIONS` is the owner's fixed set; adding it there is an owner decision. |
 | Command text on the agent routes is not pushed | With the answer agent or the cloud voice, the webhook gets `turn` without the words; only the stock spotter phrases and the legacy text route carry text. |

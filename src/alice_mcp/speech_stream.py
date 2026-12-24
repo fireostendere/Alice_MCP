@@ -2,32 +2,38 @@
 
 The host synthesizes (private `local_tts`), then streams one canonical WAV over pinned
 SSH into the firmware's own GStreamer player: the `audio.play` pipeline with a pipe
-instead of a file. Nothing is installed or written on the station, the text never
-leaves the host, and Quasar keeps running. Needs only stock shell tools, no Python.
+instead of a file. Mini 1's firmware has no such player; there the resident agent's
+reviewed player (`native/pcm_player.c`), already on the station, takes the same stream.
+Nothing is installed or written on the station, the text never leaves the host, and
+Quasar keeps running. Needs only stock shell tools, no Python.
 """
 
 from __future__ import annotations
 
 import hashlib
 import shlex
+import threading
 from typing import Any
 
 from alice_mcp import device_runtime as rt
 from alice_mcp import local_tts
-from alice_mcp.core import Controller, SafetyError, SSHStream, Station
+from alice_mcp.core import Controller, SafetyError, SSHStream, Station, _ssh
+from alice_mcp.pcm_pilot import PLAYER_SHA256
 
 ERRORS = frozenset({"not_owner", "runtime_tools_missing", "firmware_mismatch",
-                    "quasar_not_running", "preview_state_changed"})
+                    "quasar_not_running", "preview_state_changed", "player_missing"})
+PLAYER = "/data/opt/alice-mcp-agent/pcm-player"
 # shortcut: the 26 s watchdog and run_ssh's fixed 30 s leave little room around a 20 s
 # utterance; give this path its own SSH timeout if long phrases end as `unknown`.
 SCRIPT = r'''OWNER_UID=0
 Q=/system/vendor/quasar
+P=''' + PLAYER + r'''
 exec 2>/dev/null
 LC_ALL=C; export LC_ALL
-mode=$1; firmware=$2; binding=$3; expected=$4
+mode=$1; firmware=$2; binding=$3; expected=$4; size=$5
 no() { printf '{"outcome":"blocked","error_code":"%s"}\n' "$1"; exit 0; }
 [ "$(id -u)" = "$OWNER_UID" ] || no not_owner
-for c in awk kill pidof sha256sum sleep; do
+for c in awk grep head kill pidof sha256sum sleep; do
     command -v "$c" >/dev/null 2>&1 || no runtime_tools_missing
 done
 [ -f "$Q/maind" ] && [ ! -L "$Q/maind" ] || no firmware_mismatch
@@ -36,25 +42,50 @@ actual=$(sha256sum "$Q/maind" | awk '{ print $1 }')
 pidof maind >/dev/null || no quasar_not_running
 boot=$(sha256sum /proc/sys/kernel/random/boot_id | awk '{ print $1 }')
 state=$(printf '%s\n' "$actual" "$boot" "$binding" | sha256sum | awk '{ print $1 }')
+own=$(sha256sum "$P" | awk '{ print $1 }')
 if [ "$mode" = inspect ]; then
+    [ "$own" = ''' + PLAYER_SHA256 + r''' ] || grep -qF -e --gst-launch "$Q/maind" ||
+        no player_missing
     printf '{"outcome":"ready","state_sha256":"%s"}\n' "$state"
     exit 0
 fi
 [ "$mode" = apply ] && [ "$expected" = "$state" ] || no preview_state_changed
 cd "$Q" || no firmware_mismatch
-exec 3<&0  # A background job's own stdin is /dev/null: hand it the SSH stream explicitly.
-LD_LIBRARY_PATH=$Q:$Q/libs ./maind --gst-launch \
-    "fdsrc fd=0 ! decodebin ! audioconvert ! audioresample ! alsasink device=default" \
-    <&3 3<&- >/dev/null &
-player=$!
-exec 3<&-
-( sleep 26; kill -9 "$player" ) >/dev/null &
-guard=$!
-wait "$player"; code=$?
-kill "$guard"
-running=false; if pidof maind >/dev/null; then running=true; fi
-printf '{"outcome":"played","player_exit":%s,"quasar_running":%s}\n' "$code" "$running"
+exec 3<&0
+# The player reads a pipe that ends with the audio. The SSH stream stays open behind it, and
+# its own end silences the player: the host wants that, or is gone.
+: | {
+    # A background job's own stdin is /dev/null: hand it the pipe explicitly.
+    exec 4>/proc/self/fd/0 5<&0 </dev/null
+    if [ "$own" = ''' + PLAYER_SHA256 + r''' ]; then
+        # shortcut: at 24 kHz this player fails on a real Mini 1; Home Assistant sends 22.05 kHz.
+        ALSA_PLUGIN_DIR=/nonexistent "$P" --play <&5 3<&- 4>&- 5<&- >/dev/null &
+    else
+        # queue2 holds all the audio: else the stream's end waits behind what is not played yet.
+        LD_LIBRARY_PATH=$Q:$Q/libs ./maind --gst-launch "fdsrc fd=0 ! \
+queue2 max-size-bytes=2000000 max-size-buffers=0 max-size-time=0 ! decodebin ! audioconvert ! \
+audioresample ! alsasink device=default" <&5 3<&- 4>&- 5<&- >/dev/null &
+    fi
+    player=$!
+    ( head -c "$size" <&3 >&4; exec 4>&-; read -r _ <&3; kill -9 "$player" ) 5<&- >/dev/null &
+    feeder=$!
+    exec 4>&- 5<&-
+    ( sleep 26; kill -9 "$player" ) 3<&- >/dev/null &
+    guard=$!
+    wait "$player"; code=$?
+    kill "$guard" "$feeder"
+    running=false; if pidof maind >/dev/null; then running=true; fi
+    printf '{"outcome":"played","player_exit":%s,"quasar_running":%s}\n' "$code" "$running"
+}
 '''
+
+
+_ready: dict[str, str] = {}  # Station id: the state `play` inspected; every play rechecks it.
+
+
+def _launch(*args: str, audio: bytes = b"", stop: threading.Event | None = None) -> SSHStream:
+    return SSHStream("sh -c " + shlex.quote(SCRIPT) + " sh "
+                     + " ".join(shlex.quote(a) for a in (*args, str(len(audio)))), audio, stop)
 
 
 def command(request: dict[str, Any], audio: bytes = b"") -> SSHStream:
@@ -71,9 +102,7 @@ def command(request: dict[str, Any], audio: bytes = b"") -> SSHStream:
         raise SafetyError("Invalid speech stream request")
     # The preview is bound to the policy and the text; the text itself stays on the host.
     binding = hashlib.sha256(rt._encode(policy) + params["text"].encode()).hexdigest()
-    args = [mode, policy["firmware_sha256"], binding, expected]
-    return SSHStream("sh -c " + shlex.quote(SCRIPT) + " sh "
-                     + " ".join(shlex.quote(a) for a in args), audio)
+    return _launch(mode, policy["firmware_sha256"], binding, expected, audio=audio)
 
 
 def _result(raw: str) -> dict[str, Any]:
@@ -117,3 +146,37 @@ def invoke(controller: Controller, station: Station, request: dict[str, Any]) ->
     if result["outcome"] == "ready":
         raise SafetyError("Station did not acknowledge playback")
     return result
+
+
+def play(controller: Controller, station_id: str, audio: bytes,
+         stop: threading.Event | None = None) -> dict[str, Any]:
+    """One canonical WAV that a smart-home hub synthesized (satellite.py), same fixed player.
+    `stop` silences it at once."""
+    from alice_mcp import controls
+
+    local_tts.wav_parameters(audio)
+    station = controller.station(station_id)
+    controls._check_permission(controller, station, "speech.say")
+    if not station.preauthorize_all_actions:
+        raise SafetyError("Station has no standing authorization; nothing was played")
+    ssh, firmware = _ssh(station), station.controls["firmware_sha256"]
+    binding = hashlib.sha256(rt._encode(station.controls)).hexdigest()
+    with controller.execution_lock(station.id):
+        result: dict[str, Any] = {}
+        for _ in range(2):
+            if station.id not in _ready:
+                result = _result(controller.runner(ssh, _launch("inspect", firmware, binding, "")))
+                if result["outcome"] != "ready":
+                    return result
+                _ready[station.id] = result["state_sha256"]
+            try:
+                result = _result(controller.runner(ssh, _launch(
+                    "apply", firmware, binding, _ready[station.id], audio=audio, stop=stop)))
+            except SafetyError:
+                return {"outcome": "unknown"}  # It may have sounded: never sent again.
+            if result.get("error_code") != "preview_state_changed":
+                break
+            del _ready[station.id]  # Rebooted since the inspection: nothing was played.
+        if stop is not None and stop.is_set() and result["outcome"] == "unknown":
+            result["outcome"] = "applied"  # The station has seen this player end, as asked.
+        return result

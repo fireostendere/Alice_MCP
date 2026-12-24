@@ -1,4 +1,4 @@
-"""Owner-run Mini 1 IO-channel level pilot (docs/IO_CHANNEL.md); not an MCP tool.
+"""Owner-run IO-channel level pilot (docs/IO_CHANNEL.md); not an MCP tool.
 
 One temporary hash-pinned helper subscribes to one Quasar audio channel on a
 Quasar-owned loopback port for at most 5 seconds, returns per-channel level numbers
@@ -23,14 +23,15 @@ from pathlib import Path
 from typing import Any
 
 from alice_mcp import device_runtime as rt
-from alice_mcp.core import Controller, SafetyError, SSHInput, Station, _unique, confirm
-from alice_mcp.vqe_experiment import _ssh
+from alice_mcp.core import Controller, SafetyError, SSHInput, Station, _ssh, _unique, confirm
 
 # Pin only after reviewing native/io_channel_levels.c and rebuilding it (docs/IO_CHANNEL.md).
-HELPER_SHA256 = "05a6632285c69795d5c59667697a1b26f3ccd0abe36156fc70168dd8585351c2"
-# ponytail: octal-in-script transfer fits ~29.6 KB helpers (this one: 19,664 B) in SSHInput's
+HELPER_SHA256 = "9eb288e80a264711b582bbc3e372243205a8a667613cbc142ffa696efca9f5fd"
+# ponytail: octal-in-script transfer fits ~29.6 KB helpers (this one: 19,872 B) in SSHInput's
 # 120 KiB; switch to pcm_pilot's binary-stdin transfer if the helper grows past that.
 ACTION = "io_channel.levels"
+# Their Quasar serves room audio on the same loopback port, so it may stream to the host.
+STREAM_MODELS = rt.MINI1 | {"station-mini3", "station-mini3-pro"}
 CHANNELS = ("main", "vqe", "raw")
 # Fixed, schema-backed openings (docs/IO_CHANNEL.md, round 2); never caller-supplied bytes.
 PREAMBLES = ("none", "listen_only", "full_envelope", "hub_retrieve_state")
@@ -43,6 +44,16 @@ PROFILE_ERRORS = frozenset({"not_owner", "invalid_request", "runtime_tools_missi
                             "data_parent_untrusted", "firmware_mismatch", "abi_mismatch",
                             "quasar_not_running", "ipc_unavailable", "temporary_path_busy",
                             "preview_state_changed"})
+
+# Quasar identity: every maind PID with its kernel start time. BusyBox pidof also lists
+# led_util (a maind symlink) and speech_stream's own `maind --gst-launch`: not Quasar itself.
+IDENTITY = r'''identity() {
+    for p in $(pidof maind); do
+        tr '\000' ' ' < "/proc/$p/cmdline" | grep -qF -e ' --gst-launch ' ||
+            awk '$2 != "(led_util)" { print $1 ":" $22 }' "/proc/$p/stat"
+    done | sort | sha256sum | cut -d ' ' -f 1
+}
+'''
 
 # Station guards shared with wake_pilot: data-parent trust, firmware/ABI pin, Quasar
 # identity, a loopback listener owned by maind and no other alice-mcp claim.
@@ -69,14 +80,7 @@ set -- $(od -An -t u1 -N 20 "$M")
 shift 18
 [ "$1 $2" = '40 0' ] || blocked abi_mismatch
 pidof maind >/dev/null || blocked quasar_not_running
-# Quasar identity: every maind PID with its kernel start time.
-identity() {
-    # BusyBox pidof also lists led_util players (a maind symlink): not Quasar itself.
-    for p in $(pidof maind); do awk '$2 != "(led_util)" { print $1 ":" $22 }' "/proc/$p/stat"
-    done |
-        sort | sha256sum | cut -d ' ' -f 1
-}
-hex=$(printf '%04X' "$port")
+''' + IDENTITY + r'''hex=$(printf '%04X' "$port")
 inode=$(awk -v a="0100007F:$hex" -v b="00000000:$hex" \
     '($2 == a || $2 == b) && $4 == "0A" { n++; i = $10 } END { if (n == 1) print i }' \
     /proc/net/tcp)
@@ -113,7 +117,7 @@ for pin in "$firmware" "$helper_sha"; do
     [ "${#pin}" = 64 ] || blocked invalid_request
     case "$pin" in *[!0-9a-f]*) blocked invalid_request;; esac
 done
-for c in awk chmod cut grep id ls mkdir od pidof readlink rm rmdir sha256sum sort; do
+for c in awk chmod cut grep id ls mkdir od pidof readlink rm rmdir sha256sum sort tr; do
     command -v "$c" >/dev/null 2>&1 || blocked runtime_tools_missing
 done
 ''' + GUARDS + r'''OUT=$DATA/opt/alice-mcp-iochan-$nonce
@@ -191,10 +195,12 @@ class Pilot:
                                     hashlib.sha256(self.helper).hexdigest())).encode()).hexdigest()
 
 
-def _permitted(controller: Controller, station: Station) -> None:
+def _permitted(controller: Controller, station: Station,
+               models: frozenset[str] = rt.MINI1) -> None:
+    if station.model not in models:
+        raise SafetyError("The microphone of this model is not proven yet (docs/IO_CHANNEL.md)")
     controls = station.controls
     if (not controller.writes or not station.preauthorize_all_actions
-        or station.model != "station-mini"
         or not rt.allows(controls, "speech.listen")
         or not re.fullmatch("[a-f0-9]{64}", str(controls.get("firmware_sha256", "")))):
         raise SafetyError("IO-channel level pilot is not authorized by private policy")
@@ -234,7 +240,7 @@ def ready_state(raw: str, errors: frozenset[str] = PROFILE_ERRORS) -> str:
 
 def preview(controller: Controller, station_id: str, item: Pilot) -> dict[str, Any]:
     station = controller.station(station_id)
-    _permitted(controller, station)
+    _permitted(controller, station, STREAM_MODELS)
     item.validate()
     ssh = _ssh(station)
     state = ready_state(controller.runner(ssh, _request(station, item, "inspect")))
@@ -358,7 +364,7 @@ def apply(controller: Controller, plan_id: str, expected: str, item: Pilot) -> d
         plan = controller.take_plan(plan_id, expected)
         with controller.execution_lock(plan.station.id):
             station = controller.station(plan.station.id)
-            _permitted(controller, station)
+            _permitted(controller, station, STREAM_MODELS)
             ssh = _ssh(station)
             if (plan.action != ACTION or station != plan.station
                 or controller.clock() >= plan.expires
@@ -380,7 +386,7 @@ def operator_levels(controller: Controller, station_id: str, item: Pilot, *,
     """Human-run: state-bound preview first, then an exact typed word, then one apply."""
     plan = preview(controller, station_id, item)
     try:
-        answer = ask(f"Mini 1 will connect to Quasar loopback port {item.port} for "
+        answer = ask(f"The station will connect to Quasar loopback port {item.port} for "
                      f"{item.seconds} s (opening '{item.preamble}', channel '{item.channel}'). "
                      "Any room audio stays in "
                      "station RAM; only per-channel level numbers and frame counts return. "
@@ -399,7 +405,7 @@ def operator_levels(controller: Controller, station_id: str, item: Pilot, *,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Owner-run Mini 1 IO-channel level pilot")
+    parser = argparse.ArgumentParser(description="Owner-run IO-channel level pilot")
     parser.add_argument("--station", required=True, help="Private station alias, never an endpoint")
     parser.add_argument("--helper", required=True, type=Path,
                         help="Already-built helper matching the pinned SHA-256")
@@ -410,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="Fixed schema-backed opening (docs/IO_CHANNEL.md)")
     args = parser.parse_args(argv)
     if not sys.stdin.isatty():
-        parser.error("Use a terminal beside Mini 1, not an agent or piped confirmation")
+        parser.error("Use a terminal beside the station, not an agent or piped confirmation")
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory:
         parser.error("Set ALICE_MCP_INVENTORY privately; never paste its contents")

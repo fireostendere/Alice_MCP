@@ -269,7 +269,9 @@ def test_continuous_stream_is_bounded_by_the_window(helper: Path) -> None:
 
 # --stream: the wake pilot's PCM source.
 
-FULL_VQE = [field(159, field(3, b"")), field(159, field(6, b""))]
+# Mini 1 answers only the full envelope, the newer firmware only the packed one.
+BOTH_VQE = [form for request in (3, 6)
+            for form in (field(159, field(request, b"")), subscribe_body(request))]
 
 
 def stream(helper: Path, port: int, stdout: Any = subprocess.PIPE) -> tuple[int, bytes, Any]:
@@ -280,12 +282,15 @@ def stream(helper: Path, port: int, stdout: Any = subprocess.PIPE) -> tuple[int,
     return result.returncode, result.stdout or b"", json.loads(lines[0])
 
 
-def test_stream_pipes_vqe_pcm_unchanged_and_reports_numbers_on_stderr(helper: Path) -> None:
+@pytest.mark.parametrize("full_message", [True, False])
+def test_stream_pipes_vqe_pcm_unchanged_and_reports_numbers_on_stderr(
+    helper: Path, full_message: bool,
+) -> None:
     chunks = [[300, -300] * 128, [7, -32768] * 128, [1] * 256]
-    server = FakeIPC([audio(channel(6, b"vqe_0", c, duration=16), full_message=True)
+    server = FakeIPC([audio(channel(6, b"vqe_0", c, duration=16), full_message=full_message)
                       for c in chunks] + [frame(field(7, b"x-" + SENTINEL), 3)])
     code, pcm, result = stream(helper, server.port)
-    assert server.close() == FULL_VQE  # Only the live-proven full_envelope request_vqe.
+    assert server.close() == BOTH_VQE  # Only the live-proven request_vqe.
     assert code == 0 and pcm == b"".join(struct.pack("<256h", *c) for c in chunks)
     assert result["outcome"] == "complete" and result["error_code"] == "none"
     assert result["other_frames"] == 1 and result["other"] == []  # No metadata in streams.
@@ -308,7 +313,7 @@ def test_stream_stops_on_any_format_change(helper: Path, bad: bytes) -> None:
                       audio(bad, full_message=True),
                       audio(channel(6, b"vqe_0", good), full_message=True)])
     code, pcm, result = stream(helper, server.port)
-    assert server.close() == FULL_VQE
+    assert server.close() == BOTH_VQE
     assert code == 1 and pcm == struct.pack("<256h", *good)
     assert result["outcome"] == "unknown" and result["error_code"] == "format_changed"
     assert result["unsubscribe_sent"] is True
@@ -322,7 +327,7 @@ def test_stream_stops_when_the_detector_pipe_closes(helper: Path) -> None:
         code, _, result = stream(helper, server.port, stdout=write)
     finally:
         os.close(write)
-    assert server.close() == FULL_VQE
+    assert server.close() == BOTH_VQE
     assert code == 1 and result["error_code"] == "output_error"
     assert result["outcome"] == "unknown" and result["unsubscribe_sent"] is True
 
@@ -443,8 +448,25 @@ def test_listener_must_be_owned_by_quasar(tmp_path: Path, helper: Path, monkeypa
         pilot.preview(controller, "desk", item)
 
 
+def test_three_minis_may_stream_and_everything_else_that_listens_stays_on_mini_1(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    controller = Controller(None, writes=True, runner=lambda *_: json.dumps(
+        {"outcome": "ready", "state_sha256": "b" * 64}))
+    monkeypatch.setattr(pilot, "_ssh", lambda item: item)
+    monkeypatch.setattr(pilot, "HELPER_SHA256", hashlib.sha256(b"x").hexdigest())
+    for model in ("station-mini", "station-mini3", "station-mini3-pro"):
+        item = station(tmp_path, model=model)
+        monkeypatch.setattr(controller, "station", lambda _, item=item: item)
+        assert pilot.preview(controller, "desk", pilot.Pilot(9850, "vqe", 5, b"x"))["plan_id"]
+        pilot._permitted(controller, item, pilot.STREAM_MODELS)
+        if model != "station-mini":
+            with pytest.raises(SafetyError, match="not proven"):  # Recording, on-station ASR...
+                pilot._permitted(controller, item)
+
+
 @pytest.mark.parametrize("change", [
-    {"model": "station-mini3"}, {"preauthorize_all_actions": False},
+    {"model": "station-lite"}, {"preauthorize_all_actions": False},
     {"controls": {"firmware_sha256": "a" * 64, "allowed_actions": ["speech.say"]}},
 ])
 def test_policy_gates(tmp_path: Path, monkeypatch: Any, change: dict[str, Any]) -> None:

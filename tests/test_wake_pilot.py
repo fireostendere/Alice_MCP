@@ -127,7 +127,9 @@ def test_end_to_end_pipes_pcm_into_the_detector_and_returns_only_events(
     assert preview["expires_in_seconds"] == 300 and preview["audio_exported"] is False
     assert "dd bs=1" not in calls[0]  # The inspect script has no transfer stanza at all.
     result = pilot.apply(controller, preview["plan_id"], preview["expected_sha256"], item)
-    assert server.close() == [field(159, field(3, b"")), field(159, field(6, b""))]
+    assert server.close() == [
+        field(159, field(3, b"")), field(252, field(3, b"")) + field(253, 159),
+        field(159, field(6, b"")), field(252, field(6, b"")) + field(253, 159)]
     assert result["outcome"] == "complete", result
     assert result["detections"] == [{"word": "komp", "probability": 0.99, "t_ms": 480,
                                      "trusted": False}]

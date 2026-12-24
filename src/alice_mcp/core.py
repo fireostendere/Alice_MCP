@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -191,10 +191,13 @@ class SSHInput:
             raise SafetyError("Bundled helper exceeds SSH input bounds")
 
 
+@dataclass(frozen=True)
 class SSHStream(SSHInput):
-    """One canonical utterance (20 s of 48 kHz mono S16) for the fixed player command."""
+    """One canonical utterance (20 s of 48 kHz mono S16) for the fixed player command. Its input
+    stays open behind the audio until the command ends; `stop` closes it, which ends the sound."""
 
     LIMIT = 1920044
+    stop: threading.Event | None = None
 
 
 def confirm(answer: str, word: str) -> dict[str, str] | None:
@@ -228,6 +231,23 @@ def _check_ssh_file(path: Path, *, private: bool = False) -> None:
                 raise ValueError("writable SSH trust path")
     if private and os.name != "nt" and path.stat().st_mode & 0o077:
         raise ValueError("private identity permissions required")
+
+
+def _ssh(station: Station) -> Station:
+    """The station through its pinned SSH entry: an explicit recovery/experiment transport,
+    never an automatic native-MCP fallback."""
+    try:
+        _check_ssh_file(station.identity_file, private=True)
+        _check_ssh_file(station.known_hosts_file)
+        stamp = station.identity_file.stat()
+        hosts = station.known_hosts_file.read_bytes()
+    except (OSError, ValueError):
+        raise SafetyError("Pinned SSH entry missing or untrusted; inspect locally") from None
+    if len(hosts) > 65536:
+        raise SafetyError("Recovery SSH trust file exceeds bounds")
+    trust = hashlib.sha256(repr((stamp.st_dev, stamp.st_ino, stamp.st_ctime_ns,
+                                 stamp.st_mtime_ns, stamp.st_size)).encode() + hosts).hexdigest()
+    return replace(station, native_mcp={}, trust_sha256=trust)
 
 
 def _process_bindings(name: str) -> dict[str, str]:
@@ -494,7 +514,17 @@ def run_ssh(station: Station, command: str | SSHInput) -> str:
                 def feed() -> None:
                     try:
                         with sink:
-                            sink.write(payload)
+                            if not isinstance(command, SSHStream):
+                                sink.write(payload)
+                                return
+                            stop = command.stop or threading.Event()
+                            for at in range(0, len(payload), 65536):
+                                if stop.is_set():
+                                    return
+                                sink.write(payload[at:at + 65536])
+                            sink.flush()
+                            while not stop.wait(0.05) and process.poll() is None:
+                                pass
                     except OSError:
                         input_failed.append(True)
 
@@ -677,8 +707,6 @@ class Controller:
         with self._probe_slots:
             station = self.station(station_id)
             if probe == "asr_resources":
-                from alice_mcp.vqe_experiment import _ssh
-
                 # Explicit maintenance probe over pinned SSH, never a TLS failure fallback.
                 station = _ssh(station)
             if station.native_mcp:
@@ -734,7 +762,7 @@ class Controller:
         digest, _ = self._digest(station, action)
         plan_id = self.store_plan(station, action, digest)
         return {"plan_id": plan_id, "expected_sha256": digest, "station_id": station_id,
-                "action": action, "expires_in_seconds": "300",
+                "action": action, "expires_in_seconds": 300,
                 "approval_required": not station.preauthorize_all_actions,
                 "impact": "Voice and playback may be interrupted; no files are edited"}
 

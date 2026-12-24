@@ -8,8 +8,9 @@
  * yandex_io/protos/{quasar_proto,yandex_io}.proto; the 252/253 packed envelope is
  * the one asr_once.c uses. Which server answers is unverified (docs/IO_CHANNEL.md).
  *
- * --stream PORT SECONDS (1-60) is the wake pilot's source: the live-proven
- * full_envelope request_vqe opening only, and every entry must be vqe_0, type 6,
+ * --stream PORT SECONDS (1-60) is the wake pilot's source: the live-proven request_vqe
+ * only, in both envelopes at once, because Mini 1 answers just the full one and the newer
+ * firmware of Mini 3 and Mini 3 Pro just the packed one. Every entry must be vqe_0, type 6,
  * 16 kHz PCM with an even byte count, else it stops. Those data bytes go unchanged to
  * stdout (a pipe to the on-station detector; a stall over 1 s stops the run) and the
  * numbers-only report goes to stderr, without frame metadata, so it stays one
@@ -477,9 +478,10 @@ int main(int argc, char **argv) {
     int fd = connect_ipc(port, started + 2000);
     if (fd < 0) { failure = "ipc_unavailable"; return report("blocked", false, false, false); }
     bool requested = preamble != LISTEN, opened = true;
-    unsigned char message[16];
+    unsigned char message[32];
     if (requested) {
         size_t size = channel_request(message, preamble, request);
+        if (streaming) size += channel_request(message + size, NONE, request);
         opened = (preamble != HUB || write_all(fd, HUB_STATE, sizeof(HUB_STATE), started + 2000))
                  && write_all(fd, message, size, started + 2000);
     }
@@ -511,6 +513,7 @@ int main(int argc, char **argv) {
     bool unsubscribed = false;
     if (requested && opened) {
         size_t size = channel_request(message, preamble, 6);
+        if (streaming) size += channel_request(message + size, NONE, 6);
         unsubscribed = write_all(fd, message, size, now_ms() + 500);
     }
     (void)close(fd);

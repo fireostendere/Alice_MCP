@@ -212,7 +212,8 @@ async def _approve(plan: Any, ctx: Context[Any, Any, Any], impact: str) -> dict[
         return {"outcome": "cancelled", "error": "Approval not answered in time",
                 "preview_consumed": True}
     except Exception:
-        return {"outcome": "blocked", "error": "Native human approval unavailable"}
+        return {"outcome": "blocked", "error": "Native human approval unavailable",
+                "preview_consumed": True}
     if approval.action != "accept" or approval.data is None or not approval.data.approve:
         return {"outcome": "cancelled", "preview_consumed": True}
     approved_at = controller.clock()
@@ -255,9 +256,10 @@ def get_model_interfaces(model: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ)
-def get_station_controls(station_id: str) -> dict[str, Any]:
+async def get_station_controls(station_id: str) -> dict[str, Any]:
     """List private-policy action/asset/option aliases, never file paths or endpoint values."""
-    return _safe(controls.capabilities, controller, station_id)
+    # In a thread: a resident-agent station is asked over TLS, which must not stall the loop.
+    return await asyncio.to_thread(_safe, controls.capabilities, controller, station_id)
 
 
 DeviceAction = Literal["led.effect", "led.capture", "led.replay", "led.pulse", "led.animate",
@@ -465,8 +467,9 @@ def main() -> None:
     address = os.environ.get("ALICE_MCP_HTTP")
     if address:
         http_settings(address, os.environ.get("ALICE_MCP_HTTP_TOKEN", ""))
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, _exit)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):  # Native Windows has no SIGHUP.
+            signal.signal(getattr(signal, name), _exit)
     voice.autostart()
     threading.Thread(target=watch_adb_wake, args=(controller.inventory,),
                      daemon=True).start()

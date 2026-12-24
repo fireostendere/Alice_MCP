@@ -23,6 +23,7 @@ from alice_mcp.core import (
     SafetyError,
     SSHInput,
     Station,
+    _ssh,
     _unique,
 )
 
@@ -235,11 +236,7 @@ def _station(controller: Controller, station_id: str, action: str, ssh: bool) ->
     if (station.model != "station-mini"
             or action not in SSH_LED_ACTIONS | QUASAR_ACTIONS | LIVE_ACTIONS):
         raise SafetyError("Explicit SSH is only for Mini 1 LED, Quasar IPC and live voice")
-    if not station.native_mcp:
-        return station
-    from alice_mcp.vqe_experiment import _ssh
-
-    return _ssh(station)
+    return _ssh(station) if station.native_mcp else station
 
 
 def _check_permission(controller: Controller, station: Station, action: str) -> None:

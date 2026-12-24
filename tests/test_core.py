@@ -249,6 +249,7 @@ def test_service_preview_is_read_only_and_apply_is_one_shot(
     controller = Controller(inventory, writes=True, runner=ssh)
     plan = controller.preview_service("desk", "restart")
     assert plan["approval_required"] is not preauthorized
+    assert plan["expires_in_seconds"] == 300  # A number, as in every other preview.
     assert all(command != "/etc/init.d/S99quasar restart" for command in ssh.calls)
     if preauthorized:
         monkeypatch.setattr(server, "controller", controller)
@@ -469,3 +470,23 @@ def test_execution_is_serialized_per_station_not_globally(inventory: Path) -> No
         assert same.is_alive()  # ...but the same station still does.
     same.join(5)
     assert done == ["kitchen", "desk"]
+
+
+def test_explicit_ssh_view_of_a_station_without_an_ssh_entry_fails_safely() -> None:
+    # A resident-only station has no key or hosts file: a fixed refusal, never a raw error
+    # that an owned job would report as an uncertain write.
+    station = core.Station("desk", "station-mini", "", 0, "", Path(""), Path(""), True, "",
+                           "c" * 64, "t" * 64, native_mcp={"url": "https://station.invalid/mcp"})
+    with pytest.raises(SafetyError):
+        core._ssh(station)
+
+
+def test_explicit_ssh_view_drops_the_resident_and_binds_ssh_trust(inventory: Path) -> None:
+    from dataclasses import replace
+
+    station = load_inventory(inventory)["desk"]
+    native = replace(station, native_mcp={"url": "https://station.invalid/mcp"})
+    view = core._ssh(native)
+    assert view.native_mcp == {} and view.host == station.host
+    station.known_hosts_file.write_text("station.invalid ssh-ed25519 AAAA\n")
+    assert core._ssh(native).trust_sha256 != view.trust_sha256

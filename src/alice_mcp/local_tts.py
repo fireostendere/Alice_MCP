@@ -64,6 +64,14 @@ def _wav(rate: int, pcm: bytes) -> bytes:
     return output.getvalue()
 
 
+def quiet(samples: array[int]) -> array[int]:
+    """The player rejects audio peaking above 8191: attenuate, never amplify."""
+    peak = max(max(samples), -min(samples))
+    if peak <= 8191:
+        return samples
+    return array("h", (int(sample * 8191 / peak) for sample in samples))
+
+
 def canonical(raw: bytes) -> bytes:
     """Any mono 16-bit PCM WAV as the quiet canonical form the resident player accepts."""
     try:
@@ -78,10 +86,7 @@ def canonical(raw: bytes) -> bytes:
     samples = array("h", data[:len(data) & ~1])
     if not samples or len(samples) > rate * 20:
         raise SpeechCommandError("TTS command output is empty or longer than 20 s")
-    peak = max(max(samples), -min(samples))
-    if peak > 8191:  # The player rejects louder audio: attenuate, never amplify.
-        samples = array("h", (int(sample * 8191 / peak) for sample in samples))
-    return _wav(rate, samples.tobytes())
+    return _wav(rate, quiet(samples).tobytes())
 
 
 def command_wav(text: str, command: list[str]) -> bytes:

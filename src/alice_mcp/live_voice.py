@@ -23,8 +23,7 @@ from typing import Any
 from alice_mcp import io_channel_pilot as iop
 from alice_mcp import native_transport, quasar_client, station_asr, station_assistant
 from alice_mcp import wake_pilot as wp
-from alice_mcp.core import Controller, SafetyError, SSHInput, ssh_argv
-from alice_mcp.vqe_experiment import _ssh
+from alice_mcp.core import Controller, SafetyError, SSHInput, _ssh, ssh_argv
 from alice_mcp.wake_simulate import read_pinned
 
 # ARM32 glibc 2.23 builds; host paths are private policy (`voice.live_player/live_client`).
@@ -168,15 +167,21 @@ def run(controller: Controller, station_id: str, key: str, session: dict[str, An
         timer.start()
         try:
             # The station checks pins and firmware while this PC mints the secret.
-            process.stdin.write(launch.data)
-            process.stdin.flush()
+            # SSH that ended first (station off) breaks these writes: the client refuses
+            # a secret or opening line without its newline, so nothing was spoken.
             try:
-                secret = minter(key, session, max(1.0, min(15.0, deadline - time.monotonic())))
-            except Exception:
-                raise SafetyError("api_error") from None
-            process.stdin.write(secret.encode() + b"\n" + " ".join(text.split()).encode()
-                                + b"\n")
-            process.stdin.flush()
+                process.stdin.write(launch.data)
+                process.stdin.flush()
+                try:
+                    secret = minter(key, session,
+                                    max(1.0, min(15.0, deadline - time.monotonic())))
+                except Exception:
+                    raise SafetyError("api_error") from None
+                process.stdin.write(secret.encode() + b"\n" + " ".join(text.split()).encode()
+                                    + b"\n")
+                process.stdin.flush()
+            except OSError:
+                raise SafetyError("live_unavailable") from None
             del secret
             timing["dispatched"] = round((time.monotonic() - started) * 1000)
             lock = threading.Lock()

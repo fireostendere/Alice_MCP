@@ -226,7 +226,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOTOOLCHAIN=local \
 ```
 
 The current build is a 7,340,156-byte ARM32 ELF executable,
-SHA-256 `b5a1ac552d10664fdee1acc5086383d28c71431f950c2cd5c05e64239653b747`.
+SHA-256 `f967d14d546bd8ad835c28d68baa5ca0b0d455587989d11f113133f991526186`.
 `agent_provision.AGENT_SHA256` is the shared target pin; the upgrade module keeps
 separate pins for W0, the first combined and calibrated baselines. Binaries remain outside
 the source/distribution tree. The earlier combined build had two independent

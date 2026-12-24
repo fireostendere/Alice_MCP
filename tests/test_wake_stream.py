@@ -17,7 +17,9 @@ from alice_mcp import io_channel_pilot as iop
 from alice_mcp import wake_stream as ws
 from alice_mcp.core import Controller, SafetyError
 
-SUBSCRIBE, UNSUBSCRIBE = field(159, field(3, b"")), field(159, field(6, b""))
+# One request in two envelopes: Mini 1 answers the first, the newer firmware the second.
+SUBSCRIBE, PACKED = field(159, field(3, b"")), field(252, field(3, b"")) + field(253, 159)
+UNSUBSCRIBE = [field(159, field(6, b"")), field(252, field(6, b"")) + field(253, 159)]
 
 
 @pytest.fixture(scope="module")
@@ -27,9 +29,10 @@ def client(tmp_path_factory: Any) -> bytes:
 
 class Live:
     """Live-like yio_audio: frame k (256 samples of value k + 1) every 10 ms to every
-    connection that subscribed with the full envelope; records each connection's requests."""
+    connection that subscribed in the envelope this firmware knows; records the requests."""
 
-    def __init__(self, send: bool = True) -> None:
+    def __init__(self, send: bool = True, packed: bool = False) -> None:
+        self.packed = packed
         self.server = socket.socket()
         self.server.bind((LOOPBACK, 0))
         self.server.listen(8)
@@ -65,11 +68,9 @@ class Live:
                     request, data = data[4:4 + size], data[4 + size:]
                     log.append(request)
                     with self.lock:
-                        if request == SUBSCRIBE:
+                        if request == (PACKED if self.packed else SUBSCRIBE):
                             self.subscribers.append(connection)
                             self.peak = max(self.peak, len(self.subscribers))
-                        elif connection in self.subscribers:
-                            self.subscribers.remove(connection)
                 if not chunk:
                     with self.lock:
                         if connection in self.subscribers:
@@ -80,7 +81,7 @@ class Live:
         index = 0
         while self.running:
             frame = audio(channel(6, b"vqe_0", [index % 30000 + 1] * 256, duration=16),
-                          full_message=True)
+                          full_message=not self.packed)
             with self.lock:
                 targets = list(self.subscribers) if self.send else []
             for target in targets:
@@ -145,10 +146,11 @@ def run(controller: Controller, item: ws.Stream, **kwargs: Any) -> tuple[dict[st
     return result, b"".join(fed)
 
 
+@pytest.mark.parametrize("packed", [False, True])
 def test_overlapping_chunks_hand_over_without_gaps_or_duplicates(
-    tmp_path: Path, client: bytes, monkeypatch: Any,
+    tmp_path: Path, client: bytes, monkeypatch: Any, packed: bool,
 ) -> None:
-    live = Live()
+    live = Live(packed=packed)
     controller, item, uploads = setup(tmp_path, client, live.port, monkeypatch)
     stale = tmp_path / "dev/tmp/alice-mcp-stream"
     stale.mkdir()
@@ -162,7 +164,7 @@ def test_overlapping_chunks_hand_over_without_gaps_or_duplicates(
     assert found == list(range(found[0], found[0] + len(found)))  # No gap, no duplicate.
     assert len(found) >= 300  # Three 2 s windows of up to 100 frames/s, back to back.
     assert live.peak == 2  # The handover briefly holds two subscriptions.
-    assert all(r == [SUBSCRIBE, UNSUBSCRIBE] for r in live.requests) and len(live.requests) == 3
+    assert live.requests == [[SUBSCRIBE, PACKED, *UNSUBSCRIBE]] * 3
     assert result["cleanup_verified"] and result["quasar_running"] and result["quasar_unchanged"]
     assert result["do_not_retry"] is True and result["audio_exported"] is True
     assert result["audio_s"] == round(len(pcm) / 32000, 2)
@@ -248,8 +250,18 @@ def test_no_tmpfs_blocks_before_anything_is_written(
     assert uploads == []
 
 
+@pytest.mark.parametrize("model", sorted(iop.STREAM_MODELS))
+def test_every_proven_model_may_stream(tmp_path: Path, monkeypatch: Any, model: str) -> None:
+    controller = Controller(None, writes=True, runner=lambda *_: json.dumps(
+        {"outcome": "ready", "state_sha256": "b" * 64}))
+    monkeypatch.setattr(controller, "station", lambda _: station(tmp_path, model=model))
+    monkeypatch.setattr(ws, "_ssh", lambda item: item)
+    monkeypatch.setattr(iop, "HELPER_SHA256", hashlib.sha256(b"c").hexdigest())
+    assert ws.preview(controller, "desk", ws.Stream(b"c"))["plan_id"]
+
+
 @pytest.mark.parametrize("change", [
-    {"model": "station-mini3"}, {"preauthorize_all_actions": False},
+    {"model": "station-lite"}, {"preauthorize_all_actions": False},
     {"controls": {"allowed_actions": ["speech.listen"]}},
 ])
 def test_policy_gates(tmp_path: Path, monkeypatch: Any, change: dict[str, Any]) -> None:

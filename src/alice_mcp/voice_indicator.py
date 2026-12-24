@@ -39,7 +39,7 @@ from typing import Any
 
 from alice_mcp import controls, native_transport
 from alice_mcp import device_runtime as rt
-from alice_mcp.core import Controller, SafetyError, SSHInput, Station, _unique, ssh_argv
+from alice_mcp.core import Controller, SafetyError, SSHInput, Station, _ssh, _unique, ssh_argv
 
 LOG = logging.getLogger(__name__)
 IDLE = "01" + "00" * 18
@@ -47,7 +47,8 @@ STALE_S = 15.0  # The plugin rewrites its state every 5 s; older means no openco
 POLL_S = 0.25
 PATTERN_LIMIT = 32768
 HEADERS = frozenset({"gammacorrection", "loop"})
-FRAME = re.compile(r"(?:[0-9A-Fa-f]{6}[ \t]+){6}[0-9]{1,6}")
+FRAME = re.compile(r"(?:(?:[0-9A-Fa-f]{6}[ \t]+){6}|(?:[0-9A-Fa-f]{6}[ \t]+){16})[0-9]{1,6}")
+STOCK = {"station-mini": "", "station-mini3": "oknix/", "station-mini3-pro": "ring/"}
 COLORS = {"red": "ff0000"}
 ERRORS = frozenset({"not_owner", "invalid_request", "runtime_tools_missing", "firmware_mismatch",
                     "led_util_missing", "pattern_missing", "tmpfs_unavailable",
@@ -150,7 +151,7 @@ stop() {
             if [ -n "${dark_player:-}" ]; then
                 kill -0 "$dark_player" 2>/dev/null || return 1
                 (
-                    printf '%s\n' '000000 000000 000000 000000 000000 000000 100'
+                    printf '%s\n' '__DARK__'
                 ) > "$DIR/off.led" &
                 feeder=$!
                 (sleep 2; kill -TERM "$feeder" 2>/dev/null) &
@@ -159,7 +160,7 @@ stop() {
                 feeder=
                 kill "$writer_guard"
             else
-                printf '%s\n' '000000 000000 000000 000000 000000 000000 100' > "$DIR/off.led" ||
+                printf '%s\n' '__DARK__' > "$DIR/off.led" ||
                     return 1
                 "$PLAYER" "$DIR/off.led" </dev/null >/dev/null 2>&1 &
             fi
@@ -182,7 +183,7 @@ finish() {
 }
 case "$mode" in
 read|read_verified)
-    P=$Q/ledpatterns/alice_listening.led
+    P=$Q/ledpatterns/__STOCK__alice_listening.led
     [ -f "$P" ] && [ ! -L "$P" ] || blocked pattern_missing
     printf 'outcome=ready\n'
     head -c 32769 "$P"
@@ -192,76 +193,103 @@ cleanup)
     printf 'outcome=cleanup\nleft_running=%s\n' "$left"
     ;;
 play|play_verified|prepare|prepare_verified)
-    stop || blocked stale_player_left
-    [ -z "$(pidof led_util)" ] || blocked player_busy
-    mkdir "$DIR" && private_dir || blocked temporary_path_busy
-    cat > "$DIR/indicator.led" <<'ALICE_LED_PATTERN' || blocked temporary_path_busy
+    while :; do
+        stop || blocked stale_player_left
+        darken=1 dark_player=
+        [ -z "$(pidof led_util)" ] || blocked player_busy
+        mkdir "$DIR" && private_dir || blocked temporary_path_busy
+        cat > "$DIR/indicator.led" <<'ALICE_LED_PATTERN' || blocked temporary_path_busy
 __PATTERN__
 ALICE_LED_PATTERN
-    trap finish 0
-    trap 'exit 0' HUP INT TERM
-    if [ "$mode" = prepare ] || [ "$mode" = prepare_verified ]; then
-        darken=0
-        mkfifo "$DIR/wait.led" || blocked temporary_path_busy
-        "$PLAYER" "$DIR/wait.led" </dev/null >/dev/null 2>&1 &
-        player=$!
-        main=$$
-        (sleep 240; kill -TERM "$main") >/dev/null 2>&1 &
-        watchdog=$!
-        printf 'outcome=prepared\n'
-        while read -r activation; do
-            [ "$activation" = renew ] || break
-            kill "$watchdog"
+        trap finish 0
+        trap 'exit 0' HUP INT TERM
+        if [ "$mode" = prepare ] || [ "$mode" = prepare_verified ]; then
+            if [ -z "__STOCK__" ]; then
+                mkfifo "$DIR/wait.led" || blocked temporary_path_busy
+            else
+                printf '%s\n' '__DARK__0' | cat - "$DIR/indicator.led" > "$DIR/wait.led" ||
+                    blocked temporary_path_busy
+            fi
+            "$PLAYER" "$DIR/wait.led" </dev/null >/dev/null 2>&1 &
+            player=$!
+            if [ -n "__STOCK__" ]; then
+                # The players of Mini 3 and Mini 3 Pro open no pipe and take 0.2 s to start:
+                # this one waits frozen in the dark second put before its pattern.
+                i=0
+                while [ "$i" -lt 20 ] && ! ls -l "/proc/$player/fd" | grep -q /dev/fb; do
+                    sleep 0.05; i=$((i + 1))
+                done
+                sleep 0.1
+                kill -STOP "$player"
+            fi
+            darken=0
+            main=$$
             (sleep 240; kill -TERM "$main") >/dev/null 2>&1 &
             watchdog=$!
             printf 'outcome=prepared\n'
-        done
-        [ "${activation:-}" = play ] || exit 0
-        kill -0 "$player" 2>/dev/null || exit 0
-        # A changed identity (including nanosecond ctime) requires the full pin
-        # again. Without the pinned stat helper retain the full check every time.
-        unchanged=0
-        if [ -n "$state_client" ] &&
-                [ "$("$state_client" --firmware-state)" = "$firmware_identity" ]; then
-            unchanged=1
-        fi
-        if [ "$mode" = prepare ] && [ "$unchanged" = 0 ] &&
-                [ "$(sha256sum "$Q/maind" | cut -d ' ' -f 1)" != "$firmware" ]; then
-            kill "$watchdog"
-            if stop; then
-                trap - 0 HUP INT TERM
-                blocked firmware_mismatch
-                exit 0
+            while read -r activation; do
+                [ "$activation" = renew ] || break
+                kill "$watchdog"
+                (sleep 240; kill -TERM "$main") >/dev/null 2>&1 &
+                watchdog=$!
+                printf 'outcome=prepared\n'
+            done
+            [ "${activation:-}" = play ] || exit 0
+            # A changed identity (including nanosecond ctime) requires the full pin
+            # again. Without the pinned stat helper retain the full check every time.
+            unchanged=0
+            if [ -n "$state_client" ] &&
+                    [ "$("$state_client" --firmware-state)" = "$firmware_identity" ]; then
+                unchanged=1
             fi
-            exit 1
+            if [ "$mode" = prepare ] && [ "$unchanged" = 0 ] &&
+                    [ "$(sha256sum "$Q/maind" | cut -d ' ' -f 1)" != "$firmware" ]; then
+                kill "$watchdog"
+                if stop; then
+                    trap - 0 HUP INT TERM
+                    blocked firmware_mismatch
+                    exit 0
+                fi
+                exit 1
+            fi
+            kill "$watchdog"
+            (sleep 10; kill -TERM "$main") >/dev/null 2>&1 &
+            watchdog=$!
+            darken=1
+            if [ -z "__STOCK__" ] && kill -0 "$player"; then
+                cat "$DIR/indicator.led" > "$DIR/wait.led" &
+                feeder=$!
+                wait "$feeder" || exit 0
+                feeder=
+            else
+                [ -z "__STOCK__" ] || kill -CONT "$player"
+                player=
+                if [ -z "$(ours)" ]; then  # It ended while it waited.
+                    "$PLAYER" "$DIR/indicator.led" </dev/null >/dev/null 2>&1 &
+                fi
+            fi
+            kill "$watchdog"
+        else
+            "$PLAYER" "$DIR/indicator.led" </dev/null >/dev/null 2>&1 &
         fi
-        kill "$watchdog"
-        (sleep 10; kill -TERM "$main") >/dev/null 2>&1 &
+        printf 'outcome=started\n'
+        if [ -n "${player:-}" ]; then
+            mkfifo "$DIR/off.led" || exit 0
+            "$PLAYER" "$DIR/off.led" </dev/null >/dev/null 2>&1 &
+            dark_player=$!
+        fi
+        # Held while the host keeps stdin open: its close, a dropped session or the
+        # on-device deadline ends the hold. Children never keep the output open.
+        exec 7<&0
+        (while read -r word <&7; do [ "$word" != again ] || exit 0; done; exit 1) >/dev/null &
+        reader=$!
+        (exec 7<&- >/dev/null; sleep "$seconds"; kill "$reader") &
         watchdog=$!
-        darken=1
-        cat "$DIR/indicator.led" > "$DIR/wait.led" &
-        feeder=$!
-        wait "$feeder" || exit 0
-        feeder=
+        wait "$reader" || exit 0
+        # Again: dark, and the next light waits. On a framebuffer its dark second is that frame.
         kill "$watchdog"
-    else
-        "$PLAYER" "$DIR/indicator.led" </dev/null >/dev/null 2>&1 &
-    fi
-    printf 'outcome=started\n'
-    if [ "$mode" = prepare ] || [ "$mode" = prepare_verified ]; then
-        mkfifo "$DIR/off.led" || exit 0
-        "$PLAYER" "$DIR/off.led" </dev/null >/dev/null 2>&1 &
-        dark_player=$!
-    fi
-    # Held while the host keeps stdin open: its close, a dropped session or the
-    # on-device deadline ends the hold. Children never keep the output open.
-    exec 7<&0
-    cat <&7 >/dev/null &
-    reader=$!
-    (exec 7<&- >/dev/null; sleep "$seconds"; kill "$reader") &
-    watchdog=$!
-    wait "$reader"
-    exit 0
+        [ -z "__STOCK__" ] || darken=0
+    done
     ;;
 esac
 '''
@@ -291,8 +319,8 @@ def recolor(text: str, color: str) -> str:
             raise ValueError("unknown pattern line")
         frames += 1
         if target is not None:
-            words[:6] = [bytes(round(v * max(bytes.fromhex(w)) / 255) for v in target).hex()
-                         for w in words[:6]]
+            words[:-1] = [bytes(round(v * max(bytes.fromhex(w)) / 255) for v in target).hex()
+                          for w in words[:-1]]
         out.append(" ".join(words))
     if not frames:
         raise ValueError("no frames")
@@ -304,8 +332,10 @@ def _command(station: Station, mode: str, seconds: int = 1, pattern: str = "", *
     if state_pin != "-" and not re.fullmatch(r"[0-9a-f]{64}", state_pin):
         raise ValueError("invalid state client pin")
     args = [mode, str(seconds), station.controls["firmware_sha256"], state_pin]
+    source = SCRIPT.replace("__STOCK__", STOCK[station.model]).replace(
+        "__DARK__", "000000 " * rt.LED_ZONES[station.model] + "100")
     return SSHInput("sh -s -- " + " ".join(shlex.quote(a) for a in args),
-                    SCRIPT.replace("__PATTERN__", pattern.rstrip("\n")).encode())
+                    source.replace("__PATTERN__", pattern.rstrip("\n")).encode())
 
 
 def play_command(station: Station, pattern: str, seconds: int) -> SSHInput:
@@ -415,11 +445,15 @@ class Hold:
         self.process.stdin.flush()
         return self.wait_started()
 
-    def renew(self) -> bool:
+    def renew(self, order: bytes = b"renew\n") -> bool:
         assert self.process.stdin is not None
-        self.process.stdin.write(b"renew\n")
+        self.process.stdin.write(order)
         self.process.stdin.flush()
         return self.wait_started(prepared=True)
+
+    def again(self) -> bool:
+        """Darken the ring; the same light then waits for its next `start()`."""
+        return self.renew(b"again\n")
 
     def release(self, timeout: float = 20) -> dict[str, Any]:
         """Close stdin; the helper stops the player and darkens the ring."""
@@ -432,6 +466,23 @@ class Hold:
         except (OSError, ValueError):
             pass
         return {"outcome": "unknown"}
+
+
+def ready(controller: Controller, station_id: str, color: str, seconds: int) -> Hold:
+    """The stock effect in `color`, loaded and waiting: `start()` shows it at once, for at most
+    `seconds`; `release()` ends it, shown or not. Unused, it ends by itself after 240 s."""
+    station = controller.station(station_id)
+    controls._check_permission(controller, station, "led.show")
+    if not station.preauthorize_all_actions or station.model not in STOCK:
+        raise SafetyError("Light not authorized, or this model's stock effect is not known")
+    ssh = _ssh(station)
+    # Reading the pattern has just checked the firmware pin.
+    command = _command(ssh, "prepare_verified", seconds,
+                       recolor(read_pattern(controller.runner, ssh), color))
+    hold = Hold(_spawn(ssh, command), command.data)
+    if not hold.wait_started(prepared=True):
+        raise SafetyError(hold.release().get("error_code", "Light player did not start"))
+    return hold
 
 
 def _run(controller: Controller, station_id: str, action: str,

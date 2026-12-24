@@ -347,7 +347,7 @@ def test_mcp_tools_expose_jobs_without_private_values(jobs: Any, monkeypatch: An
     controller, _, _, _, _ = jobs
     monkeypatch.setattr(server, "controller", controller)
     started = asyncio.run(server.start_job("desk", "timer", {"seconds": 60, "preset": "done"}))
-    assert server.get_station_controls("desk")["presets"] == ["done"]
+    assert asyncio.run(server.get_station_controls("desk"))["presets"] == ["done"]
     listed = server.list_jobs()
     assert [j["job_id"] for j in listed["jobs"]] == [started["job_id"]]
     assert "chime.wav" not in json.dumps(listed) and "station.invalid" not in json.dumps(listed)

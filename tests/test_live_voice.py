@@ -1308,3 +1308,42 @@ def test_standby_session_stops_waiting_at_its_deadline_and_is_unknown(
     assert killed.is_set()
     runner.join(5)
     assert not runner.is_alive() and standby.process is None
+
+
+class Gone(FakeProcess):
+    """An SSH transport that ended early: writes after `accepted` of them meet a closed pipe."""
+
+    def __init__(self, accepted: int) -> None:
+        super().__init__([])
+        self.accepted = accepted
+
+    def write(self, data: bytes) -> int:
+        if self.accepted == 0:
+            raise BrokenPipeError
+        self.accepted -= 1
+        return super().write(data)
+
+
+def test_ssh_that_ended_before_the_whole_request_blocks_speech_instead_of_raising(
+        live_station: tuple[Controller, Path], monkeypatch: Any) -> None:
+    import functools
+
+    from alice_mcp import controls
+
+    controller, _ = live_station
+    monkeypatch.setattr(rv, "api_key", lambda: "sk-key")
+    processes: list[FakeProcess] = [Gone(0), Gone(1)]
+    monkeypatch.setattr(lv, "run", functools.partial(
+        lv.run, popen=lambda *a, **k: processes.pop(0), minter=lambda *a: "ek_secret"))
+
+    def apply() -> dict[str, Any]:
+        plan = controls.preview(controller, "mini1", "speech.openai", {"text": "Привет"})
+        return controller.execute_plan(controller.take_plan(plan["plan_id"],
+                                                            plan["expected_sha256"]))
+
+    # Station off: SSH ends before the builds, or before the secret and opening lines. The
+    # client refuses a line without its newline, so nothing was spoken, and it is said so.
+    for _ in range(2):
+        result = apply()
+        assert result["outcome"] == "blocked" and result["error_code"] == "live_unavailable"
+    assert not processes

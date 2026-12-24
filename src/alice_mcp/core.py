@@ -481,12 +481,20 @@ def watch_adb_wake(inventory: Path | None, interval: float = 30.0) -> None:
         time.sleep(interval)
 
 
-def run_ssh(station: Station, command: str | SSHInput) -> str:
-    """Bound runtime and output; never expose subprocess exceptions or stderr."""
+def run_ssh(station: Station, command: str | SSHInput, shared: str = "") -> str:
+    """Bound runtime and output; never expose subprocess exceptions or stderr. With a private
+    folder to share it in, one connection to each station serves all that follows: opening one
+    takes 0.3 s."""
     ensure_ssh(station)
+    argv = ssh_argv(station, command)
+    if shared:
+        argv[1:1] = ["-o", "ControlMaster=auto", "-o", f"ControlPath={shared}/%C",
+                     "-o", "ControlPersist=900",
+                     # A lost one must not hold up the next command for long.
+                     "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
     try:
         with subprocess.Popen(
-            ssh_argv(station, command),
+            argv,
             stdin=subprocess.PIPE if isinstance(command, SSHInput) else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ) as process:

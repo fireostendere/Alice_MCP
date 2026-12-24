@@ -136,13 +136,14 @@ ssh -p 2222 root@STATION cat /system/vendor/quasar/sounds/common/timer.wav |
 `--state` is a private folder where they and timers outlive a restart. `--ear` is a small
 recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:
 [vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in
-four files) in [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The SHA-256 of its encoder is
+five files) in [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The SHA-256 of its encoder is
 `75653125bf3621d86a2b140ffd84a1c3b7610fc8cd49f2b6d70cf5786be0d085`.
 
 ```sh
 python -m pip install -e '.[voices]'
 from=https://huggingface.co/alphacep/vosk-model-small-ru/resolve/4d68c4017bcfa44e2a79581f7933339e916a35da
-for file in am/encoder.int8.onnx am/decoder.onnx am/joiner.int8.onnx lang/tokens.txt; do
+for file in am/encoder.int8.onnx am/decoder.onnx am/joiner.int8.onnx lang/tokens.txt \
+    lang/unigram_500.vocab; do
   curl -fL --create-dirs -o "/PRIVATE/vosk-model-small-ru/$file" "$from/$file"
 done
 ```
@@ -163,19 +164,25 @@ them without asking for them again. What another device sends there, like a phon
   timer rings.
 - **Two steps hear the name.** A short word cannot be both rarely missed and rarely
   mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
-  detector only proposes. Then `--ear` must find the whole word in the last second, at once and
-  every 0.1 s after that; if it has not after 0.15 s, `--recognizer`, any OpenAI-compatible
-  `/v1/audio/transcriptions`, is asked, too, once more after 0.3 s, and after 0.9 s about the
-  2.2 s and the 1.4 s around that moment. The first yes lights the ring and is logged (`wake`,
-  with the milliseconds since the proposal: 36–92 in rehearsals on a busy mini PC). Of 270
-  recordings of synthetic voices close by `--ear` had the name in 183 at once and in 233 after
-  0.3 s, with noise 10 dB below the voice in 123 and 177; in 2.2 h of other people's speech it
-  took none of 535 proposals for it. Nothing is lost meanwhile: the command is sent from the end
-  of the name on. While `--recognizer` is down, fewer names are heard, and the log says so.
+  detector only proposes. Then `--ear`, told to expect the name, is asked about the last second,
+  at once and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
+  «телега» for the name, too, so something else must confirm it before anything is sent: `--ear`
+  without the hint, or `--recognizer`, any OpenAI-compatible `/v1/audio/transcriptions`, which is
+  asked after 0.15 s, 0.3 s and 0.9 s, the last time about the 2.2 s and the 1.4 s around that
+  moment. If neither does, the ring goes dark again and the music has not stopped. The log has
+  both moments (`wake`, `light_ms` and `after_ms`, in milliseconds since the proposal).
+  Of 270 recordings of synthetic voices close by, the ring lit for 269, half of them at once and
+  90 % within 0.12 s, and `--ear` alone confirmed 257 within 0.6 s; with noise 10 dB below the
+  voice 237 and 216. In 2.2 h of other people's speech with 535 proposals the ring lit three times
+  and nothing was confirmed. Of 120 recordings with words like «телега» and «полвека» it lit for
+  20 and 11 were taken for the name, six of them the word «бега». Nothing is lost meanwhile: the
+  command is sent from the end of the name on. While `--recognizer` is down, `--ear` decides
+  alone, and the log says so.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did
   sound, there is one more second to notice speech; a word too short for it is then sent as it is.
+  «Да» or «га» alone, which a recognizer may write for the end of the name, is no request.
 - **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that must
   go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
   In every pause of 0.25 s `--recognizer` writes down what was said so far, so the words are mostly
@@ -235,14 +242,14 @@ them without asking for them again. What another device sends there, like a phon
   none on the other two yet.
 - **She falls silent when the word ends.** In a rehearsal on a six-core mini PC that other work
   kept fully busy, one look of `--ear` took 44–54 ms, 90 % of them at most 75 ms. Of 60 «стоп»
-  and «хватит» of real people, from recordings of Golos and SOVA, this program heard all, half of
-  them 0.1 s and 0.3 s before their end; with noise 10 dB below the voice 52; over her own voice
-  in a room 42, 32 and 11, when it was 10, 5 and 0 dB below; over the sound of an alarm, which
+  and «хватит» of real people, from recordings of Golos and SOVA, this program heard 59, half of
+  them 0.1 s and 0.3 s before their end; with noise 10 dB below the voice 55; over her own voice
+  in a room 43, 35 and 15, when it was 10, 5 and 0 dB below; over the sound of an alarm, which
   pauses four times in nine seconds, 60, 60, 59 and 59, when that was 10, 5, 0 and −5 dB below.
   The home's recognizer, which listened for them before, took 1.2–1.8 s. The words of her own
   answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
-  be heard for 0.2 s. So 34 minutes of her voice, full of such words, and 14 minutes of the alarm
-  never ended themselves; in 44 minutes of other people's speech it heard 14 such words, and 12 of
+  be heard for 0.2 s. So of 34 minutes of her voice, full of such words, one answer ended itself
+  («сто подарков»), and 14 minutes of the alarm never did; in 44 minutes of other people's speech it heard 14 such words, and 12 of
   them had been said. Nobody has tried this version aloud yet, and how much of her voice a
   station's microphone still hears is not measured.
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
@@ -308,19 +315,27 @@ Home Assistant's.
 - A level is 0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
   inventory does not say otherwise. Alice does not know that ceiling, so a Mini 3 with one below
   100 gets presses of its keys instead of her orders.
-- **A short command is carried out as soon as `--recognizer` has written it down**, which is
-  asked 0.25 s after its last word: 0.5 s after its last sound in a rehearsal. Anything else waits
-  for the end of the phrase.
+- **A command of the station is carried out when `--ear` has heard nothing else for 0.45 s**, like
+  «громкость пять» or «дальше»; it does not wait for `--recognizer`, which takes up to 3 s on a
+  busy host. Of 405 recordings of 27 such commands by fifteen synthetic voices close by, 325 were
+  carried out that way, half of them within 0.38 s of their end, and with noise 10 dB below the
+  voice 198; one was taken for another («играй дальше» for «дальше»). Of 570 recordings of 19
+  other requests, like «громкость телевизора пять», 2 were taken for one. `--ear` mixes up
+  «включи» and «выключи», so commands with these, and those that it has not understood, wait for
+  `--recognizer`, which is asked 0.25 s after the last word: 0.5 s after the last sound in a
+  rehearsal. Anything else waits for the end of the phrase.
+- **An order reaches a station over a connection that stays open** for 15 minutes after the last
+  one: 0.04–0.08 s instead of the 0.3 s that a new one takes, on all three. Her name opens it.
 - **«Вега, стоп», «хватит», «замолчи» and «пауза» do not wait for `--recognizer`**, not even to
   confirm the name: they are carried out when `--ear` has heard nothing but the name and such a
-  word for 0.3 s. Of 270 recordings by fifteen synthetic voices, a third each close by, in a room
-  and with noise 10 dB below the voice, 218 were obeyed that way, half of them within 0.15–0.35 s
-  of their end; the others wait as before. Of 540 recordings of twelve other commands, among them
-  «стоп таймер» and «таймер на сто пятьдесят секунд», 6 were taken for one, five of them «хватит
-  ли на сегодня молока».
-- **So are «громче», «потише» and «сделай погромче», after 0.5 s without another word**: of 270
-  such recordings 232, half of them within 0.4 s of their end. None of 270 others, like «тише
-  телевизор» and «сделай свет потише», was taken for one.
+  word for 0.3 s. Of 180 recordings by fifteen synthetic voices, half of them close by and half
+  with noise 10 dB below the voice, 147 were obeyed that way, half of them within 0.05–0.3 s of
+  their end; the others wait as before. Of 360 recordings of twelve other commands, among them
+  «стоп таймер» and «таймер на сто пятьдесят секунд», 15 were taken for one: eight «хватит ли на
+  сегодня молока», five «пауза пять минут» and two others.
+- **So are «громче», «потише» and «сделай погромче», after 0.5 s without another word**, however
+  long the pause after the name was: of 180 such recordings 159, half of them within 0.4 s of
+  their end. None of 150 others, like «тише телевизор» and «сделай свет потише», was taken for one.
 - **An alarm rings as stock Alice's does**: her sound, her green light, from level 1 up by half a
   level every ten seconds to 7 after two minutes, whatever level is set. A timer rings at level 7,
   or at the station's own if that is higher. Neither changes that level, so nothing has to be put

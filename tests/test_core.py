@@ -406,6 +406,25 @@ def test_transport_bounds_and_no_remote_error_leaks(inventory: Path, monkeypatch
         core.run_ssh(station, "not executed")
 
 
+def test_short_commands_share_a_connection_only_in_a_private_folder(
+        inventory: Path, monkeypatch: Any) -> None:
+    station, seen = load_inventory(inventory)["desk"], []
+
+    def refused(argv: list[str], **_: Any) -> None:
+        seen.append(argv)
+        raise OSError
+
+    monkeypatch.setattr(core.subprocess, "Popen", refused)
+    for shared in ("", "/private"):
+        with pytest.raises(SafetyError):
+            core.run_ssh(station, "true", shared)
+    assert seen[0] == ssh_argv(station, "true")
+    assert "ControlPath=/private/%C" in seen[1] and seen[1][-1] == "true"
+    # Of an option given twice the first counts: a lost connection is noticed in 10 s, not 45.
+    options = [part for part in seen[1] if part.startswith("ServerAliveInterval")]
+    assert options == ["ServerAliveInterval=5", "ServerAliveInterval=15"]
+
+
 def test_transport_timeout_kills_local_test_process(inventory: Path, monkeypatch: Any) -> None:
     station = load_inventory(inventory)["desk"]
     monkeypatch.setattr(core, "ssh_argv", lambda *_: [

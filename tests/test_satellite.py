@@ -310,13 +310,15 @@ class Room:
             raise self.words
         return self.words
 
-    def quick(self, pcm: bytes) -> tuple[str, float]:
+    def quick(self, pcm: bytes, hint: str = "") -> tuple[str, float]:
+        """The small recognizer. With the hint it takes similar words for the name, too."""
         self.looks += 1
         words, at, last = [], 0, 0
         for level, sound in groupby(map(abs, array("h", pcm))):
             at += len(list(sound))
             if level in self.sounds:
-                words.append(self.sounds[level])
+                word = self.sounds[level]
+                words.append("вега" if hint and word in {"телега", "века"} else word)
                 last = at
         return " ".join(words), last / 16000
 
@@ -641,7 +643,8 @@ def called(room: Room, hub: Hub, *sounds: tuple[int, int]) -> Callable[[bytes], 
 def test_a_short_command_is_carried_out_as_soon_as_it_ends(
     room: Room, device: sat.Satellite, hub: Hub, pause: int,
 ) -> None:
-    room.fires, room.sounds, looks = [1000], {1000: "вега", 800: "пауза пожалуйста"}, []
+    # The small recognizer has not understood it.
+    room.fires, room.sounds, looks = [1000], {1000: "вега", 800: "павза пожалуйста"}, []
 
     def recognized(pcm: bytes) -> str:
         looks.append(pcm)
@@ -1010,8 +1013,34 @@ def test_a_word_the_recognizer_does_not_confirm_stays_in_the_room(
     assert wake["event"] == "wake" and 900 <= wake["after_ms"] < 2000
 
 
+@pytest.mark.parametrize("verdicts, confirmed", [
+    ([False] * 4, False), ([False, True], True), ([OSError()], True)])
+def test_the_ring_lights_for_a_guess_and_goes_dark_again_unless_that_was_right(
+    room: Room, device: sat.Satellite, hub: Hub, verdicts: list[Any], confirmed: bool,
+    capfd: Any,
+) -> None:
+    device.asker, answers = ThreadPoolExecutor(3), threading.Event()
+    device.named = lambda pcm: bool(answers.wait(10) and room.named(pcm))
+    room.fires, room.sounds, room.verdicts = [1000], {500: "телега"}, verdicts
+    heard, _ = listening(room, hub)
+    spoken(heard, (1000, 500))
+    aloud(heard, (300, 500))
+    room.shows("ready", "on")
+    assert not device.known and device.unlit() > 0  # Only the ring knows of it: no music waits.
+    answers.set()
+    aloud(heard, (1200, 100))
+    room.shows(*([] if confirmed else ["again"]))
+    assert device.asking is confirmed
+    if confirmed:
+        assert [hub.read()[0] for _ in range(3)] == ["detection", "run-pipeline", "audio-chunk"]
+        wake = json.loads(capfd.readouterr().err.splitlines()[-1])
+        assert 0 <= wake["light_ms"] < 300 <= wake["after_ms"]
+    else:
+        assert hub.quiet()
+
+
 @pytest.mark.parametrize("sounds, lights", [
-    ({500: "вега"}, True), ({500: "коллега"}, False), ({}, False)])
+    ({500: "вега"}, True), ({500: "века"}, True), ({500: "коллега"}, False), ({}, False)])
 def test_the_ring_waits_for_no_other_recognizer_if_the_small_one_hears_the_name(
     room: Room, device: sat.Satellite, hub: Hub, sounds: dict[int, str], lights: bool, capfd: Any,
 ) -> None:
@@ -1306,18 +1335,47 @@ def test_a_stop_word_after_her_name_waits_for_no_other_recognizer(
 
 @pytest.mark.parametrize("sounds, order", [
     (((100, 800), (700, 10)), "louder"),  # «Сделай погромче»
+    (((3000, 10), (100, 800), (700, 10)), "louder"),  # After a long pause, too.
+    (((3000, 10), (300, 900), (100, 800), (2500, 10)), None),  # «Свет сделай погромче»
     (((100, 800), (300, 10), (500, 900)), None),  # «Громче телевизор»
     (((300, 900), (100, 800), (3000, 10)), None)])  # «Свет сделай погромче»: that is long ago.
 def test_a_step_of_the_volume_after_her_name_waits_for_no_other_recognizer(
-    room: Room, hub: Hub, sounds: tuple[tuple[int, int], ...], order: str | None,
+    room: Room, device: sat.Satellite, hub: Hub, sounds: tuple[tuple[int, int], ...],
+    order: str | None,
 ) -> None:
     room.fires = [1000]
     room.sounds = {1000: "вега", 800: "сделай погромче", 900: "телевизор"}
     room.words = RuntimeError("synthetic")
+
+    def dreams(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        """It hears words in silence, too."""
+        text, last = room.quick(pcm, hint)
+        return (text, last) if text.strip("вега ") else ("это", len(pcm) / 32000 - 0.3)
+
     heard, _ = listening(room, hub)
     spoken(heard, (900, 1000))
-    aloud(heard, (240, 1000), *sounds)
+    aloud(heard, (240, 1000))
+    device.quick = dreams
+    aloud(heard, *sounds)
     room.obeys(*([("kitchen", order)] if order else []))
+
+
+@pytest.mark.parametrize("text, order", [
+    ("громкость пять", (5,)), ("назад", ("previous", "http://hub/webhook")),
+    ("громкость двадцать", (3,)),  # «…пять»
+    ("включи звук", None),  # It may have been «отключи звук»,
+    ("сто", None)])  # and this «сто долларов».
+def test_a_command_of_the_station_waits_for_no_other_recognizer(
+    room: Room, hub: Hub, text: str, order: tuple[Any, ...] | None,
+) -> None:
+    room.fires, room.words = [1000], RuntimeError("synthetic")
+    room.sounds = {1000: "вега", 800: text, 900: "пять"}
+    heard, _ = listening(room, hub)
+    spoken(heard, (900, 1000))
+    more = ((250, 900),) if text.endswith("двадцать") else ()
+    aloud(heard, (240, 1000), (300, 10), (350, 800), *more, (700, 10))
+    room.obeys(*([("kitchen", *order)] if order else []))
+    assert sat._plain(f"бега {text}") == ("" if order is None else text)
 
 
 @pytest.mark.parametrize("during", ["her speech", "the name"])
@@ -1656,7 +1714,7 @@ def test_her_name_ends_what_she_says_and_what_waits(room: Room, hub: Hub) -> Non
     reply(hub, tone(100, 100, 22050))
     room.speaks(1)
     assert hub.quiet() and room.silenced == []
-    heard(tone(200, 500))  # Her name is known, the phrase has not begun.
+    spoken(heard, (200, 500))  # Her name is known, the phrase has not begun.
     assert [hub.read()[0] for _ in range(2)] == ["played"] * 2
     assert room.silenced == [True] and len(room.played) == 1
     heard(tone(800, 500))
@@ -1672,7 +1730,7 @@ def test_an_answer_that_comes_after_her_name_was_said_again_is_not_spoken(
 ) -> None:
     room.fires, room.sounds = [100], {500: "вега"}
     heard, _ = listening(room, hub)
-    heard(tone(200, 500))
+    spoken(heard, (200, 500))
     reply(hub, tone(100, 100, 22050))  # Nothing was asked yet: an announcement.
     assert hub.read()[0] == "played" and len(room.played) == 1
     heard(tone(800, 500))
@@ -1680,7 +1738,7 @@ def test_an_answer_that_comes_after_her_name_was_said_again_is_not_spoken(
     hub.send("transcript", {"text": "synthetic"})
     assert hub.quiet()
     room.detectors[-1].at = room.detectors[-1].audio_ms + 100
-    heard(tone(200, 500))
+    spoken(heard, (200, 500))
     reply(hub, tone(100, 100, 22050))  # To the first phrase, just before the second begins.
     assert hub.read()[0] == "played" and len(room.played) == 1
     heard(tone(800, 500))
@@ -1688,7 +1746,7 @@ def test_an_answer_that_comes_after_her_name_was_said_again_is_not_spoken(
     hub.send("transcript", {"text": "поставь будильник на семь утра"})
     assert hub.read()[0] == "run-pipeline"
     room.detectors[-1].at = room.detectors[-1].audio_ms + 100
-    heard(tone(200, 500))  # While the voice still works on the answer.
+    spoken(heard, (200, 500))  # While the voice still works on the answer.
     time.sleep(1)
     assert len(room.played) == 1
 
@@ -1912,6 +1970,19 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     room.speaks(1)  # Only the last one is an answer.
     assert asked.acquire(timeout=5) and asked.acquire(timeout=5)
     assert "джаз" not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("words, text", [("Да.", ""), ("Да, Белград", "Да, Белград")])
+def test_the_rest_of_her_name_alone_is_no_request(
+    room: Room, device: sat.Satellite, hub: Hub, words: str, text: str,
+) -> None:
+    device.refers, room.fires, room.words = True, [1000], words
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    hub.send("voice-started", {"timestamp": 1})
+    hub.send("voice-stopped", {"timestamp": 2})
+    assert device.text.result(5) == text  # The hub regrets that it has understood nothing.
+    assert room.orders == []
 
 
 def test_the_ring_thinks_on_until_alice_begins_to_answer(
@@ -2320,8 +2391,12 @@ def test_a_ring_takes_only_a_sound_that_a_station_can_play(tmp_path: Path) -> No
 
 def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> None:
     made: list[dict[str, Any]] = []
+    hints: list[str | None] = []
 
     class Stream:
+        def __init__(self, hotwords: str | None) -> None:
+            hints.append(hotwords)
+
         def accept_waveform(self, rate: int, samples: list[float]) -> None:
             self.result = SimpleNamespace(text=f"{rate} {len(samples)} {max(samples)}",
                                           timestamps=[0.04, 0.12] if any(samples) else [])
@@ -2342,4 +2417,8 @@ def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> No
     assert hears(bytes(3200)) == ("16000 1600 0.0", 0.0)
     assert made == [{"encoder": "model/am/encoder.int8.onnx", "decoder": "model/am/decoder.onnx",
                      "joiner": "model/am/joiner.int8.onnx", "tokens": "model/lang/tokens.txt",
-                     "num_threads": 1, "sample_rate": 16000}]
+                     "num_threads": 1, "sample_rate": 16000, "modeling_unit": "bpe",
+                     "decoding_method": "modified_beam_search",
+                     "bpe_vocab": "model/lang/unigram_500.vocab"}]
+    hears(tone(100, 50), "вега :4")
+    assert hints == [None, None, None, "вега :4"]

@@ -31,6 +31,7 @@ import signal
 import socket
 import socketserver
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -61,7 +62,7 @@ from alice_mcp import io_channel_pilot as iop
 from alice_mcp import voice_indicator as vi
 from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
-from alice_mcp.core import Controller, SafetyError
+from alice_mcp.core import Controller, SafetyError, run_ssh
 from alice_mcp.wake_simulate import read_pinned
 
 WORD, MODEL = "вега", "vega"
@@ -71,8 +72,11 @@ SECOND = wl.RATE * 2  # Bytes of microphone audio.
 # too much, and a recognizer hears the same moment before anybody wakes.
 SENSE = ("--threshold", "0.08", "--cooldown-ms", "700")
 # So that the ring answers at once, the small one in this process is asked about the last second
-# over and over; it takes no other word for the name, but misses it now and then.
+# over and over. Told to expect the name it misses few, but may take «телега» for it: that lights
+# the ring, which goes dark again if nothing else confirms it. After that it is asked without the
+# hint; what it writes then may differ in a sound.
 GLIMPSES = range(0, SECOND * 7 // 10, SECOND // 10)
+HINT, ALIKE = f"{WORD} :4", re.compile(r"[бвгм]?[еэ][гк]а|vega")
 # So the home's own is asked, too, if that has not heard it so long after the proposal; a name it
 # does not hear by then is asked about once more with what follows it.
 LOOKS = SECOND * 3 // 20, SECOND * 3 // 10
@@ -127,7 +131,8 @@ QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "
 # It cannot wait for the home's recognizer, which other work may slow down. A small one in this
 # process is asked about the last sound over and over, and mostly knows a word before its end.
 EAR, EAR_S = SECOND * 6 // 5, 0.08
-NAMED_EAR = SECOND * 12 // 5  # After her name it is asked about all that was said since.
+NAMED_EAR = SECOND * 12 // 5  # After her name it is asked about all that was said since,
+BLANK = SECOND * 7 // 10  # though not about a longer silence before that.
 SHORTEST = SECOND * 3 // 10  # It is not asked about less.
 # The first part of one of her own words may sound like one of these: «сто п…», «хватка». Then
 # only a word that is still there this much later counts.
@@ -135,7 +140,8 @@ DOUBT = SECOND // 5
 # After her name such a word is all that she is told if nothing follows it for so long, as in
 # «стоп таймер». The end of the name may stay before it; until the home's recognizer has
 # confirmed the name, it must be there as the small one writes it: «вега стоп», «бегастоп».
-ALL = {"stop": SECOND * 3 // 10, "louder": SECOND // 2, "quieter": SECOND // 2}
+ALL = {"stop": SECOND * 3 // 10, "louder": SECOND // 2, "quieter": SECOND // 2,
+       "": SECOND * 9 // 20}  # Any other command of the station.
 _QUICK = rf"(?:(?:сделай|поставь|ещ[её]|чуть|немного) ?)*({'|'.join(QUICK)})"
 ALONE = re.compile(rf"(?:\w{{1,4}} ?)?{_QUICK}")
 CALLED = re.compile(rf"\w*[еэ][гк][ао] ?{_QUICK}")
@@ -222,7 +228,8 @@ class Answer:
 
 
 class Wishes(queue.SimpleQueue[str]):
-    """What one effect of the ring shall do, and until when it is lit at most."""
+    """What one effect of the ring shall do, and until when it is lit at most. A `guess` lights
+    it as well, but nothing else makes way for that."""
 
     def __init__(self, seconds: int, stirred: threading.Event) -> None:
         super().__init__()
@@ -256,19 +263,22 @@ def named(url: str, pcm: bytes) -> bool:
     return _calls(recognized(url, pcm))
 
 
-def small_recognizer(folder: Path) -> Callable[[bytes], tuple[str, float]]:
+def small_recognizer(folder: Path) -> Callable[..., tuple[str, float]]:
     """A Russian Zipformer for sherpa-onnx, as Hugging Face has it: less exact than the home's
     recognizer, but it needs no more than 50 ms of one core for a second of sound. It tells what
-    it hears and at which second of that the last of it began."""
+    it hears and at which second of that the last of it began. A hint is a word to expect, with
+    how much that counts."""
     net = importlib.import_module("sherpa_onnx").OfflineRecognizer.from_transducer(
         **{part: str(folder / "am" / f"{part}{kind}.onnx") for part, kind in (
             ("encoder", ".int8"), ("decoder", ""), ("joiner", ".int8"))},
-        tokens=str(folder / "lang" / "tokens.txt"), num_threads=1, sample_rate=wl.RATE)
+        tokens=str(folder / "lang" / "tokens.txt"), num_threads=1, sample_rate=wl.RATE,
+        decoding_method="modified_beam_search", modeling_unit="bpe",
+        bpe_vocab=str(folder / "lang" / "unigram_500.vocab"))
 
-    def hears(pcm: bytes) -> tuple[str, float]:
+    def hears(pcm: bytes, hint: str = "") -> tuple[str, float]:
         samples = array("h", pcm)
         full = 2 * max(map(abs, samples), default=0) or 1  # It does not hear quiet speech.
-        stream = net.create_stream()
+        stream = net.create_stream(hotwords=hint or None)
         stream.accept_waveform(wl.RATE, [sample / full for sample in samples])
         net.decode_stream(stream)
         return str(stream.result.text), max(stream.result.timestamps, default=0.0)
@@ -328,7 +338,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def __init__(self, address: tuple[str, int], controller: Controller, station_id: str,
                  client: bytes, voice: voice_player.Voice, detector: Callable[[], Any],
                  named: Callable[[bytes], bool], recognized: Callable[[bytes], str],
-                 quick: Callable[[bytes], tuple[str, float]],
+                 quick: Callable[..., tuple[str, float]],
                  synthesized: Callable[[str], Iterable[tuple[int, bytes]]],
                  chime: tuple[int, bytes], state: Path, relay: str,
                  people: owners.Owners | None = None, refers: bool = False) -> None:
@@ -369,6 +379,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.last = False  # for the last time,
         self.command: Future[str] | None = None  # and what was said after it,
         self.asked, self.said = 0, False  # up to there; whether that is anything at all.
+        self.guessed = 0  # When the small recognizer has heard it with the hint.
         self.known = False  # The name was heard; the phrase begins in a moment.
         self.claims: deque[tuple[int, int]] = deque(maxlen=200)  # 6 s of how sure it was.
         self.refused = 0
@@ -419,7 +430,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.log, self.closing)
         self.lamps = [threading.Thread(target=self.quieten, daemon=True), *(
             threading.Thread(target=self.glow, args=args, daemon=True) for args in (
-                (self.light, "alice_listening", lambda: self.known or self.asking),
+                (self.light, "alice_listening",
+                 lambda: self.guessed or self.known or self.asking),
                 (self.mouth, "alice_speaking",
                  lambda: self.talking.is_set() and not (self.known or self.asking)),
                 (self.mind, "alice_thinking",
@@ -623,6 +635,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if wish == "away" or time.monotonic() < late and (hold is None or hold.alive()):
                     continue
                 wish = "renew"
+            wish = "on" if wish == "guess" else wish
             if wish == ("on" if lit else "off"):  # It is already.
                 wish = "ready"
             here = wish not in {"away", "stop"}
@@ -726,7 +739,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         tells `attend` where the last word of a phrase is."""
         # On the detector's clock, which may begin again: from where on she listens, and the last
         # looks that heard more than her name and such a word, and that heard no such word.
-        since = other = 0
+        since = other = blank = 0
+        before = ""  # What she was to do after the last look.
         none: float = 0
         while not self.closing.wait(EAR_S / 4 if self.asking else EAR_S):
             now, name = self.fed, self.name
@@ -736,6 +750,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             if not free or now < since:
                 since = now  # What was said before she began is not meant for this.
             first = name - (LEAD if awake else NAME) if called or awake else since
+            blank = min(blank, now)
+            if awake:
+                first = max(first, blank)
             start = max(now - (NAMED_EAR if called or awake else EAR), first)
             if now - start < SHORTEST:  # So it is, too, while no word would mean anything.
                 other, none = now, max(none, now) if free else now
@@ -746,19 +763,26 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.log("small recognizer failed", error=type(error).__name__)
                 continue
             words = _spoken(text)
+            heard: object = words
             if awake:
                 at = start + int(last * wl.RATE) * 2
                 # It hears words in the noise of a room, too: those do not count.
                 heard = words and (not self.level
                                    or self.loud(5, at - SECOND // 10, at + SECOND // 5))
+                if not heard or at < name + ECHO:
+                    blank = now - BLANK  # Nothing was said up to there.
                 self.words = (at, now, words[-1]) if heard else (self.words[0], now, self.words[2])
-            only = (ALONE if awake else CALLED).fullmatch(" ".join(words)) if called else None
-            way = QUICK[only[1]] if only is not None else ""
+            said = " ".join(words) if called else ""
+            only = (ALONE if awake else CALLED).fullmatch(said)
+            wish = only[1] if only is not None else _plain(said) if awake else ""
+            way = QUICK.get(wish, "")
             # Of «сделай свет потише» only the end is left after a while.
-            if only is None or way != "stop" and start > first:
+            if not wish or before not in {"", wish} or way != "stop" and (
+                    start > first or not heard):
                 other = now
             elif now - other >= ALL[way]:
-                self.ended = only[1]
+                self.ended = wish
+            before = wish
             own = set() if ringing else self.script
             word = next((word for word in words if word in QUICK
                          and not any(mine.startswith(word) for mine in own)
@@ -937,7 +961,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         said = None
         if self.command is not None:
             with contextlib.suppress(Exception):  # The hub will not know it either, then.
-                said = ECHOED.sub("", self.command.result())
+                said = self.asks(self.command)
         # The small one places the same word a little later at times: that is nothing new.
         if last > self.asked - SECOND // 10 and _spoken(said or "")[-1:] != [word]:
             self.asked = self.fed
@@ -956,6 +980,12 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.asked = self.fed  # Nothing was said since.
             self.end_phrase()
 
+    def asks(self, command: Future[str]) -> str:
+        """What was said after her name. The rest of that alone, like «да», asks for nothing."""
+        said = ECHOED.sub("", command.result())
+        nothing = self.called and station_commands._EMPTY.issuperset(_spoken(said))
+        return "" if nothing else said
+
     def write_down(self) -> None:
         """The words of a phrase that is over: mostly they were asked for in its last pause."""
         self.mind.put("on")
@@ -970,7 +1000,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """What this program does about a phrase by itself the hub never hears of: it would set a
         timer, too. A recognizer that fails has heard nothing; nor is the last sound of her name
         a word."""
-        said = "" if command.exception() else ECHOED.sub("", command.result())
+        said = "" if command.exception() else self.asks(command)
         if said and hub is not None and self.text is text and not text.done():
             self.taken = True
             try:
@@ -1160,6 +1190,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.known, self.naming, self.last = False, None, False
         self.proposed.clear()
         self.unasked()
+        self.doubt()
+
+    def doubt(self) -> None:
+        """If the ring was lit for a guess, that was wrong."""
+        if self.guessed:
+            self.guessed = 0
+            self.light.put("off")
 
     def unasked(self) -> None:
         """No recognizer is asked about it any more, and what one still says does not count."""
@@ -1189,13 +1226,19 @@ class Satellite(socketserver.ThreadingTCPServer):
                 break
         return start
 
-    def glimpse(self, pcm: bytes) -> bool:
+    def glimpse(self, pcm: bytes, guessed: int) -> bool:
         """Whether the small recognizer hears the name in the last second."""
         try:
-            return _calls(self.quick(pcm)[0])
+            if guessed:
+                return any(map(ALIKE.fullmatch, _spoken(self.quick(pcm)[0])))
+            return _calls(self.quick(pcm, HINT)[0])
         except Exception as error:
             self.log("small recognizer failed", error=type(error).__name__)
             return False
+
+    def peek(self) -> None:
+        self.seen.append(self.asker.submit(
+            self.glimpse, bytes(self.recent[-SECOND:]), self.guessed))
 
     def look(self, *cuts: bytes) -> None:
         """Whether the home's recognizer hears it in one of these cuts of the last seconds."""
@@ -1205,7 +1248,14 @@ class Satellite(socketserver.ThreadingTCPServer):
     def answered(self) -> None:
         """If one of them does, the ring lights now: the sound that follows is kept, whenever
         the phrase begins."""
-        if any(glimpse.done() and glimpse.result() for glimpse in self.seen):
+        heard = any(glimpse.done() and glimpse.result() for glimpse in self.seen)
+        if heard and not self.guessed:
+            self.guessed, heard = self.fed, False
+            if not self.talking.is_set():  # She may have said something like it herself.
+                self.light.put("guess")
+            self.seen.clear()
+            self.peek()
+        if heard:
             self.known, self.naming, self.last = True, None, False
         elif self.naming is None or not self.naming.done():
             return
@@ -1216,18 +1266,22 @@ class Satellite(socketserver.ThreadingTCPServer):
             except Exception:  # Whatever it answers, the microphone stays open.
                 self.log("recognizer unavailable")
                 self.looks.clear()  # The next name should not wait behind these.
-                return
+                if not self.guessed:
+                    return
+                self.known = True  # That must be enough then.
         if self.known:
+            lit, self.guessed = self.guessed or self.fed, 0
             called = peaks(self.memory(self.name - SECOND * 9 // 20, self.name))
             self.level = (sorted(called)[-6:] or [0])[0]
             self.silence()
             self.light.put("on")
-            self.lit, self.turns = self.fed, 0
+            self.lit, self.turns = lit, 0
             self.unasked()
-            self.log("wake", after_ms=(self.fed - self.proposed[-1]) * 1000 // SECOND)
+            self.log("wake", **{name: (at - self.proposed[-1]) * 1000 // SECOND for name, at in (
+                ("after_ms", self.fed), ("light_ms", lit))})
         elif self.last:
             self.refused += 1
-            self.log("not confirmed", count=self.refused)
+            self.log("not confirmed", count=self.refused, lit=bool(self.guessed))
 
     def memory(self, start: int, end: int) -> bytes:
         """What sounded between these two moments of the detector's clock."""
@@ -1300,7 +1354,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return
         if self.glimpses and self.fed >= self.glimpses[0]:
             self.glimpses = [at for at in self.glimpses if at > self.fed]
-            self.seen.append(self.asker.submit(self.glimpse, bytes(self.recent[-SECOND:])))
+            self.peek()
         self.answered()
         if self.asking:
             self.phrase += pcm
@@ -1328,7 +1382,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.last = False
                 at = self.proposed.pop(0)
                 if not self.proposed:
-                    self.looks.clear()  # A slow recognizer was not asked all of them.
+                    self.unasked()  # A slow recognizer was not asked all of them.
+                    self.doubt()
                 if self.known:
                     self.begin(hub, self.surest(at, end))
         elif self.prompted and not (self.asking or self.known or self.proposed):
@@ -1408,6 +1463,16 @@ class Scribe(socketserver.ThreadingTCPServer):
 
 def _calls(text: str) -> bool:
     return not SPELLED.isdisjoint(_spoken(text))
+
+
+def _plain(text: str) -> str:
+    """The command of the station in what the small recognizer wrote after her name, without the
+    rest of that. It takes «включи» for «отключи», and «сто» may go on: the home's own decides."""
+    for said in (ECHOED.sub("", text), re.sub(r"^\w{1,4} ", "", text)):
+        order = station_commands.understood(said)
+        if order is not None and order[0] != "stop" and "ключ" not in said:
+            return said
+    return ""
 
 
 def _spoken(text: str) -> list[str]:
@@ -1491,7 +1556,9 @@ def main(argv: list[str] | None = None) -> int:
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory or os.environ.get("ALICE_MCP_ALLOW_WRITES") != "1":
         parser.error("Set ALICE_MCP_INVENTORY privately and ALICE_MCP_ALLOW_WRITES=1")
-    controller = Controller(Path(inventory), writes=True)
+    shared = tempfile.TemporaryDirectory()
+    controller = Controller(Path(inventory), writes=True,
+                            runner=partial(run_ssh, shared=shared.name))
     try:
         client = read_pinned(args.client, iop.HELPER_SHA256, 64 * 1024)
         player = read_pinned(args.player, voice_player.PLAYER_SHA256, 64 * 1024)

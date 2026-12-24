@@ -366,6 +366,10 @@ Russian sets searched hold four recordings of the word, two of them usable here 
 Golos set was not searched), so the owner's own «Вега» clips are the most valuable next
 training data.
 
+**«Стоп» and «хватит» have no detector.** Two trained in this way heard 26 of 31 and 21 of 29
+recordings of real people and were wrong 28 and 43 times in an hour of other speech, so
+`satellite.py --ear` listens for them with a small recognizer, which heard all 60.
+
 ## Pinned inputs (all outside Git)
 
 | Artifact | Bytes | SHA-256 | Licence |

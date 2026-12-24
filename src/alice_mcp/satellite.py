@@ -1,14 +1,15 @@
 """Every station as a voice satellite of its own in Home Assistant (docs/SMART_HOME.md).
 
     python -m alice_mcp.satellite --client IO_CLIENT --mww MWW --recognizer URL \\
-        --voice HOST=PORT --state FOLDER [--owners MODEL] ALIAS=PORT [ALIAS=PORT ...]
+        --ear FOLDER --voice HOST=PORT --state FOLDER [--owners MODEL] ALIAS=PORT [...]
 
 One Wyoming TCP server per station: Home Assistant connects to it and shows a device with a
 microphone and a speaker, while stock Alice keeps answering to her own name. «Вега» is
 recognized on this host, by a small detector and then by the home's own recognizer, and only
 the phrase after it goes to Home Assistant, whose spoken answer plays on the same station.
 While it hears that phrase, the station shows stock Alice's listening effect in cyan, and her
-speaking effect while it speaks; then «хватит», «тише» and «громче» need no name.
+speaking effect while it speaks; then «хватит», «тише» and «громче» need no name, and a small
+recognizer in this process hears them by their end.
 The microphone is open only while Home Assistant is connected and the device is not muted
 there; without Home Assistant only a timer or alarm opens it, to hear «стоп» while it rings.
 Audio stays in RAM; no words are ever logged.
@@ -18,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib
 import json
+import math
 import os
 import queue
 import re
@@ -33,6 +36,7 @@ import uuid
 from array import array
 from collections import deque
 from collections.abc import Callable, Iterator
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from functools import partial
 from io import BufferedIOBase
 from pathlib import Path
@@ -77,14 +81,24 @@ PAUSE = SECOND * 3 // 10  # After it a command like «громче» is over; th
 NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only cancels.
 RING_LEVEL = 7  # Where stock Alice's alarms end, however quiet the station is.
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
-# What needs no name while she speaks, and the longest of these words: each look begins that
-# much before the end of the last one.
+# What needs no name while she speaks or rings.
 QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "пауза": "stop", "тише": "quieter",
          "потише": "quieter", "громче": "louder", "погромче": "louder"}
-OVERLAP = SECOND * 4 // 5
-# All stations share one recognizer, and a name waits for its answer: only one station at a time
-# is searched for those words, and for a third of the time.
-IDLE_EAR = threading.Lock()
+# It cannot wait for the home's recognizer, which other work may slow down. A small one in this
+# process is asked about the last sound over and over, and mostly knows a word before its end.
+EAR, EAR_S = SECOND * 6 // 5, 0.08
+NAMED_EAR = SECOND * 8 // 5  # After her name it needs more of it, for the name.
+SHORTEST = SECOND * 3 // 10  # It is not asked about less.
+# The first part of one of her own words may sound like one of these: «сто п…», «хватка». Then
+# only a word that is still there this much later counts.
+DOUBT = SECOND // 5
+# After her name such a word is all that she is told if nothing follows it for so long, as in
+# «стоп таймер». The end of the name may stay before it; until the home's recognizer has
+# confirmed the name, it must be there as the small one writes it: «вега стоп», «бегастоп».
+ALL = SECOND * 3 // 10
+_STOPS = "|".join(word for word, way in QUICK.items() if way == "stop")
+ALONE = re.compile(rf"(?:\w{{1,4}} ?)?({_STOPS})")
+CALLED = re.compile(rf"\w*[еэ][гк][ао] ?({_STOPS})")
 STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
 FIRST_S = 0.5  # and it has this long to be the first.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
@@ -95,7 +109,8 @@ BREATH_S, SILENT = 0.4, 330  # A pause between two sentences; the voice's commas
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
-RETRY_S = 30.0  # Before the microphone of a station that failed is inspected again.
+ALIVE_S = 2.0  # How often it is checked that it still waits: a connection may break at any time.
+RETRY_S = 30.0  # Before a station whose microphone or light failed is tried again.
 FRAME = 64 * 1024  # The port has no password: bound whatever a peer announces.
 Event = tuple[str, dict[str, Any], bytes]
 
@@ -187,6 +202,25 @@ def named(url: str, pcm: bytes) -> bool:
     return not SPELLED.isdisjoint(re.findall(r"\w+", recognized(url, pcm).casefold()))
 
 
+def small_recognizer(folder: Path) -> Callable[[bytes], str]:
+    """A Russian Zipformer for sherpa-onnx, as Hugging Face has it: less exact than the home's
+    recognizer, but it needs no more than 50 ms of one core for a second of sound."""
+    net = importlib.import_module("sherpa_onnx").OfflineRecognizer.from_transducer(
+        **{part: str(folder / "am" / f"{part}{kind}.onnx") for part, kind in (
+            ("encoder", ".int8"), ("decoder", ""), ("joiner", ".int8"))},
+        tokens=str(folder / "lang" / "tokens.txt"), num_threads=1, sample_rate=wl.RATE)
+
+    def hears(pcm: bytes) -> str:
+        samples = array("h", pcm)
+        full = 2 * max(map(abs, samples), default=0) or 1  # It does not hear quiet speech.
+        stream = net.create_stream()
+        stream.accept_waveform(wl.RATE, [sample / full for sample in samples])
+        net.decode_stream(stream)
+        return str(stream.result.text)
+
+    return hears
+
+
 def synthesized(address: tuple[str, int], text: str) -> tuple[int, bytes]:
     """This text in the voice of the home, a Wyoming service like the hub's: rate and PCM."""
     with (socket.create_connection(address, timeout=ASK_S) as link,
@@ -237,13 +271,13 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def __init__(self, address: tuple[str, int], controller: Controller, station_id: str,
                  client: bytes, detector: Callable[[], Any], named: Callable[[bytes], bool],
-                 recognized: Callable[[bytes], str],
+                 recognized: Callable[[bytes], str], quick: Callable[[bytes], str],
                  synthesized: Callable[[str], tuple[int, bytes]], state: Path,
                  relay: str, people: owners.Owners | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.detector, self.named = client, detector, named
-        self.recognized, self.synthesized = recognized, synthesized
+        self.recognized, self.quick, self.synthesized = recognized, quick, synthesized
         self.relay = relay  # The hub's webhook for the words of station_commands.say.
         self.turning = threading.Lock()
         self.muted: float | None = None  # The level before «выключи звук».
@@ -261,8 +295,15 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.recent = bytearray()
         self.proposed: list[int] = []  # Where the detector heard the name, on that clock.
         self.looks: list[int] = []  # When the recognizer is asked about it.
+        # What it is asked, one thing at a time. The microphone waits for no answer: a word that
+        # ends everything may come meanwhile,
+        self.ended = ""  # and then this is the word.
+        self.asker: Executor = ThreadPoolExecutor(2)
+        self.naming: Future[bool] | None = None  # Whether that was the name,
+        self.last = False  # for the last time,
+        self.command: Future[str] | None = None  # and what was said after it.
         self.known = False  # It has heard the name; the phrase begins in a moment.
-        self.claims: deque[tuple[int, int]] = deque(maxlen=64)  # 1.9 s of how sure it was.
+        self.claims: deque[tuple[int, int]] = deque(maxlen=200)  # 6 s of how sure it was.
         self.refused = 0
         self.asking = self.spoken = False
         self.ending = threading.Lock()
@@ -317,6 +358,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def join(self) -> None:
         self.listener.join(45)  # The microphone client is removed from the station first.
+        self.asker.shutdown(wait=False)
         for lamp in self.lamps:
             lamp.join(25)
         self.server_close()
@@ -364,9 +406,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if kind != "voice-stopped":
                     self.free.set()  # The hub only had to write it down.
                     replies.put((str(data["text"]) if kind == "transcript" else "", self.clip))
-            elif (kind == "transcript" and not self.taken and self.patience != REPLY
-                    and (mine := self.own(str(data["text"]))) is not None):
-                self.do(peer, mine)
+            elif kind == "transcript" and not self.taken and self.patience != REPLY:
+                self.do(peer, str(data["text"]))
         elif kind == "synthesize":
             self.script = _words(str(data["text"]))
         elif kind == "audio-start":
@@ -420,19 +461,22 @@ class Satellite(socketserver.ThreadingTCPServer):
         """One effect of the ring, in a thread of its own. Its player takes seconds to start, so
         the next one already waits on the station; the voice never waits for it."""
         hold: vi.Hold | None = None
-        wish, lit = "away", False
+        wish, lit, late = "away", False, 0.0
         while wish != "stop":
             try:
-                wish = wishes.get(timeout=RENEW_S)
+                wish = wishes.get(timeout=ALIVE_S)
             except queue.Empty:
-                wish = "away" if wish == "away" else "renew"
+                if wish == "away" or time.monotonic() < late and (hold is None or hold.alive()):
+                    continue
+                wish = "renew"
             if wish == ("on" if lit else "off"):  # It is already.
                 wish = "ready"
             here = wish not in {"away", "stop"}
             for _ in range(2):  # One that ended while it waited is replaced at once.
                 try:
                     lit = lit and wish in {"ready", "renew"}
-                    if hold is not None and (not here or wish == "off" and not hold.again()
+                    if hold is not None and (not here or not hold.alive()
+                                             or wish == "off" and not hold.again()
                                              or wish == "renew" and not hold.renew()):
                         self.dark(hold)
                         hold, lit = None, False
@@ -448,6 +492,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                     if hold is not None:
                         self.dark(hold)
                     hold, lit = None, False
+            late = time.monotonic() + (RETRY_S if hold is None else RENEW_S)
 
     def dark(self, hold: vi.Hold) -> None:
         if hold.release()["outcome"] != "applied":  # The next one first ends what is left of it.
@@ -514,41 +559,57 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.hush = threading.Event()
 
     def overhear(self) -> None:
-        """While she speaks «хватит», «тише» and «громче» need no name, as with stock Alice. The
-        station hears them for itself (`told`); this is the home's recognizer beside it."""
-        while not self.closing.is_set():
-            self.talking.wait(1)
-            since = looked = self.fed
-            pause = 0.1
-            while self.talking.is_set() and not self.closing.wait(pause):
-                now, pause = self.fed, 0.1
-                if now < looked:  # A new detector counts from zero.
-                    since = looked = now
-                if (now - looked < SECOND * 2 // 5 or self.known or self.asking or self.proposed
-                        or not IDLE_EAR.acquire(blocking=False)):
-                    continue
-                looked, began = now, time.monotonic()
-                try:
-                    said = self.recognized(bytes(self.recent[since - now:]))
-                except Exception:  # One that hangs has used up this time already.
-                    pause = max(pause, ASK_S - (time.monotonic() - began))
-                    continue
-                finally:
-                    IDLE_EAR.release()
-                pause = max(pause, 2 * (time.monotonic() - began))
-                since = max(since, now - OVERLAP)
-                for word in re.findall(r"\w+", said.casefold()):
-                    if word not in QUICK or word in self.script or not self.talking.is_set():
-                        continue
-                    since = now
-                    if QUICK[word] == "stop":
-                        self.log("hushed", by="recognizer")
-                        self.silence()
-                        break
-                    self.closing.wait(FIRST_S)
-                    if time.monotonic() - self.stepped > STEP_S:
-                        self.blink()
-                        self.turn(QUICK[word])
+        """While she speaks or rings, «хватит», «тише» and «громче» need no name, as with stock
+        Alice, and after her name «стоп» is obeyed as soon as it is over. The station hears them
+        for itself (`told`), but not always; this is the small recognizer beside it."""
+        # On the detector's clock, which may begin again: from where on she listens, and the last
+        # looks that heard more than her name and such a word, and that heard no such word.
+        since = other = 0
+        none: float = 0
+        while not self.closing.wait(EAR_S):
+            now, name = self.fed, self.name
+            ringing, awake = self.alarms.ringing, self.known or self.asking
+            called = bool(self.proposed) or self.asking and self.patience != REPLY
+            free = (ringing or self.talking.is_set()) and not awake
+            if not free or now < since:
+                since = now  # What was said before she began is not meant for this.
+            start = (max(now - NAMED_EAR, name - (LEAD if awake else NAME)) if called
+                     else max(now - EAR, since))
+            if now - start < SHORTEST:  # So it is, too, while no word would mean anything.
+                other, none = now, max(none, now) if free else now
+                continue
+            try:
+                words = re.findall(r"\w+", self.quick(bytes(self.recent[start - now:])).lower())
+            except Exception as error:
+                self.log("small recognizer failed", error=type(error).__name__)
+                continue
+            only = (ALONE if awake else CALLED).fullmatch(" ".join(words)) if called else None
+            if only is None:
+                other = now
+            elif now - other >= ALL:
+                self.ended = only[1]
+            own = set() if ringing else self.script
+            word = next((word for word in words if word in QUICK
+                         and not any(mine.startswith(word) for mine in own)
+                         and (QUICK[word] == "stop" or not (ringing or called))), "")
+            if not (free and word):
+                none = now
+            elif now - none >= (DOUBT if any(_alike(word, mine) for mine in own) else 0):
+                since, none = now, math.inf  # The rest of this word is not the next one.
+                if QUICK[word] == "stop":
+                    self.log("hushed", by="recognizer")
+                    if ringing:
+                        self.alarms.hush("stopped")
+                    self.silence()
+                else:
+                    threading.Thread(target=self.step, args=(QUICK[word],), daemon=True).start()
+
+    def step(self, way: str) -> None:
+        """The volume, unless Quasar has heard the word, too, and was the first."""
+        self.closing.wait(FIRST_S)
+        if time.monotonic() - self.stepped > STEP_S:
+            self.blink()
+            self.turn(way)
 
     def own(self, said: str) -> Callable[[], None] | None:
         """What this program does about a phrase by itself, without the hub or the internet."""
@@ -560,10 +621,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         order = station_commands.understood(said)
         return None if order is None else partial(self.obey, *order)
 
-    def do(self, hub: _Connection, work: Callable[[], None]) -> None:
-        hub.send("run-pipeline", NOTHING)  # The hub need not think about it.
-        # In a thread: what the hub says to that must be read before the next phrase.
-        threading.Thread(target=work, daemon=True).start()
+    def do(self, hub: _Connection, said: str) -> None:
+        if (work := self.own(said)) is not None:
+            hub.send("run-pipeline", NOTHING)  # The hub need not think about it.
+            # In a thread: what the hub says to that must be read before the next phrase.
+            threading.Thread(target=work, daemon=True).start()
 
     def at_once(self, hub: _Connection) -> None:
         """A short command is carried out as soon as it ends, and the hub does not notice one as
@@ -573,17 +635,23 @@ class Satellite(socketserver.ThreadingTCPServer):
             return
         if self.loud(PAUSE, 5):
             self.fresh = True
-        elif self.fresh and (length := self.fed - self.name + LEAD) <= 5 * SECOND:
+        elif (self.fresh and self.command is None
+                and (length := self.fed - self.name + LEAD) <= 5 * SECOND):
             self.fresh = False
+            self.command = self.asker.submit(self.recognized, bytes(self.recent[-length:]))
+        if self.command is not None and self.command.done():
+            command, self.command = self.command, None
+            if self.fresh:  # It went on meanwhile: the next pause is its end.
+                return
             try:
-                said = self.recognized(bytes(self.recent[-length:]))
+                said = command.result()
             except Exception:
                 self.fresh = None  # The hub hears it, too.
                 return
             if ((station_commands.understood(said) is not None
                  or self.people is not None and self.people.wish(said) is not None)
-                    and self.enough(take=True) and (work := self.own(said)) is not None):
-                self.do(hub, work)
+                    and self.enough(take=True)):
+                self.do(hub, said)
 
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""
@@ -723,10 +791,15 @@ class Satellite(socketserver.ThreadingTCPServer):
     def close_detector(self) -> None:
         if self.mww is not None:
             self.mww.close()
-        self.mww, self.fed, self.known = None, 0, False
+        self.mww, self.fed = None, 0
+        self.forget()
+        self.claims.clear()
+
+    def forget(self) -> None:
+        """Whether that was her name matters no more."""
+        self.known, self.naming, self.last = False, None, False
         self.proposed.clear()
         self.looks.clear()
-        self.claims.clear()
 
     def end_phrase(self) -> None:
         hub = self.hub
@@ -734,10 +807,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             hub.send("audio-stop")
         self.enough()
 
-    def surest(self, start: int) -> int:
+    def surest(self, start: int, end: int) -> int:
         """Where the strongest claim from `start` on began: the detector may slip just before
         the name, and a command that begins with the name is not recognized as one."""
-        claims = [claim for claim in self.claims if claim[0] >= start]
+        claims = [claim for claim in self.claims if start <= claim[0] <= end]
         high, weak = max((sure for _, sure in claims), default=0), False
         for at, sure in claims:
             if sure * 4 < high:
@@ -749,23 +822,29 @@ class Satellite(socketserver.ThreadingTCPServer):
         return start
 
     def look(self, *cuts: bytes) -> None:
-        """Whether the name is in one of these cuts of the last seconds. If so, the ring
-        lights now: the sound that follows is kept, whenever the phrase begins."""
-        asked = time.monotonic()
+        """Whether the name is in one of these cuts of the last seconds."""
+        self.naming = self.asker.submit(lambda: any(map(self.named, cuts)))
+        self.answered()
+
+    def answered(self) -> None:
+        """If it is, the ring lights now: the sound that follows is kept, whenever the phrase
+        begins."""
+        if self.naming is None or not self.naming.done():
+            return
+        naming, self.naming = self.naming, None
         try:
-            self.known = any(map(self.named, cuts))
+            self.known = naming.result()
         except Exception:  # Whatever it answers, the microphone stays open.
             self.log("recognizer unavailable")
-            self.looks.clear()  # One that hangs holds up the sound each time.
+            self.looks.clear()  # The next name should not wait behind these.
             return
         if self.known:
             self.silence()
             self.light.put("on")
-            waited = round((time.monotonic() - asked) * 100) * 10  # The room's sound went on.
-            self.lit = self.fed + waited * SECOND // 1000
+            self.lit = self.fed
             self.looks.clear()
-            self.log("wake", after_ms=(self.fed - self.proposed[-1]) * 1000 // SECOND + waited)
-        elif len(cuts) > 1:  # The last look.
+            self.log("wake", after_ms=(self.fed - self.proposed[-1]) * 1000 // SECOND)
+        elif self.last:
             self.refused += 1
             self.log("not confirmed", count=self.refused)
 
@@ -788,8 +867,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.free.wait(1)
         self.free.clear()
         named = last == "tts"  # In a reply to her there is no command to be carried out at once.
-        self.patience, self.fresh = (QUIET, True) if named else (REPLY, None)
-        self.asking, self.known, self.taken = True, False, False
+        self.patience, self.command = QUIET if named else REPLY, None
+        # In the same breath with the name it may be over already.
+        self.fresh = self.loud(max(2, self.fed - at - SECOND // 5), 5) if named else None
+        self.asking, self.taken = True, False
+        self.forget()
         if named:
             hub.send("detection", {"name": WORD})
         hub.send("run-pipeline", {"start_stage": "asr", "end_stage": last})
@@ -812,40 +894,50 @@ class Satellite(socketserver.ThreadingTCPServer):
         for event in self.mww.poll():
             if event[:2] == ("p", MODEL):
                 self.claims.append((event[2] * SECOND // 1000, event[3]))
-            elif event[:2] == ("wake", MODEL) and not self.known:
+            elif event[:2] == ("wake", MODEL) and not (self.known or self.asking):
                 self.proposed.append(event[2] * SECOND // 1000)
                 self.looks += [self.proposed[-1] + after for after in LOOKS]
+                self.name = self.proposed[0]
         hub = self.hub
         if hub is None:  # A ring may listen now, but not for her name.
-            self.known = False
-            self.proposed.clear()
-            self.looks.clear()
+            self.forget()
             return
+        self.answered()
         if self.asking:
             self.phrase += pcm
-            self.proposed.clear()
-            self.looks.clear()
-        elif self.looks and self.fed >= self.looks[0]:
-            self.looks = [at for at in self.looks if at > self.fed]
-            self.look(bytes(self.recent[-SECOND:]))
-        if (not self.asking and self.proposed
+        elif (self.naming is None and self.looks and self.fed >= self.looks[0]
+                and self.fed - self.proposed[0] < WAIT):
+            due = [at for at in self.looks if at <= self.fed]
+            del self.looks[:len(due)]
+            self.look(bytes(self.recent[-(self.fed - due[-1] + SECOND):]))
+        ended, self.ended = self.ended, ""
+        if ended and (self.proposed or self.asking and self.patience != REPLY):
+            self.silence()
+            if not self.enough(take=True):
+                self.light.put("off")
+            self.forget()
+            self.do(hub, ended)
+        if (self.naming is None and self.proposed
                 and self.fed - self.proposed[-1 if self.known else 0] >= WAIT):
-            at = self.proposed[0]
-            since = self.fed - at
-            if not self.known:
+            since, end = self.fed - self.proposed[0], self.proposed[-1] + WAIT
+            if not (self.known or self.last):
+                self.last = True
                 cut = bytes(self.recent[-(since + BEFORE):-(since - AFTER)])
                 self.look(cut, cut[AGAIN:])
-            self.proposed.pop(0)
-            if self.known:
-                self.begin(hub, self.surest(at))
+            if self.naming is None:
+                self.last = False
+                at = self.proposed.pop(0)
+                if self.known:
+                    self.begin(hub, self.surest(at, end))
         elif self.prompted and not (self.asking or self.known or self.proposed):
             self.prompted, self.lit = False, self.fed
             self.begin(hub, self.fed, "asr")
             self.light.put("on")
         if self.asking and len(self.phrase) >= CHUNK:
             # Sent as it is: quiet speech is recognized, and the hub has a gain of its own.
-            hub.send("audio-chunk", {"rate": wl.RATE, "width": 2, "channels": 1},
-                     bytes(self.phrase))
+            for at in range(0, len(self.phrase), SECOND):
+                hub.send("audio-chunk", {"rate": wl.RATE, "width": 2, "channels": 1},
+                         bytes(self.phrase[at:at + SECOND]))
             self.left_bytes -= len(self.phrase)
             self.phrase.clear()
             if self.left_bytes <= 0:
@@ -869,7 +961,12 @@ class Satellite(socketserver.ThreadingTCPServer):
 
 
 def _words(text: str) -> set[str]:
-    return set(re.findall(r"\w+", text.casefold()))
+    """What she says; 150 begins with «сто»."""
+    return set(re.findall(r"\w+", re.sub(r"1(?=\d\d\b)", " сто ", text.casefold())))
+
+
+def _alike(word: str, other: str) -> bool:
+    return word[:3] == other[:3] or word[-3:] == other[-3:]
 
 
 def _ends(said: str) -> str:
@@ -902,6 +999,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mww", required=True, type=Path, help="Pinned x86 mww-detect build")
     parser.add_argument("--recognizer", required=True, metavar="URL",
                         help="The home's own /v1/audio/transcriptions: it confirms the name")
+    parser.add_argument("--ear", required=True, type=Path, metavar="FOLDER",
+                        help="A small Russian recognizer for sherpa-onnx: it hears «стоп» and the "
+                             "like at once (docs/SMART_HOME.md)")
     parser.add_argument("--voice", required=True, type=_pair, metavar="HOST=PORT",
                         help="The home's own Wyoming speech synthesis: it answers for alarms")
     parser.add_argument("--state", required=True, type=Path,
@@ -924,16 +1024,17 @@ def main(argv: list[str] | None = None) -> int:
     except (SafetyError, OSError) as error:
         parser.error(_reason(error))
     try:
+        quick = small_recognizer(args.ear)
         people = None if args.owners is None else owners.Owners(
             args.state / "owners.json", *owners.model(args.owners),
             lambda event, **fields: print(json.dumps({"event": event, **fields}),
                                           file=sys.stderr, flush=True))
     except Exception:
-        parser.error("The speaker model cannot be used; it needs alice-mcp[voices]")
+        parser.error("A speech model cannot be used; both need alice-mcp[voices]")
     devices = [Satellite((args.listen, port), controller, alias, client,
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
-                         partial(synthesized, args.voice), args.state,
+                         quick, partial(synthesized, args.voice), args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people)
                for alias, port in args.stations]
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

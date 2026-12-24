@@ -14,8 +14,10 @@ import time
 import wave
 from array import array
 from collections.abc import Callable, Iterator
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -87,8 +89,11 @@ class Light:
     """voice_indicator.Hold's surface: one player of the station's ring."""
 
     def __init__(self, did: list[str], works: bool = True) -> None:
-        self.did, self.works = did, works
+        self.did, self.works, self.lost = did, works, False
         did.append("ready")
+
+    def alive(self) -> bool:
+        return not self.lost
 
     def start(self) -> bool:
         self.did.append("on")
@@ -109,6 +114,18 @@ class Light:
         return {"outcome": "applied" if self.works else "unknown"}
 
 
+class AtOnce(Executor):
+    """A recognizer that answers before the next sound: these rooms sound for seconds at once."""
+
+    def submit(self, work: Callable[..., Any], /, *args: Any, **_: Any) -> Future[Any]:
+        answer: Future[Any] = Future()
+        try:
+            answer.set_result(work(*args))
+        except Exception as error:
+            answer.set_exception(error)
+        return answer
+
+
 class Room:
     """What one satellite did to its (synthetic) station."""
 
@@ -125,7 +142,9 @@ class Room:
         self.asked: list[bytes] = []
         self.verdicts: list[bool | Exception] = []
         self.words: str | Exception = ""  # What the recognizer hears besides the name.
-        self.listened: list[bytes] = []
+        self.commands = 0  # How often it was asked for those.
+        self.sounds: dict[int, str] = {}  # What the small one writes for a sound so loud.
+        self.looks = 0
         self.orders: list[tuple[Any, ...]] = []  # What the station itself was told to do.
         self.level = 4.0
         self.opened = threading.Semaphore(0)
@@ -192,20 +211,15 @@ class Room:
         return verdict
 
     def recognized(self, pcm: bytes) -> str:
-        words = self.words
-        self.listened.append(pcm)
-        if isinstance(words, Exception):
-            raise words
-        return words
+        self.commands += 1
+        if isinstance(self.words, Exception):
+            raise self.words
+        return self.words
 
-    def hears(self, heard: Callable[[bytes], None], words: str) -> None:
-        """Somebody says this once, while the room sounds no faster than a real one."""
-        self.words, looks = words, len(self.listened)
-        deadline = time.monotonic() + 5
-        while len(self.listened) == looks and time.monotonic() < deadline:
-            heard(tone(10, 500))
-            time.sleep(0.01)
-        self.words = ""
+    def quick(self, pcm: bytes) -> str:
+        self.looks += 1
+        levels = [level for level, _ in groupby(map(abs, array("h", pcm)))]
+        return " ".join(self.sounds[level] for level in levels if level in self.sounds)
 
     def volume(self, controller: Any, station_id: str, order: str | float, *,
                least: bool = False) -> dict[str, Any]:
@@ -270,7 +284,8 @@ def device(room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
     controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id=station_id))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "kitchen", b"client", room.detector, room.named,
-                           room.recognized, voice, tmp_path, "http://hub/webhook")
+                           room.recognized, room.quick, voice, tmp_path, "http://hub/webhook")
+    device.asker = AtOnce()
     device.start()
     yield device
     device.stop()
@@ -286,6 +301,21 @@ def hub(device: sat.Satellite) -> Iterator[Hub]:
 
 def tone(milliseconds: int, level: int, rate: int = 16000) -> bytes:
     return array("h", [level, -level] * (rate * milliseconds // 2000)).tobytes()
+
+
+def spoken(heard: Callable[[bytes], None], *sounds: tuple[int, int]) -> None:
+    """These, in the pieces that a room sounds them in: milliseconds and level."""
+    for milliseconds, level in sounds:
+        for _ in range(milliseconds // 10):
+            heard(tone(10, level))
+
+
+def aloud(heard: Callable[[bytes], None], *sounds: tuple[int, int]) -> None:
+    """The same as fast as in a real room, for the small recognizer to listen meanwhile."""
+    for milliseconds, level in sounds:
+        for _ in range(milliseconds // 10):
+            heard(tone(10, level))
+            time.sleep(0.01)
 
 
 def listening(room: Room, hub: Hub) -> tuple[Callable[[bytes], None], Any]:
@@ -378,7 +408,7 @@ def test_only_the_phrase_after_the_name_goes_to_the_hub(room: Room, hub: Hub) ->
     heard(tone(900, 1000))
     assert hub.quiet()  # Nothing leaves before the name.
     heard(tone(100, 1000) + tone(50, 500))  # It is detected 50 ms late.
-    assert room.asked == [tone(950, 1000) + tone(50, 500)]  # At once: the last second.
+    assert room.asked == [tone(1000, 1000) + tone(50, 500)]  # At once: a second and what is new.
     assert hub.quiet()  # Where the command begins is known a little later.
     heard(tone(850, 500))
     assert len(room.asked) == 1
@@ -522,7 +552,7 @@ def test_anything_longer_is_left_to_the_hub_that_waits_for_its_end(
     said(heard, (400, 800), (400, 100), (400, 800), (400, 100))
     assert device.asking and device.alarms.due == {} and room.orders == []
     # Once for each pause; a recognizer that fails is not asked again.
-    assert len(room.listened) == (1 if isinstance(words, Exception) else 2)
+    assert room.commands == (1 if isinstance(words, Exception) else 2)
     hub.send("transcript", {"text": "тише"})
     while hub.read()[1] != {"start_stage": "tts", "end_stage": "tts"}:
         pass
@@ -551,6 +581,7 @@ def test_a_waiting_light_is_renewed_before_the_station_ends_it(
     room: Room, hub: Hub, monkeypatch: Any,
 ) -> None:
     monkeypatch.setattr(sat, "RENEW_S", 0.3)
+    monkeypatch.setattr(sat, "ALIVE_S", 0.05)
     room.lights = [False]
     heard, _ = listening(room, hub)
     heard(tone(100, 500))
@@ -560,10 +591,25 @@ def test_a_waiting_light_is_renewed_before_the_station_ends_it(
     assert room.ring[:5] == ["ready", "renew", "dark", "ready", "renew"]
 
 
+def test_a_waiting_light_that_was_lost_is_replaced_before_anybody_calls(
+    room: Room, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "ALIVE_S", 0.05)
+    heard, _ = listening(room, hub)
+    heard(tone(100, 500))
+    room.shows("ready")
+    room.lights = [SafetyError("synthetic")] * 2  # Its station is away for a moment.
+    monkeypatch.setattr(sat, "RETRY_S", 0.3)
+    room.lamp.lost = True
+    room.shows("dark", "none", "none")
+    room.shows("ready")
+
+
 def test_a_new_detector_does_not_put_off_the_lights_renewal(
     room: Room, hub: Hub, monkeypatch: Any,
 ) -> None:
     monkeypatch.setattr(sat, "RENEW_S", 0.4)
+    monkeypatch.setattr(sat, "ALIVE_S", 0.05)
     monkeypatch.setattr(sat.wl, "ROTATE_MS", 50)  # Every ten minutes in a real room.
     heard, _ = listening(room, hub)
     for _ in range(20):
@@ -656,7 +702,7 @@ def test_a_word_the_recognizer_does_not_confirm_stays_in_the_room(
     assert [hub.read()[0] for _ in range(3)] == ["detection", "run-pipeline", "audio-chunk"]
     room.shows("on")
     assert len(room.asked) == 12 and len(room.sessions) == 1  # The microphone stayed open.
-    assert [len(pcm) // 32 for pcm in room.asked[7:]] == [1000] * 3 + [2200, 1400]
+    assert [len(pcm) // 32 for pcm in room.asked[7:]] == [1000, 1010, 1000, 2200, 1400]
     # The last look is taken again with less of what was said before the name.
     assert room.asked[-2].endswith(room.asked[-1])
     log = capfd.readouterr().err
@@ -852,42 +898,156 @@ def test_a_reminder_in_the_middle_of_a_phrase_leaves_the_ring_to_listening(
 def test_enough_needs_no_name_while_she_speaks(
     room: Room, device: sat.Satellite, hub: Hub, ear: str, capfd: Any,
 ) -> None:
-    room.lasts = 5
+    room.lasts, room.sounds = 5, {500: "так хватит"}
     heard, _ = listening(room, hub)
-    room.words = "хватит"
-    heard(tone(1000, 500))
-    time.sleep(0.4)
-    assert room.listened == []  # Nobody speaks: nothing in the room is listened to.
-    room.words = ""
+    aloud(heard, (300, 500))
+    assert room.looks == 0  # Nobody speaks: nothing in the room is listened to.
     if ear == "station":
         room.notes = ["hushed"]
     hub.send("synthesize", {"text": "Осадков не ожидается", "voice": None})
     reply(hub, tone(40000, 8000, 22050))
     if ear == "recognizer":
         room.speaks(1)
-        room.hears(heard, "так хватит")
+        device.quick = lambda pcm: [][0]
+        aloud(heard, (500, 10))
+        device.quick = room.quick
+        aloud(heard, (300, 10))
+        assert room.silenced == []  # Only what is said from now on ends her speech.
+        aloud(heard, (200, 500))
     room.falls_silent(1)  # Its other parts never begin.
     assert hub.read()[0] == "played"
     room.shows("ready", "on", "again", speaking=True)
-    assert f'"event": "hushed", "by": "{ear}"' in capfd.readouterr().err
+    log = capfd.readouterr().err
+    assert log.count(f'"event": "hushed", "by": "{ear}"') == 1
+    assert ("small recognizer failed" in log) == (ear == "recognizer")
     room.lasts = 0.0
     reply(hub, tone(400, 8000, 22050))  # The next answer is spoken.
     room.speaks(2)
 
 
+def test_her_own_words_do_not_end_her_speech(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.lasts, room.sounds = 5, {500: "пауза", 600: "стоп", 800: "стоп"}
+    heard, _ = listening(room, hub)
+    hub.send("synthesize", {"text": "150 рублей с паузами", "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    assert device.script == {"сто", "50", "рублей", "с", "паузами"}
+    aloud(heard, (400, 10), (400, 500), (50, 600))
+    room.sounds[600] = "сто"  # «Сто пятьдесят»: only its beginning sounded like «стоп».
+    aloud(heard, (300, 700))
+    assert room.silenced == []
+    aloud(heard, (400, 800))
+    room.falls_silent(1)
+
+
+@pytest.mark.parametrize("pause", [0, 1000])  # In one breath with the name, or later.
+def test_a_stop_word_after_her_name_waits_for_no_other_recognizer(
+    room: Room, device: sat.Satellite, hub: Hub, pause: int,
+) -> None:
+    room.fires, room.sounds = [1000], {1000: "вега", 800: "стоп"}
+    room.words = RuntimeError("synthetic")
+    heard, _ = listening(room, hub)
+    spoken(heard, (900, 1000))
+    aloud(heard, (240, 1000), (pause, 10), (100, 800), (50, 10))
+    assert room.orders == []  # It may be «стоп таймер».
+    aloud(heard, (400, 10))
+    room.obeys(("kitchen", "stop", "http://hub/webhook"))
+    room.shows("ready", "on", "again")
+    if pause:
+        assert [hub.read()[0] for _ in range(2)] == ["detection", "run-pipeline"]
+    while (event := hub.read())[0] == "audio-chunk":
+        pass
+    assert event[:2] == ("run-pipeline", {"start_stage": "tts", "end_stage": "tts"})
+    assert not device.asking and not device.known
+    spoken(heard, (1500, 10))  # And nothing begins afterwards.
+    assert not device.asking and hub.quiet()
+
+
+@pytest.mark.parametrize("during", ["her speech", "the name"])
+def test_a_stop_word_does_not_wait_for_a_recognizer_that_hangs(
+    room: Room, device: sat.Satellite, hub: Hub, during: str,
+) -> None:
+    device.asker, answers = ThreadPoolExecutor(2), threading.Event()
+    device.named = lambda pcm: answers.wait(10)
+    room.fires, room.lasts = [1000], 5
+    room.sounds = {1000: "бега" if during == "the name" else "много", 800: "стоп"}
+    heard, _ = listening(room, hub)
+    if during == "her speech":  # Something in it sounded like the name.
+        hub.send("synthesize", {"text": "Осадков не ожидается", "voice": None})
+        reply(hub, tone(400, 8000, 22050))
+        room.speaks(1)
+    else:  # She is about to answer something else.
+        hub.send("audio-start", {"rate": 22050, "width": 2, "channels": 1})
+        hub.send("audio-chunk", {}, tone(10, 8000, 22050))
+    spoken(heard, (900, 1000))
+    aloud(heard, (240, 1000), (100, 800), (450, 10))
+    if during == "her speech":
+        room.falls_silent(1)
+        assert room.orders == []  # Nobody has called her.
+    else:
+        room.obeys(("kitchen", "stop", "http://hub/webhook"))
+        answers.set()
+        time.sleep(0.2)
+        spoken(heard, (1500, 10))  # An answer that late changes nothing.
+        assert not device.asking and not device.known
+        room.shows("ready")
+        hub.send("audio-stop", {"timestamp": 1})
+        while hub.read()[0] != "played":
+            pass
+        assert room.played == []
+    answers.set()
+
+
+def test_a_phrase_waits_for_an_answer_of_a_slow_recognizer(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.asker = ThreadPoolExecutor(2)
+    answers, named = threading.Event(), device.named
+    device.named = lambda pcm: answers.wait(10) and named(pcm)
+    room.fires, room.words = [1000], "громче"
+    heard, _ = listening(room, hub)
+    said(heard, (400, 800), (1200, 100))
+    assert hub.quiet() and not device.asking
+    answers.set()
+    time.sleep(0.2)
+    heard(tone(10, 100))  # The ring lights with the first sound after the answer,
+    room.shows("ready", "on")
+    assert [hub.read()[0] for _ in range(2)] == ["detection", "run-pipeline"]
+    assert tone(400, 800) in hub.read()[2] + hub.read()[2]  # and all said meanwhile is there.
+    spoken(heard, (300, 100))
+    time.sleep(0.2)
+    spoken(heard, (10, 100))
+    room.obeys(("kitchen", "louder"))
+
+
+@pytest.mark.parametrize("sounds", [((100, 800), (100, 10), (400, 900)),  # «Стоп таймер»
+                                    ((400, 900), (100, 800), (500, 10))])  # «Таймер стоп»
+def test_a_stop_word_inside_a_command_does_not_end_it(
+    room: Room, device: sat.Satellite, hub: Hub, sounds: tuple[tuple[int, int], ...],
+) -> None:
+    room.fires, room.sounds = [1000], {1000: "вега", 900: "таймер", 800: "стоп"}
+    heard, _ = listening(room, hub)
+    spoken(heard, (900, 1000))
+    aloud(heard, (240, 1000), *sounds)
+    spoken(heard, (500, 10))
+    assert room.orders == [] and device.asking
+
+
 def test_the_volume_needs_no_name_while_she_speaks_and_moves_one_step_only(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
-    room.lasts = 12
+    room.lasts, room.sounds = 12, {500: "сделай погромче", 600: "станет тише", 700: "громче"}
     heard, _ = listening(room, hub)
     hub.send("synthesize", {"text": "Станет тише", "voice": None})
     reply(hub, tone(400, 8000, 22050))
     room.speaks(1)
-    room.hears(heard, "сделай погромче")
+    aloud(heard, (400, 10), (200, 500), (1500, 10))
     room.obeys(("kitchen", "louder"))
     room.shows("ready", "on", "again", "on", speaking=True)  # Quasar shows the level meanwhile.
-    room.hears(heard, "станет тише")  # Her own words, over the loudspeaker.
-    room.hears(heard, "громче")
+    aloud(heard, (300, 600))  # Her own words, over the loudspeaker.
+    aloud(heard, (300, 700))
     device.told("louder")  # The station has heard it by itself, and is louder already.
     time.sleep(0.6)
     assert room.orders == [] and room.silenced == []
@@ -970,14 +1130,15 @@ def test_a_new_owner_is_met_in_a_conversation_without_her_name(
         hub.send("transcript", {"text": "давай познакомимся"})
         assert hub.read()[1] == {"start_stage": "tts", "end_stage": "tts"}  # The hub forgets it.
         replies(hub, "меня зовут саша")
-        room.words = "погромче"  # Not a command now, whoever hears it.
+        # Not a command now, whoever hears it.
+        room.words, room.sounds = "погромче", {100: "погромче"}
         for phrase in owners.PHRASES:
             replies(hub, phrase)
         room.speaks(len(owners.PHRASES) + 2)
         assert device.script >= {"готово", "саша"} and room.orders == []
         assert room.ring[:4] == ["ready", "on", "again", "on"]  # Whenever she listens.
         # Asked with her name now, she measures that, too.
-        room.words = ""
+        room.words, room.sounds = "", {}
         room.detectors[-1].at = room.detectors[-1].audio_ms + 100
         while (event := hub.read())[0] != "detection":
             assert event[0] == "audio-chunk"
@@ -1165,6 +1326,22 @@ def test_a_finished_timer_rings_until_somebody_says_stop(
     heard, _ = room.sessions[-1]
     heard(tone(100, 100))
     room.words = "хватит"  # Said into the room, without the name.
+    ended(device, room)
+
+
+def test_a_stop_word_ends_a_ring_in_the_middle_of_its_sound(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    room.lasts, room.sounds = 30, {500: "хватит", 600: "громче"}
+    device.script = {"хватит"}  # The last that she said, long ago.
+    heard, _ = listening(room, hub)
+    heard(tone(100, 100))
+    hub.send("timer-finished", {"id": "1"})
+    room.speaks(1)
+    aloud(heard, (400, 600))
+    assert room.silenced == [] and room.orders == [("kitchen", 7)]
+    aloud(heard, (200, 500))
+    room.falls_silent(1)
     ended(device, room)
 
 
@@ -1390,7 +1567,7 @@ def test_a_station_without_a_proven_microphone_is_still_a_speaker(
     controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id=station_id))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "hall", b"client", room.detector, room.named,
-                           lambda pcm: "", voice, tmp_path, "")
+                           lambda pcm: "", lambda pcm: "", voice, tmp_path, "")
     device.start()
     hub = Hub(device.server_address[1])
     hub.send("run-satellite")
@@ -1455,9 +1632,35 @@ def test_the_command_line_names_stations_and_ports(monkeypatch: Any, tmp_path: P
     monkeypatch.setenv("ALICE_MCP_INVENTORY", "/PRIVATE/inventory.json")
     for bad in ("kitchen", "kitchen=80", "kitchen=x", "=10701"):
         with pytest.raises(SystemExit):
-            sat.main(["--client", "/x", "--mww", "/x", "--recognizer", "http://x/",
-                      "--voice", "localhost=10201", "--state", "/x", bad])
+            sat.main(["--client", "/x", "--mww", "/x", "--recognizer", "http://x/", "--ear",
+                      "/x", "--voice", "localhost=10201", "--state", "/x", bad])
     monkeypatch.delenv("ALICE_MCP_INVENTORY")
     with pytest.raises(SystemExit):
-        sat.main(["--client", "/x", "--mww", "/x", "--recognizer", "http://x/",
+        sat.main(["--client", "/x", "--mww", "/x", "--recognizer", "http://x/", "--ear", "/x",
                   "--voice", "localhost=10201", "--state", "/x", "kitchen=10701"])
+
+
+def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> None:
+    made: list[dict[str, Any]] = []
+
+    class Stream:
+        def accept_waveform(self, rate: int, samples: list[float]) -> None:
+            self.result = SimpleNamespace(text=f"{rate} {len(samples)} {max(samples)}")
+
+    class Library:
+        create_stream = Stream
+        decode_stream: Callable[..., None] = staticmethod(lambda stream: None)
+
+        @classmethod
+        def from_transducer(cls, **options: Any) -> Any:
+            made.append(options)
+            return cls
+
+    monkeypatch.setattr(sat.importlib, "import_module",
+                        lambda name: SimpleNamespace(OfflineRecognizer=Library))
+    hears = sat.small_recognizer(Path("model"))
+    assert hears(tone(100, 50)) == hears(tone(100, 20000)) == "16000 1600 0.5"
+    assert hears(bytes(3200)) == "16000 1600 0.0"
+    assert made == [{"encoder": "model/am/encoder.int8.onnx", "decoder": "model/am/decoder.onnx",
+                     "joiner": "model/am/joiner.int8.onnx", "tokens": "model/lang/tokens.txt",
+                     "num_threads": 1, "sample_rate": 16000}]

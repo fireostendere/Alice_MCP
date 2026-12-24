@@ -111,12 +111,24 @@ port. It runs beside the MCP server, on the host where Home Assistant runs:
 ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   python -m alice_mcp.satellite --client /PRIVATE/io-channel-levels-armhf \
   --mww /PRIVATE/mww-detect-vega --recognizer http://localhost:10306/v1/audio/transcriptions \
-  --voice localhost=10200 --state /PRIVATE/satellite \
+  --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --state /PRIVATE/satellite \
   kitchen=10701 bedroom=10702
 ```
 
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
-`--state` is a private folder where they and timers outlive a restart.
+`--state` is a private folder where they and timers outlive a restart. `--ear` is a small
+recognizer in this process, because «стоп» cannot wait for `--recognizer`:
+[vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in
+four files) in [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The SHA-256 of its encoder is
+`75653125bf3621d86a2b140ffd84a1c3b7610fc8cd49f2b6d70cf5786be0d085`.
+
+```sh
+python -m pip install -e '.[voices]'
+from=https://huggingface.co/alphacep/vosk-model-small-ru/resolve/4d68c4017bcfa44e2a79581f7933339e916a35da
+for file in am/encoder.int8.onnx am/decoder.onnx am/joiner.int8.onnx lang/tokens.txt; do
+  curl -fL --create-dirs -o "/PRIVATE/vosk-model-small-ru/$file" "$from/$file"
+done
+```
 
 In Home Assistant add *Wyoming Protocol* once per port (host `localhost`), then give each
 device its area: «включи свет» means the area of the station that heard it. Every device
@@ -159,7 +171,7 @@ has its own microphone switch, Assist pipeline choice and microphone gain.
   (Mini 3) and 0.22–0.25 s (Mini 3 Pro), and the next light could come at once again after
   1.25–1.5 s on all three; a name said sooner is heard but lights late. The light takes
   `led.show` and the standing permission. One that fails is logged and never holds up the
-  voice.
+  voice; one whose connection to its station broke while it waited is replaced within 2 s.
 - **While she speaks, it shows stock Alice's speaking effect in cyan**, from the first sound to
   the last and over the gaps between the parts of a long answer. This light waits on the station
   beside the other one: with digital silence it came 22–33 ms after the player began on both
@@ -170,14 +182,24 @@ has its own microphone switch, Assist pipeline choice and microphone gain.
   that plays, drops those that wait, and holds a ring back while somebody talks. With digital
   silence the player was gone 70–91 ms after the order on all three stations. Whether a
   station's microphone hears the name over her voice was not tried.
-- **While she speaks, «хватит», «стоп», «пауза», «тише» and «громче» need no name**, as with
-  stock Alice. Two listen: Quasar's own quick words, which the player's script reads from
-  Quasar's log, and the home's recognizer, which is asked twice a second about the last sound.
-  Quasar changes the volume by itself, and then it is not changed again; its «хватит» would end
-  only its own sound, so the script ends hers. The words of her own answer do not count. With
-  recordings, on a host busy with other work, she fell silent 1.2–1.8 s after the word began.
-  Quasar was seen to hear one such word over her voice on the Mini 1; its log has shown none on
-  the other two yet, and nobody has tried the words aloud since.
+- **While she speaks or rings, «стоп», «хватит», «замолчи» and «пауза» need no name**, and while
+  she speaks «тише» and «громче» need none either, as with stock Alice. Two listen: Quasar's own
+  quick words, which the player's script reads from Quasar's log, and `--ear`, which is asked
+  eight times a second about the last 1.2 s of sound. Quasar changes the volume by itself, and
+  then it is not changed again; its «хватит» would end only its own sound, so the script ends
+  hers. Quasar was seen to hear one such word over her voice on the Mini 1; its log has shown
+  none on the other two yet.
+- **She falls silent when the word ends.** In a rehearsal on a six-core mini PC that other work
+  kept fully busy, one look of `--ear` took 44–54 ms, 90 % of them at most 75 ms. Of 60 «стоп»
+  and «хватит» of real people, from recordings of Golos and SOVA, this program heard all, half of
+  them 0.1 s and 0.3 s before their end; with noise 10 dB below the voice 52; over her own voice
+  in a room 42, 32 and 11, when it was 10, 5 and 0 dB below; over the alarm's siren 58, 54 and 50.
+  The home's recognizer, which listened for them before, took 1.2–1.8 s. The words of her own
+  answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
+  be heard for 0.2 s. So 34 minutes of her voice, full of such words, and 6 minutes of the siren
+  never ended themselves; in 44 minutes of other people's speech it heard 14 such words, and 12 of
+  them had been said. Nobody has tried this version aloud yet, and how much of her voice a
+  station's microphone still hears is not measured.
 - An answer longer than 19 s has a short gap where the next part starts. So has one that the
   home's voice needs more than a second for: the station then begins with the sentences that are
   whole instead of waiting for the last one. Give the voice no more threads than the host has
@@ -210,11 +232,18 @@ phrase counts: «сделай телевизор погромче» and everythi
   commands that woke it were understood that early, 0.2 s after the voice ended; with noise
   10 dB below the voice 25 of 39, 5 dB below it 3 of 33. None was taken for another command,
   and what is not understood that early waits for Home Assistant.
+- **«Вега, стоп», «хватит», «замолчи» and «пауза» do not wait for `--recognizer`**, not even to
+  confirm the name: they are carried out when `--ear` has heard nothing but the name and such a
+  word for 0.3 s. Of 270 recordings by fifteen synthetic voices, a third each close by, in a room
+  and with noise 10 dB below the voice, 218 were obeyed that way, half of them within 0.15–0.35 s
+  of their end; the others wait as before. Of 540 recordings of twelve other commands, among them
+  «стоп таймер» and «таймер на сто пятьдесят секунд», 6 were taken for one, five of them «хватит
+  ли на сегодня молока».
 - A timer or alarm rings for at most ten minutes at level 7 or higher, and the old level comes
-  back. «Стоп» or «хватит» ends it, without the name and while Home Assistant is away too; on a
-  device that is muted in Home Assistant nobody hears that. What came due while the program was
-  down still rings if it is less than an hour late. An alarm is for one time; a repeating one
-  is refused aloud. No ring has sounded on a station yet.
+  back. «Стоп» or «хватит» ends it in the middle of a ring, without the name and while Home
+  Assistant is away too; on a device that is muted in Home Assistant nobody hears that. What came
+  due while the program was down still rings if it is less than an hour late. An alarm is for one
+  time; a repeating one is refused aloud. No ring has sounded on a station yet.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
@@ -277,11 +306,11 @@ replies need no name; the ring shows when she listens. «Нет» corrects a nam
 | «кого ты знаешь» | names all owners |
 | «забудь мой голос», «забудь Сашу» | forgets that owner |
 
-It needs [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and one of its
-[speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models):
+It needs one of the
+[speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) for
+sherpa-onnx:
 
 ```sh
-python -m pip install -e '.[voices]'
 ... python -m alice_mcp.satellite ... --owners /PRIVATE/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
 ```
 

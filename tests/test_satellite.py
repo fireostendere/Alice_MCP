@@ -118,7 +118,8 @@ class Room:
         self.notes: list[str] = []  # What the station notes in the middle of the next sound.
         self.lasts = 0.0  # Seconds that each sound takes.
         self.silenced: list[bool] = []  # Whether each ended sound was cut short.
-        self.outcome = "applied"
+        self.outcome = "applied"  # Or "unknown", or the station is "off".
+        self.unheard = 0  # Sounds for a station that was off.
         self.detectors: list[Detector] = []
         self.fires: list[int | None] = []
         self.asked: list[bytes] = []
@@ -236,6 +237,9 @@ def room(monkeypatch: Any) -> Room:
 
     def play(controller: Any, station_id: str, audio: bytes, stop: Any,
              told: Callable[[str], None]) -> dict[str, Any]:
+        if room.outcome == "off":
+            room.unheard += 1
+            return {"outcome": "unknown"}
         told("playing")
         room.played.append(audio)
         while room.notes:
@@ -900,17 +904,18 @@ def test_a_reminder_is_understood_here_and_spoken_at_its_time(
     room.speaks(1)
     assert {"хорошо", "напомню", "сегодня"} < device.script or "завтра" in device.script
     (key,) = device.reminders.due
-    room.outcome = "unknown"
-    device.reminders.change(set(), {key: time.time() - 1})
-    room.speaks(2)
-    time.sleep(1)  # The station did not play it: it is tried again, also without a hub.
-    assert device.reminders.due and len(room.played) > 2
-    room.outcome = "applied"
+    room.outcome = "off"  # It is tried until the station is there again, also without a hub.
     hub.close()
-    deadline = time.monotonic() + 5
+    device.reminders.change(set(), {key: time.time() - 1})
+    deadline = time.monotonic() + 10
+    while room.unheard <= reminders.TRIES and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert device.reminders.due and len(room.played) == 1
+    room.outcome = "unknown"  # It sounds, but nothing confirms its end: not for ever.
     while device.reminders.due and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert not device.reminders.due and device.script == {"напоминаю", "выключить", "духовку"}
+    assert not device.reminders.due and len(room.played) == 1 + reminders.TRIES
+    assert device.script == {"напоминаю", "выключить", "духовку"}
     assert "духовку" not in capfd.readouterr().err
 
 

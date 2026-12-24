@@ -12,6 +12,7 @@ import re
 import threading
 import time
 from calendar import monthrange
+from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ from alice_mcp import alarms
 from alice_mcp import realtime_voice as rv
 
 RETRY_S = 30.0  # Before a reminder that the station could not speak is tried again.
+TRIES = 3  # Of one that has sounded, but whose end the station did not confirm.
 MOST = 100
 WHEN = "Когда напомнить? Скажите всё сразу, например: напомни завтра в девять утра позвонить маме."
 WHAT = "О чём напомнить? Скажите всё сразу, например: напомни через час выключить духовку."
@@ -184,10 +186,10 @@ def _stems(text: str) -> set[str]:
 
 
 class Reminders(alarms.Kept):
-    """What one station has to remind of. `tell` says it there: whether it was said, `busy` tells
-    whether somebody talks to the station right now."""
+    """What one station has to remind of. `tell` says it there: whether it was said, None if it
+    may have been. `busy` tells whether somebody talks to the station right now."""
 
-    def __init__(self, path: Path, tell: Callable[[str], bool], busy: Callable[[], bool],
+    def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
                  log: Callable[..., None], closing: threading.Event,
                  now: Callable[[], float] = time.time) -> None:
         super().__init__(path, log, now, math.inf)  # Late, it is still said.
@@ -247,6 +249,7 @@ class Reminders(alarms.Kept):
 
     def run(self) -> None:
         """The clock, in a thread of its own."""
+        unsure: Counter[str] = Counter()
         while not self.closing.wait(0.5):
             for key, due in sorted(self.due.items(), key=lambda item: item[1]):
                 if due > self.now() or self.busy() or self.closing.is_set():
@@ -256,9 +259,11 @@ class Reminders(alarms.Kept):
                 except Exception as error:  # Whatever failed, it is tried again.
                     self.log("not reminded", error=type(error).__name__)
                     said = False
-                if not said:
+                unsure[key] += said is None
+                if not said and unsure[key] < TRIES:
                     self.closing.wait(RETRY_S)
                     break
+                del unsure[key]
                 self.log("reminded")
                 again = None
                 if (every := self.often(key)) and key in self.due:  # Not deleted meanwhile.

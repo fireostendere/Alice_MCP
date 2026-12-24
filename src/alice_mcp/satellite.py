@@ -279,8 +279,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
-        self.speech: queue.SimpleQueue[tuple[  # The first is told whether it was spoken.
-            Callable[[bool], object] | None, int, bytes, threading.Event, int]
+        # The first is told whether it was spoken, None if some of it may have been.
+        self.speech: queue.SimpleQueue[tuple[
+            Callable[[bool | None], object] | None, int, bytes, threading.Event, int]
         ] = queue.SimpleQueue()
         self.talking = threading.Event()  # From the first sound of an answer to its last.
         self.script: set[str] = set()  # The words that she says herself.
@@ -461,7 +462,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             except queue.Empty:
                 self.fall_silent()
                 continue
-            more, spoken = done is None and peak > 0, False  # Her next sentences are being made.
+            more = done is None and peak > 0  # Her next sentences are being made.
+            spoken: bool | None = False
             try:
                 samples = array("h", pcm[:len(pcm) & ~1])
                 for part in parts(local_tts.quiet(samples, peak), rate) if samples else ():
@@ -472,7 +474,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                                                 self.told)
                     self.log("spoke", **result)
                     if result["outcome"] != "applied":
-                        more = False
+                        more, spoken = False, None if self.talking.is_set() else spoken
                         break
                     spoken = True
             except Exception as error:
@@ -638,11 +640,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         except (OSError, ValueError, KeyError):
             self.log("no voice")
 
-    def tell(self, text: str, hush: threading.Event | None = None) -> bool:
-        """In turn with everything else that is said here. Whether it was spoken."""
+    def tell(self, text: str, hush: threading.Event | None = None) -> bool | None:
+        """In turn with everything else that is said here. Whether it was spoken, None if some
+        of it may have been."""
         rate, pcm = self.synthesized(text)
         self.script = _words(text)
-        told: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        told: queue.SimpleQueue[bool | None] = queue.SimpleQueue()
         self.speech.put((told.put, rate, pcm, hush or self.hush, 0))
         return told.get()
 

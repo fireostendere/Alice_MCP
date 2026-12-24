@@ -91,7 +91,8 @@ class Station:
     def __init__(self, path: Path) -> None:
         self.path, self.wall = path, NOW.timestamp()
         self.told: list[str] = []
-        self.works, self.talking = True, False
+        self.works: bool | None = True
+        self.talking = False
         self.logged: list[str] = []
         self.closing = threading.Event()
         self.reminders = self.started()
@@ -102,7 +103,7 @@ class Station:
                                    lambda event, **fields: self.logged.append(event),
                                    self.closing, now=lambda: self.wall)
 
-    def tell(self, text: str) -> bool:
+    def tell(self, text: str) -> bool | None:
         self.told.append(text)
         return self.works
 
@@ -183,6 +184,15 @@ def test_it_is_said_once_at_its_time_and_not_over_somebody(station: Station) -> 
     station.works = True
     until(lambda: station.started().due == {})
     assert set(station.told) == {"Напоминаю: выйти."} and "reminded" in station.logged
+
+
+def test_what_may_have_been_heard_is_not_repeated_for_ever(station: Station) -> None:
+    station.say("напомни в четыре выйти")
+    station.works = None  # It sounds, but the station never confirms its end.
+    station.at(23, 16)
+    threading.Thread(target=station.reminders.run, daemon=True).start()
+    until(lambda: station.started().due == {})
+    assert len(station.told) == reminders.TRIES
 
 
 def test_what_comes_again_is_said_once_after_a_long_absence(station: Station) -> None:

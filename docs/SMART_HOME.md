@@ -220,7 +220,8 @@ phrase counts: «сделай телевизор погромче» and everythi
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
   between seven in the morning and six in the evening, and only a day means nine o'clock; the
   answer says which time was understood. A station that is off at that moment is tried again
-  until it has spoken, so a reminder comes late rather than never. It is spoken at the station's
+  until it has spoken, so a reminder comes late rather than never; one that sounds without a
+  confirmed end is repeated twice. It is spoken at the station's
   own volume, so a muted one is not heard. In a rehearsal with the real recognizer and voice one
   was set, listed and spoken in its minute; none has been heard on a loudspeaker yet.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home

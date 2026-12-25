@@ -189,7 +189,8 @@ them without asking for them again. What another device sends there, like a phon
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did
   sound, there is one more second to notice speech; a word too short for it is then sent as it is.
-  «Да» or «га» alone, which a recognizer may write for the end of the name, is no request.
+  «Да» or «га» alone, which a recognizer may write for the end of the name, is no request, and
+  before one «да», «так», «ну» and «а» are left out: «да новость» asks for the news.
 - **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that must
   go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
   In every pause of 0.25 s `--recognizer` writes down what was said so far, so the words are mostly

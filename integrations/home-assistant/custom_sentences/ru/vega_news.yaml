@@ -31,12 +31,12 @@ intents:
   VegaNews:
     data:
       - sentences:
-          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] {vega_news_kind:topic} новости [<vega_news_when>]"
-          - "[<vega_news_tell>] [<vega_news_fresh>] новости [<vega_news_when>] {vega_news_of:topic} [<vega_news_when>]"
+          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] {vega_news_kind:topic} новост(и|ь) [<vega_news_when>]"
+          - "[<vega_news_tell>] [<vega_news_fresh>] новост(и|ь) [<vega_news_when>] {vega_news_of:topic} [<vega_news_when>]"
           - "что [сегодня] [нового|происходит|случилось|творится] {vega_news_of:topic} [нового|происходит|случилось|творится] [сегодня]"
           - "[расскажи] [что] нового {vega_news_of:topic}"
       - sentences:
-          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] новости [<vega_news_when>]"
+          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] новост(и|ь) [<vega_news_when>]"
           - "[расскажи] [мне] что [сегодня] нового [сегодня]"
           - "[расскажи] [мне] [о ч(е|ё)м|что] [там] [сегодня] [пишут|говорят|передают] в новостях [сегодня]"
         slots: {topic: "world"}

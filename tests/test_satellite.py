@@ -2055,8 +2055,10 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     assert "джаз" not in capfd.readouterr().err
 
 
-@pytest.mark.parametrize("words, text", [("Да.", ""), ("Да, Белград", "Да, Белград")])
-def test_the_rest_of_her_name_alone_is_no_request(
+@pytest.mark.parametrize("words, text", [
+    ("Да.", ""), ("Да, новость", "новость"), ("Так, ну а какая погода?", "какая погода?"),
+    ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома")])
+def test_the_rest_of_her_name_is_no_part_of_a_request(
     room: Room, device: sat.Satellite, hub: Hub, words: str, text: str,
 ) -> None:
     device.refers, room.fires, room.words = True, [1000], words
@@ -2066,6 +2068,13 @@ def test_the_rest_of_her_name_alone_is_no_request(
     hub.send("voice-stopped", {"timestamp": 2})
     assert device.text.result(5) == text  # The hub regrets that it has understood nothing.
     assert room.orders == []
+
+
+def test_what_answers_her_question_keeps_its_yes(device: sat.Satellite) -> None:
+    said: sat.Future[str] = sat.Future()
+    said.set_result("Да, Белград")
+    device.called = False
+    assert device.asks(said) == "Да, Белград"
 
 
 def test_the_ring_thinks_on_until_alice_begins_to_answer(

@@ -248,8 +248,13 @@ ALICE_LED_PATTERN
             (sleep 240; kill -TERM "$main") >/dev/null 2>&1 &
             watchdog=$!
             printf 'outcome=prepared\n'
-            while read -r activation; do
+            # In the shell of a Mini 1 a child that ends makes `read` fail, too, and the order of
+            # before stays in place. Only after the end of the input it fails again and again.
+            failed=0
+            while [ "$failed" -lt 9 ]; do
+                read -r activation || { activation= failed=$((failed + 1)); continue; }
                 [ "$activation" = renew ] || break
+                failed=0
                 kill "$watchdog"
                 (sleep 240; kill -TERM "$main") >/dev/null 2>&1 &
                 watchdog=$!

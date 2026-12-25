@@ -402,6 +402,34 @@ def test_prepared_player_waits_for_activation_and_cleans_on_disconnect(
     assert not (station["root"] / "tmp/alice-mcp-indicator").exists() and not players(station)
 
 
+def test_a_child_that_ends_while_the_light_waits_is_no_order(
+        station: Any, monkeypatch: Any) -> None:
+    """That ends `read` in the shell of a Mini 1, too, which then still has the order of before."""
+    ended = station["root"] / "ended"
+    monkeypatch.setattr(vi, "SCRIPT", f"""
+read() {{
+    if [ "$2" = activation ] && [ -e {ended} ]; then rm {ended}; return 1; fi
+    command read "$@"
+}}""" + vi.SCRIPT)
+    ssh = ssh_only(native_station(station["root"], "led.show"))
+    command = vi._command(ssh, "prepare_verified", 90, vi.recolor(LISTENING, "red"))
+    hold = vi.Hold(station["spawn"](ssh, command), command.data)
+
+    def lit() -> int:
+        return sum(line.startswith("start wait.led") for line in lines(station))
+
+    assert hold.wait_started(prepared=True) and hold.start()
+    wait(lambda: lit() == 1)
+    ended.touch()
+    assert hold.again()
+    wait(lambda: not ended.exists())
+    time.sleep(0.5)
+    assert lit() == 1 and hold.alive()
+    assert hold.start()
+    wait(lambda: lit() == 2)
+    assert hold.release() == {"outcome": "applied", "left_running": False}
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_full_check_preparation_rechecks_firmware_before_first_frame(
         station: Any, changed: bool) -> None:

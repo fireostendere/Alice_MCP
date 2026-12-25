@@ -476,18 +476,18 @@ def voice(card: Card, monkeypatch: Any) -> Iterator[voice_player.Voice]:
     source = voice_player.SCRIPT
     for old, new in (("OWNER_UID=0", f"OWNER_UID={os.getuid()}"),
                      ("Q=/system/vendor/quasar", f"Q={quasar}"),
-                     ("LOG=/data/quasar/daemons_logs/maind.log", f"LOG={card.log}"),
                      ("pidof maind >/dev/null", "true"),
                      ("for t in /tmp /run /dev/shm /var/run", f"for t in {memory}"),
                      ("$2 == m && $3 == \"tmpfs\"", "1")):
         assert old in source
         source = source.replace(old, new)
     monkeypatch.setattr(voice_player, "SCRIPT", source)
+    monkeypatch.setattr(voice_player, "LOG", str(card.log))
     monkeypatch.setattr(voice_player, "ensure_ssh", lambda station: None)
     monkeypatch.setattr(voice_player, "ssh_argv", lambda station, command: ["sh", "-c", command])
     monkeypatch.setattr(voice_player, "PLAYER_SHA256",
                         hashlib.sha256(card.player.read_bytes()).hexdigest())
-    monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library), "")})
+    monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library),)})
     for name, value in card.environment.items():
         monkeypatch.setenv(name, value)
     key, hosts = card.folder / "identity", card.folder / "hosts"

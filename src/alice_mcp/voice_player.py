@@ -25,6 +25,7 @@ from alice_mcp import controls, loudness
 from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, ssh_argv
 from alice_mcp.wake_stream import TMPFS
 
+LOG = "/data/quasar/daemons_logs/maind.log"
 PLAYER_SHA256 = "07e04ebb555ad7d65d0c4798c5e657615c48d957ec745ae7289b33930bd06ee5"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
@@ -41,13 +42,14 @@ ANY = 0xffff  # In the upper half of a V: whatever the volume is, and whoever el
 ERRORS = frozenset({"not_owner", "runtime_tools_missing", "firmware_mismatch",
                     "quasar_not_running", "tmpfs_unavailable", "temporary_path_busy",
                     "helper_transfer_failed"})
+# A program on its standard input goes into the station's memory and runs there with these
+# arguments, none of which has a space, until its input ends.
 SCRIPT = r'''OWNER_UID=0
 Q=/system/vendor/quasar
-LOG=/data/quasar/daemons_logs/maind.log
 exec 2>/dev/null
 LC_ALL=C; export LC_ALL
 umask 077
-firmware=$1; pin=$2; size=$3; library=$4; own=$5
+firmware=$1; pin=$2; size=$3; name=$4; arguments=$5
 blocked() { echo "failed $1"; exit 0; }
 [ "$(id -u)" = "$OWNER_UID" ] || blocked not_owner
 for c in awk chmod cut head kill ls mkdir pidof rm rmdir sha256sum sleep; do
@@ -56,9 +58,9 @@ done
 [ -f "$Q/maind" ] && [ ! -L "$Q/maind" ] || blocked firmware_mismatch
 [ "$(sha256sum "$Q/maind" | cut -d ' ' -f 1)" = "$firmware" ] || blocked firmware_mismatch
 pidof maind >/dev/null || blocked quasar_not_running
-''' + TMPFS + r'''DIR=$TMPFS/alice-mcp-voice
+''' + TMPFS + r'''DIR=$TMPFS/alice-mcp-$name
 # Left by a host that lost its connection: there is one player on a station, and it closes the
-# card itself.
+# card itself. So it is with the lights.
 old=$(ls -l /proc/[0-9]*/exe | awk -v p="$DIR/player" '$NF == p' | cut -d / -f 3)
 [ -z "$old" ] || { kill $old; sleep 1; }
 [ -L "$DIR" ] || rm -f "$DIR/player"
@@ -67,12 +69,48 @@ mkdir "$DIR" || blocked temporary_path_busy
 if (set -C; head -c "$size" > "$DIR/player") && chmod 500 "$DIR/player" &&
     [ "$(sha256sum "$DIR/player" | cut -d ' ' -f 1)" = "$pin" ]
 then
-    "$DIR/player" "$LOG" "$library" $own
+    "$DIR/player" $arguments
 else
     echo "failed helper_transfer_failed"
 fi
 rm -f "$DIR/player"; rmdir "$DIR"
 '''
+
+
+def loaded(station: Station, name: str, program: bytes, pin: str,
+           *arguments: str) -> subprocess.Popen[bytes]:
+    """This program, checked and started on the station. It says «ready» itself, or the script
+    says why it is not."""
+    ssh = _ssh(station)
+    ensure_ssh(ssh)
+    process = subprocess.Popen(
+        ssh_argv(ssh, shlex.join(["sh", "-c", SCRIPT, "sh", station.controls["firmware_sha256"],
+                                  pin, str(len(program)), name, " ".join(arguments)])),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        start_new_session=True)
+    assert process.stdin is not None
+    with contextlib.suppress(OSError):  # Whoever reads its output will notice.
+        process.stdin.write(program)
+        process.stdin.flush()
+    return process
+
+
+def refused(what: str, reason: str) -> SafetyError:
+    code = reason.removeprefix("failed ")
+    return SafetyError(f"{what} did not start" + (f": {code}" if code in ERRORS else ""))
+
+
+def finished(process: subprocess.Popen[bytes] | None) -> None:
+    """It ends with its input, and its folder on the station with it."""
+    if process is None:
+        return
+    assert process.stdin is not None
+    try:
+        process.stdin.close()
+        process.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        process.kill()
+        process.wait(timeout=5)
 
 
 def playable(rate: int) -> bool:
@@ -235,17 +273,8 @@ class Voice:
         self.level = level
 
     def close(self) -> None:
-        """The player ends with its input, and its folder on the station with the player."""
         process, self.process = self.process, None
-        if process is None:
-            return
-        assert process.stdin is not None
-        try:
-            process.stdin.close()
-            process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            process.kill()
-            process.wait(timeout=5)
+        finished(process)
 
     def _permitted(self) -> Station:
         station = self.controller.station(self.station_id)
@@ -257,29 +286,16 @@ class Voice:
     def _open(self) -> None:
         station = self._permitted()
         self.close()
-        ssh = _ssh(station)
-        library = OWN.get(station.model, ("libasound.so.2", ""))
-        arguments = (station.controls["firmware_sha256"], PLAYER_SHA256, str(len(self.player)),
-                     *library)
-        ensure_ssh(ssh)
         self.ends = ends = queue.SimpleQueue[str]()
         reason = "lost"
-        try:
-            self.process = subprocess.Popen(
-                ssh_argv(ssh, shlex.join(["sh", "-c", SCRIPT, "sh", *arguments])),
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                start_new_session=True)
+        with contextlib.suppress(OSError, queue.Empty):
+            self.process = loaded(station, "voice", self.player, PLAYER_SHA256, LOG,
+                                  *OWN.get(station.model, ("libasound.so.2",)))
             threading.Thread(target=self._read, args=(self.process, ends), daemon=True).start()
-            assert self.process.stdin is not None
-            self.process.stdin.write(self.player)
-            self.process.stdin.flush()
             reason = ends.get(timeout=OPEN_S)
-        except (OSError, queue.Empty):
-            pass
         if reason != "ready":
             self.close()
-            code = reason.removeprefix("failed ")
-            raise SafetyError("The player did not start" + (f": {code}" if code in ERRORS else ""))
+            raise refused("The player", reason)
 
     def _read(self, process: subprocess.Popen[bytes], ends: queue.SimpleQueue[str]) -> None:
         assert process.stdout is not None

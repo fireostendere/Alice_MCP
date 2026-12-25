@@ -107,7 +107,8 @@ port. It runs beside the MCP server, on the host where Home Assistant runs:
 . /PRIVATE/hub.env
 ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   python -m alice_mcp.satellite --client /PRIVATE/io-channel-levels-armhf \
-  --player /PRIVATE/voice-player-armhf --mww /PRIVATE/mww-detect-vega \
+  --player /PRIVATE/voice-player-armhf --lights /PRIVATE/voice-lights-armhf \
+  --mww /PRIVATE/mww-detect-vega \
   --recognizer http://localhost:10306/v1/audio/transcriptions \
   --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
   --ring /PRIVATE/timer.wav --state /PRIVATE/satellite kitchen=10701 bedroom=10702
@@ -123,6 +124,12 @@ zig cc -target arm-linux-gnueabihf.2.23 -std=c11 -O2 -Wall -Wextra -Werror -Wcon
   -Wshadow -Wstrict-prototypes -s src/alice_mcp/native/voice_player.c -ldl -lm \
   -o /PRIVATE/voice-player-armhf
 ```
+
+`--lights` is for a Mini 3 and a Mini 3 Pro, which show with it
+[all that stock Alice shows](#what-a-mini-3-and-a-mini-3-pro-show). It is built in the same way
+from `voice_lights.c`, without `-ldl -lm`, and pinned as `LIGHTS_SHA256` in `voice_lights.py`. The
+animations of the display are packed so that only Python 3.14 can read them; an older one leaves
+the time there.
 
 `--ring` is what an alarm or a timer sounds like: stock Alice's own, the same file on all three
 models. It is an MP3 there, whatever its name says, and must be a mono S16 WAV here:
@@ -211,8 +218,9 @@ them without asking for them again. What another device sends there, like a phon
   of 20 down to −60 dBFS, 19 at −70 and 17 at −78, and Home Assistant found the end of
   every phrase, so no gain is added.
 - **While it hears a phrase, the station shows stock Alice's listening effect in cyan**
-  instead of purple, from the name to the end of the phrase; there is no sound. The Mini 3
-  Pro lights its ring, not the small logo. The player for the next phrase already waits on
+  instead of purple, from the name to the end of the phrase; there is no sound. What follows here
+  about its light, speaking and thinking was measured without `--lights`, as a Mini 1 has it
+  always: then a Mini 3 Pro lights only its ring. The player for the next phrase already waits on
   the station, on both Mini 3 models frozen in a dark frame, so the light came 13–29 ms after
   the request there; on Mini 1 the player confirmed after 11–26 ms. One session serves one
   phrase after another: told to end the light, the station was dark after 0.41–0.46 s
@@ -418,6 +426,43 @@ automation:
 Other voice devices have Home Assistant's timers. Its built-in Russian sentences miss «таймер на
 час» and «сколько осталось»; they are in
 [`vega_timers.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_timers.yaml).
+
+### What a Mini 3 and a Mini 3 Pro show
+
+With `--lights` «Вега» shows there what stock Alice shows, at the same moments and for as long. What
+that is was recorded on one station of each model in the night of 2026-12-25 from the interfaces of
+the lights themselves, while Alice was asked with the volume at zero. **The program that repeats it
+has been tested only with files in place of the lights; no station has run it yet.**
+
+| She | Ring | Button of a Mini 3 Pro | Display of a Mini 3 | Display of a Mini 3 Pro |
+|---|---|---|---|---|
+| listens | `alice_listening` | the same | `alice_listening` | the time |
+| has heard nothing | dark; a Mini 3 Pro first `alice_listening_out`, 0.4 s | the same | the time | the time |
+| thinks | `alice_thinking`; a Mini 3 Pro is dark before that | the same at once | dark for 1 s, then `alice_thinking` | the time |
+| speaks | `alice_speaking`; a Mini 3 Pro as bright as her voice is loud | `alice_speaking` | `alice_speaking` | the time |
+| rings | `timer`, green | dark | `ringing` | `ringing` |
+
+- These are the station's own files, read there when the satellite starts and kept only in memory:
+  purple becomes cyan and as bright as it was, everything else keeps its colour. The display is as
+  bright as Quasar has made the time for the light in the room.
+- **Weather:** the temperature comes in from the right and leaves to the left, of a whole day the
+  highest one. A Mini 3 Pro shows the sky on its ring while she speaks, if Quasar has shown that sky
+  once: clear, cloudy and rain are files of Yandex's server that it keeps.
+- **Timers and alarms:** the time of a new alarm, or how long a new timer of an hour or more is, comes
+  and goes in the same way, and the dot beside the time blinks twice and stays as long as one of them
+  stands. In its last hour a timer counts down on the display, while the ring of a Mini 3 Pro,
+  all green at first, goes out bit by bit; a paused one shows nothing.
+- **Eyes:** «ты супер», «молодец», «я тебя люблю» and the like make her shy, «покажи глазки» and
+  «подмигни» make her wink. She says a few words to that herself; elsewhere such phrases go to Home
+  Assistant and Alice.
+- A new volume is shown by Quasar, for which all this makes way for 2.25 s, and so it does for Alice
+  as soon as she begins to answer what «Вега» has handed over to her.
+- One small program in the station's memory draws all this, beside Quasar and not through `led_util`.
+  It ends with its connection or 15 s after the host's last word, and then leaves the lights dark and
+  the time on the display. It needs `led.show`, `display.show` and the standing permission.
+- Not measured: how long the ring of a Mini 3 Pro stays dark before she thinks, what it does with a
+  weather file that ends before she does (here it begins again), and all that a Mini 3 Pro shows about
+  timers, alarms and the volume, which is taken from the Mini 3 and from Yandex's help.
 
 ### What nobody at home can answer
 

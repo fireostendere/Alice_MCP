@@ -114,6 +114,31 @@ class Light:
         return {"outcome": "applied" if self.works else "unknown"}
 
 
+class Display:
+    """voice_lights.Lights's surface, on a station that has one."""
+
+    def __init__(self, kept: Any, failed: Callable[[Exception], None]) -> None:
+        self.did: list[str] = []  # What each effect was to do,
+        self.shown: list[Any] = []  # and the picture of every answer.
+        self.new: Any = None  # What has been set since the last one.
+        self.over = threading.Event()
+
+    def wish(self, effect: str, item: str, seconds: float) -> None:
+        self.did.append(f"{effect.removeprefix('alice_')} {item}")
+        if item == "stop":
+            self.over.set()
+
+    def speaks(self, rate: int, pieces: Iterable[bytes], picture: Any) -> Iterable[bytes]:
+        self.shown.append(picture)
+        return pieces
+
+    def news(self) -> Any:
+        return self.new
+
+    def run(self) -> None:
+        assert self.over.wait(60)
+
+
 class AtOnce(Executor):
     """A recognizer that answers before the next sound: these rooms sound for seconds at once."""
 
@@ -372,12 +397,13 @@ def voice(text: str) -> Iterator[tuple[int, bytes]]:
 
 
 @pytest.fixture
-def device(room: Room, tmp_path: Path) -> Iterator[sat.Satellite]:
+def device(room: Room, tmp_path: Path, request: Any) -> Iterator[sat.Satellite]:
     controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id="kitchen"))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "kitchen", b"client", room, room.detector, room.named,
                            room.recognized, room.quick, voice, (CHIME[0], bytes(CHIME[1])),
-                           tmp_path, "http://hub/webhook")
+                           tmp_path, "http://hub/webhook",
+                           lights=getattr(request, "param", None))
     device.asker = AtOnce()
     device.start()
     yield device
@@ -1237,6 +1263,63 @@ def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
     room.speaks(2)
     room.shows("on", speaking=True)  # The rest is not made yet,
     room.shows("again", speaking=True)  # and the hub, whose voice has failed, never says so.
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    lights = device.lights
+    assert isinstance(lights, Display)
+    device.refers, room.fires = True, [1000]
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    hub.send("voice-started", {"timestamp": 1})
+    hub.send("voice-stopped", {"timestamp": 2})
+    hub.send("synthesize", {"text": "Сейчас 4 градуса тепла, пасмурно."})
+    for _ in range(2):  # The second one is an announcement: nobody has told its words.
+        reply(hub, tone(400, 8000, 22050))
+        while hub.read()[0] != "played":
+            pass
+    assert [wish for wish in lights.did if not wish.endswith("ready")][1:] == [
+        "listening on", "listening off", "thinking on", *[
+            "speaking on", "thinking off", "speaking off", "thinking off"] * 2]
+    hub.send("transcript", {"text": "Ты супер!"})
+    room.speaks(3)
+    lights.new = "07:00", ""
+    hub.send("transcript", {"text": "Разбуди меня в семь"})
+    room.speaks(4)
+    assert lights.shown == [("4°", "cloudy"), None, ("shy", ""), ("07:00", "")]
+    hub.send("transcript", {"text": "выключи музыку через час"})
+    room.obeys(("kitchen", "выключи музыку через час", "http://hub/webhook"))
+    assert "thinking linger" in lights.did
+    device.blink()  # Quasar's own drawing is noticed there.
+    assert lights.did[-1] != "speaking on"
+    room.shows()  # Nothing of all this was asked of the other lights.
+
+
+def test_only_a_station_with_a_display_gets_its_lights(monkeypatch: Any) -> None:
+    monkeypatch.setenv("ALICE_MCP_INVENTORY", "/PRIVATE/inventory.json")
+    monkeypatch.setenv("ALICE_MCP_ALLOW_WRITES", "1")
+    models = {"kitchen": "station-mini", "study": "station-mini3-pro"}
+    monkeypatch.setattr(sat, "Controller", lambda *_, **__: SimpleNamespace(
+        station=lambda alias: SimpleNamespace(model=models[alias])))
+    monkeypatch.setattr(sat, "read_pinned", lambda path, pin, most: pin.encode())
+    monkeypatch.setattr(sat, "_chime", lambda path: CHIME)
+    monkeypatch.setattr(sat, "small_recognizer", lambda folder: None)
+    monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
+    made: list[Any] = []
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-1]) or SimpleNamespace(
+        start=lambda: None, stop=lambda: None, join=lambda: None))
+    monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
+    common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
+              "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
+              "--ring", "/x", "kitchen=10701", "study=10702"]
+    assert sat.main(common) == 0 and made == [None, None]
+    assert sat.main(["--lights", "/x", *common]) == 0
+    assert made[2] is None and made[3].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:

@@ -60,6 +60,7 @@ from alice_mcp import (
 )
 from alice_mcp import io_channel_pilot as iop
 from alice_mcp import voice_indicator as vi
+from alice_mcp import voice_lights as vl
 from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
 from alice_mcp.core import Controller, SafetyError, run_ssh
@@ -194,9 +195,11 @@ class Answer:
     """What she says, which may still be in the making: it is spoken as it comes."""
 
     def __init__(self, rate: int, hush: threading.Event,
-                 loud: Callable[[str, int], int] | None = None) -> None:
+                 loud: Callable[[str, int], int] | None = None,
+                 picture: vl.Picture | None = None) -> None:
         self.rate, self.hush, self.room = rate, hush, rate * 2 * ANSWER_S
         self.loud = loud  # How loud the station shall be meanwhile, if not as for any answer.
+        self.picture = picture  # What its display shows meanwhile.
         self.pieces: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         # Whether it was spoken, None if some of it may have been.
         self.over: Future[bool | None] = Future()
@@ -229,21 +232,29 @@ class Answer:
 
 class Wishes(queue.SimpleQueue[str]):
     """What one effect of the ring shall do, and until when it is lit at most. A `guess` lights
-    it as well, but nothing else makes way for that."""
+    it as well, but nothing else makes way for that. Where the display has its part in it, all
+    wishes are those of `lights`."""
 
-    def __init__(self, seconds: int, stirred: threading.Event) -> None:
+    def __init__(self, effect: str, seconds: int, stirred: threading.Event,
+                 lights: vl.Lights | None) -> None:
         super().__init__()
-        self.seconds, self.stirred, self.until = seconds, stirred, 0.0
+        self.effect, self.seconds, self.stirred, self.lights = effect, seconds, stirred, lights
+        self.until = 0.0
 
     def put(self, item: str, block: bool = True, timeout: float | None = None) -> None:
         now = time.monotonic()
         self.until = now + self.seconds if item == "on" else min(self.until, now)
-        super().put(item)
+        if self.lights is None:
+            super().put(item)
+        else:
+            self.lights.wish(self.effect, item, self.seconds)
         self.stirred.set()
 
     def linger(self) -> None:
         """What is lit stays so, but the music need not wait for it any more."""
         self.until = min(self.until, time.monotonic())
+        if self.lights is not None:
+            self.lights.wish(self.effect, "linger", 0)
         self.stirred.set()
 
 
@@ -341,7 +352,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                  quick: Callable[..., tuple[str, float]],
                  synthesized: Callable[[str], Iterable[tuple[int, bytes]]],
                  chime: tuple[int, bytes], state: Path, relay: str,
-                 people: owners.Owners | None = None, refers: bool = False) -> None:
+                 people: owners.Owners | None = None, refers: bool = False,
+                 lights: Callable[[alarms.Alarms, Callable[[Exception], None]],
+                                  vl.Lights] | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -403,6 +416,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.replying = self.called = False  # What this phrase is, and whether by her name.
         self.prompted = ""  # A phrase may begin now without it: the hub's last work on that.
         self.question, self.turns = False, 0  # Her answer is one; how many she has asked so.
+        self.picture: vl.Picture | None = None  # What the display shows during that answer.
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
@@ -410,11 +424,6 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.talking = threading.Event()  # From the first sound of an answer to its last.
         self.script: set[str] = set()  # The words that she says herself.
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
-        # What the effects of the ring shall do, see `glow`: she listens, speaks, thinks, or a
-        # timer rings.
-        self.stirred = threading.Event()
-        self.wishes = self.light, self.mouth, self.mind, self.bell = [
-            Wishes(seconds, self.stirred) for seconds in (PHRASE_S, SPEAK_S, THINK_S, CHIME_S)]
         self.holding = threading.RLock()
         self.held: float | None = None  # Since when the music is softer or pauses for her.
         self.alarms = alarms.Alarms(state / f"{station_id}.json", self.ring, self.silence,
@@ -428,17 +437,28 @@ class Satellite(socketserver.ThreadingTCPServer):
             state / f"{station_id}.later.json", self.carry, lambda: (
                 self.known or self.asking or self.talking.is_set() or not self.free.is_set()),
             self.log, self.closing)
-        self.lamps = [threading.Thread(target=self.quieten, daemon=True), *(
-            threading.Thread(target=self.glow, args=args, daemon=True) for args in (
-                (self.light, "alice_listening",
-                 lambda: self.guessed or self.known or self.asking),
-                (self.mouth, "alice_speaking",
+        self.lights = lights and lights(
+            self.alarms, lambda error: self.log("no light", error=_reason(error)))
+        # What the effects of the ring shall do, see `glow`: she listens, speaks, thinks, or a
+        # timer rings.
+        self.stirred = threading.Event()
+        self.wishes = self.light, self.mouth, self.mind, self.bell = [
+            Wishes(effect, seconds, self.stirred, self.lights) for effect, seconds in (
+                (vl.LISTENS, PHRASE_S), (vl.SPEAKS, SPEAK_S), (vl.THINKS, THINK_S),
+                (vl.RINGS, CHIME_S))]
+        self.lamps = [threading.Thread(target=self.quieten, daemon=True)]
+        if self.lights is not None:
+            self.lamps.append(threading.Thread(target=self.lights.run, daemon=True))
+        else:
+            self.lamps += [threading.Thread(target=self.glow, args=args, daemon=True) for args in (
+                (self.light, lambda: self.guessed or self.known or self.asking),
+                (self.mouth,
                  lambda: self.talking.is_set() and not (self.known or self.asking)),
-                (self.mind, "alice_thinking",
+                (self.mind,
                  lambda: not (self.talking.is_set() or self.known or self.asking)),
-                (self.bell, "timer",
+                (self.bell,
                  lambda: self.alarms.ringing and not (self.talking.is_set() or self.known
-                                                      or self.asking))))]
+                                                      or self.asking)))]
         self.listener = threading.Thread(target=self.listen, daemon=True)
 
     def start(self) -> None:
@@ -519,7 +539,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.do(peer, str(data["text"]))
         elif kind == "synthesize":
             answer = str(data["text"])
-            self.script = _words(answer)
+            self.script, self.picture = _words(answer), vl.weather(answer)
             self.question = answer.rstrip(' "»)').endswith("?")
             request, self.request = self.request, ""
             unable = UNABLE.match(answer) is not None
@@ -534,7 +554,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if (data["width"], data["channels"]) != (2, 1) or not 16000 <= data["rate"] <= 48000:
                 raise ValueError
             self.answer.end()
-            self.answer = Answer(data["rate"], self.hush)
+            self.answer = Answer(data["rate"], self.hush, picture=self.picture)
+            self.picture = None
             # Or her name was said since that question.
             if self.dropped or self.known and not self.free.is_set():
                 self.answer.hush = threading.Event()
@@ -623,7 +644,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """For how long no effect of the ring has been on, less than 0 while one is."""
         return time.monotonic() - max(wishes.until for wishes in self.wishes)
 
-    def glow(self, wishes: Wishes, effect: str, wanted: Callable[[], object]) -> None:
+    def glow(self, wishes: Wishes, wanted: Callable[[], object]) -> None:
         """One effect of the ring, in a thread of its own. Its player takes seconds to start, so
         the next one already waits on the station; the voice never waits for it."""
         hold: vi.Hold | None = None
@@ -648,8 +669,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                         self.dark(hold)
                         hold, lit = None, False
                     if hold is None and here:
-                        hold = vi.ready(self.controller, self.station_id, "purple" if effect ==
-                                        "timer" else GLOW, wishes.seconds, effect)
+                        hold = vi.ready(self.controller, self.station_id, "purple" if wishes is
+                                        self.bell else GLOW, wishes.seconds, wishes.effect)
                     if hold is not None and wish == "on" and wishes.empty() and wanted():
                         if not hold.start():
                             raise SafetyError("Light player did not start")
@@ -685,8 +706,10 @@ class Satellite(socketserver.ThreadingTCPServer):
                 # Whoever has just set the volume gets that one, whatever the room is like.
                 room = b"" if self.voice.by_hand() else bytes(self.recent)
                 low = answer.loud is None and self.low()
+                pieces = answer if self.lights is None else self.lights.speaks(
+                    answer.rate, answer, answer.picture)
                 result = self.voice.play(
-                    answer.rate, whispers.softly(answer, answer.rate) if low else answer,
+                    answer.rate, whispers.softly(pieces, answer.rate) if low else pieces,
                     answer.hush, self.told, answer.loud or partial(loudness.answer, room))
                 self.log("spoke", **result)
                 if self.talking.is_set():
@@ -721,8 +744,9 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def blink(self) -> None:
         """For a moment the ring is Quasar's, which shows the new volume there."""
-        self.mouth.put("off")
-        self.mouth.put("on")
+        if self.lights is None:  # They notice that by themselves.
+            self.mouth.put("off")
+            self.mouth.put("on")
 
     def silence(self) -> None:
         """All that she says or is about to say ends; what she is asked from now on does not."""
@@ -820,6 +844,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.converse, said, answer, self.hush)
         if self.people is not None and (wish := self.people.wish(said)) is not None:
             return partial(self.acquaint, self.people, *wish, self.clip, self.hush)
+        if self.lights is not None and (smile := vl.smile(" ".join(_spoken(said)))) is not None:
+            return partial(self.say, smile[0], self.hush, smile[1])
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
         return hers if self.refers and WAITS.search(" ".join(_spoken(said))) else None
@@ -1064,11 +1090,13 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.hub is None:
                 self.idle.set()
 
-    def say(self, text: str, hush: threading.Event) -> None:
+    def say(self, text: str, hush: threading.Event, picture: vl.Picture | None = None) -> None:
         """An answer of this program's own."""
+        if self.lights is not None:
+            picture = self.lights.news() or picture
         try:
             if text:
-                self.utter(text, hush)
+                self.utter(text, hush, picture=picture)
                 return
         except (OSError, ValueError, KeyError):
             self.log("no voice")
@@ -1081,14 +1109,15 @@ class Satellite(socketserver.ThreadingTCPServer):
         return False if answer is None else answer.over.result()
 
     def utter(self, text: str, hush: threading.Event,
-              loud: Callable[[str, int], int] | None = None) -> Answer | None:
+              loud: Callable[[str, int], int] | None = None,
+              picture: vl.Picture | None = None) -> Answer | None:
         """In turn with everything else that is said here."""
         answer = None
         try:
             for rate, pcm in self.synthesized(text):
                 if answer is None:
                     self.script = _words(text)
-                    answer = Answer(rate, hush, loud)
+                    answer = Answer(rate, hush, loud, picture)
                     self.speech.put(answer)
                 answer.add(pcm)
         finally:
@@ -1528,6 +1557,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="Pinned ARM IO-channel client")
     parser.add_argument("--player", required=True, type=Path,
                         help="Pinned ARM build of native/voice_player.c")
+    parser.add_argument("--lights", type=Path,
+                        help="Pinned ARM build of native/voice_lights.c: with it the ring, the "
+                             "button and the display of a Mini 3 and a Mini 3 Pro show all that "
+                             "stock Alice shows there")
     parser.add_argument("--mww", required=True, type=Path, help="Pinned x86 mww-detect build")
     parser.add_argument("--recognizer", required=True, metavar="URL",
                         help="The home's own /v1/audio/transcriptions: it confirms the name")
@@ -1562,10 +1595,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         client = read_pinned(args.client, iop.HELPER_SHA256, 64 * 1024)
         player = read_pinned(args.player, voice_player.PLAYER_SHA256, 64 * 1024)
+        lights = args.lights and read_pinned(args.lights, vl.LIGHTS_SHA256, 64 * 1024)
         chime = _chime(args.ring)
         wl.Mww(args.mww, MODEL).close()  # The pinned build is there and starts.
-        for alias, _ in args.stations:
-            controller.station(alias)
+        shows = {alias: partial(vl.Lights, controller, alias, lights) for alias, _ in args.stations
+                 if controller.station(alias).model in vl.MODELS and lights}
     except (SafetyError, OSError) as error:
         parser.error(_reason(error))
     try:
@@ -1581,7 +1615,8 @@ def main(argv: list[str] | None = None) -> int:
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
-                         os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice)
+                         os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
+                         shows.get(alias))
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

@@ -126,6 +126,7 @@ def test_placeholder_prefix_does_not_exempt_arbitrary_credential() -> None:
         "src/alice_mcp/native/vqe_audit.c",
         "src/alice_mcp/native/pcm_player.c",
         "src/alice_mcp/native/voice_player.c",
+        "src/alice_mcp/native/voice_lights.c",
         "src/alice_mcp/native/agent/go.mod",
         "src/alice_mcp/native/agent/main.go",
         "src/alice_mcp/native/agent/mcp.go",

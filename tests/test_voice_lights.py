@@ -1,0 +1,569 @@
+"""What «Вега» shows on a station with a display; a synthetic one, never a real device."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import threading
+import time
+from array import array
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from alice_mcp import alarms, voice_player
+from alice_mcp import device_runtime as rt
+from alice_mcp import voice_lights as vl
+
+SOURCE = Path(voice_player.__file__).parent / "native/voice_lights.c"
+NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
+    "DEGREE", "DH", "DL", "DM"]
+RING, BUTTON, CLOCK = range(3)
+NEVER, LATER, YIELDS = 0xffff, 1 << 24, 2 << 24
+
+
+def segments(text: str, level: int = 255, dot: bool = False) -> bytes:
+    """«07:42» on the display; without a colon that is dark, too."""
+    digits = text.replace(":", "")
+    lit = {f"{letter}{at}" for at, digit in enumerate(digits) for letter in rt.SEGMENTS[digit]}
+    lit |= {"DH", "DL"} if ":" in text else set()
+    lit |= {"DEGREE"} if dot else set()
+    return bytes(level * (node in lit) for node in NODES)
+
+
+def local(ahead: float = 0) -> str:
+    """The time that this station shows, an hour before UTC."""
+    minute = int(time.time() + ahead) // 60 + 23 * 60
+    return f"{minute // 60 % 24:02}:{minute % 60:02}"
+
+
+class Station:
+    """Its lights are files. Quasar, if it is one of these, writes there, too."""
+
+    def __init__(self, program: Path | None, folder: Path, *, button: bool = True) -> None:
+        self.ring, self.button = folder / "fb1", folder / "fb0"
+        self.ring.write_bytes(bytes(48))
+        self.button.write_bytes(bytes(18))
+        self.nodes = [folder / f"x:clock{node}/brightness" for node in NODES]
+        for node in self.nodes:
+            node.parent.mkdir()
+            node.write_text("0\n")
+        self.quasar(segments(local(), 90))
+        if program is None:
+            return
+        self.process = subprocess.Popen(
+            [program, folder / "x:clock", self.ring, "48",
+             *([self.button, "18"] if button else [])],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        assert self.process.stdout is not None
+        assert self.process.stdout.readline() == b"ready\n"
+
+    def quasar(self, levels: bytes) -> None:
+        for node, level in zip(self.nodes, levels, strict=True):
+            with node.open("r+") as file:
+                file.write(f"{level}\n")
+
+    def clock(self) -> bytes:
+        return bytes(int(node.read_text().split()[0]) for node in self.nodes)
+
+    def hears(self, letter: str, number: int = 0, data: bytes = b"") -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(struct.pack("<cI", letter.encode(), number) + data)
+        self.process.stdin.flush()
+
+    def learns(self, number: int, output: int, frames: list[tuple[int, bytes]],
+               again: int = 0) -> None:
+        data = struct.pack("<BBH", number, output, again) + b"".join(
+            struct.pack("<H", ms) + levels for ms, levels in frames)
+        self.hears("A", len(data), data)
+
+    def shows(self, output: int, wanted: bytes, within: float = 1.0) -> float:
+        """When it is there."""
+        late = time.monotonic() + within
+        while (there := self.sees(output)) != wanted:
+            assert time.monotonic() < late, (there.hex(), wanted.hex())
+            time.sleep(0.002)
+        return time.monotonic()
+
+    def sees(self, output: int) -> bytes:
+        return self.clock() if output == CLOCK else (self.ring, self.button)[output].read_bytes()
+
+    def stays(self, output: int, wanted: Callable[[bytes], bool], seconds: float) -> None:
+        late = time.monotonic() + seconds
+        while time.monotonic() < late:
+            assert wanted(there := self.sees(output)), there.hex()
+            time.sleep(0.005)
+
+
+@pytest.fixture(scope="module")
+def program(tmp_path_factory: Any) -> Path:
+    compiler, folder = shutil.which("cc"), tmp_path_factory.mktemp("built")
+    if not compiler:
+        pytest.skip("The synthetic station requires an existing C compiler")
+    subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+                    SOURCE, "-o", folder / "voice-lights"], check=True, timeout=60)
+    return Path(folder / "voice-lights")
+
+
+@pytest.fixture
+def station(program: Path, tmp_path: Path) -> Iterator[Station]:
+    station = Station(program, tmp_path)
+    yield station
+    station.process.kill()
+    station.process.wait()
+
+
+def test_a_scene_goes_round_until_another_or_nothing_takes_its_place(station: Station) -> None:
+    first, second = bytes(range(48)), bytes(range(100, 148))
+    station.learns(3, RING, [(60, bytes(48)), (60, first), (60, second)], again=1)
+    station.learns(3, BUTTON, [(1000, bytes(range(18)))])
+    station.learns(3, CLOCK, [(1000, segments("88:88"))])
+    station.learns(4, BUTTON, [(20, bytes(range(18, 36)))], again=NEVER)
+    station.hears("S", 0x030303)
+    began = station.shows(RING, first)
+    # The display is as bright as Quasar has made the time for this light.
+    assert station.shows(CLOCK, segments("88:88", 90)) - began < 0.05
+    station.shows(BUTTON, bytes(range(18)))
+    assert 0.04 < station.shows(RING, second) - began < 0.1
+    assert 0.1 < station.shows(RING, first) - began < 0.17  # The first frame was an opening.
+    station.hears("S", LATER)
+    station.hears("S", 0x030303)  # So the dark between two scenes is never seen.
+    station.stays(CLOCK, segments("88:88", 90).__eq__, 0.2)
+    station.hears("S", 0x0400 | LATER)
+    began = time.monotonic()
+    station.shows(BUTTON, bytes(range(18, 36)))
+    station.shows(RING, bytes(48))
+    station.shows(BUTTON, bytes(18))
+    # The time comes back a little later than all the rest goes.
+    assert 0.09 < station.shows(CLOCK, segments(local(), 90)) - began < 0.3
+
+
+def test_the_light_of_a_voice_is_as_bright_as_the_voice(station: Station) -> None:
+    station.learns(1, RING, [(1000, b"\xff\xff\x00" * 16)])
+    station.hears("V")
+    station.hears("V", 2, bytes([102, 204]))
+    station.hears("V", 1, bytes([51]))
+    station.hears("S", 1)
+    seen: list[int] = []
+    late = time.monotonic() + 0.2
+    while time.monotonic() < late:
+        there = station.sees(RING)
+        assert there == bytes([there[0], there[0], 0]) * 16
+        if there[0] != (seen or [0])[-1]:
+            seen.append(there[0])
+        time.sleep(0.002)
+    assert seen == [102, 204, 51, 15]  # And hardly at all when nothing more is known.
+
+
+def test_a_drawing_goes_before_a_scene_and_before_the_time(station: Station) -> None:
+    station.learns(3, RING, [(1000, b"\x01" * 48)])
+    station.learns(3, CLOCK, [(1000, segments("88:88"))])
+    for again in NEVER, 1:
+        station.learns(20, CLOCK, [(120, segments("0  4")), (50, bytes(32))], again)
+        station.hears("S", 0x030003)
+        station.hears("P", 20)
+        began = station.shows(CLOCK, segments("0  4", 90))
+        if again == 1:  # Its end waits for that of the scene.
+            assert station.shows(CLOCK, bytes(32)) - began > 0.1
+            station.stays(CLOCK, bytes(32).__eq__, 0.2)
+        else:
+            assert 0.15 < station.shows(CLOCK, segments("88:88", 90)) - began < 0.25
+        station.hears("S")
+        station.shows(CLOCK, segments(local(), 90))
+        station.hears("P", 20)  # Without a scene it is shown as well,
+        began = station.shows(CLOCK, segments("0  4", 90))
+        assert 0.1 < station.shows(CLOCK, segments(local(), 90)) - began < 0.35
+    station.hears("P", 20)
+    station.shows(CLOCK, segments("0  4", 90))
+    station.hears("P")  # unless somebody ends it.
+    station.shows(CLOCK, segments(local(), 90), 0.12)
+
+
+def test_a_timer_counts_down_and_an_alarm_is_a_dot(station: Station) -> None:
+    station.learns(2, RING, [(20, bytes([left] * 48)) for left in (200, 100, 50, 0)])
+    station.hears("D", 1)
+    station.shows(CLOCK, segments(local(), 90, dot=True))
+    station.quasar(segments(local(), 30))  # Quasar shows a new minute, or the room gets dark.
+    station.shows(CLOCK, segments(local(), 30, dot=True))
+    station.hears("T", 8, struct.pack("<II", 3600_000 + 700, 7200_000))
+    station.shows(RING, bytes([50] * 48))
+    station.stays(CLOCK, segments(local(), 30, dot=True).__eq__, 0.4)
+    station.shows(CLOCK, segments("59:59", 30), 2)
+    began = station.shows(CLOCK, segments("59:58", 30), 1.2)
+    station.quasar(segments(local(), 60))
+    station.shows(CLOCK, segments("59:58", 60), 0.1)
+    assert 0.9 < station.shows(CLOCK, segments("59:57", 60), 1.2) - began < 1.1
+    station.learns(3, CLOCK, [(100, segments("88:88"))])
+    station.hears("S", 0x030000)
+    station.shows(CLOCK, segments("88:88", 60))
+    station.hears("S")
+    station.shows(CLOCK, segments("59:56", 60), 1.2)
+    station.hears("T", 8, bytes(8))
+    station.hears("D", 0)
+    station.shows(CLOCK, segments(local(), 60))
+    station.shows(RING, bytes(48))
+
+
+def test_quasar_shows_a_volume_and_alice_whatever_she_does(station: Station) -> None:
+    mine, green, purple = b"\xff\xff\x00" * 16, b"\x01\x89\x14" * 16, b"\xff\x0f\x33" * 16
+    other = b"\xfe\xfe\x00" * 16
+    station.learns(3, RING, [(20, mine), (20, other)])
+    station.learns(3, CLOCK, [(20, segments("88:88")), (20, segments("8  8"))])
+    ours = {mine, other}
+    station.hears("S", 0x030003)
+    station.shows(RING, mine)
+    station.quasar(segments("  40", 90))
+    station.ring.write_bytes(green)
+    began = time.monotonic()
+    station.stays(RING, green.__eq__, 1)
+    station.stays(CLOCK, segments("  40", 90).__eq__, 1)
+    station.quasar(segments(local(), 90))
+    station.ring.write_bytes(bytes(48))
+    assert 2.2 < station.shows(RING, mine) - began < 2.4
+    station.ring.write_bytes(purple)  # Alice, while nothing is said about her: a slip.
+    station.stays(RING, lambda there: there in ours | {purple}, 0.1)
+    assert station.sees(RING) in ours
+    station.hears("S", YIELDS)
+    station.stays(RING, ours.__contains__, 0.2)
+    station.ring.write_bytes(purple)
+    station.stays(RING, purple.__eq__, 0.3)
+    station.shows(CLOCK, segments(local(), 90))
+
+
+def test_what_quasar_puts_out_lights_again_at_once(station: Station) -> None:
+    for output, size in (RING, 48), (BUTTON, 18):
+        station.learns(3, output, [(20, b"\x07" * size)] * 2)
+    station.hears("S", 0x0303)
+    station.shows(RING, b"\x07" * 48)
+    station.button.write_bytes(bytes(18))
+    station.ring.write_bytes(bytes(48))
+    station.shows(RING, b"\x07" * 48, 0.2)
+    station.shows(BUTTON, b"\x07" * 18, 0.2)
+
+
+@pytest.mark.parametrize("how", ["asked", "left", "nonsense"])
+def test_it_leaves_the_station_as_it_was(program: Path, tmp_path: Path, how: str) -> None:
+    station = Station(program, tmp_path, button=False)
+    station.learns(3, BUTTON, [(20, bytes(18))])  # Not here.
+    station.learns(3, RING, [(1000, b"\x07" * 48)])
+    station.learns(3, CLOCK, [(1000, segments("88:88"))])
+    station.hears("D", 1)
+    station.hears("S", 0x030303)
+    station.shows(RING, b"\x07" * 48)
+    station.shows(CLOCK, segments("88:88", 90))
+    if how == "asked":
+        station.process.send_signal(signal.SIGTERM)
+    elif how == "left":
+        assert station.process.stdin is not None
+        station.process.stdin.close()
+    else:
+        station.hears("Q")
+    assert station.process.wait(timeout=2) == 0
+    assert station.sees(RING) == bytes(48) and station.clock() == segments(local(), 90)
+
+
+@pytest.mark.parametrize("letter, data", [
+    ("A", b""), ("A", bytes([0, 0, 0, 0, 20, 0]) + bytes(48)), ("A", bytes([3, 3, 0, 0])),
+    ("A", bytes([3, 0, 0, 0, 20, 0]) + bytes(47)), ("A", bytes([3, 0, 0, 0, 0, 0]) + bytes(48)),
+    ("T", bytes(7))])
+def test_what_it_does_not_understand_ends_it(station: Station, letter: str, data: bytes) -> None:
+    station.hears(letter, len(data), data)
+    assert station.process.wait(timeout=2) == 0
+
+
+def test_without_its_files_it_says_so(program: Path, tmp_path: Path) -> None:
+    told = subprocess.run([program, tmp_path / "none", os.devnull, "48"], capture_output=True)
+    assert told.stdout == b"failed files\n" and told.returncode == 1
+
+
+CYAN = b"\xff\xff\x00"
+PURPLE = b"\xff\x0f\x33"
+# Made up: how bright each of the station's own patterns is, on all LEDs at once.
+BRIGHT = {vl.LISTENS: 0x80, vl.THINKS: 0x40, vl.SPEAKS: 0x60, vl.RINGS: 0x08}
+
+
+def cyan(level: int, leds: int) -> bytes:
+    return bytes([level, level, 0]) * leds
+
+
+def record(levels: bytes, ms: int, loop: bool = False) -> bytes:
+    return bytes([loop]) + levels + ms.to_bytes(2, "big")
+
+
+class Home:
+    """The host's side of a Mini 3 or a Mini 3 Pro."""
+
+    def __init__(self, model: str, program: Path, folder: Path, patch: Any) -> None:
+        self.station, self.pro = Station(None, folder), model.endswith("pro")
+        self.leds = 16 if self.pro else 6  # Of the ring, which a Mini 3 has in the other file.
+        self.output = RING if self.pro else BUTTON
+        clock, outputs = f"{folder}/x:clock", [(str(self.station.button), "oknix", 6)]
+        patch.setattr(vl, "MODELS", {model: (
+            clock, [(str(self.station.ring), "ring", 16)] * self.pro + outputs)})
+        patch.setattr(vl, "PATTERNS", str(folder / "patterns"))
+        patch.setattr(vl, "CACHE", str(folder / "cache"))
+        patch.setattr(vl, "_ssh", lambda station: station)
+        patch.setattr(vl.voice_player, "loaded", self.loaded)
+        patch.setitem(sys.modules, "compression.zstd", SimpleNamespace(decompress=bytes))
+        for name, leds in ("ring", 16), ("oknix", 6):
+            (folder / "patterns" / name).mkdir(parents=True)
+            for effect, level in BRIGHT.items():
+                color = "000800 " if effect == vl.RINGS else f"{level // 4:02x}00{level:02x} "
+                (folder / "patterns" / name / f"{effect}.led").write_text(
+                    f"loop\n{color * leds}20\n")
+            if self.pro:
+                (folder / "patterns" / name / f"{vl.OUT}.led").write_text(
+                    f"{'000020 ' * leds}100\n")
+        (folder / "patterns/clock").mkdir()
+        for name, text in ((vl.LISTENS, "11:11"), (vl.THINKS, "22:22"), (vl.SPEAKS, "33:33"),
+                           ("ringing", "44:44")):
+            levels = bytes(32) if self.pro and name != "ringing" else segments(text)
+            (folder / f"patterns/clock/{name}.binscled.zst").write_bytes(
+                record(levels, 20, True) + record(bytes(32), 20))
+        (folder / "cache").mkdir()
+        (folder / "cache/https:,,x,weather,rain,x,rain_ring.led").write_text(
+            f"{'001f4c ' * 16}20\n")
+        self.program, self.opened, self.failed = program, 0, list[str]()
+        self.device = SimpleNamespace(id="kitchen", model=model, preauthorize_all_actions=True,
+                                      controls={"allowed_actions": "all"})
+        controller = SimpleNamespace(
+            writes=True, station=lambda station_id: self.device, runner=lambda station, command:
+            subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout)
+        self.kept = alarms.Alarms(
+            folder / "alarms.json", lambda seconds: None, lambda: None, contextlib.nullcontext,
+            str, lambda: False, lambda *event, **fields: None, threading.Event())
+        self.lights = vl.Lights(controller, "kitchen", b"program",  # type: ignore[arg-type]
+                                self.kept, lambda error: self.failed.append(str(error)))
+        self.thread = threading.Thread(target=self.lights.run, daemon=True)
+        self.thread.start()
+
+    def loaded(self, station: Any, name: str, program: bytes, pin: str,
+               *arguments: str) -> subprocess.Popen[bytes]:
+        assert (name, program, pin) == ("lights", b"program", vl.LIGHTS_SHA256)
+        self.opened += 1
+        self.process = subprocess.Popen(
+            [self.program, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        return self.process
+
+    def wishes(self, *wishes: tuple[str, str]) -> None:
+        for effect, item in wishes:
+            self.lights.wish(effect, item, 20)
+
+    def keeps(self, said: str) -> None:
+        """What is said about timers and alarms, before she answers it."""
+        assert self.kept.said(said)
+        self.wishes((vl.SPEAKS, "ready"))
+
+    def shows(self, ring: bytes, clock: bytes, within: float = 1.0) -> None:
+        self.station.shows(self.output, ring, within)
+        self.station.shows(CLOCK, clock, within)
+
+
+@pytest.fixture(params=["station-mini3", "station-mini3-pro"])
+def home(request: Any, program: Path, tmp_path: Path, monkeypatch: Any) -> Iterator[Home]:
+    home = Home(request.param, program, tmp_path, monkeypatch)
+    yield home
+    home.wishes((vl.LISTENS, "stop"))
+    home.thread.join(5)
+    assert not home.thread.is_alive()
+    home.shows(bytes(3 * home.leds), segments(local(), 90))
+
+
+def test_she_shows_what_alice_shows_there_in_cyan(home: Home) -> None:
+    dark, minute = bytes(3 * home.leds), segments(local(), 90)
+    home.wishes((vl.LISTENS, "guess"), (vl.LISTENS, "on"))
+    home.shows(cyan(0x80, home.leds), minute if home.pro else segments("11:11", 90))
+    home.wishes((vl.LISTENS, "off"), (vl.THINKS, "on"))
+    if home.pro:  # Its ring is dark for a moment.
+        home.station.shows(BUTTON, cyan(0x40, 6))
+        home.shows(cyan(0x40, 16), minute)
+    else:
+        home.shows(cyan(0x40, 6), bytes(32))  # And so is the display of the other one,
+        home.station.shows(CLOCK, segments("22:22", 90), 1.3)  # for longer.
+    assert list(home.lights.speaks(16000, [bytes(6400)], None)) == [bytes(6400)]
+    home.wishes((vl.SPEAKS, "on"), (vl.THINKS, "off"))
+    if home.pro:  # How bright her voice is, which says nothing here.
+        home.station.shows(BUTTON, cyan(0x60, 6))
+        home.shows(cyan(15, 16), minute)
+    else:
+        home.shows(cyan(0x60, 6), segments("33:33", 90))
+    home.wishes((vl.SPEAKS, "off"))
+    home.shows(dark, minute)
+    home.wishes((vl.RINGS, "on"))
+    home.shows(bytes([0, 8, 0]) * home.leds, segments("44:44", 90))  # That is not hers.
+    home.wishes((vl.RINGS, "away"))
+    home.shows(dark, minute)
+    home.wishes((vl.LISTENS, "on"))
+    home.shows(cyan(0x80, home.leds), minute if home.pro else segments("11:11", 90))
+    home.wishes((vl.LISTENS, "off"))  # Nobody has said anything.
+    if home.pro:
+        home.station.shows(RING, cyan(0x20, 16))
+    home.shows(dark, minute)
+    assert (home.opened, home.failed) == (1, [])
+
+
+def test_the_weather_is_on_the_display_and_on_a_big_ring(home: Home) -> None:
+    list(home.lights.speaks(16000, [], ("-12°", "rain")))
+    home.wishes((vl.SPEAKS, "on"))
+    if home.pro:
+        home.station.shows(BUTTON, cyan(0x60, 6))
+    home.shows(b"\x4c\x1f\x00" * 16 if home.pro else cyan(0x60, 6), segments(" -12", 90, True), 2)
+    home.wishes((vl.SPEAKS, "off"))
+    home.station.stays(CLOCK, segments(" -12", 90, True).__eq__, 0.3)  # It is shown to its end,
+    home.wishes((vl.LISTENS, "on"))  # unless she listens on.
+    home.station.shows(CLOCK, segments(local() if home.pro else "11:11", 90))
+
+
+def test_timers_and_alarms_stand_on_the_display(home: Home) -> None:
+    assert home.lights.news() is None
+    home.keeps("поставь таймер на 10 минут")
+    assert home.lights.news() is None  # It counts down there anyway.
+    late = time.monotonic() + 3
+    while home.station.clock() not in {
+            segments(f"09:{second}", 90) for second in range(50, 60)}:
+        assert time.monotonic() < late
+        time.sleep(0.01)
+    home.keeps("поставь таймер на 2 часа")
+    assert home.lights.news() == ("02:00", "")
+    home.keeps("поставь первый таймер на паузу")
+    home.station.shows(CLOCK, segments(local(), 90, dot=True), 3)
+    home.keeps("отмени все таймеры")
+    home.station.shows(CLOCK, segments(local(), 90), 3)
+    home.keeps("разбуди меня в 7 утра")
+    assert home.lights.news() == ("07:00", "") and home.lights.news() is None
+    home.station.shows(CLOCK, segments(local(), 90, dot=True), 3)
+    home.keeps("отмени будильник")
+
+
+def test_alice_gets_the_lights_when_she_begins(home: Home) -> None:
+    home.wishes((vl.THINKS, "on"))
+    home.station.shows(home.output, cyan(0x40, home.leds))
+    home.wishes((vl.LISTENS, "linger"), (vl.THINKS, "linger"))
+    home.station.stays(home.output, cyan(0x40, home.leds).__eq__, 0.2)
+    hers = PURPLE * home.leds
+    home.station.sees(home.output)
+    (home.station.ring if home.pro else home.station.button).write_bytes(hers)
+    home.station.stays(home.output, hers.__eq__, 0.3)
+    home.wishes((vl.THINKS, "off"))
+    home.station.stays(home.output, hers.__eq__, 0.2)
+    (home.station.ring if home.pro else home.station.button).write_bytes(bytes(len(hers)))
+
+
+def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
+    home: Home, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(vl, "RETRY_S", 0)
+    home.wishes((vl.THINKS, "on"))
+    home.station.shows(home.output, cyan(0x40, home.leds))
+    home.process.kill()
+    home.process.wait()
+    home.wishes((vl.LISTENS, "on"))
+    home.station.shows(home.output, cyan(0x80, home.leds))
+    assert (home.opened, len(home.failed)) == (2, 1)
+    monkeypatch.setattr(vl, "RETRY_S", 30)
+    home.device.preauthorize_all_actions = False
+    home.process.kill()
+    home.process.wait()
+    home.wishes((vl.LISTENS, "off"), (vl.LISTENS, "on"), (vl.LISTENS, "stop"))
+    home.thread.join(5)
+    assert (home.opened, len(home.failed)) == (2, 3)  # It broke, and may not begin again:
+    assert "no standing authorization" in home.failed[-1]  # that is not tried over and over.
+    home.station.ring.write_bytes(bytes(48))  # What a killed one leaves behind.
+    home.station.button.write_bytes(bytes(18))
+    home.station.quasar(segments(local(), 90))
+
+
+def test_without_the_unpacker_the_display_keeps_the_time(home: Home, monkeypatch: Any) -> None:
+    monkeypatch.setitem(sys.modules, "compression.zstd", None)
+    home.wishes((vl.LISTENS, "on"))
+    home.shows(cyan(0x80, home.leds), segments(local(), 90))
+    assert home.failed == []
+
+
+def test_a_pattern_is_read_as_the_stations_own_player_does() -> None:
+    text = "# x\nno_size_optimization\n7f00ff 000000 40\nloop\n102030 040404 20\n"
+    assert vl.rendered(text, 2, True) == (
+        1, [(40, cyan(255, 1) + bytes(3)), (20, cyan(0x30, 1) + cyan(4, 1))])
+    assert vl.rendered(text, 2, False)[1][1] == (20, bytes([0x30, 0x20, 0x10, 4, 4, 4]))
+    text = "gammacorrection\nsmooth 1\ngradient 0 ff0000 1 ff0000 100\nsmooth 0\n000000 000000 7\n"
+    assert vl.rendered(text, 2, False) == (NEVER, [
+        (50, bytes([0, 0, 37] * 2)), (50, bytes([0, 0, 255] * 2)), (7, bytes(6))])
+    for wrong in "000000 20\n", "gradient 0 ff0000 1 00ff00 9\n", "unknown 1 2\n":
+        with pytest.raises(ValueError):
+            vl.rendered(wrong, 2, False)
+
+
+def shown(animation: vl.Animation, at: int) -> set[str] | None:
+    """What is lit then, None if it is over."""
+    for ms, levels in animation[1]:
+        at -= ms
+        if at < 0:
+            return {node for node, level in zip(NODES, levels, strict=True) if level}
+    return None
+
+
+EYES = "A0 B0 F0 G0 A3 B3 F3 G3"
+
+
+@pytest.mark.parametrize("what, pro, seen", [
+    ("4°", False, {10: "", 100: "DEGREE", 2900: "DEGREE B3 C3 F3 G3", 3990: "DEGREE", 4020: None}),
+    ("4°", True, {5900: "DEGREE B3 C3 F3 G3", 7500: ""}),  # Then it waits until she has finished.
+    ("11:11", False, {1300: "B0 C0 B1 C1 DH DL B2 C2 B3 C3", 2900: "B3 C3", 3265: "DEGREE",
+                      3605: "", 3950: "DEGREE", 4300: None}),
+    ("shy", True, {500: EYES, 1000: "A0 B0 A3 F3", 4000: EYES, 4500: "", 4800: None}),
+    ("eyes", False, {500: EYES, 1500: "A0 B0 F0 G0 G3", 2000: EYES, 3600: None}),
+    ("eyes", True, {500: EYES, 1100: "G0 G3", 1500: "A0 F0 A3 F3", 2000: "A0 B0 A3 B3",
+                    5500: EYES, 6540: None})])
+def test_a_drawing_comes_and_goes_as_on_alice(
+    what: str, pro: bool, seen: dict[int, str | None],
+) -> None:
+    drawing = vl.drawing(what, pro)
+    assert {at: shown(drawing, at) for at in seen} == {
+        at: None if nodes is None else set(nodes.split()) for at, nodes in seen.items()}
+
+
+def test_a_voice_is_a_light_that_swells_with_each_syllable(home: Home) -> None:
+    def tone(level: int, seconds: float) -> bytes:
+        return array("h", [level, -level] * int(8000 * seconds)).tobytes()
+
+    sent: list[tuple[bytes, int, bytes]] = []
+    pieces = [tone(100, 0.1), tone(20000, 0.05), tone(100, 0.6), tone(5000, 0.5), b""]
+    home.lights._send = lambda *order: sent.append(order)  # type: ignore[method-assign, assignment]
+    assert list(home.lights.speaks(16000, pieces, None)) == pieces
+    time.sleep(0.1)
+    sent = [order for order in sent if order[0] == b"V"]
+    levels = b"".join(order[2] for order in sent[1:])
+    if not home.pro:
+        assert levels == b""
+        return
+    assert len(levels) == 62 and sent[0] == (b"V",)
+    assert set(levels[:5]) == {15} and max(levels) == 87
+    assert levels.index(87) == 11 and set(levels[27:37]) == {15}  # A loud one is up in 0.14 s,
+    assert levels[37:].index(87) == 11  # a soft one in 0.24 s.
+
+
+@pytest.mark.parametrize("answer, picture", [
+    ("Сейчас 4 градуса тепла, пасмурно.", ("4°", "cloudy")),
+    ("Завтра от 2 до 5 градусов мороза, снег.", ("-2°", "")),
+    ("Во вторник ночью 1 градус мороза, ясно.", ("-1°", "clear")),
+    ("В пятницу от -3 до +4 градусов, небольшой дождь.", ("4°", "rain")),
+    ("В спальне 22 градуса.", None), ("Да, сегодня дождь днём.", None)])
+def test_the_weather_has_a_temperature_and_a_sky(answer: str, picture: Any) -> None:
+    assert vl.weather(answer) == picture
+
+
+@pytest.mark.parametrize("said, eyes", [
+    ("ты супер", "shy"), ("какая ты у меня умница", "shy"), ("я тебя очень люблю", "shy"),
+    ("молодец", "shy"), ("покажи глазки", "eyes"), ("подмигни мне", "eyes"), ("красивая", ""),
+    ("люблю музыку", ""), ("покажи погоду", ""), ("молодец включи свет", "")])
+def test_praise_has_eyes_for_an_answer(said: str, eyes: str) -> None:
+    smile = vl.smile(said)
+    assert (smile[1][0] if smile else "") == eyes

@@ -12,7 +12,7 @@
  *     S number these are drawn: ring, button and display in the three lower bytes, 0 for nothing.
  *              1 on the ring is the light of her voice, whose only frame is as bright as V says.
  *              The upper byte tells when: 0 now, 1 in a moment unless another S comes, 2 as soon as
- *              Quasar draws there
+ *              Quasar draws there, or if it does not
  *     P number the display shows this one first, whatever else is drawn. If it goes on for ever,
  *              its last part is over with what the ring shows
  *     V bytes  the levels of her voice, one for 20 ms; none: another answer begins
@@ -23,7 +23,8 @@
  *     K 0      the host is still there
  * Output: ready.
  *
- * A new volume is shown by Quasar itself, for which everything else makes way.
+ * A new volume is shown by Quasar itself, for which everything else makes way. What Alice draws on
+ * the display stays there until she puts the time back.
  *
  * The end of the input, or a host that is silent for too long, ends the program and its drawings.
  */
@@ -49,10 +50,12 @@ enum {
     DIMMEST = 15, /* Of the light of a voice. */
     /* Milliseconds. */
     SILENT = 15000, /* The host says something every 2 s. */
-    BURST = 10, PAUSE = 100, OVER = 150, /* Of what Quasar writes to the display. */
+    PAUSE = 100, OVER = 150, /* Of what Quasar writes to the display. */
     LOOK = 200, REPAIR = 500,
     SETTLE = 40, VOLUME = 2250,
-    FADE = 80, /* The time comes back. */
+    GRACE = 1600, /* Alice begins 0.5 to 1.2 s after she was asked. */
+    HERS = 10000, /* Longer than any part of her drawings stands still. */
+    GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
     HOUR = 3599000 /* Up to 59:59 the display counts down; before that the dot stands for it. */
 };
 #define NEVER INT64_MAX
@@ -77,14 +80,14 @@ static int64_t spoken; /* When the voice began. */
 static int64_t due, all; /* The timer. */
 static bool dot, passes; /* The ring shows the timer. */
 
-/* The display. Quasar writes all of it, the middle dot last, but only for a new minute or a new
- * second of its own timer, or 50 times a second for a drawing. */
+/* The display. Quasar writes all of it, the middle dot last, but only for a new minute, a new
+ * second of its own timer or the next step of a drawing, which may stand still for seconds. */
 static int leds[LEDS], notes = -1;
 static unsigned char lit[LEDS], seen[LEDS]; /* What is there, and what Quasar wrote last. */
-static bool sure, ours, off, hers, late;
+static bool sure, ours, off, hers, late, theirs; /* Quasar shows something else than the time. */
 static unsigned level = 10;
 static int zone = -1, guess = -1; /* Minutes from UTC to the time that it shows. */
-static int64_t moved, looked, repaired, back; /* Since when the time has been coming back. */
+static int64_t moved, looked, repaired, back; /* When the last scene ended there. */
 static const unsigned char font[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66,
                                        0x6d, 0x7d, 0x07, 0x7f, 0x6f};
 
@@ -228,7 +231,8 @@ static void learn(int64_t t) {
         lit[i] = seen[i] = (unsigned char)atoi(text);
         if (seen[i] > top) top = seen[i];
     }
-    sure = true;
+    sure = theirs = true;
+    ours = false;
     off = !top;
     for (int d = 0; d < 4; d++) {
         unsigned mask = 0;
@@ -236,11 +240,14 @@ static void learn(int64_t t) {
         for (number[d] = 0; number[d] < 10 && font[number[d]] != mask;) number[d]++;
         if (!mask) number[d] = 11;
     }
-    if (number[0] == 11 && number[3] < 10 && !seen[COLON] && !seen[DOT]) away(t);
+    /* The volume when it has grown stands on the right, else on the left. */
+    if (!seen[COLON] && !seen[DOT] && ((number[0] == 11 && number[3] < 10) ||
+                                       (number[0] < 10 && number[3] == 11))) away(t);
     if (number[0] > 9 || number[1] > 9 || number[2] > 9 || number[3] > 9) return;
     const unsigned hour = number[0] * 10 + number[1], minute = number[2] * 10 + number[3];
     const int from = (int)((hour * 60 + minute + 1440 - (unsigned)(time(NULL) / 60 % 1440)) % 1440);
     if (!seen[COLON] || hour > 23 || minute > 59 || from % 15) return; /* A timer, or the like. */
+    theirs = false;
     if (zone < 0 || from == guess) zone = from;
     guess = from;
     level = top;
@@ -264,7 +271,8 @@ static void display(int64_t t) {
         once->number = 0;
         drawn = NULL;
     }
-    if (!drawn) drawn = frame(outs + CLOCK, t);
+    const bool scene = !drawn;
+    if (scene) drawn = frame(outs + CLOCK, t);
     if (ours && t >= repaired + REPAIR) {
         repaired = t;
         sure = false; /* Quasar may have written in the same moment. */
@@ -273,7 +281,8 @@ static void display(int64_t t) {
         for (int i = 0; i < LEDS; i++) levels[i] = (unsigned char)(drawn[i] * level / 255);
         light(levels);
         ours = true;
-        back = NEVER;
+        theirs = false;
+        back = scene ? NEVER : 0; /* After a drawing the time is there at once. */
         return;
     }
     if (back == NEVER) back = t;
@@ -284,6 +293,10 @@ static void display(int64_t t) {
     }
     if (!sure && !ours) learn(t);
     if (t < hands) return;
+    if (theirs && t < moved + HERS) {
+        by(moved + HERS);
+        return;
+    }
     const int64_t left = due - t;
     const bool counts = due && left <= HOUR;
     if (counts) {
@@ -297,10 +310,11 @@ static void display(int64_t t) {
             const unsigned char mark = levels[DOT];
             memcpy(levels, lit, LEDS);
             levels[DOT] = mark;
-        } else if (t < back + FADE) {
+        } else if (t < back + GAP + FADE) {
+            const int64_t since = t - back - GAP;
             for (int i = 0; i < LEDS; i++)
-                levels[i] = (unsigned char)(levels[i] * (t - back) / FADE);
-            by(t + 20);
+                levels[i] = (unsigned char)(since < 0 ? 0 : levels[i] * since / FADE);
+            by(since < 0 ? back + GAP : t + 20);
             light(levels);
             return;
         }
@@ -347,7 +361,6 @@ static void other(int64_t t) {
     const int64_t since = t - moved;
     forget();
     moved = t;
-    if (since < BURST) return;
     sure = false;
     late = since < PAUSE;
     if (!late || ours) learn(t);
@@ -377,8 +390,8 @@ static bool obey(unsigned char letter, uint32_t number, const unsigned char *dat
     if (letter == 'A') return keep(data, number);
     if (letter == 'S') {
         next = number;
-        limit = number >> 24 == 2 ? NEVER : t + (number >> 24) * SETTLE;
         yields = number >> 24 == 2;
+        limit = t + (yields ? GRACE : (number >> 24) * SETTLE);
     } else if (letter == 'P') show(outs + ONCE, number, t);
     else if (letter == 'V') {
         if (!number) said = 0;

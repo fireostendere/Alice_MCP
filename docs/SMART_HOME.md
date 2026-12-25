@@ -431,17 +431,20 @@ Other voice devices have Home Assistant's timers. Its built-in Russian sentences
 
 With `--lights` «Вега» shows there what stock Alice shows, at the same moments and for as long. What
 that is was recorded on one station of each model in the night of 2026-12-25 from the interfaces of
-the lights themselves, while Alice was asked with the volume at zero. **The program that repeats it
-has been tested only with files in place of the lights; no station has run it yet.**
+the lights themselves, while Alice was asked with the volume at zero. The program that repeats it
+has run on that Mini 3 in the same way, and what it drew there came within 0.07 s of what she draws.
+**No Mini 3 Pro has run it yet**, only files in place of its lights.
 
 | She | Ring | Button of a Mini 3 Pro | Display of a Mini 3 | Display of a Mini 3 Pro |
 |---|---|---|---|---|
 | listens | `alice_listening` | the same | `alice_listening` | the time |
-| has heard nothing | dark; a Mini 3 Pro first `alice_listening_out`, 0.4 s | the same | the time | the time |
+| has heard nothing | dark; a Mini 3 Pro first `alice_listening_out`, 0.4 s | the same | dark for 0.54 s, then the time | the time |
 | thinks | `alice_thinking`; a Mini 3 Pro is dark before that | the same at once | dark for 1 s, then `alice_thinking` | the time |
 | speaks | `alice_speaking`; a Mini 3 Pro as bright as her voice is loud | `alice_speaking` | `alice_speaking` | the time |
 | rings | `timer`, green | dark | `ringing` | `ringing` |
 
+- After her answer the display of a Mini 3 is dark for 0.54 s, too, before the time comes back; a
+  countdown is there at once.
 - These are the station's own files, read there when the satellite starts and kept only in memory:
   purple becomes cyan and as bright as it was, everything else keeps its colour. The display is as
   bright as Quasar has made the time for the light in the room.
@@ -452,11 +455,12 @@ has been tested only with files in place of the lights; no station has run it ye
   and goes in the same way, and the dot beside the time blinks twice and stays as long as one of them
   stands. In its last hour a timer counts down on the display, while the ring of a Mini 3 Pro,
   all green at first, goes out bit by bit; a paused one shows nothing.
-- **Eyes:** «ты супер», «молодец», «я тебя люблю» and the like make her shy, «покажи глазки» and
-  «подмигни» make her wink. She says a few words to that herself; elsewhere such phrases go to Home
-  Assistant and Alice.
+- **Eyes:** «ты супер», «молодец», «я тебя люблю» and the like make her shy; to «покажи глазки» and
+  «подмигни» she winks, glances around or looks happy, as it comes. She says a few words to that
+  herself; elsewhere such phrases go to Home Assistant and Alice.
 - A new volume is shown by Quasar, for which all this makes way for 2.25 s, and so it does for Alice
-  as soon as she begins to answer what «Вега» has handed over to her.
+  as soon as she begins to answer what «Вега» has handed over to her, 0.5–1.2 s after it. What she
+  draws on the display stays there until she puts the time back, a countdown of «Вега» or not.
 - One small program in the station's memory draws all this, beside Quasar and not through `led_util`.
   It ends with its connection or 15 s after the host's last word, and then leaves the lights dark and
   the time on the display. It needs `led.show`, `display.show` and the standing permission.

@@ -45,6 +45,19 @@ def local(ahead: float = 0) -> str:
     return f"{minute // 60 % 24:02}:{minute % 60:02}"
 
 
+class Minute:
+    """This one or the last one on the display, where the time stays as Quasar has written it."""
+
+    def __init__(self, level: int = 90, dot: bool = False) -> None:
+        self.level, self.dot = level, dot
+
+    def __eq__(self, there: object) -> bool:
+        return there in {segments(local(-ago), self.level, self.dot) for ago in (0, 60)}
+
+    def hex(self) -> str:
+        return segments(local(), self.level, self.dot).hex()
+
+
 class Station:
     """Its lights are files. Quasar, if it is one of these, writes there, too."""
 
@@ -85,7 +98,7 @@ class Station:
             struct.pack("<H", ms) + levels for ms, levels in frames)
         self.hears("A", len(data), data)
 
-    def shows(self, output: int, wanted: bytes, within: float = 1.0) -> float:
+    def shows(self, output: int, wanted: bytes | Minute, within: float = 1.0) -> float:
         """When it is there."""
         late = time.monotonic() + within
         while (there := self.sees(output)) != wanted:
@@ -142,8 +155,9 @@ def test_a_scene_goes_round_until_another_or_nothing_takes_its_place(station: St
     station.shows(BUTTON, bytes(range(18, 36)))
     station.shows(RING, bytes(48))
     station.shows(BUTTON, bytes(18))
-    # The time comes back a little later than all the rest goes.
-    assert 0.09 < station.shows(CLOCK, segments(local(), 90)) - began < 0.3
+    # The time comes back half a second after all the rest has gone.
+    station.stays(CLOCK, bytes(32).__eq__, 0.4)
+    assert 0.6 < station.shows(CLOCK, Minute()) - began < 0.85
 
 
 def test_the_light_of_a_voice_is_as_bright_as_the_voice(station: Station) -> None:
@@ -177,25 +191,25 @@ def test_a_drawing_goes_before_a_scene_and_before_the_time(station: Station) -> 
         else:
             assert 0.15 < station.shows(CLOCK, segments("88:88", 90)) - began < 0.25
         station.hears("S")
-        station.shows(CLOCK, segments(local(), 90))
+        station.shows(CLOCK, Minute())
         station.hears("P", 20)  # Without a scene it is shown as well,
         began = station.shows(CLOCK, segments("0  4", 90))
-        assert 0.1 < station.shows(CLOCK, segments(local(), 90)) - began < 0.35
+        assert 0.1 < station.shows(CLOCK, Minute()) - began < 0.35
     station.hears("P", 20)
     station.shows(CLOCK, segments("0  4", 90))
     station.hears("P")  # unless somebody ends it.
-    station.shows(CLOCK, segments(local(), 90), 0.12)
+    station.shows(CLOCK, Minute(), 0.12)
 
 
 def test_a_timer_counts_down_and_an_alarm_is_a_dot(station: Station) -> None:
     station.learns(2, RING, [(20, bytes([left] * 48)) for left in (200, 100, 50, 0)])
     station.hears("D", 1)
-    station.shows(CLOCK, segments(local(), 90, dot=True))
+    station.shows(CLOCK, Minute(90, dot=True))
     station.quasar(segments(local(), 30))  # Quasar shows a new minute, or the room gets dark.
-    station.shows(CLOCK, segments(local(), 30, dot=True))
+    station.shows(CLOCK, Minute(30, dot=True))
     station.hears("T", 8, struct.pack("<II", 3600_000 + 700, 7200_000))
     station.shows(RING, bytes([50] * 48))
-    station.stays(CLOCK, segments(local(), 30, dot=True).__eq__, 0.4)
+    station.stays(CLOCK, Minute(30, dot=True).__eq__, 0.4)
     station.shows(CLOCK, segments("59:59", 30), 2)
     began = station.shows(CLOCK, segments("59:58", 30), 1.2)
     station.quasar(segments(local(), 60))
@@ -208,7 +222,7 @@ def test_a_timer_counts_down_and_an_alarm_is_a_dot(station: Station) -> None:
     station.shows(CLOCK, segments("59:56", 60), 1.2)
     station.hears("T", 8, bytes(8))
     station.hears("D", 0)
-    station.shows(CLOCK, segments(local(), 60))
+    station.shows(CLOCK, Minute(60))
     station.shows(RING, bytes(48))
 
 
@@ -235,7 +249,59 @@ def test_quasar_shows_a_volume_and_alice_whatever_she_does(station: Station) -> 
     station.stays(RING, ours.__contains__, 0.2)
     station.ring.write_bytes(purple)
     station.stays(RING, purple.__eq__, 0.3)
-    station.shows(CLOCK, segments(local(), 90))
+    station.shows(CLOCK, Minute())
+
+
+@pytest.mark.parametrize("number", ["  40", "30  "])
+def test_what_quasar_has_put_back_itself_stays(station: Station, number: str) -> None:
+    """The volume when it has grown stands on the right, else on the left."""
+    station.learns(3, CLOCK, [(20, segments("88:88"))])
+    station.hears("S", 0x030000)
+    station.shows(CLOCK, segments("88:88", 90))
+    station.quasar(segments(number, 90))
+    station.stays(CLOCK, segments(number, 90).__eq__, 1)
+    station.hears("S")
+    station.stays(CLOCK, segments(number, 90).__eq__, 1.2)
+    station.quasar(segments(local(), 90))
+    station.stays(CLOCK, Minute().__eq__, 0.5)
+
+
+def test_what_alice_draws_stays_until_she_shows_the_time(station: Station) -> None:
+    """She writes to the display only when something changes there."""
+    for picture in segments("   4", 90, dot=True), segments("0  0", 90), bytes(32):
+        station.quasar(picture)
+        station.stays(CLOCK, picture.__eq__, 0.4)  # Her own «4°», and nobody else has anything.
+        station.quasar(segments(local(), 90))
+        station.hears("T", 8, struct.pack("<II", 599_000, 600_000))
+        late = time.monotonic() + 1
+        while station.clock() not in (count := {segments(f"09:{second}", 90)
+                                                for second in range(50, 60)}):
+            assert time.monotonic() < late
+        station.quasar(picture)
+        station.stays(CLOCK, picture.__eq__, 1.3)
+        station.quasar(segments(local(), 90))
+        late = time.monotonic() + 0.3
+        while station.clock() not in count:
+            assert time.monotonic() < late
+        # After a scene it is there at once.
+        station.learns(3, CLOCK, [(20, segments("88:88"))])
+        station.hears("S", 0x030000)
+        station.shows(CLOCK, segments("88:88", 90))
+        station.hears("S")
+        late = time.monotonic() + 0.2
+        while station.clock() not in count:
+            assert time.monotonic() < late
+        station.hears("T", 8, bytes(8))
+        station.shows(CLOCK, Minute())
+
+
+def test_alice_has_a_moment_to_begin(station: Station) -> None:
+    station.learns(3, RING, [(1000, b"\x07" * 48)])
+    station.hears("S", 3)
+    station.shows(RING, b"\x07" * 48)
+    station.hears("S", YIELDS)
+    station.stays(RING, (b"\x07" * 48).__eq__, 1.4)
+    station.shows(RING, bytes(48), 0.4)  # She has nothing to say.
 
 
 def test_what_quasar_puts_out_lights_again_at_once(station: Station) -> None:
@@ -267,7 +333,7 @@ def test_it_leaves_the_station_as_it_was(program: Path, tmp_path: Path, how: str
     else:
         station.hears("Q")
     assert station.process.wait(timeout=2) == 0
-    assert station.sees(RING) == bytes(48) and station.clock() == segments(local(), 90)
+    assert station.sees(RING) == bytes(48) and station.clock() == Minute()
 
 
 @pytest.mark.parametrize("letter, data", [
@@ -362,7 +428,7 @@ class Home:
         assert self.kept.said(said)
         self.wishes((vl.SPEAKS, "ready"))
 
-    def shows(self, ring: bytes, clock: bytes, within: float = 1.0) -> None:
+    def shows(self, ring: bytes, clock: bytes | Minute, within: float = 1.0) -> None:
         self.station.shows(self.output, ring, within)
         self.station.shows(CLOCK, clock, within)
 
@@ -374,11 +440,11 @@ def home(request: Any, program: Path, tmp_path: Path, monkeypatch: Any) -> Itera
     home.wishes((vl.LISTENS, "stop"))
     home.thread.join(5)
     assert not home.thread.is_alive()
-    home.shows(bytes(3 * home.leds), segments(local(), 90))
+    home.shows(bytes(3 * home.leds), Minute())
 
 
 def test_she_shows_what_alice_shows_there_in_cyan(home: Home) -> None:
-    dark, minute = bytes(3 * home.leds), segments(local(), 90)
+    dark, minute = bytes(3 * home.leds), Minute()
     home.wishes((vl.LISTENS, "guess"), (vl.LISTENS, "on"))
     home.shows(cyan(0x80, home.leds), minute if home.pro else segments("11:11", 90))
     home.wishes((vl.LISTENS, "off"), (vl.THINKS, "on"))
@@ -419,7 +485,7 @@ def test_the_weather_is_on_the_display_and_on_a_big_ring(home: Home) -> None:
     home.wishes((vl.SPEAKS, "off"))
     home.station.stays(CLOCK, segments(" -12", 90, True).__eq__, 0.3)  # It is shown to its end,
     home.wishes((vl.LISTENS, "on"))  # unless she listens on.
-    home.station.shows(CLOCK, segments(local() if home.pro else "11:11", 90))
+    home.station.shows(CLOCK, Minute() if home.pro else segments("11:11", 90))
 
 
 def test_timers_and_alarms_stand_on_the_display(home: Home) -> None:
@@ -434,12 +500,12 @@ def test_timers_and_alarms_stand_on_the_display(home: Home) -> None:
     home.keeps("поставь таймер на 2 часа")
     assert home.lights.news() == ("02:00", "")
     home.keeps("поставь первый таймер на паузу")
-    home.station.shows(CLOCK, segments(local(), 90, dot=True), 3)
+    home.station.shows(CLOCK, Minute(90, dot=True), 3)
     home.keeps("отмени все таймеры")
-    home.station.shows(CLOCK, segments(local(), 90), 3)
+    home.station.shows(CLOCK, Minute(), 3)
     home.keeps("разбуди меня в 7 утра")
     assert home.lights.news() == ("07:00", "") and home.lights.news() is None
-    home.station.shows(CLOCK, segments(local(), 90, dot=True), 3)
+    home.station.shows(CLOCK, Minute(90, dot=True), 3)
     home.keeps("отмени будильник")
 
 
@@ -448,12 +514,11 @@ def test_alice_gets_the_lights_when_she_begins(home: Home) -> None:
     home.station.shows(home.output, cyan(0x40, home.leds))
     home.wishes((vl.LISTENS, "linger"), (vl.THINKS, "linger"))
     home.station.stays(home.output, cyan(0x40, home.leds).__eq__, 0.2)
+    home.wishes((vl.THINKS, "off"))  # She needs a little longer than usual.
+    home.station.stays(home.output, cyan(0x40, home.leds).__eq__, 0.3)
     hers = PURPLE * home.leds
-    home.station.sees(home.output)
     (home.station.ring if home.pro else home.station.button).write_bytes(hers)
-    home.station.stays(home.output, hers.__eq__, 0.3)
-    home.wishes((vl.THINKS, "off"))
-    home.station.stays(home.output, hers.__eq__, 0.2)
+    home.station.stays(home.output, hers.__eq__, 0.5)
     (home.station.ring if home.pro else home.station.button).write_bytes(bytes(len(hers)))
 
 
@@ -484,7 +549,7 @@ def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
 def test_without_the_unpacker_the_display_keeps_the_time(home: Home, monkeypatch: Any) -> None:
     monkeypatch.setitem(sys.modules, "compression.zstd", None)
     home.wishes((vl.LISTENS, "on"))
-    home.shows(cyan(0x80, home.leds), segments(local(), 90))
+    home.shows(cyan(0x80, home.leds), Minute())
     assert home.failed == []
 
 
@@ -519,8 +584,9 @@ EYES = "A0 B0 F0 G0 A3 B3 F3 G3"
     ("11:11", False, {1300: "B0 C0 B1 C1 DH DL B2 C2 B3 C3", 2900: "B3 C3", 3265: "DEGREE",
                       3605: "", 3950: "DEGREE", 4300: None}),
     ("shy", True, {500: EYES, 1000: "A0 B0 A3 F3", 4000: EYES, 4500: "", 4800: None}),
-    ("eyes", False, {500: EYES, 1500: "A0 B0 F0 G0 G3", 2000: EYES, 3600: None}),
-    ("eyes", True, {500: EYES, 1100: "G0 G3", 1500: "A0 F0 A3 F3", 2000: "A0 B0 A3 B3",
+    ("wink", False, {500: EYES, 1500: "A0 B0 F0 G0 G3", 2000: EYES, 3600: None}),
+    ("happy", False, {500: EYES, 2000: "A0 B0 F0 A3 B3 F3", 4000: EYES, 4300: "", 4780: None}),
+    ("glances", True, {500: EYES, 1100: "G0 G3", 1500: "A0 F0 A3 F3", 2000: "A0 B0 A3 B3",
                     5500: EYES, 6540: None})])
 def test_a_drawing_comes_and_goes_as_on_alice(
     what: str, pro: bool, seen: dict[int, str | None],
@@ -562,8 +628,9 @@ def test_the_weather_has_a_temperature_and_a_sky(answer: str, picture: Any) -> N
 
 @pytest.mark.parametrize("said, eyes", [
     ("ты супер", "shy"), ("какая ты у меня умница", "shy"), ("я тебя очень люблю", "shy"),
-    ("молодец", "shy"), ("покажи глазки", "eyes"), ("подмигни мне", "eyes"), ("красивая", ""),
+    ("молодец", "shy"), ("покажи глазки", "glances happy wink"),
+    ("подмигни мне", "glances happy wink"), ("красивая", ""),
     ("люблю музыку", ""), ("покажи погоду", ""), ("молодец включи свет", "")])
 def test_praise_has_eyes_for_an_answer(said: str, eyes: str) -> None:
-    smile = vl.smile(said)
-    assert (smile[1][0] if smile else "") == eyes
+    smiles = [smile for _ in range(100) if (smile := vl.smile(said))]
+    assert {picture[0] for _, picture in smiles} == set(eyes.split())

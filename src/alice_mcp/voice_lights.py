@@ -14,6 +14,7 @@ import importlib
 import io
 import math
 import queue
+import random
 import re
 import select
 import struct
@@ -30,7 +31,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "a6dda1b091fe80662d8e958dbc10b58b3aacae7bc2bee97fa6afdf3d0e420430"
+LIGHTS_SHA256 = "9227e49ab44cfa76fdfe5cb448a0621379d7e16c2b4be06a4ad792a39c42532d"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -48,7 +49,8 @@ OUT = "alice_listening_out"  # Nobody has said anything.
 EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: ""}
 # Numbers of animations: those with a meaning for the station's program, the effects and the skies.
 VOICE, PASSED, FIRST, SKIES, DRAWING = 1, 2, 3, 10, 31
-# When a scene begins: in a moment unless another one comes, or once Quasar draws there itself.
+# When a scene begins: in a moment unless another one comes, or once Quasar draws there itself, at
+# the latest when Alice would have.
 LATER, YIELDS = 1 << 24, 2 << 24
 NEVER = 0xffff
 ALIVE_S, RETRY_S = 2.0, 30.0  # As in satellite.py.
@@ -74,6 +76,10 @@ GLANCES: list[Move] = [
         (at + 180, at + 180, BOTH if at == 4876 else
          "A0 A3 B0 B3" if (at - 976) % 1560 else "A0 A3 F0 F3", 255))),
     (5850, 5910, BOTH, 0), (5936, 5996, "G0 G3", 0), (6536, 6536, "", 0)]
+HAPPY: list[Move] = [
+    *OPENING, (835, 895, "G0 G3", 0), (3254, 3314, "G0 G3", 255),
+    (4094, 4154, BOTH, 0), (4174, 4234, "G0 G3", 0), (4780, 4780, "", 0)]
+FACES = {"shy": SHY, "wink": WINK, "glances": GLANCES, "happy": HAPPY}
 # A text comes in from the right, column by column, and leaves to the left.
 COLUMNS = ("DEGREE", "B3 C3", "A3 D3 G3", "E3 F3 B2 C2", "A2 D2 G2", "E2 F2", "DH DL", "B1 C1",
            "A1 D1 G1", "E1 F1 B0 C0", "A0 D0 G0", "E0 F0")
@@ -169,11 +175,9 @@ def drawn(moves: list[Move], *, waits: bool = False) -> Animation:
 
 
 def drawing(what: str, pro: bool) -> Animation:
-    """«4°», «14:35», her eyes when she is praised or when they are asked for."""
-    if what == "shy":
-        return drawn(SHY)
-    if what == "eyes":
-        return drawn(GLANCES if pro else WINK)
+    """«4°», «14:35» or her eyes."""
+    if what in FACES:
+        return drawn(FACES[what])
     weather = what.endswith("°")
     leaves = (5925 if pro else 2940) if weather else 1950
     lit = {f"{letter}{at}" for at, sign in enumerate(what.strip("°").replace(":", "").rjust(4))
@@ -201,7 +205,7 @@ def smile(said: str) -> tuple[str, Picture] | None:
     if PRAISE.fullmatch(said):
         return "Спасибо, мне очень приятно.", ("shy", "")
     if EYES.fullmatch(said):
-        return "Вот, смотрите.", ("eyes", "")
+        return "Вот, смотрите.", (random.choice(("wink", "glances", "happy")), "")
     return None
 
 
@@ -275,8 +279,10 @@ class Lights:
             self.lit[effect] = time.monotonic() + seconds
         elif item in {"off", "away"}:
             self.lit.pop(effect, None)
-        elif item == "linger" and self.scene == effect:  # Alice takes over.
+        elif item == "linger" and self.scene == effect:  # Alice takes over, whenever she begins.
             self._send(b"S", YIELDS)
+            self.lit.pop(effect, None)
+            self.scene = ""
 
     def _show(self) -> None:
         """The station is told what has changed."""

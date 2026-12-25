@@ -253,13 +253,13 @@ them without asking for them again. What another device sends there, like a phon
   and «хватит» of real people, from recordings of Golos and SOVA, this program heard 59, half of
   them 0.1 s and 0.3 s before their end; with noise 10 dB below the voice 55; over her own voice
   in a room 43, 35 and 15, when it was 10, 5 and 0 dB below; over the sound of an alarm, which
-  pauses four times in nine seconds, 60, 60, 59 and 59, when that was 10, 5, 0 and −5 dB below.
+  pauses four times in nine seconds, 59, 60, 60 and 59, when that was 10, 5, 0 and −5 dB below.
   The home's recognizer, which listened for them before, took 1.2–1.8 s. The words of her own
   answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
   be heard for 0.2 s. So of 34 minutes of her voice, full of such words, one answer ended itself
-  («сто подарков»), and 14 minutes of the alarm never did; in 44 minutes of other people's speech it heard 14 such words, and 12 of
-  them had been said. Nobody has tried this version aloud yet, and how much of her voice a
-  station's microphone still hears is not measured.
+  («сто подарков»), and 13 minutes of the alarm never did; in 44 minutes of other people's speech it
+  heard 14 such words, and 12 of them had been said. Nobody has tried this version aloud yet, and how
+  much of her voice a station's microphone still hears is not measured.
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
   20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
   station. That was compared in files, not by ear. On a Mini 1 the volume is not a part of the

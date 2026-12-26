@@ -76,7 +76,9 @@ SENSE = ("--threshold", "0.08", "--cooldown-ms", "700")
 # over and over. Told to expect the name it misses few, but may take «телега» for it: that lights
 # the ring, which goes dark again if nothing else confirms it. After that it is asked without the
 # hint, too; what it writes then may differ in a sound. Or most of the looks with the hint hear it.
-GLIMPSES = range(0, SECOND * 7 // 10, SECOND // 10)
+# Or one does, and the detector is this sure on the average of five steps; to propose it, 20 of
+# its 255 are enough.
+GLIMPSES, SURE = range(0, SECOND * 7 // 10, SECOND // 10), 77
 HINT, ALIKE = f"{WORD} :4", re.compile(r"[бвгм]?[еэ][гк]а|vega")
 # So the home's own is asked, too, if that has not heard it so long after the proposal; a name it
 # does not hear by then is asked about once more with what follows it.
@@ -1285,12 +1287,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         """If one of them does, the ring lights now: the sound that follows is kept, whenever
         the phrase begins."""
         heard = [hint for hint, glimpse in self.seen if glimpse.done() and glimpse.result()]
+        own = self.talking.is_set()  # She may have said something like it herself.
         if heard and not self.guessed:
             self.guessed = self.fed
-            if not self.talking.is_set():  # She may have said something like it herself.
+            if not own:
                 self.light.put("guess")
             self.peek("")
-        if "" in heard or len(heard) * 2 > len(GLIMPSES):
+        if "" in heard or len(heard) * 2 > len(GLIMPSES) or heard and not own and self.sure():
             self.known, self.naming, self.last = True, None, False
         elif self.naming is None or not self.naming.done():
             return
@@ -1315,6 +1318,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         elif self.last:
             self.refused += 1
             self.log("not confirmed", count=self.refused, lit=bool(self.guessed))
+
+    def sure(self) -> bool:
+        """Whether the detector is, too, about what it has proposed."""
+        claims = [sure for at, sure in self.claims if at > self.proposed[0] - SECOND // 2]
+        return any(sum(claims[at:at + 5]) >= SURE * 5 for at in range(len(claims)))
 
     def memory(self, start: int, end: int) -> bytes:
         """What sounded between these two moments of the detector's clock."""

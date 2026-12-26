@@ -1091,11 +1091,18 @@ def test_the_ring_waits_for_no_other_recognizer_if_the_small_one_hears_the_name(
     assert capfd.readouterr().err.count('"event": "wake"') == lights
 
 
-@pytest.mark.parametrize("times, known", [(3, False), (4, True)])
-def test_most_looks_of_the_small_recognizer_are_enough_for_her_name(
-    device: sat.Satellite, times: int, known: bool,
+@pytest.mark.parametrize("times, sure, talks, known", [
+    (3, 76, False, False), (4, 0, False, True), (1, 77, False, True), (0, 255, False, False),
+    (1, 255, True, False),  # She may have said something like it herself.
+])
+def test_most_looks_of_the_small_recognizer_or_one_and_a_sure_detector_are_enough_for_her_name(
+    device: sat.Satellite, times: int, sure: int, talks: bool, known: bool,
 ) -> None:
-    device.proposed.append(0)
+    device.proposed.append(sat.SECOND)
+    device.claims.extend((sat.SECOND + at, sure) for at in range(5))
+    device.claims.extend([(0, 255)] * 5)  # Of something long before that.
+    if talks:
+        device.talking.set()
     for _ in range(times):
         device.seen.append((sat.HINT, Future()))
         device.seen[-1][1].set_result(True)

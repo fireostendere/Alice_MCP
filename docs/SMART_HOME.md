@@ -173,19 +173,30 @@ them without asking for them again. What another device sends there, like a phon
   mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
   detector only proposes. Then `--ear`, told to expect the name, is asked about the last second,
   at once and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
-  «телега» for the name, too, so something else must confirm it before anything is sent: `--ear`
-  without the hint, a yes to four of its seven questions with the hint, or `--recognizer`, any
-  OpenAI-compatible `/v1/audio/transcriptions`, which is asked after 0.15 s, 0.3 s and 0.9 s, the
-  last time about the 2.2 s and the 1.4 s around that moment. If none does, the ring goes dark
-  again and the music has not stopped. The log has both moments (`wake`, `light_ms` and
-  `after_ms`, in milliseconds since the proposal).
-  Of 270 recordings of synthetic voices close by, the ring lit for 266, and `--ear` alone confirmed
-  259 within 0.6 s; with noise 10 dB below the voice 234 and 222. In 40 h of other people's speech
-  with 5200 proposals the ring lit 23 times, and `--ear` took four words for the name, which was
-  said there once. Of 160 recordings with words like «телега» and «полвека» it lit for 26 and 19
-  were taken for the name, eight of them the word «бега». How often a real voice is missed has not
-  been measured. Nothing is lost meanwhile: the command is sent from the end of the name on. While
-  `--recognizer` is down, `--ear` decides alone, and the log says so.
+  «телега» for the name, too, so something else must confirm it before anything is sent: a
+  detector that is almost four times as sure as it must be to propose, but not while she speaks
+  herself; `--ear` without the hint; its yes to four of the seven questions with the hint; or
+  `--recognizer`, any OpenAI-compatible `/v1/audio/transcriptions`, which is asked after 0.15 s,
+  0.3 s and 0.9 s, the last time about the 2.2 s and the 1.4 s around that moment. If none does,
+  the ring goes dark again and the music has not stopped. The log has both moments (`wake`,
+  `light_ms` and `after_ms`, in milliseconds since the proposal).
+  Of 270 recordings of synthetic voices close by, the ring lit for 266, and 265 were confirmed
+  within 0.9 s without `--recognizer`; with noise 10 dB below the voice 234 and 230. In 67 h of
+  other people's speech with 7600 proposals the ring lit 28 times, and eight words were taken for
+  the name, which was said there once. Of 160 recordings with words like «телега» and «полвека» it
+  lit for 26 and 20 were taken for the name, eight of them the word «бега». Nothing is lost
+  meanwhile: the command is sent from the end of the name on. While `--recognizer` is down, the
+  other three decide, and the log says so.
+- **Called from another room she is missed more often.** On 2026-12-26 a Mini 3 said 47 phrases
+  with the name aloud, by many synthetic voices, and the microphones of the other two stations, in
+  two other rooms, were recorded: 17 dB softer there than its owner at a usual distance from one,
+  and without the lows. This program, on the home's own mini PC, took 24 and 27 of them for the
+  name, and at least one of the two did so for 32. Before the detector's sureness counted that was
+  22, 26 and 30, the ring lit and went dark again 5 times instead of once, and the name was
+  confirmed 0.36 s and 0.26 s after the proposal, half of the time, instead of 0.20 s and 0.11 s.
+  The same question asked of stock Alice and of «Вега» by 15 voices each, twice, was answered by
+  at least one station 22 and 16 times of 30, still without that. How often a real voice is
+  missed has not been measured.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did

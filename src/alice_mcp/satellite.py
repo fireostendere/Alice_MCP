@@ -1327,15 +1327,15 @@ class Satellite(socketserver.ThreadingTCPServer):
         """If one of them does, the ring lights now: the sound that follows is kept, whenever
         the phrase begins."""
         seen = [(hint, glimpse.result()) for hint, glimpse in self.seen if glimpse.done()]
-        proof = sum(sure for hint, sure in seen if not hint) >= 1
+        proof = sum(sure for hint, sure in seen if not hint)
         heard = sum(sure > 0 for hint, sure in seen if hint)
         own = self.talking.is_set()  # She may have said something like it herself.
-        if heard and not (self.guessed or proof):
+        if heard and not (self.guessed or proof >= 1):
             self.guessed = self.fed
             if not own:
                 self.light.put("guess")
             self.peek("")
-        if proof or heard * 2 > len(GLIMPSES) or heard and not own and self.sure():
+        if proof >= 1 or heard * 2 > len(GLIMPSES) or heard and not own and self.sure():
             self.known, self.naming, self.last = True, None, False
         elif self.naming is None or not self.naming.done():
             return
@@ -1368,7 +1368,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 for name, at in (("after_ms", self.fed), ("light_ms", lit))})
         elif self.last:
             self.refused += 1
-            self.log("not confirmed", count=self.refused, lit=bool(self.guessed))
+            self.log("not confirmed", count=self.refused, lit=bool(self.guessed),
+                     proof=round(proof, 4))
 
     def sure(self) -> bool:
         """Whether the detector is, too, about what it has proposed."""

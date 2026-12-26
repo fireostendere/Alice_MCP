@@ -1129,7 +1129,7 @@ def test_a_judge_of_her_name_needs_no_recognizer(
     assert device.asking is sure and not device.proposed
     assert looks == [1300, 1400, 1600, 1600][:len(proof)]
     assert room.asked == [] and sat.HINT not in hints
-    assert ("wake" if sure else "not confirmed") in capfd.readouterr().err
+    assert ('"wake"' if sure else '"proof": 0.9') in capfd.readouterr().err  # How near it was.
     assert sure or hub.quiet()
 
 

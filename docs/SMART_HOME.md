@@ -184,7 +184,9 @@ them without asking for them again. What another device sends there, like a phon
   came through an invented room, as from a television, where the way without it was wrong 27
   times. Nothing is lost meanwhile: the command is sent from the end of the name on, and of 480
   synthetic phrases with and without a pause after the name, in noise, too, 464 were written down
-  word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal).
+  word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal),
+  and of a proposal that was refused how near it came to a yes (`not confirmed`, `proof`, 1 being
+  enough).
 - **Without `--judge`** `--ear`, told to expect the name, is asked about the last second, at once
   and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
   «телега» for the name, too, so something else must confirm it before anything is sent: a

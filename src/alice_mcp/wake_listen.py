@@ -48,7 +48,7 @@ MODES = frozenset({"vosk", "mww", "either", "both"})
 MWW_PINS = {"ft": "f8648a5c71c4382407f43a8a09b2edab0014d401ac02b2a01d9f0fe6205d059f",
             "old": "1978896141e666ee53368d590e9daa31bfb69c020bee61904ed5b2a46a5c0a23",
             # «Вега» for satellite.py, which asks a recognizer to confirm what it proposes.
-            "vega": "74c6503ed97aba04e7b36178609b770cf9c7b0311c854f01f9c3d7c5e6cd748b"}
+            "vega": "bb749054818e5d70a0476b81815b0ac749a924892ce0cdde8e1eec9e58c44fb9"}
 MAX_UTTERANCE_S = 8.0  # Vosk transcript kept until its endpoint, at most this long.
 ORPHAN_MS = 9000  # An mww hit no utterance claimed by then fires without a transcript.
 ROTATE_MS = 600_000  # A fresh mww process every 10 min of audio (its own bound is 700 s).

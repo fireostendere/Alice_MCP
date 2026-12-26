@@ -71,12 +71,12 @@ SPELLED = {"вега", "vega"}  # GigaAM-v4 writes it either way.
 SECOND = wl.RATE * 2  # Bytes of microphone audio.
 # A short name: a detector that never misses it is often wrong. This one is set to propose
 # too much, and a recognizer hears the same moment before anybody wakes.
-SENSE = ("--threshold", "0.08", "--cooldown-ms", "700")
+SENSE = ("--threshold", "0.02", "--cooldown-ms", "700")
 # So that the ring answers at once, the small one in this process is asked about the last second
 # over and over. Told to expect the name it misses few, but may take «телега» for it: that lights
 # the ring, which goes dark again if nothing else confirms it. After that it is asked without the
 # hint, too; what it writes then may differ in a sound. Or most of the looks with the hint hear it.
-# Or one does, and the detector is this sure on the average of five steps; to propose it, 20 of
+# Or one does, and the detector is this sure on the average of five steps; to propose it, 5 of
 # its 255 are enough.
 GLIMPSES, SURE = range(0, SECOND * 7 // 10, SECOND // 10), 77
 HINT, ALIKE = f"{WORD} :4", re.compile(r"[бвгм]?[еэ][гк]а|vega")
@@ -86,11 +86,18 @@ LOOKS = SECOND * 3 // 20, SECOND * 3 // 10
 BEFORE, AFTER = SECOND * 3 // 2, SECOND * 7 // 10
 AGAIN = SECOND * 4 // 5  # Without this first part it is asked again: one cut may be misheard.
 WAIT = AFTER + SECOND // 5  # Until the detector is as sure as it gets of a name that late.
+# Or a model that was trained for this name alone is the judge. So long after the proposal it hears
+# so much of the last sound, and needs no recognizer beside it. The odds of its answers add up: one
+# alone must be so sure, two may each be a little less.
+JUDGES, JUDGED = (0, SECOND // 10, SECOND * 3 // 10, SECOND // 2), SECOND * 8 // 5
+CERTAIN = 0.977
 ASK_S = 3.0  # The microphone's backlog holds far more than a recognizer that hangs this long.
 # From this much before the detection on, a command said in the same breath is whole and the
 # name is gone.
 LEAD = SECOND // 10
-ONCE_S = 0.5  # Two stations have heard one call if they have heard it so close together.
+# Two stations have heard one call if they have heard it so close together: a detector may slip half
+# a second before the name.
+ONCE_S = 1.0
 OWN_DB = 20  # One that speaks or rings hears less of it, and is most likely the one that is meant.
 CHUNK = 2048  # 64 ms of audio a message, as other satellites send.
 PHRASE_S = 20  # Home Assistant ends a phrase within 15 s; one it never ends stops here.
@@ -303,6 +310,24 @@ def small_recognizer(folder: Path) -> Callable[..., tuple[str, float]]:
     return hears
 
 
+def trained_judge(model: Path) -> Callable[[bytes], float]:
+    """What a sound adds to the proof that somebody calls her at its end, 1 being enough, says this
+    model for the ONNX Runtime: samples from -1 to 1 in, how sure it is out
+    (docs/MICRO_WAKE_WORD.md)."""
+    runtime, numpy = map(importlib.import_module, ("onnxruntime", "numpy"))
+    options = runtime.SessionOptions()
+    options.intra_op_num_threads = 3
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    net = runtime.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
+
+    def calls(pcm: bytes) -> float:
+        samples = numpy.frombuffer(pcm[-JUDGED:].rjust(JUDGED, b"\0"), "<i2").astype("float32")
+        sure = min(float(net.run(None, {"sound": samples[None] / 32768})[0][0]), 0.9999)
+        return sure / (1 - sure) * (1 - CERTAIN) / CERTAIN
+
+    return calls
+
+
 def synthesized(address: tuple[str, int], text: str) -> Iterator[tuple[int, bytes]]:
     """This text in the voice of the home, a Wyoming service like the hub's, as it is made: rate
     and PCM."""
@@ -362,11 +387,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                  chime: tuple[int, bytes], state: Path, relay: str,
                  people: owners.Owners | None = None, refers: bool = False,
                  lights: Callable[[alarms.Alarms, Callable[[Exception], None]],
-                                  vl.Lights] | None = None) -> None:
+                                  vl.Lights] | None = None,
+                 judge: Callable[[bytes], float] | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
         self.recognized, self.quick, self.synthesized = recognized, quick, synthesized
+        self.judge = judge  # If there is one, it alone tells whether that was the name.
         self.chime = chime  # The rate and sound of a ring.
         self.relay = relay  # The hub's webhook for what station_commands says to Alice.
         # Whether she is asked what the hub does not understand: this, whose regret is dropped.
@@ -388,9 +415,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.mww: Any = None
         self.fed = 0  # Bytes given to this detector: the clock its times count from.
         self.recent = bytearray()
+        self.over = -KEPT  # Up to there, on that clock, the last call was heard.
         self.proposed: list[int] = []  # Where the detector heard the name, on that clock.
         self.glimpses: list[int] = []  # When the small recognizer is asked about it,
-        self.seen: list[tuple[str, Future[bool]]] = []  # what it says to which hint,
+        self.seen: list[tuple[str, Future[float]]] = []  # what it says to which hint,
         self.looks: list[int] = []  # and when the home's own is asked.
         # That is asked one thing at a time. The microphone waits for no answer: a word that ends
         # everything may come meanwhile,
@@ -1225,7 +1253,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def close_detector(self) -> None:
         if self.mww is not None:
             self.mww.close()
-        self.mww, self.fed, self.words = None, 0, (0, 0, "")
+        self.mww, self.fed, self.words, self.over = None, 0, (0, 0, ""), -KEPT
         self.forget()
         self.claims.clear()
 
@@ -1270,18 +1298,21 @@ class Satellite(socketserver.ThreadingTCPServer):
                 break
         return start
 
-    def glimpse(self, pcm: bytes, hint: str) -> bool:
-        """Whether the small recognizer hears the name there."""
+    def glimpse(self, pcm: bytes, hint: str) -> float:
+        """What the judge or the small recognizer adds to the proof that this is the name."""
         try:
-            said = self.quick(pcm, hint)[0]
+            if self.judge:
+                return self.judge(pcm)
+            said = self.quick(pcm[-SECOND:], hint)[0]
             return _calls(said) if hint else any(map(ALIKE.fullmatch, _spoken(said)))
         except Exception as error:
-            self.log("small recognizer failed", error=type(error).__name__)
+            self.log("judge failed" if self.judge else "small recognizer failed",
+                     error=type(error).__name__)
             return False
 
     def peek(self, *hints: str) -> None:
-        """It is asked about the last second, with each of these hints."""
-        pcm = bytes(self.recent[-SECOND:])
+        """It is asked about the last sound, with each of these hints."""
+        pcm = self.since(self.fed - JUDGED, self.fed)
         self.seen += [(hint, self.asker.submit(self.glimpse, pcm, hint)) for hint in hints]
 
     def look(self, *cuts: bytes) -> None:
@@ -1294,14 +1325,16 @@ class Satellite(socketserver.ThreadingTCPServer):
     def answered(self) -> None:
         """If one of them does, the ring lights now: the sound that follows is kept, whenever
         the phrase begins."""
-        heard = [hint for hint, glimpse in self.seen if glimpse.done() and glimpse.result()]
+        seen = [(hint, glimpse.result()) for hint, glimpse in self.seen if glimpse.done()]
+        proof = sum(sure for hint, sure in seen if not hint) >= 1
+        heard = sum(sure > 0 for hint, sure in seen if hint)
         own = self.talking.is_set()  # She may have said something like it herself.
-        if heard and not self.guessed:
+        if heard and not (self.guessed or proof):
             self.guessed = self.fed
             if not own:
                 self.light.put("guess")
             self.peek("")
-        if "" in heard or len(heard) * 2 > len(GLIMPSES) or heard and not own and self.sure():
+        if proof or heard * 2 > len(GLIMPSES) or heard and not own and self.sure():
             self.known, self.naming, self.last = True, None, False
         elif self.naming is None or not self.naming.done():
             return
@@ -1314,8 +1347,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.looks.clear()  # The next name should not wait behind these.
                 return
         if self.known:
+            self.over = self.fed
             at = self.surest(self.proposed[0], self.fed)
-            called = peaks(self.memory(at - SECOND * 9 // 20, at))
+            called = peaks(self.memory(at - SECOND * 9 // 20, self.fed))
             self.level = (sorted(called)[-6:] or [0])[0]
             loud = loudness.called(self.controller.station(self.station_id).model, self.level)
             if self.talking.is_set() or self.alarms.ringing:
@@ -1355,6 +1389,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         """What sounded between these two moments of the detector's clock."""
         past = len(self.recent) - self.fed
         return bytes(self.recent[max(0, start + past):max(0, end + past)])
+
+    def since(self, start: int, end: int) -> bytes:
+        """The same without the last call: the detector may propose one name twice, and whoever
+        hears it again takes it for another."""
+        return self.memory(max(start, self.over), end)
 
     def loud(self, part: int, start: int, end: int) -> bool:
         """Whether something there was over that part of the name."""
@@ -1413,8 +1452,10 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.claims.append((event[2] * SECOND // 1000, event[3]))
             elif event[:2] == ("wake", MODEL) and not (self.known or self.asking):
                 self.proposed.append(event[2] * SECOND // 1000)
-                self.glimpses += [self.proposed[-1] + after for after in GLIMPSES]
-                self.looks += [self.proposed[-1] + after for after in LOOKS]
+                self.glimpses += [self.proposed[-1] + after
+                                  for after in (JUDGES if self.judge else GLIMPSES)]
+                if not self.judge:
+                    self.looks += [self.proposed[-1] + after for after in LOOKS]
                 self.name = self.proposed[0]
         hub = self.hub
         if hub is None:  # A ring may listen now, but not for her name.
@@ -1422,7 +1463,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return
         if self.glimpses and self.fed >= self.glimpses[0]:
             self.glimpses = [at for at in self.glimpses if at > self.fed]
-            self.peek(HINT, *([""] if self.guessed else []))
+            self.peek(*([""] if self.judge else [HINT, ""] if self.guessed else [HINT]))
         self.answered()
         if self.known:
             self.farther()  # One that is nearer may know it a little later.
@@ -1433,7 +1474,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 and self.fed - self.proposed[0] < WAIT):
             due = [at for at in self.looks if at <= self.fed]
             del self.looks[:len(due)]
-            self.look(bytes(self.recent[-(self.fed - due[-1] + SECOND):]))
+            self.look(self.since(due[-1] - SECOND, self.fed))
         ended, self.ended = self.ended, ""
         if ended and (self.proposed or self.asking and not self.replying):
             self.silence()
@@ -1443,11 +1484,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.do(hub, ended)
         if (self.naming is None and self.proposed
                 and self.fed - self.proposed[-1 if self.known else 0] >= WAIT):
-            since, end = self.fed - self.proposed[0], self.proposed[-1] + WAIT
+            first, end = self.proposed[0], self.proposed[-1] + WAIT
             if not (self.known or self.last):
                 self.last = True
-                cut = bytes(self.recent[-(since + BEFORE):-(since - AFTER)])
-                self.look(cut, cut[AGAIN:])
+                cut = self.since(first - BEFORE, first + AFTER)
+                self.look(*(() if self.judge else (cut, cut[AGAIN:])))
             if self.naming is None:
                 self.last = False
                 at = self.proposed.pop(0)
@@ -1608,6 +1649,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ear", required=True, type=Path, metavar="FOLDER",
                         help="A small Russian recognizer for sherpa-onnx: it hears «стоп» and the "
                              "like at once (docs/SMART_HOME.md)")
+    parser.add_argument("--judge", type=Path, metavar="MODEL",
+                        help="A larger model for the ONNX Runtime that was trained for the name "
+                             "alone: with it no recognizer is asked about the name "
+                             "(docs/MICRO_WAKE_WORD.md)")
     parser.add_argument("--voice", required=True, type=_pair, metavar="HOST=PORT",
                         help="The home's own Wyoming speech synthesis: it answers for alarms")
     parser.add_argument("--ring", required=True, type=Path, metavar="WAV",
@@ -1645,19 +1690,22 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(_reason(error))
     try:
         quick = small_recognizer(args.ear)
+        judge = args.judge and trained_judge(args.judge)
+        if judge:
+            judge(b"")
         people = None if args.owners is None else owners.Owners(
             args.state / "owners.json", *owners.model(args.owners),
             lambda event, **fields: print(json.dumps({"event": event, **fields}),
                                           file=sys.stderr, flush=True))
     except Exception:
-        parser.error("A speech model cannot be used; both need alice-mcp[voices]")
+        parser.error("A speech model cannot be used; all need alice-mcp[voices]")
     devices = [Satellite((args.listen, port), controller, alias, client,
                          voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
-                         shows.get(alias))
+                         shows.get(alias), judge)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

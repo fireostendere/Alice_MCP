@@ -1111,6 +1111,75 @@ def test_most_looks_of_the_small_recognizer_or_one_and_a_sure_detector_are_enoug
     assert device.known is known
 
 
+@pytest.mark.parametrize("proof, sure", [
+    ((0, 0, 1), True), ((0, 0.6, 0.5), True), ((0.3, 0, 0.3, 0.3), False)])  # At each look.
+def test_a_judge_of_her_name_needs_no_recognizer(
+    room: Room, device: sat.Satellite, hub: Hub, proof: tuple[float], sure: bool, capfd: Any,
+) -> None:
+    looks: list[int] = []  # How many milliseconds it hears each time,
+    hints: set[str] = set()  # and what the small recognizer is told to expect.
+    device.judge = lambda pcm: looks.append(len(pcm) // 32) or proof[len(looks) - 1]
+    device.quick = lambda pcm, hint="": hints.add(hint) or room.quick(pcm, hint)
+    room.fires, room.sounds = [1300], {500: "вега"}
+    heard, _ = listening(room, hub)
+    spoken(heard, (1600, 500))
+    room.shows("ready", *(["on"] if sure else []))  # It is no guess that lights the ring.
+    spoken(heard, (700, 100))
+    assert device.asking is sure and not device.proposed
+    assert looks == [1300, 1400, 1600, 1600][:len(proof)]
+    assert room.asked == [] and sat.HINT not in hints
+    assert ("wake" if sure else "not confirmed") in capfd.readouterr().err
+    assert sure or hub.quiet()
+
+
+@pytest.mark.parametrize("judged", [True, False])
+def test_a_call_is_heard_only_once(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, judged: bool,
+) -> None:
+    monkeypatch.setattr(sat, "ONCE_S", 2)
+    monkeypatch.setattr(sat.Satellite, "calls", {"hall": (time.monotonic(), 0)})  # Answers it.
+    given: list[int] = []  # How many milliseconds they hear, one after the other.
+
+    def hears(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        given.append(len(pcm) // 32)
+        return "вега" if len(given) <= 2 - judged else "", 0.0
+
+    device.quick, device.judge = hears, (lambda pcm: bool(hears(pcm)[0])) if judged else None
+    room.fires, room.verdicts = [1000], [False] * 4
+    heard, _ = listening(room, hub)
+    spoken(heard, (1100, 500))
+    assert given == ([1000] if judged else [1000, 1000]) and not device.proposed
+    device.mww.at = 1700  # A sensitive detector proposes the same name again.
+    spoken(heard, (1700, 100))
+    # Without a judge the call was known only by a second question, 10 ms later.
+    assert given[2 - judged:][:2] == ([700, 800] if judged else [690, 790])
+    assert all(len(pcm) // 32 <= at for pcm, at in zip(room.asked, (850, 1000, 1400), strict=False))
+    assert hub.quiet()
+
+
+def test_a_judge_must_be_sure_of_the_last_sound(monkeypatch: Any) -> None:
+    numpy = pytest.importorskip("numpy")
+    given: list[Any] = []
+
+    class Session:
+        def __init__(self, model: str, options: Any, providers: list[str]) -> None:
+            assert (model, providers) == ("name.onnx", ["CPUExecutionProvider"])
+
+        def run(self, outputs: None, sounds: dict[str, Any]) -> list[Any]:
+            given.append(sounds["sound"])
+            sure = {-0.5: 0.978, -0.25: 0.976, 0: 1}[float(given[-1][0, -1])]
+            return [numpy.array([sure], "float32")]
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(
+        InferenceSession=Session, SessionOptions=lambda: SimpleNamespace(
+            add_session_config_entry=lambda key, value: None)))
+    calls = sat.trained_judge(Path("name.onnx"))
+    assert calls(tone(2000, 16384)) > 1 > calls(tone(100, 8192)) > 0.9
+    assert calls(tone(100, 0)) > 100
+    assert [sound.shape for sound in given] == [(1, sat.JUDGED // 2)] * 3
+    assert given[1][0, 0] == 0 and given[1][0, -1600] == 0.25  # Silence before a short one.
+
+
 @pytest.mark.parametrize("late", [False, True])  # Whether the other one knows it later.
 @pytest.mark.parametrize("loud, ago, answers", [
     (-25, 0, False), (-35, 0, True), (-25, 5, True)])  # Nearer, farther, and another call.
@@ -1145,7 +1214,8 @@ def test_whoever_calls_a_station_that_sounds_means_that_one(
     device.recent += tone(2200, 1000)
     device.fed = len(device.recent)
     device.proposed.append(sat.SECOND * 2)
-    monkeypatch.setattr(sat.Satellite, "calls", {"hall": (time.monotonic() - 0.2, -25)})
+    # Its detector slipped earlier than this one: 0.6 s lie between them.
+    monkeypatch.setattr(sat.Satellite, "calls", {"hall": (time.monotonic() - 0.8, -25)})
     if sounds == "an answer":
         device.talking.set()
     elif sounds:
@@ -1156,20 +1226,22 @@ def test_whoever_calls_a_station_that_sounds_means_that_one(
     assert device.known is bool(sounds)
 
 
+@pytest.mark.parametrize("again", [True, False])  # Whether the detector then heard the name.
 def test_how_loud_she_was_called_is_not_taken_from_a_slip_before_the_name(
-    device: sat.Satellite,
+    device: sat.Satellite, again: bool,
 ) -> None:
-    slip, name = sat.SECOND // 2, sat.SECOND * 2
+    slip, name = sat.SECOND * (1 if again else 3) // 2, sat.SECOND * 2
     device.recent += tone(1500, 10) + tone(700, 1000)
     device.fed = len(device.recent)
-    device.proposed += [slip, name]
-    device.claims.extend([(slip, 25), (sat.SECOND, 0), (name, 200)])
+    device.proposed += [slip, name] if again else [slip]
+    device.claims.extend(
+        [(slip, 25), (sat.SECOND, 0), (name, 200)] if again else [(slip, 25), (name, 30)])
     device.seen.append(("", Future()))
     device.seen[-1][1].set_result(True)
     device.answered()
     at, loud = device.calls["kitchen"]
     assert device.known and device.level == 1000 and round(loud) == -30
-    assert time.monotonic() - at == pytest.approx(0.2, abs=0.1)
+    assert time.monotonic() - at == pytest.approx(0.2 if again else 0.7, abs=0.1)
 
 
 def test_nobody_is_asked_about_a_sound_that_is_gone(room: Room, device: sat.Satellite) -> None:
@@ -1389,7 +1461,9 @@ def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
     room.shows()  # Nothing of all this was asked of the other lights.
 
 
-def test_only_a_station_with_a_display_gets_its_lights(monkeypatch: Any) -> None:
+def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
+    monkeypatch: Any,
+) -> None:
     monkeypatch.setenv("ALICE_MCP_INVENTORY", "/PRIVATE/inventory.json")
     monkeypatch.setenv("ALICE_MCP_ALLOW_WRITES", "1")
     models = {"kitchen": "station-mini", "study": "station-mini3-pro"}
@@ -1398,19 +1472,21 @@ def test_only_a_station_with_a_display_gets_its_lights(monkeypatch: Any) -> None
     monkeypatch.setattr(sat, "read_pinned", lambda path, pin, most: pin.encode())
     monkeypatch.setattr(sat, "_chime", lambda path: CHIME)
     monkeypatch.setattr(sat, "small_recognizer", lambda folder: None)
+    monkeypatch.setattr(sat, "trained_judge", lambda model: str)
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-1]) or SimpleNamespace(
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-2:]) or SimpleNamespace(
         start=lambda: None, stop=lambda: None, join=lambda: None))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
               "--ring", "/x", "kitchen=10701", "study=10702"]
-    assert sat.main(common) == 0 and made == [None, None]
-    assert sat.main(["--lights", "/x", *common]) == 0
-    assert made[2] is None and made[3].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
+    assert sat.main(common) == 0 and made == [(None, None)] * 2
+    assert sat.main(["--lights", "/x", "--judge", "/x", *common]) == 0
+    assert made[2] == (None, str) and made[3][1] is str
+    assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:

@@ -110,6 +110,7 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --player /PRIVATE/voice-player-armhf --lights /PRIVATE/voice-lights-armhf \
   --mww /PRIVATE/mww-detect-vega \
   --recognizer http://localhost:10306/v1/audio/transcriptions \
+  --judge /PRIVATE/vega.onnx \
   --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
   --ring /PRIVATE/timer.wav --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
@@ -155,6 +156,11 @@ for file in am/encoder.int8.onnx am/decoder.onnx am/joiner.int8.onnx lang/tokens
 done
 ```
 
+`--judge` may be left out. It is a larger model that was trained for her name alone, with the
+encoder of GigaAM-v4 inside
+([how it is made](MICRO_WAKE_WORD.md#the-judge-2026-12-26)). The process then needs 0.6 GB of
+memory instead of 0.1 GB.
+
 In Home Assistant add *Wyoming Protocol* once per port (host `localhost`), then give each
 device its area: «включи свет» means the area of the station that heard it. Every device
 has its own microphone switch, Assist pipeline choice and microphone gain.
@@ -171,44 +177,43 @@ them without asking for them again. What another device sends there, like a phon
   timer rings.
 - **Two steps hear the name.** A short word cannot be both rarely missed and rarely
   mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
-  detector only proposes. Then `--ear`, told to expect the name, is asked about the last second,
-  at once and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
+  detector only proposes, in other people's talk 150 to 560 times an hour. Then `--judge` hears
+  the last 1.6 s, at once and 0.1, 0.3 and 0.5 s later, and once its answers add up to a yes the
+  ring lights. It was never wrong in 52 h of other people's speech as it was recorded, in 1.8 h of
+  music and household sounds and in 0.6 h of her own voice, and 13 times in 30 h of speech that
+  came through an invented room, as from a television, where the way without it was wrong 27
+  times. Nothing is lost meanwhile: the command is sent from the end of the name on, and of 480
+  synthetic phrases with and without a pause after the name, in noise, too, 464 were written down
+  word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal).
+- **Without `--judge`** `--ear`, told to expect the name, is asked about the last second, at once
+  and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
   «телега» for the name, too, so something else must confirm it before anything is sent: a
-  detector that is almost four times as sure as it must be to propose, but not while she speaks
+  detector that is fifteen times as sure as it must be to propose, but not while she speaks
   herself; `--ear` without the hint; its yes to four of the seven questions with the hint; or
   `--recognizer`, any OpenAI-compatible `/v1/audio/transcriptions`, which is asked after 0.15 s,
   0.3 s and 0.9 s, the last time about the 2.2 s and the 1.4 s around that moment. If none does,
-  the ring goes dark again and the music has not stopped. The log has both moments (`wake`,
-  `light_ms` and `after_ms`, in milliseconds since the proposal).
-  Of 270 recordings of synthetic voices close by, the ring lit for 266, and 265 were confirmed
-  within 0.9 s without `--recognizer`; with noise 10 dB below the voice 234 and 230. In 67 h of
-  other people's speech with 7600 proposals the ring lit 28 times, and eight words were taken for
-  the name, which was said there once. Of 160 recordings with words like «телега» and «полвека» it
-  lit for 26 and 20 were taken for the name, eight of them the word «бега». Nothing is lost
-  meanwhile: the command is sent from the end of the name on. While `--recognizer` is down, the
-  other three decide, and the log says so.
-- **Called from another room she is missed more often.** On 2026-12-26 a Mini 3 said 47 phrases
-  with the name aloud, by many synthetic voices, and the microphones of the other two stations, in
-  two other rooms, were recorded: 17 dB softer there than its owner at a usual distance from one,
-  and without the lows. This program, on the home's own mini PC, took 24 and 27 of them for the
-  name, and at least one of the two did so for 32. Before the detector's sureness counted that was
-  22, 26 and 30, the ring lit and went dark again 5 times instead of once, and the name was
-  confirmed 0.36 s and 0.26 s after the proposal, half of the time, instead of 0.20 s and 0.11 s.
-  The same question asked of stock Alice and of «Вега» by 15 voices each, twice, was answered by
-  at least one station 22 and 16 times of 30, still without that. How often a real voice is
-  missed has not been measured.
+  the ring goes dark again and the music has not stopped (`light_ms` in the log is when it was
+  lit). So 270 synthetic phrases woke her in 99 % close by and in 79 % with noise 5 dB below the
+  voice, the judge in 97 % and 90 %; words like «телега» and «полвека» did in 12–18 % and 0–3 %.
+  While `--recognizer` is down, the other three decide, and the log says so.
+- **Called from another room she is missed more often.** On 2026-12-26 two stations said 47
+  phrases each with the name aloud, by many synthetic voices, and the microphones of the other two,
+  in two other rooms, were recorded: 17 dB softer than their owner at a usual distance, and
+  without the lows. This program, on the home's own mini PC, took 71 of the 94 calls at one
+  station at least; with the first detector and no judge it was 45. The same question asked of
+  stock Alice and of «Вега» by 15 voices each, twice, had been answered by at least one station 22
+  and 16 times of 30, before all this. How often a real voice is missed has not been measured.
 - **Of several stations that hear one call only the nearest answers, as stock Alice's do.** Each
   notes how loud it was called (`loud` in the log), and one that was called softer than another
-  within the same half second goes dark as soon as both know the name. Home Assistant hears
+  within the same second goes dark as soon as both know the name. Home Assistant hears
   nothing of it, for a phrase begins only 0.9 s after the detector's proposal. Without this the
   first to propose answered, by some 20 ms, wherever it stood. How much softer each model hears
   the same voice (`CALLED` in `loudness.py`) comes from recordings of stations that spoke to each
   other; it is good to some 5 dB, which is enough between rooms but may choose either of two
   stations in one room. One that speaks or rings itself counts as 20 dB louder: it hears a voice
-  worse meanwhile, and it is most likely the one to be silenced. Given the recorded calls of the
-  last point again, one station gave way 24 times, each time to one that did begin, and its ring
-  went dark within 0.1 s of its own yes. A station that knows the name only after another has
-  begun, as happened twice there, is still refused by Home Assistant.
+  worse meanwhile, and it is most likely the one to be silenced. None of the recorded calls of the
+  last point was answered by two stations; if one were, Home Assistant refuses a second name
+  within 2 s.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did

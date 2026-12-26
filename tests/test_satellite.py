@@ -2353,9 +2353,12 @@ def test_an_answer_fits_the_room_unless_somebody_has_just_set_the_volume(
 def test_a_step_that_the_station_takes_is_from_what_is_heard(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
-    room.lasts, room.mine, room.notes = 0.5, 5, ["quieter"]
+    room.lasts, room.mine, room.notes = 1, 5, ["quieter"]
     listening(room, hub)
     reply(hub, tone(300, 5000, 22050))
+    room.speaks(1)
+    time.sleep(0.3)
+    assert room.orders == []  # Its own step comes 0.2 s after the word; this one must be last.
     room.obeys(("kitchen", 4))
 
 

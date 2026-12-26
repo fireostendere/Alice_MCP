@@ -259,8 +259,10 @@ them without asking for them again. What another device sends there, like a phon
   quick words, which the player reads from Quasar's log, and `--ear`, which is asked
   eight times a second about the last 1.2 s of sound. Quasar changes the volume by itself, and
   then it is not changed again; its «хватит» would end only its own sound, so the player ends
-  hers. Quasar was seen to hear one such word over her voice on the Mini 1; its log has shown
-  none on the other two yet.
+  hers. If she speaks at a level of her own, that one moves at once, and the station is told it
+  0.5 s later: on the Mini 3 Pro its own step came 0.18 s after the word, and a level told before
+  that was one step off in the end. Quasar was seen to hear such words over her voice on the
+  Mini 1 and the Mini 3 Pro, on the Mini 3 not yet.
 - **She falls silent when the word ends.** In a rehearsal on a six-core mini PC that other work
   kept fully busy, one look of `--ear` took 44–54 ms, 90 % of them at most 75 ms. Of 60 «стоп»
   and «хватит» of real people, from recordings of Golos and SOVA, this program heard 59, half of

@@ -151,7 +151,7 @@ _QUICK = rf"(?:(?:сделай|поставь|ещ[её]|чуть|немного
 ALONE = re.compile(rf"(?:\w{{1,4}} ?)?{_QUICK}")
 CALLED = re.compile(rf"\w*[еэ][гк][ао] ?{_QUICK}")
 STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
-FIRST_S = 0.5  # and it has this long to be the first.
+FIRST_S = 0.5  # and it has this long for it.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
 SPEAK_S = 150  # The light of such an answer, with the gaps that a slow voice makes.
 THINK_S = 60  # And that of one still in the making, which a hub may never give.
@@ -743,8 +743,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         else:
             self.stepped = time.monotonic()
             self.blink()
-            if self.voice.mine is not None:  # That step was from another volume than hers now.
-                threading.Thread(target=self.turn, args=(note,), daemon=True).start()
+            if (level := self.voice.beside(note)) != note:
+                # She speaks at another level than the station has. Hers changes at once; the
+                # station takes its own step 0.2 s after the word, and is told hers after that.
+                order = threading.Timer(FIRST_S, self.turn, (level,))
+                order.daemon = True
+                order.start()
 
     def blink(self) -> None:
         """For a moment the ring is Quasar's, which shows the new volume there."""

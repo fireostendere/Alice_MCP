@@ -1017,9 +1017,11 @@ def test_a_word_the_recognizer_does_not_confirm_stays_in_the_room(
 ) -> None:
     down = [OSError(), BadStatusLine("?")]
     # «Коллега»; a recognizer that is down; a name that only the last, longer look finds.
-    room.fires, room.verdicts = [100], [False] * 4 + down + [False] * 3 + [True]
+    room.fires, room.verdicts = [100], [False] * 3 + down + [False] * 3 + [True]
     heard, _ = listening(room, hub)
-    for asked in (4, 6):  # Two quick looks and two long ones; one that fails is enough.
+    # Two quick looks and two long ones, for the last of which there is no sound yet; one that
+    # fails is enough.
+    for asked in (3, 5):
         for _ in range(50):
             heard(tone(20, 500))
         assert hub.quiet() and len(room.asked) == asked
@@ -1029,8 +1031,8 @@ def test_a_word_the_recognizer_does_not_confirm_stays_in_the_room(
         heard(tone(20, 500))
     assert [hub.read()[0] for _ in range(3)] == ["detection", "run-pipeline", "audio-chunk"]
     room.shows("on")
-    assert len(room.asked) == 10 and len(room.sessions) == 1  # The microphone stayed open.
-    assert [len(pcm) // 32 for pcm in room.asked[6:]] == [1010, 1000, 2200, 1400]
+    assert len(room.asked) == 9 and len(room.sessions) == 1  # The microphone stayed open.
+    assert [len(pcm) // 32 for pcm in room.asked[5:]] == [1010, 1000, 2200, 1400]
     # The last look is taken again with less of what was said before the name.
     assert room.asked[-2].endswith(room.asked[-1])
     log = capfd.readouterr().err
@@ -1040,13 +1042,15 @@ def test_a_word_the_recognizer_does_not_confirm_stays_in_the_room(
 
 
 @pytest.mark.parametrize("verdicts, confirmed", [
-    ([False] * 4, False), ([False, True], True), ([OSError()], True)])
+    ([False] * 4, False), ([False, True], True), ([OSError()] * 2, False)])
 def test_the_ring_lights_for_a_guess_and_goes_dark_again_unless_that_was_right(
     room: Room, device: sat.Satellite, hub: Hub, verdicts: list[Any], confirmed: bool,
     capfd: Any,
 ) -> None:
     device.asker, answers = ThreadPoolExecutor(3), threading.Event()
     device.named = lambda pcm: bool(answers.wait(10) and room.named(pcm))
+    hints = iter([sat.HINT])  # Only once «телега» is taken for the name.
+    device.quick = lambda pcm, hint="": room.quick(pcm, hint and next(hints, ""))
     room.fires, room.sounds, room.verdicts = [1000], {500: "телега"}, verdicts
     heard, _ = listening(room, hub)
     spoken(heard, (1000, 500))
@@ -1085,6 +1089,24 @@ def test_the_ring_waits_for_no_other_recognizer_if_the_small_one_hears_the_name(
     if lights:
         assert [hub.read()[0] for _ in range(3)] == ["detection", "run-pipeline", "audio-chunk"]
     assert capfd.readouterr().err.count('"event": "wake"') == lights
+
+
+@pytest.mark.parametrize("times, known", [(3, False), (4, True)])
+def test_most_looks_of_the_small_recognizer_are_enough_for_her_name(
+    device: sat.Satellite, times: int, known: bool,
+) -> None:
+    device.proposed.append(0)
+    for _ in range(times):
+        device.seen.append((sat.HINT, Future()))
+        device.seen[-1][1].set_result(True)
+        device.answered()
+    assert device.known is known
+
+
+def test_nobody_is_asked_about_a_sound_that_is_gone(room: Room, device: sat.Satellite) -> None:
+    room.verdicts = [False]
+    device.look(bytes(sat.SECOND), bytes(sat.LEAD), b"")
+    assert [len(pcm) for pcm in room.asked] == [sat.SECOND]
 
 
 def test_the_recognizer_gets_a_recording_and_only_the_whole_name_counts() -> None:
@@ -1351,7 +1373,7 @@ def test_enough_needs_no_name_while_she_speaks(
 ) -> None:
     room.lasts, room.sounds = 5, {500: "так хватит"}
     heard, _ = listening(room, hub)
-    aloud(heard, (300, 500))
+    aloud(heard, (300, 500), (200, 10))
     assert room.looks == 0  # Nobody speaks: nothing in the room is listened to.
     if ear == "station":
         room.notes = ["hushed"]
@@ -1437,7 +1459,7 @@ def test_a_step_of_the_volume_after_her_name_waits_for_no_other_recognizer(
 
     heard, _ = listening(room, hub)
     spoken(heard, (900, 1000))
-    aloud(heard, (240, 1000))
+    aloud(heard, (140, 1000))  # Any longer the rest of her name may be a word, too.
     device.quick = dreams
     aloud(heard, *sounds)
     room.obeys(*([("kitchen", order)] if order else []))

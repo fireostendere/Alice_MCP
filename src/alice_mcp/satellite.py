@@ -75,7 +75,7 @@ SENSE = ("--threshold", "0.08", "--cooldown-ms", "700")
 # So that the ring answers at once, the small one in this process is asked about the last second
 # over and over. Told to expect the name it misses few, but may take «телега» for it: that lights
 # the ring, which goes dark again if nothing else confirms it. After that it is asked without the
-# hint; what it writes then may differ in a sound.
+# hint, too; what it writes then may differ in a sound. Or most of the looks with the hint hear it.
 GLIMPSES = range(0, SECOND * 7 // 10, SECOND // 10)
 HINT, ALIKE = f"{WORD} :4", re.compile(r"[бвгм]?[еэ][гк]а|vega")
 # So the home's own is asked, too, if that has not heard it so long after the proposal; a name it
@@ -384,7 +384,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.recent = bytearray()
         self.proposed: list[int] = []  # Where the detector heard the name, on that clock.
         self.glimpses: list[int] = []  # When the small recognizer is asked about it,
-        self.seen: list[Future[bool]] = []  # what it says,
+        self.seen: list[tuple[str, Future[bool]]] = []  # what it says to which hint,
         self.looks: list[int] = []  # and when the home's own is asked.
         # That is asked one thing at a time. The microphone waits for no answer: a word that ends
         # everything may come meanwhile,
@@ -1260,36 +1260,37 @@ class Satellite(socketserver.ThreadingTCPServer):
                 break
         return start
 
-    def glimpse(self, pcm: bytes, guessed: int) -> bool:
-        """Whether the small recognizer hears the name in the last second."""
+    def glimpse(self, pcm: bytes, hint: str) -> bool:
+        """Whether the small recognizer hears the name there."""
         try:
-            if guessed:
-                return any(map(ALIKE.fullmatch, _spoken(self.quick(pcm)[0])))
-            return _calls(self.quick(pcm, HINT)[0])
+            said = self.quick(pcm, hint)[0]
+            return _calls(said) if hint else any(map(ALIKE.fullmatch, _spoken(said)))
         except Exception as error:
             self.log("small recognizer failed", error=type(error).__name__)
             return False
 
-    def peek(self) -> None:
-        self.seen.append(self.asker.submit(
-            self.glimpse, bytes(self.recent[-SECOND:]), self.guessed))
+    def peek(self, *hints: str) -> None:
+        """It is asked about the last second, with each of these hints."""
+        pcm = bytes(self.recent[-SECOND:])
+        self.seen += [(hint, self.asker.submit(self.glimpse, pcm, hint)) for hint in hints]
 
     def look(self, *cuts: bytes) -> None:
-        """Whether the home's recognizer hears it in one of these cuts of the last seconds."""
-        self.naming = self.asker.submit(lambda: any(map(self.named, cuts)))
+        """Whether the home's recognizer hears it in one of these cuts of the last seconds. If too
+        many were waiting, there may be nothing left of the sound."""
+        self.naming = self.asker.submit(
+            lambda: any(self.named(cut) for cut in cuts if len(cut) > LEAD))
         self.answered()
 
     def answered(self) -> None:
         """If one of them does, the ring lights now: the sound that follows is kept, whenever
         the phrase begins."""
-        heard = any(glimpse.done() and glimpse.result() for glimpse in self.seen)
+        heard = [hint for hint, glimpse in self.seen if glimpse.done() and glimpse.result()]
         if heard and not self.guessed:
-            self.guessed, heard = self.fed, False
+            self.guessed = self.fed
             if not self.talking.is_set():  # She may have said something like it herself.
                 self.light.put("guess")
-            self.seen.clear()
-            self.peek()
-        if heard:
+            self.peek("")
+        if "" in heard or len(heard) * 2 > len(GLIMPSES):
             self.known, self.naming, self.last = True, None, False
         elif self.naming is None or not self.naming.done():
             return
@@ -1300,9 +1301,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             except Exception:  # Whatever it answers, the microphone stays open.
                 self.log("recognizer unavailable")
                 self.looks.clear()  # The next name should not wait behind these.
-                if not self.guessed:
-                    return
-                self.known = True  # That must be enough then.
+                return
         if self.known:
             lit, self.guessed = self.guessed or self.fed, 0
             called = peaks(self.memory(self.name - SECOND * 9 // 20, self.name))
@@ -1388,7 +1387,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return
         if self.glimpses and self.fed >= self.glimpses[0]:
             self.glimpses = [at for at in self.glimpses if at > self.fed]
-            self.peek()
+            self.peek(HINT, *([""] if self.guessed else []))
         self.answered()
         if self.asking:
             self.phrase += pcm

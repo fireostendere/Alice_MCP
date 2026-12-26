@@ -314,6 +314,7 @@ def trained_judge(model: Path) -> Callable[[bytes], float]:
     """What a sound adds to the proof that somebody calls her at its end, 1 being enough, says this
     model for the ONNX Runtime: samples from -1 to 1 in, how sure it is out
     (docs/MICRO_WAKE_WORD.md)."""
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # Else it reports its use to its maker by itself.
     runtime, numpy = map(importlib.import_module, ("onnxruntime", "numpy"))
     options = runtime.SessionOptions()
     options.intra_op_num_threads = 3

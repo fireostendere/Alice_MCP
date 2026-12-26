@@ -7,6 +7,7 @@ import email
 import email.message
 import io
 import json
+import os
 import socket
 import sys
 import threading
@@ -1164,12 +1165,14 @@ def test_a_judge_must_be_sure_of_the_last_sound(monkeypatch: Any) -> None:
     class Session:
         def __init__(self, model: str, options: Any, providers: list[str]) -> None:
             assert (model, providers) == ("name.onnx", ["CPUExecutionProvider"])
+            assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
 
         def run(self, outputs: None, sounds: dict[str, Any]) -> list[Any]:
             given.append(sounds["sound"])
             sure = {-0.5: 0.978, -0.25: 0.976, 0: 1}[float(given[-1][0, -1])]
             return [numpy.array([sure], "float32")]
 
+    monkeypatch.setenv("ORT_DISABLE_TELEMETRY", "0")
     monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(
         InferenceSession=Session, SessionOptions=lambda: SimpleNamespace(
             add_session_config_entry=lambda key, value: None)))

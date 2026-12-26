@@ -578,16 +578,18 @@ def test_a_foreign_player_blocks_without_writing(station: Any) -> None:
         foreign.wait()
 
 
-def test_quasar_identity_ignores_players_of_light_and_sound(tmp_path: Path) -> None:
-    """BusyBox `pidof maind` also lists led_util, a maind symlink, and an answer being played:
-    neither may end the microphone's session as a restarted Quasar."""
+def test_quasar_identity_ignores_players_and_the_sender_of_statistics(tmp_path: Path) -> None:
+    """BusyBox `pidof maind` also lists led_util, a maind symlink, an answer being played and
+    Quasar's own statistics, which crash without it: none may end the microphone's session as a
+    restarted Quasar."""
     if not shutil.which("dash"):
         pytest.skip("Synthetic shell checks need dash")
-    for pid, name in (("123", "maind"), ("456", "led_util"), ("789", "maind")):
+    for pid, name in (("123", "maind"), ("321", "maind"), ("456", "led_util"), ("789", "maind")):
         stat = tmp_path / "proc" / pid / "stat"
         stat.parent.mkdir(parents=True)
         stat.write_text(" ".join([pid, f"({name})", "S", *map(str, range(1, 19)), "777\n"]))
     (tmp_path / "proc/123/cmdline").write_bytes(b"/system/vendor/quasar/maind\0--platformd\0")
+    (tmp_path / "proc/321/cmdline").write_bytes(b"/system/vendor/quasar/maind\0--telemetry\0")
     (tmp_path / "proc/789/cmdline").write_bytes(b"./maind\0--gst-launch\0fdsrc fd=0\0")
     shims = tmp_path / "shims"
     shims.mkdir()
@@ -596,7 +598,7 @@ def test_quasar_identity_ignores_players_of_light_and_sound(tmp_path: Path) -> N
         function = source[start:source.index("\n}\n", start) + 3].replace(
             "/proc/", f"{tmp_path}/proc/")
         digests = []
-        for pids in ("123", "123 456 789", "456 789"):
+        for pids in ("123", "123 321 456 789", "321 456 789"):
             (shims / "pidof").write_text(f"#!/bin/sh\necho {pids}\n")
             (shims / "pidof").chmod(0o700)
             digests.append(subprocess.run(

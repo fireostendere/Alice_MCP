@@ -47,9 +47,10 @@ PROFILE_ERRORS = frozenset({"not_owner", "invalid_request", "runtime_tools_missi
 
 # Quasar identity: every maind PID with its kernel start time. BusyBox pidof also lists
 # led_util (a maind symlink) and speech_stream's own `maind --gst-launch`: not Quasar itself.
+# Its sender of statistics is no part of it either: that crashes and starts again without it.
 IDENTITY = r'''identity() {
     for p in $(pidof maind); do
-        tr '\000' ' ' < "/proc/$p/cmdline" | grep -qF -e ' --gst-launch ' ||
+        tr '\000' ' ' < "/proc/$p/cmdline" | grep -qF -e ' --gst-launch ' -e ' --telemetry ' ||
             awk '$2 != "(led_util)" { print $1 ":" $22 }' "/proc/$p/stat"
     done | sort | sha256sum | cut -d ' ' -f 1
 }

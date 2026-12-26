@@ -673,7 +673,9 @@ of ours remains (`voice_status().indicator.clean`).
 
 `led_util` is a symlink to `maind`, so BusyBox `pidof maind` lists a running player too.
 The Quasar identity checks of the stream and pilots now skip processes named `led_util`;
-otherwise every lit period would stop the wake stream as `quasar_changed`.
+otherwise every lit period would stop the wake stream as `quasar_changed`. They skip
+`maind --telemetry`, too: on a Mini 3 that sender of statistics crashed several times a day while
+Alice went on, and each time the microphone stayed closed for half a minute.
 
 **Busy signal.** The opencode plugin (`index.js`) watches its «Голос» session's execution
 events:

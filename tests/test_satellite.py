@@ -1129,10 +1129,11 @@ def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
     if late or answers:
         room.shows("ready", "on")
     device.calls.update(other)
-    spoken(heard, (1000, 100))
-    assert device.asking is answers
+    spoken(heard, (20, 100))
     if late or answers:  # Else the ring was lit for no time at all, if ever.
         room.shows(*([] if answers else ["again"]))
+    spoken(heard, (1000, 100))
+    assert device.asking is answers
     assert answers or hub.quiet()  # Home Assistant hears nothing of it.
     assert capfd.readouterr().err.count("another station answers") == (not answers)
 

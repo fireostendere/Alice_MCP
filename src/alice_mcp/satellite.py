@@ -1424,6 +1424,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.glimpses = [at for at in self.glimpses if at > self.fed]
             self.peek(HINT, *([""] if self.guessed else []))
         self.answered()
+        if self.known:
+            self.farther()  # One that is nearer may know it a little later.
         if self.asking:
             self.phrase += pcm
             self.whole += pcm
@@ -1452,7 +1454,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if not self.proposed:
                     self.unasked()  # A slow recognizer was not asked all of them.
                     self.doubt()
-                if self.known and not self.farther():  # By now the others know, too.
+                if self.known:
                     self.begin(hub, self.surest(at, end))
         elif self.prompted and not (self.asking or self.known or self.proposed):
             self.lit = self.fed

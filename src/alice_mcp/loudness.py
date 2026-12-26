@@ -38,31 +38,44 @@ MICROPHONE = {MINI1: 116.0, "station-mini3": 124.3, PRO: 122.9}
 # are for the noise of a room. These are from stations that spoke and listened to each other both
 # ways, and good to some five decibels: a station in another room is farther off than that.
 CALLED = {MINI1: -4.0, "station-mini3": 0.0, PRO: 10.0}
-# What is softer on that scale is only the noise of a microphone: -72 and -78 in two silent rooms.
-# The softest calls that were recognized had -65.
-SILENCE = -69.0
 WINDOW, QUIETEST = 256, 0.15
+# In a silent room a microphone hears its own noise: -83, -89 and -84 on that scale. Something
+# sounds there if 0.1 s of it is louder than SILENCE, or 5 dB over the quietest of the last seconds.
+SILENCE, RISE = -76.0, 3.2
 BY_HAND_S = 300.0  # Whoever has just set the volume gets that one.
 FIRST, LAST, RISE_S = 1, 7, 10  # An alarm: half a level more every ten seconds.
 
 
+def _power(pcm: bytes | bytearray) -> list[int]:
+    samples = array("h", bytes(pcm))
+    return [sum(each * each for each in samples[at:at + WINDOW])
+            for at in range(0, len(samples), WINDOW)]
+
+
+def _quiet(pcm: bytes | bytearray) -> float:
+    power = sorted(_power(pcm))
+    return power[int(len(power) * QUIETEST)] / WINDOW / 2**30
+
+
 def noise(model: str, pcm: bytes) -> float:
     """How loud the room is by itself: the quietest moments between the words, in decibels."""
-    samples = array("h", pcm)
-    power = sorted(sum(each * each for each in samples[at:at + WINDOW])
-                   for at in range(0, len(samples), WINDOW))
-    quiet = max(power[int(len(power) * QUIETEST)], 1) / WINDOW / 2**30
-    return MICROPHONE[model] + 10 * math.log10(quiet)
+    return MICROPHONE[model] + 10 * math.log10(max(_quiet(pcm), 1 / WINDOW / 2**30))
+
+
+def silence(model: str, pcm: bytes | bytearray) -> float:
+    """Up to there a microphone that heard this lately hears nothing: see `loudest`."""
+    return min(10 ** ((SILENCE - CALLED[model]) / 10), _quiet(pcm) * RISE)
+
+
+def loudest(pcm: bytes | bytearray) -> float:
+    """The power of the loudest 0.1 s in it, 1 being full scale."""
+    power = _power(pcm)
+    return max(sum(power[at:at + 6]) for at in range(max(1, len(power) - 5))) / 6 / WINDOW / 2**30
 
 
 def called(model: str, peak: int) -> float:
     """How loud a station was called whose microphone has heard this: to be compared with others."""
     return CALLED[model] + 20 * math.log10(max(peak, 1) / 32768)
-
-
-def still(model: str) -> float:
-    """The highest peak of its microphone while nothing sounds."""
-    return 32768 * 10 ** ((SILENCE - CALLED[model]) / 20)
 
 
 def level(model: str, value: int) -> int:

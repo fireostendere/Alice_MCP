@@ -189,8 +189,11 @@ them without asking for them again. What another device sends there, like a phon
   enough).
 - **In silence nobody is asked.** The detector also proposes the noise of a microphone that hears
   nothing, 12 and 26 times a minute in two silent rooms, and is then deaf for 0.7 s. Such a
-  proposal waits: what begins to sound within that time (`SILENCE` in `loudness.py`) is looked at
-  as if it had been proposed itself, and if nothing does, there is not even a line in the log.
+  proposal waits: what begins to sound within that time is looked at as if it had been proposed
+  itself, and if nothing does, there is not even a line in the log. A sound is 0.1 s that is 5 dB
+  over the quietest moments of the last 6 s (`RISE` in `loudness.py`), or as loud as no microphone
+  is by itself. Names whose loudest 0.1 s was 5 dB over that noise were not lost by this, 42
+  synthetic ones for each of two microphones; at 2 dB most were.
 - **Without `--judge`** `--ear`, told to expect the name, is asked about the last second, at once
   and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
   «телега» for the name, too, so something else must confirm it before anything is sent: a

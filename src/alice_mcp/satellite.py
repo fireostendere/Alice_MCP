@@ -417,8 +417,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fed = 0  # Bytes given to this detector: the clock its times count from.
         self.recent = bytearray()
         self.over = -KEPT  # Up to there, on that clock, the last call was heard.
-        self.still = loudness.still(controller.station(station_id).model)
-        self.sounded = self.slip = -KEPT  # When it was louder; when it was not, but proposed.
+        self.model = controller.station(station_id).model
+        self.slip, self.still = -KEPT, 0.0  # The last proposal, and how loud silence was then.
         self.proposed: list[int] = []  # Where the detector heard the name, on that clock.
         self.glimpses: list[int] = []  # When the small recognizer is asked about it,
         self.seen: list[tuple[str, Future[float]]] = []  # what it says to which hint,
@@ -1257,7 +1257,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.mww is not None:
             self.mww.close()
         self.mww, self.fed, self.words = None, 0, (0, 0, "")
-        self.over = self.sounded = self.slip = -KEPT
+        self.over = self.slip = -KEPT
         self.forget()
         self.claims.clear()
 
@@ -1355,7 +1355,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             at = self.surest(self.proposed[0], self.fed)
             called = peaks(self.memory(at - SECOND * 9 // 20, self.fed))
             self.level = (sorted(called)[-6:] or [0])[0]
-            loud = loudness.called(self.controller.station(self.station_id).model, self.level)
+            loud = loudness.called(self.model, self.level)
             if self.talking.is_set() or self.alarms.ringing:
                 loud += OWN_DB
             self.calls[self.station_id] = time.monotonic() - (self.fed - at) / SECOND, loud
@@ -1463,18 +1463,18 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fed += len(pcm)
         self.recent += pcm
         del self.recent[:-KEPT]
-        if max(map(abs, array("h", pcm)), default=0) > self.still:
-            self.sounded = self.fed
         for event in self.mww.poll():
             if event[:2] == ("p", MODEL):
                 self.claims.append((event[2] * SECOND // 1000, event[3]))
             elif event[:2] == ("wake", MODEL):
                 self.slip = event[2] * SECOND // 1000
-                if self.sounded > self.slip - SECOND:
+                self.still = loudness.silence(self.model, self.recent)
+                if loudness.loudest(self.recent[-SECOND:]) > self.still:
                     self.propose(self.slip)
         # In silence the detector proposes the noise of the microphone, and then nothing for 0.7 s:
         # what begins to sound meanwhile may be the name.
-        if self.sounded == self.fed and self.fed - self.slip < AFTER:
+        if (self.fed - self.slip < AFTER
+                and loudness.loudest(self.recent[-SECOND // 10:]) > self.still):
             self.propose(self.fed)
         hub = self.hub
         if hub is None:  # A ring may listen now, but not for her name.

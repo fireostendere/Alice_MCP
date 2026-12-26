@@ -197,6 +197,16 @@ them without asking for them again. What another device sends there, like a phon
   The same question asked of stock Alice and of «Вега» by 15 voices each, twice, was answered by
   at least one station 22 and 16 times of 30, still without that. How often a real voice is
   missed has not been measured.
+- **Of several stations that hear one call only the nearest answers, as stock Alice's do.** Each
+  notes how loud it was called (`loud` in the log). When a phrase begins, 0.9 s after the
+  detector's proposal, nearly every other station knows, too, whether that was the name: one that
+  was called softer than another within the same half second goes dark, and Home Assistant hears
+  nothing of it. Without this the first to propose answered, by some 20 ms, wherever it stood. How
+  much softer each model hears the same voice (`CALLED` in `loudness.py`) comes from recordings of
+  stations that spoke to each other; it is good to some 5 dB, which is enough between rooms but may
+  choose either of two stations in one room. Given the recorded calls of the last point again, one
+  station gave way 25 times, each time to one that did begin, and no call was answered twice. A
+  station that is sure of the name only after another has begun is still refused by Home Assistant.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did

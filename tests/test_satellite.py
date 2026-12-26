@@ -398,7 +398,8 @@ def voice(text: str) -> Iterator[tuple[int, bytes]]:
 
 @pytest.fixture
 def device(room: Room, tmp_path: Path, request: Any) -> Iterator[sat.Satellite]:
-    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(id="kitchen"))
+    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(
+        id="kitchen", model="station-mini3"))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
                            "kitchen", b"client", room, room.detector, room.named,
                            room.recognized, room.quick, voice, (CHIME[0], bytes(CHIME[1])),
@@ -1108,6 +1109,48 @@ def test_most_looks_of_the_small_recognizer_or_one_and_a_sure_detector_are_enoug
         device.seen[-1][1].set_result(True)
         device.answered()
     assert device.known is known
+
+
+@pytest.mark.parametrize("late", [False, True])  # Whether the other one knows it later.
+@pytest.mark.parametrize("loud, ago, answers", [
+    (-25, 0, False), (-35, 0, True), (-25, 5, True)])  # Nearer, farther, and another call.
+def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, capfd: Any,
+    loud: int, ago: int, answers: bool, late: bool,
+) -> None:
+    monkeypatch.setattr(sat, "ONCE_S", 2)
+    monkeypatch.setattr(sat.Satellite, "calls", {})
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    other = {"hall": (time.monotonic() - ago, loud)}
+    if not late:
+        device.calls.update(other)
+    spoken(heard, (1100, 1000))  # As loud as -30 decibels.
+    if late or answers:
+        room.shows("ready", "on")
+    device.calls.update(other)
+    spoken(heard, (1000, 100))
+    assert device.asking is answers
+    if late or answers:  # Else the ring was lit for no time at all, if ever.
+        room.shows(*([] if answers else ["again"]))
+    assert answers or hub.quiet()  # Home Assistant hears nothing of it.
+    assert capfd.readouterr().err.count("another station answers") == (not answers)
+
+
+def test_how_loud_she_was_called_is_not_taken_from_a_slip_before_the_name(
+    device: sat.Satellite,
+) -> None:
+    slip, name = sat.SECOND // 2, sat.SECOND * 2
+    device.recent += tone(1500, 10) + tone(700, 1000)
+    device.fed = len(device.recent)
+    device.proposed += [slip, name]
+    device.claims.extend([(slip, 25), (sat.SECOND, 0), (name, 200)])
+    device.seen.append(("", Future()))
+    device.seen[-1][1].set_result(True)
+    device.answered()
+    at, loud = device.calls["kitchen"]
+    assert device.known and device.level == 1000 and round(loud) == -30
+    assert time.monotonic() - at == pytest.approx(0.2, abs=0.1)
 
 
 def test_nobody_is_asked_about_a_sound_that_is_gone(room: Room, device: sat.Satellite) -> None:

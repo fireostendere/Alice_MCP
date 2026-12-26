@@ -34,6 +34,10 @@ SMART = {
 }
 # From full scale of the microphone to decibels in the room.
 MICROPHONE = {MINI1: 116.0, "station-mini3": 124.3, PRO: 122.9}
+# How much softer than a Mini 3 each hears one and the same voice, in decibels. The numbers above
+# are for the noise of a room. These are from stations that spoke and listened to each other both
+# ways, and good to some five decibels: a station in another room is farther off than that.
+CALLED = {MINI1: -4.0, "station-mini3": 0.0, PRO: 10.0}
 WINDOW, QUIETEST = 256, 0.15
 BY_HAND_S = 300.0  # Whoever has just set the volume gets that one.
 FIRST, LAST, RISE_S = 1, 7, 10  # An alarm: half a level more every ten seconds.
@@ -46,6 +50,11 @@ def noise(model: str, pcm: bytes) -> float:
                    for at in range(0, len(samples), WINDOW))
     quiet = max(power[int(len(power) * QUIETEST)], 1) / WINDOW / 2**30
     return MICROPHONE[model] + 10 * math.log10(quiet)
+
+
+def called(model: str, peak: int) -> float:
+    """How loud a station was called whose microphone has heard this: to be compared with others."""
+    return CALLED[model] + 20 * math.log10(max(peak, 1) / 32768)
 
 
 def level(model: str, value: int) -> int:

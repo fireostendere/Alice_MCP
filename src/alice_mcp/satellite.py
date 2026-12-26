@@ -44,7 +44,7 @@ from concurrent.futures import Executor, Future, InvalidStateError, ThreadPoolEx
 from functools import partial
 from io import BufferedIOBase
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from alice_mcp import (
     alarms,
@@ -90,6 +90,7 @@ ASK_S = 3.0  # The microphone's backlog holds far more than a recognizer that ha
 # From this much before the detection on, a command said in the same breath is whole and the
 # name is gone.
 LEAD = SECOND // 10
+ONCE_S = 0.5  # Two stations have heard one call if they have heard it so close together.
 CHUNK = 2048  # 64 ms of audio a message, as other satellites send.
 PHRASE_S = 20  # Home Assistant ends a phrase within 15 s; one it never ends stops here.
 # Called, but asked for nothing, it goes back to sleep as stock Alice does, 5.2 s after the ring
@@ -349,6 +350,8 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     allow_reuse_address = True
     daemon_threads = True
+    # When each station of this program was called last, and how loud.
+    calls: ClassVar[dict[str, tuple[float, float]]] = {}
 
     def __init__(self, address: tuple[str, int], controller: Controller, station_id: str,
                  client: bytes, voice: voice_player.Voice, detector: Callable[[], Any],
@@ -1310,15 +1313,21 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.looks.clear()  # The next name should not wait behind these.
                 return
         if self.known:
-            lit, self.guessed = self.guessed or self.fed, 0
-            called = peaks(self.memory(self.name - SECOND * 9 // 20, self.name))
+            at = self.surest(self.proposed[0], self.fed)
+            called = peaks(self.memory(at - SECOND * 9 // 20, at))
             self.level = (sorted(called)[-6:] or [0])[0]
+            loud = loudness.called(self.controller.station(self.station_id).model, self.level)
+            self.calls[self.station_id] = time.monotonic() - (self.fed - at) / SECOND, loud
+            if self.farther():
+                return
+            lit, self.guessed = self.guessed or self.fed, 0
             self.silence()
             self.light.put("on")
             self.lit, self.turns = lit, 0
             self.unasked()
-            self.log("wake", **{name: (at - self.proposed[-1]) * 1000 // SECOND for name, at in (
-                ("after_ms", self.fed), ("light_ms", lit))})
+            self.log("wake", loud=round(loud), **{
+                name: (at - self.proposed[-1]) * 1000 // SECOND
+                for name, at in (("after_ms", self.fed), ("light_ms", lit))})
         elif self.last:
             self.refused += 1
             self.log("not confirmed", count=self.refused, lit=bool(self.guessed))
@@ -1327,6 +1336,17 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Whether the detector is, too, about what it has proposed."""
         claims = [sure for at, sure in self.claims if at > self.proposed[0] - SECOND // 2]
         return any(sum(claims[at:at + 5]) >= SURE * 5 for at in range(len(claims)))
+
+    def farther(self) -> bool:
+        """Of all stations that hear one call only the nearest answers, as stock Alice's do."""
+        at, loud = self.calls[self.station_id]
+        if not any(abs(then - at) < ONCE_S and louder > loud
+                   for then, louder in list(self.calls.values())):
+            return False
+        self.forget()
+        self.light.put("off")
+        self.log("another station answers", loud=round(loud))
+        return True
 
     def memory(self, start: int, end: int) -> bytes:
         """What sounded between these two moments of the detector's clock."""
@@ -1429,7 +1449,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if not self.proposed:
                     self.unasked()  # A slow recognizer was not asked all of them.
                     self.doubt()
-                if self.known:
+                if self.known and not self.farther():  # By now the others know, too.
                     self.begin(hub, self.surest(at, end))
         elif self.prompted and not (self.asking or self.known or self.proposed):
             self.lit = self.fed

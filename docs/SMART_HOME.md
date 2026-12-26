@@ -187,6 +187,10 @@ them without asking for them again. What another device sends there, like a phon
   word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal),
   and of a proposal that was refused how near it came to a yes (`not confirmed`, `proof`, 1 being
   enough).
+- **In silence nobody is asked.** The detector also proposes the noise of a microphone that hears
+  nothing, 12 and 26 times a minute in two silent rooms, and is then deaf for 0.7 s. Such a
+  proposal waits: what begins to sound within that time (`SILENCE` in `loudness.py`) is looked at
+  as if it had been proposed itself, and if nothing does, there is not even a line in the log.
 - **Without `--judge`** `--ear`, told to expect the name, is asked about the last second, at once
   and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
   «телега» for the name, too, so something else must confirm it before anything is sent: a

@@ -417,6 +417,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fed = 0  # Bytes given to this detector: the clock its times count from.
         self.recent = bytearray()
         self.over = -KEPT  # Up to there, on that clock, the last call was heard.
+        self.still = loudness.still(controller.station(station_id).model)
+        self.sounded = self.slip = -KEPT  # When it was louder; when it was not, but proposed.
         self.proposed: list[int] = []  # Where the detector heard the name, on that clock.
         self.glimpses: list[int] = []  # When the small recognizer is asked about it,
         self.seen: list[tuple[str, Future[float]]] = []  # what it says to which hint,
@@ -1254,7 +1256,8 @@ class Satellite(socketserver.ThreadingTCPServer):
     def close_detector(self) -> None:
         if self.mww is not None:
             self.mww.close()
-        self.mww, self.fed, self.words, self.over = None, 0, (0, 0, ""), -KEPT
+        self.mww, self.fed, self.words = None, 0, (0, 0, "")
+        self.over = self.sounded = self.slip = -KEPT
         self.forget()
         self.claims.clear()
 
@@ -1402,6 +1405,17 @@ class Satellite(socketserver.ThreadingTCPServer):
         return self.level > 0 and sum(
             peak * part > self.level for peak in peaks(self.memory(start, end))) > 2
 
+    def propose(self, at: int) -> None:
+        """Her name may have been said there: it is to be looked at."""
+        self.slip = -KEPT
+        if self.known or self.asking:
+            return
+        self.proposed.append(at)
+        self.glimpses += [at + after for after in (JUDGES if self.judge else GLIMPSES)]
+        if not self.judge:
+            self.looks += [at + after for after in LOOKS]
+        self.name = self.proposed[0]
+
     def begin(self, hub: _Connection, at: int, last: str = "tts", *, called: bool = True) -> None:
         """What sounds from there on is a phrase for the hub, whose last work on it this is."""
         self.name, self.called, self.prompted = at, called, ""
@@ -1449,16 +1463,19 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fed += len(pcm)
         self.recent += pcm
         del self.recent[:-KEPT]
+        if max(map(abs, array("h", pcm)), default=0) > self.still:
+            self.sounded = self.fed
         for event in self.mww.poll():
             if event[:2] == ("p", MODEL):
                 self.claims.append((event[2] * SECOND // 1000, event[3]))
-            elif event[:2] == ("wake", MODEL) and not (self.known or self.asking):
-                self.proposed.append(event[2] * SECOND // 1000)
-                self.glimpses += [self.proposed[-1] + after
-                                  for after in (JUDGES if self.judge else GLIMPSES)]
-                if not self.judge:
-                    self.looks += [self.proposed[-1] + after for after in LOOKS]
-                self.name = self.proposed[0]
+            elif event[:2] == ("wake", MODEL):
+                self.slip = event[2] * SECOND // 1000
+                if self.sounded > self.slip - SECOND:
+                    self.propose(self.slip)
+        # In silence the detector proposes the noise of the microphone, and then nothing for 0.7 s:
+        # what begins to sound meanwhile may be the name.
+        if self.sounded == self.fed and self.fed - self.slip < AFTER:
+            self.propose(self.fed)
         hub = self.hub
         if hub is None:  # A ring may listen now, but not for her name.
             self.forget()

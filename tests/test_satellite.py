@@ -1134,6 +1134,27 @@ def test_a_judge_of_her_name_needs_no_recognizer(
 
 
 @pytest.mark.parametrize("judged", [True, False])
+@pytest.mark.parametrize("name", [0, 400])  # How long she is called meanwhile.
+def test_in_silence_the_detector_hears_only_the_microphone(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any, name: int, judged: bool,
+) -> None:
+    asked: list[int] = []  # How many milliseconds of a voice were in it.
+
+    def hears(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        asked.append(sum(abs(each) > 100 for each in array("h", pcm)) // 16)
+        return "вега" if asked[-1] >= 400 else "", 0.0
+
+    device.quick = hears
+    device.judge = (lambda pcm: float(bool(hears(pcm)[0]))) if judged else None
+    room.fires, room.verdicts = [1000], [False] * 9  # Then it is deaf for 0.7 s.
+    heard, _ = listening(room, hub)
+    spoken(heard, (1200, 5), (name, 1000), (2000, 5))
+    log = capfd.readouterr().err
+    assert ('"wake"' in log) is bool(name) and "not confirmed" not in log
+    assert name or not (asked or room.asked)
+
+
+@pytest.mark.parametrize("judged", [True, False])
 def test_a_call_is_heard_only_once(
     room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, judged: bool,
 ) -> None:

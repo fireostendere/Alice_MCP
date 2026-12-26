@@ -370,7 +370,8 @@ and sounds (`bond005/sova_rudevices`, `rulibrispeech`, `sberdevices_golos_100h_f
 rooms: one or two walls, echo, noise, and as quiet as the stations hear it, in whole 16-bit steps.
 Of 94 calls between stations it proposes 92, the first detector 72. In other people's speech it
 proposes something 150 times an hour, and 560 times if that comes through a room, where the first
-one did 260 times.
+one did 260 times. In a silent room it proposes the noise of the microphone, 12 to 26 times a
+minute, which the first one did not: the satellite leaves that alone.
 
 **Not measured:** a person who calls her, other rooms, people who talk while she is called. The few
 names by real people say that synthetic voices flatter both ways.

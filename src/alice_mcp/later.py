@@ -1,0 +1,141 @@
+"""Requests to the home for later, and two of them in one phrase, as stock Alice takes them.
+
+«Выключи свет через пятнадцать минут», «открой шторы завтра в восемь утра»: kept here like a
+reminder, and asked for at that time as if somebody had said it then. «Включи ночник на полчаса»
+is two requests, and so is «запусти пылесос и включи музыку» (`parts`).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+from alice_mcp import alarms, moments, reminders
+
+NONE = "Отложенных команд нет."
+KNOWS = "знаком ли тебе"  # So the hub is asked whether it has this thing (vega_devices.yaml).
+# What can wait: how she promises it, and what undoes it.
+DO = {"включи": ("включу", "выключи"), "выключи": ("выключу", "включи"),
+      "отключи": ("отключу", "включи"), "открой": ("открою", "закрой"),
+      "закрой": ("закрою", "открой"), "запусти": ("запущу", "останови"),
+      "останови": ("остановлю", "запусти"), "подними": ("подниму", "опусти"),
+      "опусти": ("опущу", "подними"), "зажги": ("зажгу", "погаси"),
+      "погаси": ("погашу", "зажги")}
+# Only the home does: music and the like never wait, and timers have ways of their own.
+OTHER = re.compile(
+    r"\b(?:таймер|будильник|напомин|музык|мелоди|радио|пес[не]|сказк|звук|громкост|подкаст|аудио"
+    r"|книг|трек|плейлист|альбом|видео|фильм|кино|сериал|мульт|канал|новост|блюту|bluetooth"
+    r"|колонк|станци|шум|погод)")
+_DO = "|".join(DO)
+SETS = r"(?:поставь|заведи|установи|создай|добавь)"
+KEPT = r"(?:таймер|будильник|напоминание)"
+START = re.compile(
+    rf"(?:{_DO}|{SETS}|выруби|сделай|выставь|засеки|напомни|разбуди|запиши|удали|убери|отмени|сбрось"
+    r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
+    r"|увеличь|уменьши|позвони|начни|сыграй|переведи|как(?:ая|ой|ое|ие|ого)|сколько|кто|что|где"
+    r"|когда)\b", re.IGNORECASE)
+AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
+                 re.IGNORECASE)
+LONGEST = 4  # Words of a second thing without a verb of its own: «и телевизор на кухне».
+
+
+def parts(phrase: str) -> list[str]:
+    """The two requests in it, nothing if it is one."""
+    phrase = phrase.strip(" .!?")
+    for joint in AND.finditer(phrase):
+        first, second = phrase[:joint.start()], phrase[joint.end():]
+        if not START.match(first) or AND.search(second):
+            continue
+        if START.match(second):
+            return [first, second]
+        said, more = _plain(first), _plain(second)
+        verb = said.split()[0]
+        if (verb in DO and not OTHER.search(said) and len(more.split()) <= LONGEST
+                and moments.duration(more) is None and _moment(more, datetime.now())[1] is None
+                and re.match(r"\d", more) is None):
+            if re.match(r"(?:во?|на) ", more):  # «В спальне и на кухне» is one thing in two places.
+                return [first, f"{re.sub(' (?:во?|на) .*', '', said)} {more}"]
+            return [first, f"{verb} {more}"]
+        if re.match(rf"{SETS} .*\b{KEPT}", said) and re.match(KEPT, more):
+            return [first, f"{verb} {more}"]
+    said = _plain(phrase)
+    verb, _, thing = said.partition(" ")
+    if (verb in DO and re.search(r"\bна\b", said) and not re.search(r"\bчерез\b", said)
+            and not OTHER.search(said) and (length := moments.duration(said)) is not None):
+        seconds, now = length
+        thing = re.sub(rf" на (?:{moments.COUNT}) (?:градус|процент)\w*", "", now.partition(" ")[2])
+        if thing and _moment(now, datetime.now())[1] is None:
+            return [now, f"{DO[verb][1]} {thing} через {moments.length(seconds)}"]
+    return []
+
+
+class Later(reminders.Reminders):
+    """What one station has to ask for. `tell` does it there: whether that was possible."""
+
+    says, done, late = "{}", "asked for later", alarms.LATE_S
+
+    def said(self, text: str) -> str | None:
+        """The answer to a phrase, None if nothing in it is to wait."""
+        words = _plain(text).split()
+        if any(word.startswith("отложен") for word in words):
+            if alarms.CANCEL.isdisjoint(words):
+                return self.standing()
+            return self.cancel(" ".join(word for word in words if not re.match(
+                "отложен|команд|вс[её]", word) and word not in alarms.CANCEL), "все" in words)
+        now = datetime.fromtimestamp(self.now())
+        what, at, every = self.asked(" ".join(words), now)
+        if at is None:
+            return None
+        if len(self.due) >= reminders.MOST:
+            return "Отложенных команд уже слишком много."
+        key = f"{at.isoformat()} {every or 'once'} {what}"
+        if not self.change(set(), {key: at.timestamp()}):
+            self.change({key})
+            return "Не могу сохранить команду, она не отложена."
+        waits = (at - now).total_seconds()
+        when = (f"через {moments.length(round(waits))}" if "через" in words and waits < 86400
+                else moments.spoken(at, every, now))
+        return f"Хорошо, {self.promise(key)} {when}."
+
+    def thing(self, text: str) -> str:
+        """What a phrase wants to have switched later, nothing if nothing in it is to wait."""
+        return self.asked(_plain(text), datetime.fromtimestamp(self.now()))[0].partition(" ")[2]
+
+    @staticmethod
+    def asked(phrase: str, now: datetime) -> tuple[str, datetime | None, str]:
+        what, at, every = _moment(phrase, now)
+        if at is None or OTHER.search(phrase) or what.partition(" ")[0] not in DO:
+            return "", None, ""
+        return (what, at, every) if " " in what else ("", None, "")
+
+    def promise(self, key: str) -> str:
+        verb, _, thing = self.what(key).partition(" ")
+        return f"{DO[verb][0]} {thing}"
+
+    def standing(self) -> str:
+        now = datetime.fromtimestamp(self.now())
+        kept = "; ".join(
+            f"{moments.spoken(datetime.fromtimestamp(due), self.often(key), now)} "
+            f"{self.promise(key)}"
+            for key, due in sorted(self.due.items(), key=lambda item: item[1]))
+        return f"{kept[0].upper()}{kept[1:]}." if kept else NONE
+
+    def cancel(self, about: str, every: bool) -> str:
+        chosen = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        if not chosen:
+            return self.standing()
+        if len(chosen) > 1 and not every:
+            return f"{self.standing()} Какую отменить?"
+        self.change(chosen)
+        return "Отложенные команды отменены." if len(chosen) > 1 else "Отложенная команда отменена."
+
+
+def _plain(text: str) -> str:
+    words = alarms._words(text)
+    return " ".join(words[words[:1] in (["вега"], ["vega"], ["пожалуйста"]):])
+
+
+def _moment(phrase: str, now: datetime) -> tuple[str, datetime | None, str]:
+    """«На двадцать пять градусов» and «на кухне» are no moments."""
+    what, at, every = moments.understood(re.sub(r"\bна\b", "на_", phrase), now)
+    return what.replace("на_", "на"), at, every

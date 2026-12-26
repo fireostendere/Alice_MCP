@@ -36,6 +36,9 @@ LISTENING = ("gammacorrection\nloop\n"
              "6b0fff 6b0fff 6b0fff 6b0fff 6b0fff 6b0fff 40\n"
              "35087f 35087f 35087f 35087f 35087f 35087f 40\n"
              "000000 000000 000000 000000 000000 000000 80\n")
+SPEAKING = "loop\n330fff 6b0fff 330fff 330fff 6b0fff 330fff 20\n" + "140665 " * 6 + "60\n"
+THINKING = "loop\n610ee8 000000 040109 5d0ddd 6b0fff 6b0fff 20\n" + "040109 " * 6 + "30\n"
+TIMER = "loop\ngammacorrection\n\ngradient 0 000000 1 00ff45 180\n\nsmooth 10\n"
 
 
 @pytest.fixture(autouse=True)
@@ -83,6 +86,22 @@ def test_recolour_keeps_frames_timing_and_intensity() -> None:
         vi.recolor(LISTENING, "#12345")
 
 
+def test_recolour_takes_the_sixteen_zone_ring_too() -> None:
+    ring = "0a022e " + "000000 " * 14 + "070222 20\n"
+    assert vi.recolor(ring, "#00ffff") == "002e2e " + "000000 " * 14 + "002222 20\n"
+    for zones in (5, 7, 15, 17):
+        with pytest.raises(ValueError):
+            vi.recolor("0a022e " * zones + "20\n", "#00ffff")
+
+
+def test_an_effect_that_fades_is_taken_only_as_it_is() -> None:
+    assert vi.recolor(TIMER, "purple") == TIMER
+    for text, color in ((TIMER, "#00ffff"), (TIMER.replace("00ff45", "$(reboot)"), "purple"),
+                        (TIMER + "smooth 0 ; reboot\n", "purple"), (TIMER + "# note\n", "purple")):
+        with pytest.raises(ValueError):
+            vi.recolor(text, color)
+
+
 def test_indicator_policy_defaults_off_and_is_bounded(tmp_path: Path) -> None:
     def policy(**indicator: Any) -> dict[str, Any]:
         voice = {k: str(tmp_path / k) for k in ("client", "mww", "libvosk", "vosk_zip")}
@@ -114,6 +133,10 @@ def station(tmp_path: Path, monkeypatch: Any) -> Any:
     (quasar / "ledpatterns").mkdir(parents=True)
     (quasar / "maind").write_bytes(b"synthetic")
     (quasar / "ledpatterns/alice_listening.led").write_text(LISTENING)
+    (quasar / "ledpatterns/alice_speaking.led").write_text(SPEAKING)
+    (quasar / "ledpatterns/alice_thinking.led").write_text(THINKING)
+    (quasar / "ledpatterns/timer.led").write_text(
+        TIMER + "# ————\ngradient 0 00ff45 1 000000 90\n")
     log = tmp_path / "led-util.log"
     (quasar / "led_util").write_text(f"""#!{sys.executable}
 import os, signal, sys, time
@@ -141,8 +164,9 @@ for pid in os.listdir("/proc"):
     if not pid.isdigit():
         continue
     try:
-        with open("/proc/" + pid + "/comm") as comm:
-            if comm.read().strip() == sys.argv[1]:
+        with open("/proc/" + pid + "/comm") as comm, open("/proc/" + pid + "/cmdline") as line:
+            # Another test may run beside this one, with a synthetic station of its own.
+            if comm.read().strip() == sys.argv[1] and {str(root)!r} in line.read():
                 print(pid, end=" ")
     except OSError:
         pass
@@ -209,20 +233,201 @@ def test_helper_reads_plays_until_released_then_darkens_and_cleans(station: Any)
     assert not (station["root"] / "tmp/alice-mcp-indicator").exists() and not players(station)
 
 
-@pytest.mark.parametrize("activate", [False, True])
+@pytest.mark.parametrize("model,directory,zones", [
+    ("station-mini3", "oknix", 6), ("station-mini3-pro", "ring", 16)])
+def test_each_model_has_its_own_stock_effect_and_goes_dark_in_every_zone(  # Played at once.
+        station: Any, model: str, directory: str, zones: int) -> None:
+    stock = "loop\n" + "2f0ffe " * zones + "20\n"
+    patterns = station["root"] / "system/vendor/quasar/ledpatterns"
+    (patterns / directory).mkdir()
+    (patterns / directory / "alice_listening.led").write_text(stock)
+    ssh = Station(**{**ssh_only(native_station(station["root"], "led.show")).__dict__,
+                     "model": model})
+    assert vi.read_pattern(station["runner"], ssh) == stock  # Not the file Mini 1 keeps.
+    command = vi._command(ssh, "play_verified", 20, vi.recolor(stock, "#00ffff"))
+    hold = vi.Hold(station["spawn"](ssh, command), command.data)
+    assert hold.wait_started()
+    wait(lambda: lines(station))
+    assert hold.release() == {"outcome": "applied", "left_running": False}
+    assert lines(station)[0] == "start indicator.led " + "00fefe " * zones + "20"
+    assert "start off.led " + "000000 " * zones + "100" in lines(station)
+
+
+def test_a_ready_light_starts_at_once_and_only_with_permission(
+        station: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    allowed = native_station(station["root"], "led.show")
+    controller = Controller(None, writes=True, runner=station["runner"])
+    monkeypatch.setattr(controller, "station", lambda _: allowed)
+    monkeypatch.setattr(vi, "_spawn", station["spawn"])
+    hold = vi.ready(controller, "mini1", "#00ffff", 20)
+    assert not lines(station) and players(station)  # Its player runs and shows nothing yet.
+    assert hold.start()
+    wait(lambda: lines(station))
+    assert (station["root"] / "tmp/alice-mcp-indicator/indicator.led").read_text() == (
+        vi.recolor(LISTENING, "#00ffff"))
+    assert hold.release() == {"outcome": "applied", "left_running": False}
+    (station["root"] / "system/vendor/quasar/maind").write_bytes(b"another firmware")
+    with pytest.raises(SafetyError, match="firmware_mismatch"):
+        vi.ready(controller, "mini1", "#00ffff", 20)
+    for denied in (native_station(station["root"], "speech.say"),
+                   Station(**{**allowed.__dict__, "preauthorize_all_actions": False}),
+                   Station(**{**allowed.__dict__, "model": "station-lite"})):
+        monkeypatch.setattr(controller, "station", lambda _, denied=denied: denied)
+        monkeypatch.setattr(vi, "_spawn", lambda *_: pytest.fail("no SSH"))
+        controller.runner = lambda *_: pytest.fail("no SSH")
+        with pytest.raises(SafetyError):
+            vi.ready(controller, "mini1", "#00ffff", 20)
+
+
+@pytest.mark.parametrize("fate", ["used", "unused", "dead", "used twice"])
+@pytest.mark.parametrize(("model", "directory", "zones"), [
+    ("station-mini3", "oknix", 6), ("station-mini3-pro", "ring", 16)])
+def test_a_framebuffer_ring_waits_frozen_in_the_dark(
+        station: Any, model: str, directory: str, zones: int, fate: str) -> None:
+    quasar = station["root"] / "system/vendor/quasar"
+    (quasar / "ledpatterns" / directory).mkdir()
+    (quasar / "ledpatterns" / directory / "alice_listening.led").write_text(
+        "2f0ffe " * zones + "20\nloop\n" + "2f0ffe " * zones + "20\n")
+    (station["root"] / "dev").mkdir()
+    # That firmware's player opens no pipe, takes a while to start and notes what it shows.
+    player = quasar / "led_util"
+    player.write_text(player.read_text().split("note(\"start \"")[0] + f"""
+os.path.isfile(sys.argv[1]) or sys.exit(255)
+time.sleep(0.2)
+ring = open({str(station["root"])!r} + "/dev/fb0", "w")
+for words in map(str.split, open(sys.argv[1]).read().splitlines()):
+    if len(words) > 1:
+        note(("dark" if set(words[:-1]) == {{"000000"}} else "light") + f" {{len(words) - 1}}")
+        time.sleep(int(words[-1]) / 1000)
+time.sleep(60)
+""")
+    ssh = Station(**{**ssh_only(native_station(station["root"], "led.show")).__dict__,
+                     "model": model})
+    pattern = vi.recolor(vi.read_pattern(station["runner"], ssh), "#00ffff")
+    command = vi._command(ssh, "prepare_verified", 20, pattern)
+    hold = vi.Hold(station["spawn"](ssh, command), command.data)
+    assert hold.wait_started(prepared=True) and hold.renew()
+    time.sleep(1.5)  # Longer than the dark second it starts with.
+    dark, light = f"dark {zones}", f"light {zones}"
+    assert lines(station) == [dark]
+    if fate == "dead":
+        subprocess.run(["pkill", "-KILL", "-f", f"{station['root']}.*wait.led"], check=True)
+    times = {"unused": 0, "used twice": 2}.get(fate, 1)
+    for used in range(times):
+        if used:  # In the same session, and without a dark frame of its own.
+            assert hold.again()
+            assert lines(station)[-1] == dark
+            time.sleep(1.5)
+        assert hold.start()
+        wait(lambda: lines(station)[-1] == light)
+        time.sleep(0.2)
+    assert hold.release() == {"outcome": "applied", "left_running": False}
+    assert [line for line in lines(station) if line in {dark, light}] == (
+        [dark, *[light, light, dark] * times])
+    assert not (station["root"] / "tmp/alice-mcp-indicator").exists() and not players(station)
+
+
+def test_the_effects_wait_side_by_side_and_each_puts_out_the_one_before(
+        station: Any, monkeypatch: Any) -> None:
+    allowed = native_station(station["root"], "led.show")
+    controller = Controller(None, writes=True, runner=station["runner"])
+    monkeypatch.setattr(controller, "station", lambda _: allowed)
+    monkeypatch.setattr(vi, "_spawn", station["spawn"])
+    speaking, thinking, listening = (vi.ready(controller, "mini1", "#00ffff", 20, effect) for effect
+                                     in ("alice_speaking", "alice_thinking", "alice_listening"))
+    timer = vi.ready(controller, "mini1", "purple", 20, "timer")
+    folders = {name: station["root"] / f"tmp/alice-mcp-{name}"
+               for name in ("speaking", "thinking", "indicator", "timer")}
+    assert (folders["timer"] / "indicator.led").read_text() == (
+        TIMER + "gradient 0 00ff45 1 000000 90\n")
+    assert (folders["speaking"] / "indicator.led").read_text() == vi.recolor(SPEAKING, "#00ffff")
+    drawn: list[str] = []  # The last frame of each effect that was shown, in turn.
+
+    def shows(frame: str, *, ends: str = "") -> None:
+        def seen() -> list[str]:
+            return [line.split()[-1] for line in lines(station) if line.startswith("start")]
+
+        drawn.append(frame)
+        wait(lambda: len(seen()) >= len(drawn))
+        assert seen() == drawn
+        if ends:  # The one before it is gone at once.
+            assert not subprocess.run(["pgrep", "-f", str(folders[ends])],
+                                      capture_output=True).stdout
+
+    for _ in range(2):
+        assert listening.start()  # Somebody says her name,
+        shows("80")
+        assert listening.process.stdin is not None
+        listening.process.stdin.write(b"again\n")  # and the phrase is over. Even if that is
+        listening.process.stdin.flush()
+        assert thinking.start()  # told first, there is no dark frame between the two.
+        shows("30")
+        assert listening.wait_started(prepared=True)
+        assert speaking.start()
+        shows("60", ends="thinking")
+        assert thinking.again()
+        assert listening.start()  # Her name again while she speaks.
+        shows("80", ends="speaking")
+        assert speaking.again()
+        assert timer.start() and listening.again()  # A ring goes on after that phrase,
+        shows("90")
+        assert listening.start()  # until somebody calls her once more.
+        shows("80", ends="timer")
+        assert timer.again() and listening.again()
+        shows("100")  # Dark, now that nothing else is shown.
+    for hold in (speaking, thinking, listening, timer):
+        assert hold.release() == {"outcome": "applied", "left_running": False}
+    assert not players(station) and not list((station["root"] / "tmp").iterdir())
+
+
+@pytest.mark.parametrize("times", [0, 1, 2])
 def test_prepared_player_waits_for_activation_and_cleans_on_disconnect(
-        station: Any, activate: bool) -> None:
+        station: Any, times: int) -> None:
     ssh = ssh_only(native_station(station["root"], "led.show"))
     command = vi._command(ssh, "prepare_verified", 90, vi.recolor(LISTENING, "red"))
     hold = vi.Hold(station["spawn"](ssh, command), command.data)
     assert hold.wait_started(prepared=True)
     assert not lines(station)  # The stock parser is waiting for the FIFO, not displaying red.
-    if activate:
+    dark = "start off.led " + "000000 " * 6 + "100"
+    for used in range(times):
+        if used:
+            assert hold.again()  # The same session: dark, and the next one waits.
+            assert lines(station).count(dark) == used
         assert hold.start()
-        wait(lambda: lines(station))
+        wait(lambda: [line.split()[1] for line in lines(station)].count("wait.led")
+             > lines(station).count("SIGTERM wait.led") * 2)
     assert hold.release() == {"outcome": "applied", "left_running": False}
-    assert any(line.startswith("start ") for line in lines(station)) == activate
+    assert lines(station).count(dark) == times
+    assert sum(line.startswith("start ") for line in lines(station)) == 2 * times
     assert not (station["root"] / "tmp/alice-mcp-indicator").exists() and not players(station)
+
+
+def test_a_child_that_ends_while_the_light_waits_is_no_order(
+        station: Any, monkeypatch: Any) -> None:
+    """That ends `read` in the shell of a Mini 1, too, which then still has the order of before."""
+    ended = station["root"] / "ended"
+    monkeypatch.setattr(vi, "SCRIPT", f"""
+read() {{
+    if [ "$2" = activation ] && [ -e {ended} ]; then rm {ended}; return 1; fi
+    command read "$@"
+}}""" + vi.SCRIPT)
+    ssh = ssh_only(native_station(station["root"], "led.show"))
+    command = vi._command(ssh, "prepare_verified", 90, vi.recolor(LISTENING, "red"))
+    hold = vi.Hold(station["spawn"](ssh, command), command.data)
+
+    def lit() -> int:
+        return sum(line.startswith("start wait.led") for line in lines(station))
+
+    assert hold.wait_started(prepared=True) and hold.start()
+    wait(lambda: lit() == 1)
+    ended.touch()
+    assert hold.again()
+    wait(lambda: not ended.exists())
+    time.sleep(0.5)
+    assert lit() == 1 and hold.alive()
+    assert hold.start()
+    wait(lambda: lit() == 2)
+    assert hold.release() == {"outcome": "applied", "left_running": False}
 
 
 @pytest.mark.parametrize("changed", [False, True])
@@ -373,14 +578,17 @@ def test_a_foreign_player_blocks_without_writing(station: Any) -> None:
         foreign.wait()
 
 
-def test_quasar_identity_ignores_led_util_players(tmp_path: Path) -> None:
-    """led_util is a maind symlink, so BusyBox `pidof maind` also lists the player."""
+def test_quasar_identity_ignores_players_of_light_and_sound(tmp_path: Path) -> None:
+    """BusyBox `pidof maind` also lists led_util, a maind symlink, and an answer being played:
+    neither may end the microphone's session as a restarted Quasar."""
     if not shutil.which("dash"):
         pytest.skip("Synthetic shell checks need dash")
-    for pid, name in (("123", "maind"), ("456", "led_util")):
+    for pid, name in (("123", "maind"), ("456", "led_util"), ("789", "maind")):
         stat = tmp_path / "proc" / pid / "stat"
         stat.parent.mkdir(parents=True)
         stat.write_text(" ".join([pid, f"({name})", "S", *map(str, range(1, 19)), "777\n"]))
+    (tmp_path / "proc/123/cmdline").write_bytes(b"/system/vendor/quasar/maind\0--platformd\0")
+    (tmp_path / "proc/789/cmdline").write_bytes(b"./maind\0--gst-launch\0fdsrc fd=0\0")
     shims = tmp_path / "shims"
     shims.mkdir()
     for source in (wake_stream.SCRIPT, iop.GUARDS):
@@ -388,13 +596,13 @@ def test_quasar_identity_ignores_led_util_players(tmp_path: Path) -> None:
         function = source[start:source.index("\n}\n", start) + 3].replace(
             "/proc/", f"{tmp_path}/proc/")
         digests = []
-        for pids in ("123", "123 456"):
+        for pids in ("123", "123 456 789", "456 789"):
             (shims / "pidof").write_text(f"#!/bin/sh\necho {pids}\n")
             (shims / "pidof").chmod(0o700)
             digests.append(subprocess.run(
                 ["dash", "-c", function + "identity"], capture_output=True, text=True,
                 env={**os.environ, "PATH": f"{shims}:{os.environ['PATH']}"}, check=True).stdout)
-        assert digests[0] == digests[1] and len(digests[0].strip()) == 64
+        assert digests[0] == digests[1] != digests[2] and len(digests[0].strip()) == 64
 
 
 # The indicator: lit while the «Голос» session is busy, then dark; error phrase on failure.

@@ -424,9 +424,11 @@ sends only fixed requests:
 - `quasar.volume`: `AliceCapability.START_REQUEST` with the text «громкость <0–10>»,
   «громче» or «тише». Quasar runs `sound_set_level` through its `VolumeCapability`, so
   its saved level, ring, click, VQE and the app stay consistent. This is Alice's normal
-  text path and needs Yandex's cloud. The station script confirms the requested change
-  in `/data/quasar/last_vendor_volume`; no confirmation within five seconds is
-  `unknown` and never retried. A step at 0 or 10 is blocked before sending.
+  text path; in one Mini 1's log its offline command model answered «громче», «тише» and
+  «пауза» within about 25 ms, before the cloud. A named level was not checked for that. The
+  station script confirms the requested change in `/data/quasar/last_vendor_volume`; no
+  confirmation within five seconds is `unknown` and never retried. A step at 0 or 10 is
+  blocked before sending.
 - `alice.activation`: `ActivationSpotterCapability` DISABLE, or ENABLE then START. Only
   the stock «Алиса» wake word stops; Quasar, its command spotter and our pipeline keep
   running, and a Quasar restart or reboot re-enables it. Confirmed by Quasar's
@@ -441,7 +443,7 @@ actions under the same fresh stamp skip re-hashing. Measured on one Mini 1: abou
   it as typed by the owner, so music, radio and her smart home work as they do for
   «Алиса, …». Only the send is confirmed. It is an operator MCP action, not in
   `VOICE_ACTIONS`; it needs the current client build
-  ([CONTROLS.md](CONTROLS.md#quasar-client-build)) and has not run on a station.
+  ([CONTROLS.md](CONTROLS.md#quasar-client-build)), whose typed «пауза» reached one Mini 1.
 
 ### Volume commands on this PC
 

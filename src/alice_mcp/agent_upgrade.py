@@ -30,12 +30,12 @@ from alice_mcp.core import (
     SSHInput,
     Station,
     _check_ssh_file,
+    _ssh,
     _unique,
     confirm,
 )
 from alice_mcp.speech_capture import CLIENT_SHA256 as ASR_CLIENT_SHA256
 from alice_mcp.speech_capture import TTS_CLIENT_SHA256
-from alice_mcp.vqe_experiment import _ssh
 
 BASE_AGENT_SHA256 = "ec43eb7ada625616dc04c5c6f58ab619ac1ce758bcec5d5f7a92780c17303806"
 COMBINED_BASE_SHA256 = "32f709fd80a9769f02bf44473719e403a8ce665234924be44270999e15f46f5e"

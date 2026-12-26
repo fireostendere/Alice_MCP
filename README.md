@@ -32,6 +32,10 @@ For Home Assistant and other clients that cannot spawn a process, `ALICE_MCP_HTT
 with `ALICE_MCP_HTTP_TOKEN` serves the same tools over Streamable HTTP on a secret
 URL path; a private `voice.agent_tools` list lets the voice answer agent call
 another MCP server's tools. See [stations as smart-home terminals](docs/SMART_HOME.md).
+Beside stock Alice, a Mini 1, Mini 3 or Mini 3 Pro can also be a
+[voice device of Home Assistant](docs/SMART_HOME.md#every-station-as-a-home-assistant-device)
+that answers to «Вега», with [weather, news and rates](integrations/home-assistant/README.md)
+that need no Yandex.
 
 ### OpenCode V2
 
@@ -150,7 +154,7 @@ and the [runtime control contract](docs/CONTROLS.md).
 | `search_knowledge`, `get_knowledge` | Original summaries, compatibility/risk metadata, source links |
 | `list_skills`, `read_skill` | Bundled skills and references; not arbitrary local file access |
 | `station_status` | Every station at once: online flag, read-only `health` metrics, writes and private-policy summary |
-| `station_probe` | Fixed `identify`, `health`, `storage`, `services`, `audio`, `reboot`, `logs`, `led`, `i2c_trace`, `network`, `climate` (Mini 3 Pro climate module) probes; `identify` compares fixed device-tree tokens with the declared model; [`asr_resources`](docs/ON_STATION_ASR.md) explicitly uses pinned SSH for passive memory/storage checks |
+| `station_probe` | Fixed `identify`, `health`, `storage`, `services`, `audio`, `reboot`, `logs`, `led`, `i2c_trace`, `network`, [`capture`](docs/VOICE_CAPTURE.md) (capture-coexistence metadata; never opens a PCM node), `climate` (Mini 3 Pro climate module) probes; `identify` compares fixed device-tree tokens with the declared model; [`asr_resources`](docs/ON_STATION_ASR.md) explicitly uses pinned SSH for passive memory/storage checks |
 | `preview_service_action` | Read state and create a five-minute one-use preview |
 | `apply_service_action` | Native human approval, fresh-state validation, Quasar `start`/`restart`, post-check |
 | `get_model_interfaces(model)` | Model profile, per-action adapter matrix (`adapter`/`generic`/`none`), LED/audio/GPIO facts and open gaps; no station access |
@@ -435,7 +439,8 @@ Mini 1 ALSA-control volume mapping is qualified. See the
 ```sh
 .venv/bin/python -m pytest -q
 .venv/bin/python -m ruff check --no-cache src tests scripts
-.venv/bin/python -m mypy --no-incremental src/alice_mcp
+.venv/bin/python -m mypy --no-incremental src/alice_mcp scripts/agent_sessions.py
+node --test integrations/opencode/*/*.test.js
 PYTHONPATH=src .venv/bin/python scripts/snapshot_tools.py --check
 .venv/bin/python scripts/check_public.py
 .venv/bin/python -m build

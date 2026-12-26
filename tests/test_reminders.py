@@ -1,0 +1,217 @@
+"""Reminders: when and what is understood, that it is said at that time, and what survives."""
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from alice_mcp import moments, reminders
+
+NONE = "На этой станции напоминаний нет."
+NOW = datetime(2026, 12, 23, 15, 40)  # A Wednesday.
+
+
+@pytest.mark.parametrize(("said", "what", "when", "every"), [
+    # The words about the time may stand anywhere.
+    ("завтра в девять утра позвонить маме", "позвонить маме", "24 9:00", ""),
+    ("позвонить маме завтра в девять утра", "позвонить маме", "24 9:00", ""),
+    ("мне завтра позвонить маме в девять", "позвонить маме", "24 9:00", ""),
+    ("в девять утра завтра что нужно позвонить маме", "позвонить маме", "24 9:00", ""),
+    ("о встрече в пять", "о встрече", "23 17:00", ""),
+    # Without a part of the day it is the next such time,
+    ("в семь купить хлеб", "купить хлеб", "23 19:00", ""),
+    ("в три тридцать купить хлеб", "купить хлеб", "24 3:30", ""),
+    ("в четыре купить хлеб", "купить хлеб", "23 16:00", ""),
+    ("сегодня в девять купить хлеб", "купить хлеб", "23 21:00", ""),
+    ("в девять утра купить хлеб", "купить хлеб", "24 9:00", ""),
+    ("в двадцать два ноль пять выключить свет", "выключить свет", "23 22:05", ""),
+    ("в полвосьмого вечера выйти", "выйти", "23 19:30", ""),
+    ("без пятнадцати шесть выйти", "выйти", "23 17:45", ""),
+    # and on another day one at which people are up.
+    ("завтра в три забрать посылку", "забрать посылку", "24 15:00", ""),
+    ("завтра в три ночи забрать посылку", "забрать посылку", "24 3:00", ""),
+    ("послезавтра в семь полить цветы", "полить цветы", "25 7:00", ""),
+    ("завтра вечером полить цветы", "полить цветы", "24 19:00", ""),
+    ("завтра вечером в восемь полить цветы", "полить цветы", "24 20:00", ""),
+    ("завтра полить цветы", "полить цветы", "24 9:00", ""),
+    ("вечером полить цветы", "полить цветы", "23 19:00", ""),
+    ("утром полить цветы", "полить цветы", "24 9:00", ""),
+    # From now on.
+    ("через минуту проверить чай", "проверить чай", "23 15:41", ""),
+    ("через двадцать минут выключить духовку", "выключить духовку", "23 16:00", ""),
+    ("выключить духовку через 20 минут", "выключить духовку", "23 16:00", ""),
+    ("через полчаса выйти", "выйти", "23 16:10", ""),
+    ("через полтора часа выйти", "выйти", "23 17:10", ""),
+    ("через час выйти", "выйти", "23 16:40", ""),
+    ("через два часа двадцать минут выйти", "выйти", "23 18:00", ""),
+    ("через две недели заплатить", "заплатить", "6.1.2027 15:40", ""),
+    ("через три дня в десять утра заплатить", "заплатить", "26 10:00", ""),
+    ("через месяц заплатить", "заплатить", "23.1.2027 15:40", ""),
+    # Days of the week and dates.
+    ("в пятницу в десять к врачу", "к врачу", "25 10:00", ""),
+    ("во вторник к врачу", "к врачу", "29 9:00", ""),
+    ("в среду в шесть вечера к врачу", "к врачу", "23 18:00", ""),
+    ("в среду в десять утра к врачу", "к врачу", "30 10:00", ""),
+    ("тридцать первого декабря в одиннадцать вечера открыть шампанское", "открыть шампанское",
+     "31 23:00", ""),
+    ("5 января в 10 30 к врачу", "к врачу", "5.1.2027 10:30", ""),
+    ("пятого числа заплатить за квартиру", "заплатить за квартиру", "5.1.2027 9:00", ""),
+    ("двадцать девятого февраля отметить", "отметить", "29.2.2028 9:00", ""),
+    # Again and again.
+    ("каждый день в девять вечера выпить таблетку", "выпить таблетку", "23 21:00", "day"),
+    ("каждое утро делать зарядку", "делать зарядку", "24 9:00", "day"),
+    ("каждый понедельник в семь вечера вынести мусор", "вынести мусор", "28 19:00", "week"),
+    ("каждую неделю в пятницу в десять полить цветы", "полить цветы", "25 10:00", "week"),
+    ("каждый месяц пятого числа в десять заплатить", "заплатить", "5.1.2027 10:00", "month"),
+    ("каждый год первого мая в полдень поздравить", "в полдень поздравить", "1.5.2027 9:00",
+     "year"),
+    ("по будням в девять утра выпить таблетку", "выпить таблетку", "24 9:00", "01234"),
+    ("каждые выходные полить цветы", "полить цветы", "26 9:00", "56"),
+    ("по понедельникам и пятницам в десять к врачу", "к врачу", "25 10:00", "04"),
+    # Numbers that are no time.
+    ("завтра в девять два раза отжаться", "два раза отжаться", "24 9:00", ""),
+    ("зайти в два банка завтра в девять", "зайти в два банка", "24 9:00", ""),
+    ("завтра в девять купить два литра молока", "купить два литра молока", "24 9:00", ""),
+    ("купить хлеб на два дня завтра в девять", "купить хлеб на два дня", "24 9:00", ""),
+    ("через час купить пять яиц", "купить пять яиц", "23 16:40", ""),
+    # Nothing to go by.
+    ("позвонить маме", "позвонить маме", None, ""), ("сегодня позвонить", "позвонить", None, ""),
+    ("", "", None, ""), ("через час", "", "23 16:40", "")])
+def test_when_and_what(said: str, what: str, when: str | None, every: str) -> None:
+    then = None
+    if when:
+        day, clock = when.split()
+        date = [int(n) for n in day.split(".")] + [12, 2026][day.count("."):]
+        then = datetime(date[2], date[1], date[0], *(int(n) for n in clock.split(":")))
+    assert moments.understood(said, NOW) == (what, then, every)
+
+
+class Station:
+    def __init__(self, path: Path) -> None:
+        self.path, self.wall = path, NOW.timestamp()
+        self.told: list[str] = []
+        self.works: bool | None = True
+        self.talking = False
+        self.logged: list[str] = []
+        self.closing = threading.Event()
+        self.reminders = self.started()
+
+    def started(self) -> reminders.Reminders:
+        """The program after a (re)start: only the file is left of the one before."""
+        return reminders.Reminders(self.path, self.tell, lambda: self.talking,
+                                   lambda event, **fields: self.logged.append(event),
+                                   self.closing, now=lambda: self.wall)
+
+    def tell(self, text: str) -> bool | None:
+        self.told.append(text)
+        return self.works
+
+    def say(self, text: str) -> str:
+        answer = self.reminders.said(text)
+        assert answer is not None, "left to the hub"
+        return answer
+
+    def at(self, day: int, hour: int, minute: int = 0) -> None:
+        self.wall = datetime(2026, 12, day, hour, minute, 30).timestamp()
+
+
+def until(done: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 5
+    while not done():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def station(tmp_path: Path, monkeypatch: Any) -> Iterator[Station]:
+    monkeypatch.setattr(reminders, "RETRY_S", 0.05)
+    station = Station(tmp_path / "kitchen.reminders.json")
+    yield station
+    station.closing.set()
+
+
+@pytest.mark.parametrize(("said", "answer"), [
+    ("Напомни мне завтра в 9:30, позвонить маме.",
+     "Хорошо, напомню завтра в девять тридцать утра: позвонить маме."),
+    ("поставь напоминание на вторник в десять к врачу",
+     "Хорошо, напомню во вторник, двадцать девятого декабря, в десять утра: к врачу."),
+    ("напоминай каждую субботу вечером полить цветы",
+     "Хорошо, напомню каждую субботу в семь вечера: полить цветы."),
+    ("напоминай каждый месяц первого числа в десять платить",
+     "Хорошо, напомню каждый месяц первого числа в десять утра: платить."),
+    ("напомни позвонить маме", reminders.WHEN), ("напомни через час", reminders.WHAT),
+    ("какие у меня напоминания", NONE), ("удали все напоминания", NONE)])
+def test_it_says_what_it_has_understood(station: Station, said: str, answer: str) -> None:
+    assert station.say(said) == answer
+    assert len(station.reminders.due) == answer.startswith("Хорошо")
+
+
+@pytest.mark.parametrize("said", ["поставь будильник на семь", "какая погода", "стоп", "", "вега"])
+def test_everything_else_is_left_to_others(station: Station, said: str) -> None:
+    assert station.reminders.said(said) is None
+
+
+def test_reminders_are_listed_and_deleted(station: Station) -> None:
+    station.say("напомни завтра в девять позвонить маме")
+    station.say("напоминай каждый день в девять вечера выпить таблетку")
+    both = ("Напомню каждый день в девять вечера: выпить таблетку; "
+            "завтра в девять утра: позвонить маме.")
+    assert station.say("перечисли все напоминания") == both
+    assert station.say("о чем ты мне напомнишь") == both
+    assert station.say("удали напоминание") == both + " Какое удалить?"
+    assert station.say("удали напоминание о враче") == "Такого напоминания нет. " + both
+    assert station.say("удали напоминание про таблетки") == "Удалила напоминание: выпить таблетку."
+    assert station.say("отмени напоминание") == "Удалила напоминание: позвонить маме."
+    station.say("напомни через час выйти")
+    assert station.say("удали все напоминания") == "Все напоминания удалены."
+    assert station.started().due == {}
+
+
+def test_it_is_said_once_at_its_time_and_not_over_somebody(station: Station) -> None:
+    station.say("напомни в четыре выйти")
+    station.reminders = station.started()
+    threading.Thread(target=station.reminders.run, daemon=True).start()
+    time.sleep(0.6)
+    assert station.told == []
+    station.talking, station.works = True, False
+    station.at(23, 16)
+    time.sleep(0.6)
+    assert station.told == []
+    station.talking = False
+    until(lambda: len(station.told) > 1)  # The station is off: it is tried until it was said.
+    station.works = True
+    until(lambda: station.started().due == {})
+    assert set(station.told) == {"Напоминаю: выйти."} and "reminded" in station.logged
+
+
+def test_what_may_have_been_heard_is_not_repeated_for_ever(station: Station) -> None:
+    station.say("напомни в четыре выйти")
+    station.works = None  # It sounds, but the station never confirms its end.
+    station.at(23, 16)
+    threading.Thread(target=station.reminders.run, daemon=True).start()
+    until(lambda: station.started().due == {})
+    assert len(station.told) == reminders.TRIES
+
+
+def test_what_comes_again_is_said_once_after_a_long_absence(station: Station) -> None:
+    station.say("напоминай каждый день в девять вечера выпить таблетку")
+    station.at(30, 8)
+    station.reminders = station.started()
+    threading.Thread(target=station.reminders.run, daemon=True).start()
+    until(lambda: "reminded" in station.logged)
+    time.sleep(0.6)
+    assert station.told == ["Напоминаю: выпить таблетку."]
+    (due,) = station.reminders.due.values()
+    assert datetime.fromtimestamp(due) == datetime(2026, 12, 30, 21, 0)
+    assert station.say("какие напоминания") == (
+        "Напомню каждый день в девять вечера: выпить таблетку.")
+
+
+def test_the_last_day_of_a_month_stays_the_last_day() -> None:
+    first = datetime(2027, 1, 31, 10)
+    assert moments.following(first, "month", datetime(2027, 2, 1)) == datetime(2027, 2, 28, 10)
+    assert moments.following(first, "month", datetime(2027, 3, 1)) == datetime(2027, 3, 31, 10)

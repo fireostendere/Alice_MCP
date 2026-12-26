@@ -1,0 +1,114 @@
+"""Reminders that a station speaks when their time comes (docs/SMART_HOME.md).
+
+«Напомни завтра в девять утра позвонить маме»: the words about the time may stand anywhere in the
+phrase, and what is left of it is said then. Like alarms they are kept here, in a small file per
+station, and need neither the hub nor the internet.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from alice_mcp import alarms, moments
+
+RETRY_S = 30.0  # Before a reminder that the station could not speak is tried again.
+TRIES = 3  # Of one that has sounded, but whose end the station did not confirm.
+MOST = 100
+WHEN, WHAT = "Когда напомнить?", "О чём напомнить?"
+NONE = "На этой станции напоминаний нет."
+MAKE = {"поставь", "создай", "добавь", "сделай", "установи", "запиши"}
+
+
+class Reminders(alarms.Kept):
+    """What one station has to remind of. `tell` says it there: whether it was said, None if it
+    may have been. `busy` tells whether somebody talks to the station right now."""
+
+    says, done = "Напоминаю: {}.", "reminded"
+    late = math.inf  # It is still said.
+
+    def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
+                 log: Callable[..., None], closing: threading.Event,
+                 now: Callable[[], float] = time.time) -> None:
+        super().__init__(path, log, now, self.late)
+        self.tell, self.busy, self.closing = tell, busy, closing
+
+    def said(self, text: str) -> str | None:
+        """The answer to a phrase, None if it is not about reminders."""
+        words = alarms._words(text)
+        words = words[words[:1] in (["вега"], ["vega"]):]
+        named = next((i for i, word in enumerate(words) if word.startswith("напоминани")), None)
+        if words[:1] in (["напомни"], ["напомните"], ["напоминай"]):
+            return self.add(" ".join(words[1:]))
+        if named is not None and words[0] in MAKE:
+            return self.add(" ".join(words[named + 1:]))
+        if named is not None and not alarms.CANCEL.isdisjoint(words):
+            return self.cancel(" ".join(words[named + 1:]), "все" in words)
+        return self.standing() if named is not None or "напомнишь" in words else None
+
+    def add(self, phrase: str) -> str:
+        now = datetime.fromtimestamp(self.now())
+        what, at, every = moments.understood(phrase, now)
+        if at is None or not what:
+            return WHEN if at is None else WHAT
+        if len(self.due) >= MOST:
+            return "Напоминаний уже слишком много."
+        key = f"{at.isoformat()} {every or 'once'} {what}"
+        if self.change(set(), {key: at.timestamp()}):
+            return f"Хорошо, напомню {moments.spoken(at, every, now)}: {what}."
+        self.change({key})
+        return "Не могу сохранить напоминание, оно не поставлено."
+
+    def standing(self) -> str:
+        now = datetime.fromtimestamp(self.now())
+        kept = [f"{moments.spoken(datetime.fromtimestamp(due), self.often(key), now)}: "
+                f"{self.what(key)}"
+                for key, due in sorted(self.due.items(), key=lambda item: item[1])]
+        return f"Напомню {'; '.join(kept)}." if kept else NONE
+
+    @staticmethod
+    def often(key: str) -> str:
+        return key.split(" ", 2)[1].replace("once", "")
+
+    @staticmethod
+    def what(key: str) -> str:
+        return key.split(" ", 2)[2]
+
+    def cancel(self, about: str, every: bool) -> str:
+        about = re.sub(r"^(?:о|об|обо|про|что|чтобы) ", "", about)
+        chosen = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        if not chosen:
+            return ("Такого напоминания нет. " if self.due else "") + self.standing()
+        if len(chosen) > 1 and not every:
+            return f"{self.standing()} Какое удалить?"
+        self.change(chosen)
+        return ("Все напоминания удалены." if every
+                else f"Удалила напоминание: {self.what(chosen.pop())}.")
+
+    def run(self) -> None:
+        """The clock, in a thread of its own."""
+        unsure: Counter[str] = Counter()
+        while not self.closing.wait(0.5):
+            self.miss()
+            for key, due in sorted(self.due.items(), key=lambda item: item[1]):
+                if due > self.now() or self.busy() or self.closing.is_set():
+                    break
+                try:
+                    said = self.tell(self.says.format(self.what(key)))
+                except Exception as error:  # Whatever failed, it is tried again.
+                    self.log(f"not {self.done}", error=type(error).__name__)
+                    said = False
+                unsure[key] += said is None
+                if not said and unsure[key] < TRIES:
+                    self.closing.wait(RETRY_S)
+                    break
+                del unsure[key]
+                self.log(self.done)
+                if key in self.due:  # Not deleted meanwhile.
+                    self.over({key})

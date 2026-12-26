@@ -1,0 +1,17 @@
+# Home Assistant has voice intents to start a vacuum and to send it home, but none to pause it.
+# Sentences: custom_sentences/ru/vega_devices.yaml (they expect the vacuum to be named «Пылесос»).
+intent_script:
+  VegaVacuumPause:
+    action:
+      - action: vacuum.pause
+        target:
+          entity_id: "{{ states.vacuum | map(attribute='entity_id') | list }}"
+    speech:
+      text: "Пылесос на паузе"
+
+  VegaKnows:
+    speech:
+      text: >-
+        {% set lights = states.light | rejectattr('state', 'eq', 'unavailable') | map(attribute='entity_id') | list %}
+        {% if area is defined %}{% set lights = lights | select('in', area_entities(area)) | list %}{% endif %}
+        {{ 'Да' if name is defined or lights else 'Отсутствует объект' }}

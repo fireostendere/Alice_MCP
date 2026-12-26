@@ -14,9 +14,10 @@ dependencies = ["mcp>=1.30,<2"]
 alice-mcp = "alice_mcp.server:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "ruff>=0.11,<1", "mypy>=1.15,<2", "build>=1.2,<2"]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "mypy>=1.15,<2", "build>=1.2,<2", "jinja2>=3.1,<4"]
 tts = ["piper-tts==1.8.0"]
 realtime = ["websockets>=15,<18"]
+voices = ["sherpa-onnx==2.0.4"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/alice_mcp"]
@@ -41,3 +42,8 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
+
+[[tool.mypy.overrides]]  # Its stubs of 2026.12 have the syntax of 3.12.
+module = ["rpds.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true

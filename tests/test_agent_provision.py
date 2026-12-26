@@ -509,3 +509,8 @@ def test_clean_blocked_reply_survives_the_unread_package_pipe(
     else:
         with pytest.raises(SafetyError, match="uncertain"):
             agent_provision._transfer(controller.station("desk"), "unused", data)
+
+
+def test_the_documented_reproducible_build_is_the_pinned_one() -> None:
+    text = (Path(__file__).resolve().parents[1] / "docs/NATIVE_AGENT.md").read_text("utf-8")
+    assert agent_provision.AGENT_SHA256 in text

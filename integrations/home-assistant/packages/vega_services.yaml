@@ -1,0 +1,170 @@
+# Date, time elsewhere, sun, weather and exchange rates for the voice assistant. Everything is
+# loaded in advance: an answer needs neither a request nor a language model, and the last values
+# stay when a source or the internet is away. No account, no key.
+# Sentences: custom_sentences/ru/vega_services.yaml, wording: custom_templates/vega.jinja.
+
+rest:
+  # Gismeteo's forecast; city 3239 is Belgrade. The number of another city:
+  # https://services.gismeteo.ru/inform-service/inf_chrome/cities/?lat=55.75&lng=37.62&count=1
+  - resource: https://services.gismeteo.ru/inform-service/inf_chrome/forecast/?city=3239&lang=ru
+    scan_interval: 1800
+    sensor:
+      - name: Vega source gismeteo
+        unique_id: vega_source_gismeteo
+        icon: mdi:weather-partly-cloudy
+        value_template: "{{ value_json.weather.location['@cur_time'] }}"
+        json_attributes_path: $.weather.location
+        json_attributes: [fact, day]
+  # Gismeteo gives no probability of rain, Open-Meteo does.
+  - resource: https://api.open-meteo.com/v1/forecast?latitude=44.82&longitude=20.46&hourly=precipitation_probability&timezone=auto
+    scan_interval: 3600
+    sensor:
+      - name: Vega source rain
+        unique_id: vega_source_rain
+        icon: mdi:weather-rainy
+        value_template: "{{ value_json.hourly.time[0] }}"
+        json_attributes: [hourly]
+  # The Bank of Russia's daily table (public JSON mirror) and the National Bank of Serbia's.
+  - resource: https://www.cbr-xml-daily.ru/daily_json.js
+    scan_interval: 3600
+    sensor:
+      - name: Vega source roubles
+        unique_id: vega_source_roubles
+        icon: mdi:currency-rub
+        value_template: "{{ value_json.Date[:10] }}"
+        json_attributes: [Valute]
+  - resource: https://kurs.resenje.org/api/v1/rates/today
+    scan_interval: 3600
+    sensor:
+      - name: Vega source dinars
+        unique_id: vega_source_dinars
+        icon: mdi:cash
+        value_template: "{{ value_json.rates[0].date }}"
+        json_attributes: [rates]
+
+command_line:
+  # Templates know only the home's own time zone; summer time elsewhere is picked up within an hour.
+  - sensor:
+      name: Vega source clocks
+      unique_id: vega_source_clocks
+      icon: mdi:earth
+      scan_interval: 3600
+      command: >-
+        python3 -c 'import json, sys; from datetime import datetime; from zoneinfo import ZoneInfo;
+        print(json.dumps({"offsets": {z: datetime.now(ZoneInfo(z)).utcoffset().total_seconds() for z in sys.argv[1:]}}))'
+        Europe/Moscow Europe/London America/New_York America/Los_Angeles Asia/Tokyo Asia/Shanghai Asia/Dubai
+        Europe/Istanbul Asia/Tbilisi Asia/Yerevan Asia/Almaty Asia/Yekaterinburg Asia/Novosibirsk Asia/Vladivostok
+      value_template: "{{ value_json.offsets | length }}"
+      json_attributes: [offsets]
+
+template:
+  # The last good answer of every source, also after a restart of Home Assistant, when the sources
+  # are there before the triggers.
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - sensor.vega_source_gismeteo
+          - sensor.vega_source_rain
+          - sensor.vega_source_roubles
+          - sensor.vega_source_dinars
+          - sensor.vega_source_clocks
+    sensor:
+      - name: Vega facts
+        unique_id: vega_facts
+        icon: mdi:brain
+        state: "{{ now().isoformat(timespec='seconds') }}"
+        attributes:
+          known: >-
+            {% set ns = namespace(known=this.attributes.get('known') or {}) %}
+            {% for source in ['gismeteo', 'rain', 'roubles', 'dinars', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
+              {% set ns.known = combine(ns.known, states['sensor.vega_source_' ~ source].attributes) %}
+            {% endfor %}
+            {{ ns.known }}
+
+recorder:
+  exclude:
+    # Whole tables and feeds in attributes: useful now, useless as history.
+    entity_globs:
+      - sensor.vega_*
+
+intent_script:
+  VegaDate:
+    speech:
+      text: >-
+        {% set t = now() + timedelta(days=day | int) %}
+        {% set days = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'] %}
+        {% set months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'] %}
+        {{ {-1: 'Вчера', 0: 'Сегодня', 1: 'Завтра', 2: 'Послезавтра'}[day | int] }}
+        {{ ['был', 'был', 'была', 'был', 'была', 'была', 'было'][t.weekday()] ~ ' ' if day | int == -1 }}{{ days[t.weekday()] }}, {{ t.day }} {{ months[t.month - 1] }}
+
+  VegaYear:
+    speech:
+      text: "Сейчас {{ now().year }} год"
+
+  VegaWorldTime:
+    speech:
+      text: >-
+        {% set names = {'Europe/Moscow': 'В Москве', 'Europe/London': 'В Лондоне',
+           'America/New_York': 'В Нью-Йорке', 'America/Los_Angeles': 'В Лос-Анджелесе',
+           'Asia/Tokyo': 'В Токио', 'Asia/Shanghai': 'В Китае', 'Asia/Dubai': 'В Дубае',
+           'Europe/Istanbul': 'В Стамбуле', 'Asia/Tbilisi': 'В Тбилиси', 'Asia/Yerevan': 'В Ереване',
+           'Asia/Almaty': 'В Казахстане', 'Asia/Yekaterinburg': 'В Екатеринбурге',
+           'Asia/Novosibirsk': 'В Новосибирске', 'Asia/Vladivostok': 'Во Владивостоке'} %}
+        {% set offsets = (state_attr('sensor.vega_facts', 'known') or {}).get('offsets') or {} %}
+        {% if zone in offsets %}{{ names[zone] }} сейчас {{ (utcnow() + timedelta(seconds=offsets[zone])).strftime('%-H:%M') }}
+        {% else %}Не знаю, сколько там сейчас времени{% endif %}
+
+  VegaSun:
+    speech:
+      # shortcut: tomorrow's time is today's, at most two minutes off
+      text: >-
+        {% set at = state_attr('sun.sun', 'next_rising' if event == 'rise' else 'next_setting') | as_datetime | as_local %}
+        {% set at = at + timedelta(days=1) if day | default(0) | int == 1 and at.date() == now().date() else at %}
+        {{ 'Рассвет' if event == 'rise' else 'Закат' }} {{ 'сегодня' if at.date() == now().date() else 'завтра' }} в {{ at.strftime('%-H:%M') }}
+
+  VegaWeather:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import weather %}
+        {{ weather(when | default(''), part | default(0) | int) }}
+
+  VegaRain:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import weather %}
+        {{ weather(when | default(''), part | default(0) | int, ask) }}
+
+  VegaOutside:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import outside %}
+        {{ outside(what) }}
+
+  VegaRates:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import plural %}
+        {% set names = {'USD': ['Доллар', 'долларов'], 'EUR': ['Евро', 'евро'], 'CNY': ['Юань', 'юаней'],
+           'GBP': ['Фунт', 'фунтов'], 'CHF': ['Франк', 'франков'], 'TRY': ['Турецкая лира', 'турецких лир'],
+           'JPY': ['Иена', 'иен'], 'AED': ['Дирхам', 'дирхамов'], 'GEL': ['Лари', 'лари'],
+           'AMD': ['Драм', 'драмов'], 'KZT': ['Тенге', 'тенге'], 'BYN': ['Белорусский рубль', 'белорусских рублей'],
+           'RSD': ['Динар', 'динаров'], 'RUB': ['Рубль', 'рублей']} %}
+        {% set known = state_attr('sensor.vega_facts', 'known') or {} %}
+        {% set ns = namespace(said=[]) %}
+        {% for c in (['USD', 'EUR'] if code == 'ALL' else [code]) %}
+          {% set r = (known.get('Valute') or {}).get(c) %}
+          {% set d = (known.get('rates') or []) | selectattr('code', 'eq', c) | first | default(none) %}
+          {% set n = (r.Nominal if r else d.parity if d else 1) | int %}
+          {% set in_roubles = '' %}
+          {% if r %}
+            {% set kop = (r.Value * 100) | round | int %}
+            {% set in_roubles = ((kop // 100) ~ ' ' ~ plural(kop // 100, 'рубль', 'рубля', 'рублей') ~ ' ' if kop >= 100 else '') ~ (kop % 100) ~ ' ' ~ plural(kop % 100, 'копейка', 'копейки', 'копеек') %}
+          {% endif %}
+          {% set in_dinars = ((d.exchange_middle * n / d.parity) | round(1) | string | replace('.', ',')) ~ ' динара' if d else '' %}
+          {% if in_roubles or in_dinars %}
+            {% set ns.said = ns.said + [(names[c][0] if n == 1 else n ~ ' ' ~ names[c][1]) ~ ': ' ~ [in_roubles, in_dinars] | select | join(', или ')] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.said | join('. ') if ns.said else 'Курсы валют пока не загрузились' }}

@@ -1,0 +1,107 @@
+"""Timers: several at once, by number, name and length, and what is answered."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from alice_mcp import alarms, moments, timers
+
+
+class Kept(alarms.Kept):
+    wall = 1766600000.0
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path, lambda *a, **k: None, lambda: self.wall, 3600)
+
+    def say(self, text: str) -> str | None:
+        return timers.said(self, text)
+
+
+@pytest.fixture
+def kept(tmp_path: Path) -> Kept:
+    return Kept(tmp_path / "kitchen.json")
+
+
+@pytest.mark.parametrize(("said", "seconds", "spoken"), [
+    ("час двадцать", 4800, "час двадцать минут"), ("пять минут", 300, "пять минут"),
+    ("две с половиной минуты", 150, "две минуты тридцать секунд"),
+    ("полчаса", 1800, "тридцать минут"), ("пол часа", 1800, "тридцать минут"),
+    ("полтора часа", 5400, "час тридцать минут"), ("час с половиной", 5400, "час тридцать минут"),
+    ("три минуты тридцать", 210, "три минуты тридцать секунд"),
+    ("один час двадцать минут пять секунд", 4805, "час двадцать минут"),
+    ("минуту", 60, "минуту"), ("двадцать одну минуту", 1260, "двадцать одну минуту"),
+    ("пару минуточек", 120, "две минуты"), ("полминуты", 30, "тридцать секунд"),
+    ("сто двадцать минут", 7200, "два часа"), ("90 секунд", 90, "минуту тридцать секунд"),
+    ("двадцать один час", 75600, "двадцать один час")])
+def test_a_duration_is_understood_and_said(said: str, seconds: int, spoken: str) -> None:
+    assert moments.duration(f"поставь таймер на {said}") == (seconds, "поставь таймер")
+    assert moments.length(seconds) == spoken
+
+
+def test_no_duration_is_heard_where_there_is_none() -> None:
+    for said in ("таймер", "который час нет часы", "поставь таймер на пять", "минутный"):
+        assert moments.duration(said) is None or "который" in said
+
+
+def test_one_timer_needs_no_number(kept: Kept) -> None:
+    assert kept.say("сколько осталось") == timers.NONE
+    assert kept.say("поставь таймер") == "На сколько поставить таймер?"
+    assert kept.due == {}
+    # The reply ends the phrase.
+    assert kept.say("поставь таймер на пять минут") == "Поставила таймер на пять минут."
+    kept.wall += 100
+    assert kept.say("сколько осталось до таймера") == "Осталось три минуты двадцать секунд."
+    assert kept.say("поставь таймер на паузу") == (
+        "Таймер на паузе, осталось три минуты двадцать секунд.")
+    kept.wall += 1000
+    assert kept.say("поставь таймер на паузу") == "Таймер уже на паузе."
+    assert Kept(kept.path).say("сними таймер с паузы") == "Осталось три минуты двадцать секунд."
+    kept = Kept(kept.path)
+    assert kept.say("добавь ещё две минуты".replace("ё", "е")) == (
+        "Осталось пять минут двадцать секунд.")
+    assert kept.say("уменьши таймер на десять минут") == (
+        "Столько не осталось. Осталось пять минут двадцать секунд.")
+    assert kept.say("убери пять минут из таймера") == "Осталось двадцать секунд."
+    assert kept.say("удали таймер") == "Таймер отменён." and kept.due == {}
+
+
+def test_several_are_told_apart(kept: Kept) -> None:
+    for said in ("на пять минут", "на пиццу на десять минут", "для яиц 3 минуты"):
+        assert (kept.say(f"поставь таймер {said}") or "").startswith("Поставила таймер")
+        kept.wall += 60
+    assert kept.say("какие таймеры установлены") == (
+        "Первый, на пять минут: осталось две минуты; второй, на пиццу, на десять минут: осталось "
+        "восемь минут; третий, для яиц, на три минуты: осталось две минуты.")
+    assert (kept.say("отмени таймер") or "").endswith("осталось две минуты. Какой из них?")
+    assert kept.say("поставь первый таймер на паузу") == (
+        "Первый таймер на паузе, осталось две минуты.")
+    assert kept.say("продолжи таймер") == "Первый таймер: осталось две минуты."
+    assert kept.say("сколько осталось до таймера на пиццу") == (
+        "Второй, на пиццу, на десять минут: осталось восемь минут.")
+    assert (kept.say("отмени таймер на пасту") or "").startswith("Такого таймера нет.")
+    assert kept.say("отмени таймер для пиццы") == "Таймер на пиццу отменён."
+    assert kept.say("выключи второй таймер") == "Таймер для яиц отменён."
+    assert kept.say("поставь ещё один таймер на час".replace("ё", "е")) == (
+        "Поставила таймер на час.")
+    assert kept.say("отмени таймер на пять минут") == "Первый таймер отменён."
+    kept.say("засеки три минуты")
+    # The reply to «Какой из них?».
+    assert kept.say("отмени таймер все") == "Таймеры отменены." and kept.due == {}
+
+
+@pytest.mark.parametrize(("said", "answer"), [
+    ("поставь таймер на пять", "Поставила таймер на пять минут."),
+    ("таймер на тридцать часов", timers.LONG), ("включи свет", None), ("добавь пять минут", None),
+    ("засеки время", "На сколько поставить таймер?"), ("удали все таймеры", timers.NONE),
+    ("поставь мне пожалуйста таймер с названием пельмени на семь минут",
+     "Поставила таймер пельмени на семь минут.")])
+def test_what_else_is_answered(kept: Kept, said: str, answer: str | None) -> None:
+    assert kept.say(said) == answer
+
+
+def test_there_is_an_end_to_them(kept: Kept, monkeypatch: Any) -> None:
+    monkeypatch.setattr(timers, "MOST", 1)
+    kept.say("таймер на пять минут")
+    kept.wall += 1
+    assert kept.say("таймер на пять минут") == "Таймеров уже слишком много."

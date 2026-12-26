@@ -2,7 +2,8 @@
 
 Use Python 3.11+ and install `python -m pip install -e '.[dev]'` in a virtualenv.
 Run `python -m pytest -q`, `python -m ruff check --no-cache src tests scripts`,
-`python -m mypy --no-incremental src/alice_mcp`, and
+`python -m mypy --no-incremental src/alice_mcp scripts/agent_sessions.py`,
+`node --test integrations/opencode/*/*.test.js`, and
 `python scripts/check_public.py` before submitting a pull request.
 
 Keep station data outside the checkout. Use synthetic aliases and fixtures only.

@@ -18,8 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from alice_mcp.core import Controller, SSHInput
-from alice_mcp.vqe_experiment import _ssh
+from alice_mcp.core import Controller, SSHInput, _ssh
 
 # BusyBox 1.26 awk: never write `name (expr)`; it parses as a function call.
 COMMAND = r'''

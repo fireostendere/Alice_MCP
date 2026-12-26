@@ -42,7 +42,7 @@ def test_missing_elicitation_is_fail_closed(monkeypatch: Any) -> None:
             raise RuntimeError("SENSITIVE_SENTINEL")
 
     result = asyncio.run(server.apply_service_action("preview", "a" * 64, Context()))
-    assert result["outcome"] == "blocked"
+    assert result["outcome"] == "blocked" and result["preview_consumed"] is True
     assert "SENSITIVE_SENTINEL" not in str(result)
     controller.execute_plan.assert_not_called()
 
@@ -508,3 +508,53 @@ def test_http_callers_get_an_immediate_refusal_instead_of_an_unanswerable_form(
     assert asyncio.run(server._approve(plan, ctx, "impact")) == {
         "outcome": "blocked", "error": "Native human approval unavailable",
         "preview_consumed": True}
+
+
+def test_offline_server_starts_without_posix_only_modules_or_the_operator_experiment() -> None:
+    # Native Windows has neither `resource` nor SIGHUP; knowledge and skills must still serve.
+    import subprocess
+
+    code = ("import signal, sys\n"
+            "sys.modules['resource'] = None\n"
+            "del signal.SIGHUP\n"
+            "from alice_mcp import server\n"
+            "ran = []\n"
+            "server.mcp.run = lambda transport: ran.append(transport)\n"
+            "server.main()\n"
+            "assert ran == ['stdio']\n"
+            "assert 'alice_mcp.vqe_experiment' not in sys.modules\n")
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"ALICE_MCP_INVENTORY", "ALICE_MCP_HTTP"}}
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    done = subprocess.run([sys.executable, "-c", code], env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-400:]
+
+
+def test_station_controls_lookup_never_blocks_the_event_loop(monkeypatch: Any) -> None:
+    # A resident-agent station answers this over TLS: tens of seconds when it is off, during
+    # which a tool run on the loop would freeze every other call and approval form.
+    import threading
+
+    seen: list[threading.Thread] = []
+
+    def capabilities(controller: Any, station_id: str) -> dict[str, Any]:
+        seen.append(threading.current_thread())
+        return {"station_id": station_id}
+
+    monkeypatch.setattr(server.controls, "capabilities", capabilities)
+
+    async def run() -> tuple[dict[str, Any], threading.Thread]:
+        return await server.get_station_controls("desk"), threading.current_thread()
+
+    result, loop_thread = asyncio.run(run())
+    assert result == {"station_id": "desk"} and seen and seen[0] is not loop_thread
+
+
+def test_every_runtime_action_is_callable_through_the_tool_signature() -> None:
+    # The tools validate `action` against this Literal: an action missing here is unreachable.
+    from typing import get_args
+
+    from alice_mcp import device_runtime
+
+    assert set(get_args(server.DeviceAction)) == device_runtime.ACTIONS

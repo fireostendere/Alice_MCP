@@ -19,8 +19,7 @@ from typing import Any
 
 from alice_mcp import device_runtime as rt
 from alice_mcp import local_tts, native_transport, speech_capture
-from alice_mcp.core import MAX_OUTPUT, Controller, SafetyError, Station, ssh_argv
-from alice_mcp.vqe_experiment import _ssh
+from alice_mcp.core import MAX_OUTPUT, Controller, SafetyError, Station, _ssh, ssh_argv
 
 PLAYER_SHA256 = "f0d3e86eb207eb32200ec61bb70ef5ea10aa3e2c7e7f56e4d1d96ab178637e18"
 LIBRARY = "/system/vendor/quasar/libs/libasound.so.2"

@@ -377,12 +377,12 @@ def main(argv: list[str] | None = None) -> int:
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory:
         parser.error("Set ALICE_MCP_INVENTORY privately; never paste its contents")
-    from alice_mcp import core, vqe_experiment
+    from alice_mcp import core
 
     try:
         controller = core.Controller(Path(inventory), writes=False)
         # Explicit pinned SSH, also for native-configured stations; never a native fallback.
-        station = vqe_experiment._ssh(controller.station(args.station))
+        station = core._ssh(controller.station(args.station))
         data = core.parse_probe("capture", controller.runner(
             station, core.SSHInput("sh -s", COMMAND.encode())))
         result: dict[str, Any] = {"outcome": "complete", "evidence_class": "analytical",

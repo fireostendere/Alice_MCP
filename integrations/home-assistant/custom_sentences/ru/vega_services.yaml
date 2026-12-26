@@ -1,0 +1,148 @@
+# For custom_sentences/ru/. Date, time elsewhere, sun, weather and exchange rates; the answers are
+# in packages/vega_services.yaml. The recognizer writes «е» for «ё» and sometimes «зон» or «zont» for
+# «зонт», so all of them are accepted.
+language: ru
+lists:
+  vega_day:
+    values:
+      - {in: "сегодня", out: 0}
+      - {in: "завтра", out: 1}
+      - {in: "послезавтра", out: 2}
+      - {in: "вчера", out: -1}
+  vega_when:
+    values:
+      - {in: "[на] сегодня", out: "0"}
+      - {in: "[на] завтра", out: "1"}
+      - {in: "[на] послезавтра", out: "2"}
+      - {in: "(в|на) понедельник", out: "w0"}
+      - {in: "(во|на) вторник", out: "w1"}
+      - {in: "(в|на) среду", out: "w2"}
+      - {in: "(в|на) четверг", out: "w3"}
+      - {in: "(в|на) пятницу", out: "w4"}
+      - {in: "(в|на) субботу", out: "w5"}
+      - {in: "(в|на) воскресенье", out: "w6"}
+      - {in: "(в|на) [эти|ближайшие] выходн(ые|ых)", out: "weekend"}
+      - {in: "(в|на) [эт(у|ой)|ближайш(ую|ей)] недел(ю|е)", out: "week"}
+  vega_part:
+    values:
+      - {in: "(ночью|на ночь|этой ночью)", out: 1}
+      - {in: "(утром|на утро|с утра)", out: 2}
+      - {in: "(дн(е|ё)м|на день)", out: 3}
+      - {in: "(вечером|на вечер)", out: 4}
+  vega_city:
+    values:
+      - {in: "(москве|питере|санкт-петербурге|санкт петербурге|петербурге|россии)", out: "Europe/Moscow"}
+      - {in: "лондоне", out: "Europe/London"}
+      - {in: "(нью-йорке|нью йорке)", out: "America/New_York"}
+      - {in: "(лос-анджелесе|лос анджелесе)", out: "America/Los_Angeles"}
+      - {in: "(токио|японии)", out: "Asia/Tokyo"}
+      - {in: "(пекине|китае|шанхае)", out: "Asia/Shanghai"}
+      - {in: "(дубае|дубаи|дубай)", out: "Asia/Dubai"}
+      - {in: "(стамбуле|турции)", out: "Europe/Istanbul"}
+      - {in: "(тбилиси|грузии|батуми)", out: "Asia/Tbilisi"}
+      - {in: "(ереване|армении)", out: "Asia/Yerevan"}
+      - {in: "(алматы|алмате|алма-ате|астане|казахстане)", out: "Asia/Almaty"}
+      - {in: "екатеринбурге", out: "Asia/Yekaterinburg"}
+      - {in: "новосибирске", out: "Asia/Novosibirsk"}
+      - {in: "владивостоке", out: "Asia/Vladivostok"}
+  vega_currency:
+    values:
+      - {in: "доллар[а|у|ов]", out: "USD"}
+      - {in: "евро", out: "EUR"}
+      - {in: "юан(ь|я|ю|ей)", out: "CNY"}
+      - {in: "фунт[а|ов] [стерлингов]", out: "GBP"}
+      - {in: "[швейцарск(ий|ого)] франк[а]", out: "CHF"}
+      - {in: "[турецк(ой|ая)] лир(а|ы)", out: "TRY"}
+      - {in: "[японск(ой|ая)] (иена|иены|йена|йены)", out: "JPY"}
+      - {in: "дирхам[а]", out: "AED"}
+      - {in: "лари", out: "GEL"}
+      - {in: "[армянск(ий|ого)] драм[а]", out: "AMD"}
+      - {in: "тенге", out: "KZT"}
+      - {in: "белорусск(ий|ого) рубл(ь|я)", out: "BYN"}
+      - {in: "[сербск(ий|ого)] динар[а]", out: "RSD"}
+      - {in: "[российск(ий|ого)] рубл(ь|я)", out: "RUB"}
+expansion_rules:
+  vega_tell: "(скажи|расскажи|подскажи|узнай|покажи|давай) [мне] [про|о]"
+  vega_now: "(сейчас|сегодня)"
+  vega_outdoors: "(на улице|за окном|снаружи|в городе|за бортом)"
+  vega_rain: "(дождь|дождик|дожди|снег|снегопад|осадки|ливень|гроза)"
+  vega_rain_will: "(будет|будут|пойд(е|ё)т|ожидается|ожидаются|обещают|начн(е|ё)тся|намечается|ид(е|ё)т)"
+  vega_umbrella: "(нужен|понадобится|пригодится|[надо|нужно|стоит] [ли] [мне] [{vega_when:when}] (брать|взять|захватить)) [ли] [мне] [{vega_when:when}] [будет] [с собой] (зонт|зонтик|зонд|зон|zont)"
+intents:
+  HassGetCurrentTime:
+    data:
+      - sentences:
+          - "[скажи|подскажи] (сколько|скока) [сейчас|уже|там] врем(я|ени) [сейчас|уже]"
+          - "[скажи|подскажи] [точное] время [сейчас]"
+          - "[скажи|подскажи] (сколько|что) [сейчас|там] на часах [сейчас]"
+          - "который [уже|там] час"
+  VegaDate:
+    data:
+      - sentences:
+          - "как(ой|ая) {vega_day:day} [будет|был] день [недели]"
+          - "какое {vega_day:day} [будет|было] число"
+          - "какой [будет|был] день [недели] {vega_day:day}"
+          - "какое [будет|было] число {vega_day:day}"
+      - sentences: ["какой [сейчас] день недели"]
+        slots: {day: 0}
+  VegaYear:
+    data:
+      - sentences: ["какой [сейчас|сегодня|ид(е|ё)т] год [сейчас|ид(е|ё)т]"]
+  VegaWorldTime:
+    data:
+      - sentences:
+          - "[скажи] сколько [сейчас] времени [сейчас] (в|во) {vega_city:zone}"
+          - "[скажи] который [сейчас] час [сейчас] (в|во) {vega_city:zone}"
+          - "[скажи] [какое] [сейчас] время [сейчас] (в|во) {vega_city:zone}"
+  VegaSun:
+    data:
+      - sentences:
+          - "(во сколько|когда|в котором часу) [{vega_day:day}] (закат|заходит солнце|зайд(е|ё)т солнце|солнце зайд(е|ё)т|сядет солнце|стемнеет|темнеет) [{vega_day:day}]"
+        slots: {event: "set"}
+      - sentences:
+          - "(во сколько|когда|в котором часу) [{vega_day:day}] (рассвет|восход [солнца]|взойд(е|ё)т солнце|вста(е|ё)т солнце|рассвет(е|ё)т|светает) [{vega_day:day}]"
+        slots: {event: "rise"}
+  VegaWeather:
+    data:
+      - sentences:
+          - "[<vega_tell>] [какая|какой|какова|как] [{vega_when:when}] [{vega_part:part}] [будет|там] (погода|погоду|погоде|прогноз [погоды]) [будет] [<vega_outdoors>] [{vega_when:when}] [{vega_part:part}] [будет] [<vega_outdoors>]"
+          - "(что|как) [там] [{vega_when:when}] [{vega_part:part}] [будет] (с погодой|по погоде) [{vega_when:when}] [{vega_part:part}]"
+          - "(что [там]|как [там]) <vega_outdoors>"
+          # Without a day, «какая температура» is about the rooms.
+          - "[<vega_tell>] [какая] [будет] температура [воздуха] [<vega_outdoors>] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
+          - "[<vega_tell>] [какая|сколько] [будет] {vega_when:when} [{vega_part:part}] [будет] (температура [воздуха]|градусов) [<vega_outdoors>]"
+          - "[скажи] сколько [будет] градусов [будет] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
+      - sentences:
+          - "[<vega_tell>] [какая] [сейчас] погода [<vega_outdoors>] (сейчас|прямо сейчас)"
+          - "[<vega_tell>] [какая] сейчас погода [<vega_outdoors>]"
+          - "[скажи] сколько [<vega_now>] [градусов|тепла|мороза] <vega_outdoors> [<vega_now>] [градусов]"
+          - "[скажи] [какая] [<vega_now>] температура [воздуха] <vega_outdoors> [<vega_now>]"
+          - "[<vega_now>] (тепло|холодно) [ли] [<vega_now>] <vega_outdoors> [<vega_now>]"
+        slots: {when: "now"}
+
+  VegaRain:
+    data:
+      - sentences:
+          - "[скажи] [{vega_when:when}] [{vega_part:part}] <vega_rain_will> [ли] [{vega_when:when}] [{vega_part:part}] <vega_rain> [{vega_when:when}] [{vega_part:part}]"
+          - "[{vega_when:when}] [{vega_part:part}] <vega_rain> [{vega_when:when}] [{vega_part:part}] <vega_rain_will> [{vega_when:when}] [{vega_part:part}]"
+          - "(когда|во сколько) [{vega_when:when}] <vega_rain_will> <vega_rain> [{vega_when:when}]"
+        slots: {ask: "rain"}
+      - sentences: ["[скажи] [мне] [{vega_when:when}] [мне] <vega_umbrella> [{vega_when:when}] [{vega_part:part}]"]
+        slots: {ask: "umbrella"}
+      - sentences: ["[скажи] [какая|какова|какой] [{vega_when:when}] [{vega_part:part}] (вероятность|шанс) (дождя|осадков|снега|что пойд(е|ё)т дождь) [{vega_when:when}] [{vega_part:part}]"]
+        slots: {ask: "chance"}
+  VegaOutside:
+    data:
+      - sentences: ["[скажи] [какой|какая|сильный [ли]] [<vega_now>] (ветер|скорость ветра|сила ветра) [<vega_now>] [<vega_outdoors>] [<vega_now>]"]
+        slots: {what: "wind"}
+      - sentences: ["[скажи] [какое] [<vega_now>] [атмосферное] давление [<vega_now>] [<vega_outdoors>]"]
+        slots: {what: "pressure"}
+      - sentences: ["[скажи] [какая] [<vega_now>] влажность [воздуха] [<vega_now>] <vega_outdoors> [<vega_now>]"]
+        slots: {what: "humidity"}
+  VegaRates:
+    data:
+      - sentences:
+          - "[какой|скажи|назови|узнай] [сейчас|сегодня] курс {vega_currency:code} [сейчас|сегодня] [к рублю|к динару]"
+          - "[скажи] (сколько стоит|поч(е|ё)м|сколько сейчас стоит|сколько) [сейчас|сегодня] {vega_currency:code} [сейчас|сегодня]"
+      - sentences: ["[какой|какие|скажи|назови|узнай] [сейчас|сегодня] курс[ы] валют[ы] [сейчас|сегодня]"]
+        slots: {code: "ALL"}

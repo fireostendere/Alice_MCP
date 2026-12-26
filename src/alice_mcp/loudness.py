@@ -1,0 +1,87 @@
+"""How loud «Вега» answers and rings: as stock Alice would on the same station (docs/SMART_HOME.md).
+
+Before Alice speaks she compares how loud the room is with how loud she would be, and answers two
+or three levels louder or softer than the station is set. An alarm begins at level 1 and rises. Both
+change the mixer only while she sounds, without a click or a number. All numbers here are the
+stations' own settings (`quasar.cfg`: smart_volume, alarmd and volume_capability).
+"""
+
+from __future__ import annotations
+
+import math
+from array import array
+from bisect import bisect_left
+
+from alice_mcp.station_commands import KEYED, MINI1
+
+PRO = "station-mini3-pro"
+_DECIBELS = 31.8, 35.6, 41.3, 46.5, 51.9, 55.9, 61.4, 65.0, 69.0, 72.6, 74.4  # Levels 0-10.
+# The mixer's value at every half level. That of a Mini 1 has 32 steps of 1.87 dB.
+SCALE = {**KEYED, MINI1: (0, *(
+    round(32 - (_DECIBELS[10] - (_DECIBELS[half // 2] + _DECIBELS[(half + 1) // 2]) / 2) / 1.87)
+    for half in range(1, 21)))}
+# For the levels 1 to 10: up to so many decibels in the room she answers at the first of these,
+# else at the second; 0 leaves it as it is.
+SMART = {
+    MINI1: ((31.65, 0, 3), (37.65, 0, 4), (42.15, 0, 5), (47.65, 0, 6), (51.15, 0, 7),
+            (55.65, 0, 8), (51.15, 5, 0), (55.65, 6, 0), (59.65, 7, 0), (60.65, 7, 0)),
+    "station-mini3": ((32.15, 0, 3), (37.15, 0, 4), (42.65, 0, 5), (48.15, 0, 6), (53.65, 0, 7),
+                      (48.15, 4, 0), (53.65, 5, 0), (59.15, 6, 0), (64.65, 7, 0), (68.65, 8, 0)),
+    # Its settings name only the pairs. The limits are as on the other Mini 3: how loud it is at
+    # the level between the two.
+    PRO: ((30.24, 1, 3), (35.78, 2, 4), (41.44, 3, 5), (47.02, 4, 6), (52.45, 5, 7),
+          (57.73, 6, 8), (52.45, 5, 7), (57.73, 6, 8), (62.89, 7, 9), (67.82, 8, 10)),
+}
+# From full scale of the microphone to decibels in the room.
+MICROPHONE = {MINI1: 116.0, "station-mini3": 124.3, PRO: 122.9}
+# How much softer than a Mini 3 each hears one and the same voice, in decibels. The numbers above
+# are for the noise of a room. These are from stations that spoke and listened to each other both
+# ways, and good to some five decibels: a station in another room is farther off than that.
+CALLED = {MINI1: -4.0, "station-mini3": 0.0, PRO: 10.0}
+WINDOW, QUIETEST = 256, 0.15
+BY_HAND_S = 300.0  # Whoever has just set the volume gets that one.
+FIRST, LAST, RISE_S = 1, 7, 10  # An alarm: half a level more every ten seconds.
+
+
+def noise(model: str, pcm: bytes) -> float:
+    """How loud the room is by itself: the quietest moments between the words, in decibels."""
+    samples = array("h", pcm)
+    power = sorted(sum(each * each for each in samples[at:at + WINDOW])
+                   for at in range(0, len(samples), WINDOW))
+    quiet = max(power[int(len(power) * QUIETEST)], 1) / WINDOW / 2**30
+    return MICROPHONE[model] + 10 * math.log10(quiet)
+
+
+def called(model: str, peak: int) -> float:
+    """How loud a station was called whose microphone has heard this: to be compared with others."""
+    return CALLED[model] + 20 * math.log10(max(peak, 1) / 32768)
+
+
+def level(model: str, value: int) -> int:
+    """The whole level at this value of the mixer: 3.5 counts as 4, as Alice has it."""
+    return (bisect_left(SCALE[model], value) + 1) // 2
+
+
+def answer(room: bytes, model: str, value: int) -> int:
+    """The mixer's value for an answer on a station where it is `value` now. Without the sound of
+    the room it is only what Alice does in any case: even muted she answers at level 1, and a
+    Mini 3 Pro knows no half levels."""
+    now = level(model, value)
+    if not now:
+        return SCALE[model][2]
+    limit, quiet, loud = SMART[model][now - 1]
+    if room:
+        wanted = quiet if noise(model, room) <= limit else loud
+    else:
+        wanted = now if model == PRO else 0
+    return SCALE[model][wanted * 2] if wanted else value
+
+
+def least(model: str, value: int) -> int:
+    """A timer or a reminder, however quiet the station is."""
+    return max(value, SCALE[model][LAST * 2])
+
+
+def rising(seconds: float, most: int, model: str, value: int) -> int:
+    """An alarm that has rung for so long, however loud the station is."""
+    return SCALE[model][min(FIRST * 2 + round(seconds / RISE_S), most * 2)]

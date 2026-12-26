@@ -18,7 +18,7 @@ import shlex
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,7 @@ from alice_mcp.core import (
     SafetyError,
     SSHInput,
     Station,
-    _check_ssh_file,
+    _ssh,
     _unique,
     confirm,
 )
@@ -270,19 +270,6 @@ def profile(stock: dict[str, Any], identifier: str) -> dict[str, Any]:
         return dict(result)
     except Exception:
         raise SafetyError("Unknown or conflicting temporary VQE profile") from None
-
-
-def _ssh(station: Station) -> Station:
-    # Explicit experiment/recovery transport, never an automatic native-MCP fallback.
-    _check_ssh_file(station.identity_file, private=True)
-    _check_ssh_file(station.known_hosts_file)
-    stamp = station.identity_file.stat()
-    hosts = station.known_hosts_file.read_bytes()
-    if len(hosts) > 65536:
-        raise SafetyError("Recovery SSH trust file exceeds bounds")
-    trust = hashlib.sha256(repr((stamp.st_dev, stamp.st_ino, stamp.st_ctime_ns,
-                                 stamp.st_mtime_ns, stamp.st_size)).encode() + hosts).hexdigest()
-    return replace(station, native_mcp={}, trust_sha256=trust)
 
 
 @dataclass(frozen=True)

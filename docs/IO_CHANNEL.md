@@ -131,7 +131,13 @@ bytes. The variants are listed under [round 2](#round-2-frame-metadata-and-fixed
 
 **Gates.** Before anything runs, all of these must hold:
 
-- The station is `station-mini`.
+- The station is `station-mini`, `station-mini3` or `station-mini3-pro` (`STREAM_MODELS`).
+  The same three may stream to the host for the
+  [satellites](SMART_HOME.md#every-station-as-a-home-assistant-device); recording,
+  on-station recognition and the live voice client stay on `station-mini`. On 2026-12-23,
+  on one unit of each, `yio_audio` was on loopback port 9850, owned by `platformd`. The
+  Mini 1 answered only `full_envelope` there, the other two only the packed `none`; each
+  ignored the other request. This pilot itself has not run on the newer two.
 - Station-level `preauthorize_all_actions=true`.
 - `speech.listen` is in the private `allowed_actions`, as existing microphone
   consent. No new policy key is added.
@@ -151,8 +157,8 @@ the preview.
    inode a `maind` process owns.
 3. Check that no other `alice-mcp-*-active` claim exists.
 4. Write the octal-encoded helper. Its SHA-256 is pinned:
-   `05a6632285c69795d5c59667697a1b26f3ccd0abe36156fc70168dd8585351c2` (W6 build,
-   levels mode unchanged, `--stream` added).
+   `9eb288e80a264711b582bbc3e372243205a8a667613cbc142ffa696efca9f5fd` (levels mode
+   unchanged since W6, `--stream` asks in both envelopes).
 5. Run `--levels PORT CHANNEL SECONDS PREAMBLE` with seconds in 1–5.
 
 **The helper** (`src/alice_mcp/native/io_channel_levels.c`):
@@ -195,7 +201,7 @@ counts, channel type/name/rate/format, `bytes_per_sample_estimate`, `peak_s16`,
 | `quasar_unchanged:false` | Quasar restarted or changed during the run; stop and inspect | Proof that the subscription caused it |
 
 **Build and pin.** The artifact was built with the toolchain the parent session
-provided (zig 0.15.1). Two clean-cache builds were byte-identical: 19,664 bytes,
+provided (zig 0.15.1). Two clean-cache builds were byte-identical: 19,872 bytes,
 ELF32 ARM EABI5 hard-float, static, no `INTERP`, non-executable stack. The same
 command reproduces the round-2 pin `818b3f1f…71fb` (19,128 bytes) byte for byte
 from the round-2 source, which is retired with the round-1 build (`c066c8ff…`,
@@ -299,7 +305,7 @@ Every variant ends with `unsubscribe` (field 6) in the same envelope, except
 
 ### Next live round (same bounds: 5 s, levels only, identity check, never retried)
 
-This round used `818b3f1f…71fb`; it is now replaced by `05a66322…51c2`, whose
+This round used `818b3f1f…71fb`; it is now replaced by `9eb288e8…f5fd`, whose
 levels mode is unchanged. Older artifacts fail the pin check before any transfer.
 
 | # | Port | `--channel` | `--preamble` | Tests | Writes to Quasar |
@@ -346,11 +352,12 @@ The owner CLI, `python -m alice_mcp.wake_pilot --station ALIAS --client … --de
 guards of step 2 are shared code):
 
 1. Both helpers arrive on bounded binary SSH stdin (`pcm_pilot`'s transfer): the
-   client with `dd bs=1 count=19664`, the detector as the rest. Both must match their
-   pins (`05a66322…51c2`; W5's three-model `d2b73953…c4`, 604,488 bytes) before
+   client with `dd bs=1 count=19872`, the detector as the rest. Both must match their
+   pins (`9eb288e8…f5fd`; W5's three-model `d2b73953…c4`, 604,488 bytes) before
    `chmod 500`.
 2. `client --stream 9850 SECONDS | detector --max-seconds 90 --gain-db G`, at most
-   60 s. `--stream` sends only `full_envelope` `request_vqe`, requires every entry to
+   60 s. `--stream` sends only `request_vqe`, in the `full_envelope` and the packed form
+   (a firmware ignores the one it does not know), requires every entry to
    be `vqe_0`, type 6, 16 kHz, format 1 with an even byte count, writes those bytes
    unchanged into the pipe (a stall over 1 s stops it) and its report to stderr,
    without frame metadata, so it stays one atomic pipe write.
@@ -649,7 +656,9 @@ One SSH session per lit period:
   checks precede feeding its animation. An unactivated player expires after 240 seconds
   or on disconnect, without an off-frame playback. Cold starts retain the full check.
 - It holds while the host keeps the session's stdin open. Closing stdin, a dropped session
-  or the on-device deadline (`max_seconds`) ends the hold.
+  or the on-device deadline (`max_seconds`) ends the hold. The line `again` ends only the
+  light: the ring goes dark and the next player waits in the same session. Only the Home
+  Assistant satellites ([SMART_HOME.md](SMART_HOME.md)) send it.
 - During an active prepared pulse a second stock player waits on the off-frame FIFO,
   so completion does not depend on another cold `maind` launch.
 - Stop: SIGTERM, then KILL after 100 ms for a remaining owned player (background

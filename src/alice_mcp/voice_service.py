@@ -311,9 +311,14 @@ class VoiceService:
             self.last_error = "Voice listener failed; inspect locally"
         finally:
             stop.set()  # This session is over: its stock spotter watcher ends with it.
-            if self.realtime is not None:
-                self.realtime.close()
-            self.indicator.close()  # Darkens the ring and verifies no player is left.
+            # The indicator darkens the ring and verifies no player is left.
+            for part in (self.realtime, self.indicator):
+                try:
+                    if part is not None:
+                        part.close()
+                except Exception:
+                    # Still end "stopped" with the claim freed, or no start/stop works again.
+                    self.last_error = "Voice cleanup failed; inspect the station locally"
             self._release_owner()  # Last: the next owner must not meet our cleanup.
             self._state("stopped")
 

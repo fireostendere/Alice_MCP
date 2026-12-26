@@ -20,7 +20,6 @@ import io
 import json
 import os
 import queue
-import resource
 import select
 import subprocess
 import sys
@@ -47,7 +46,9 @@ MODES = frozenset({"vosk", "mww", "either", "both"})
 # W5's x86 builds of mww_detect.cc: "ft" = komp fine-tuned on the owner's recordings
 # (model f5ea6953…1bcf), "old" = the round-3 three-model build (docs/MICRO_WAKE_WORD.md).
 MWW_PINS = {"ft": "f8648a5c71c4382407f43a8a09b2edab0014d401ac02b2a01d9f0fe6205d059f",
-            "old": "1978896141e666ee53368d590e9daa31bfb69c020bee61904ed5b2a46a5c0a23"}
+            "old": "1978896141e666ee53368d590e9daa31bfb69c020bee61904ed5b2a46a5c0a23",
+            # «Вега» for satellite.py, which asks a recognizer to confirm what it proposes.
+            "vega": "74c6503ed97aba04e7b36178609b770cf9c7b0311c854f01f9c3d7c5e6cd748b"}
 MAX_UTTERANCE_S = 8.0  # Vosk transcript kept until its endpoint, at most this long.
 ORPHAN_MS = 9000  # An mww hit no utterance claimed by then fires without a transcript.
 ROTATE_MS = 600_000  # A fresh mww process every 10 min of audio (its own bound is 700 s).
@@ -64,7 +65,8 @@ Word = tuple[str, float, float]
 class Mww:
     """The pinned host mww-detect with --trace: PCM in, strictly parsed events out."""
 
-    def __init__(self, path: Path, model: str = "ft", *, max_seconds: int = 700) -> None:
+    def __init__(self, path: Path, model: str = "ft", *, max_seconds: int = 700,
+                 options: tuple[str, ...] = ()) -> None:
         if model not in MWW_PINS:
             raise SafetyError("Unknown mww build")
         fd = os.open(path, os.O_RDONLY)
@@ -76,7 +78,7 @@ class Mww:
             # The verified descriptor, not a replaceable path name, is what runs.
             self.process = subprocess.Popen(
                 [f"/proc/self/fd/{fd}", "--trace", "--max-seconds", str(max_seconds),
-                 "--gain-db", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                 "--gain-db", "0", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, pass_fds=(fd,), start_new_session=True)
         finally:
             os.close(fd)
@@ -481,6 +483,8 @@ def evaluate(directory: Path, word: str, recognizer: Callable[[], Recognizer],
              mww: Callable[[], Any] | None, *, heldout: tuple[int, int] = (0, 0),
              log: Callable[[dict[str, Any]], Any] = lambda _: None) -> dict[str, Any]:
     """Each voice_record clip as its own stream: hits per engine, never the transcript."""
+    import resource  # POSIX-only: kept out of the server's import path (native Windows).
+
     if word not in WORDS:
         raise SafetyError("Unknown wake word")
     manifest: dict[str, dict[str, Any]] = {}

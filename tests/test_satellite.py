@@ -1137,6 +1137,24 @@ def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
     assert capfd.readouterr().err.count("another station answers") == (not answers)
 
 
+@pytest.mark.parametrize("sounds", ["", "an answer", "a ring"])
+def test_whoever_calls_a_station_that_sounds_means_that_one(
+    device: sat.Satellite, monkeypatch: Any, sounds: str,
+) -> None:
+    device.recent += tone(2200, 1000)
+    device.fed = len(device.recent)
+    device.proposed.append(sat.SECOND * 2)
+    monkeypatch.setattr(sat.Satellite, "calls", {"hall": (time.monotonic() - 0.2, -25)})
+    if sounds == "an answer":
+        device.talking.set()
+    elif sounds:
+        monkeypatch.setattr(type(device.alarms), "ringing", {"timer"})
+    device.seen.append(("", Future()))
+    device.seen[-1][1].set_result(True)
+    device.answered()
+    assert device.known is bool(sounds)
+
+
 def test_how_loud_she_was_called_is_not_taken_from_a_slip_before_the_name(
     device: sat.Satellite,
 ) -> None:

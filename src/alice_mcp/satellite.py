@@ -91,6 +91,7 @@ ASK_S = 3.0  # The microphone's backlog holds far more than a recognizer that ha
 # name is gone.
 LEAD = SECOND // 10
 ONCE_S = 0.5  # Two stations have heard one call if they have heard it so close together.
+OWN_DB = 20  # One that speaks or rings hears less of it, and is most likely the one that is meant.
 CHUNK = 2048  # 64 ms of audio a message, as other satellites send.
 PHRASE_S = 20  # Home Assistant ends a phrase within 15 s; one it never ends stops here.
 # Called, but asked for nothing, it goes back to sleep as stock Alice does, 5.2 s after the ring
@@ -1317,6 +1318,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             called = peaks(self.memory(at - SECOND * 9 // 20, at))
             self.level = (sorted(called)[-6:] or [0])[0]
             loud = loudness.called(self.controller.station(self.station_id).model, self.level)
+            if self.talking.is_set() or self.alarms.ringing:
+                loud += OWN_DB
             self.calls[self.station_id] = time.monotonic() - (self.fed - at) / SECOND, loud
             if self.farther():
                 return

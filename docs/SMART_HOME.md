@@ -204,7 +204,8 @@ them without asking for them again. What another device sends there, like a phon
   nothing of it. Without this the first to propose answered, by some 20 ms, wherever it stood. How
   much softer each model hears the same voice (`CALLED` in `loudness.py`) comes from recordings of
   stations that spoke to each other; it is good to some 5 dB, which is enough between rooms but may
-  choose either of two stations in one room. Given the recorded calls of the last point again, one
+  choose either of two stations in one room. One that speaks or rings itself counts as 20 dB louder:
+  it hears a voice worse meanwhile, and it is most likely the one to be silenced. Given the recorded calls of the last point again, one
   station gave way 25 times, each time to one that did begin, and no call was answered twice. A
   station that is sure of the name only after another has begun is still refused by Home Assistant.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If

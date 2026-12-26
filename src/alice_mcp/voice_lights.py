@@ -31,7 +31,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "9227e49ab44cfa76fdfe5cb448a0621379d7e16c2b4be06a4ad792a39c42532d"
+LIGHTS_SHA256 = "aa19adf87aaea67c8843dbb89929e4ed035206c924f2b9268b09e3226917cec7"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -156,7 +156,7 @@ def after(ms: int, animation: Animation) -> Animation:
 
 def drawn(moves: list[Move], *, waits: bool = False) -> Animation:
     """What the display shows from the beginning of the first of them to the end of the last. If it
-    waits it stays so until she has said everything."""
+    waits it stays so, and all of it is over once she has said everything."""
     ways = {node: [(0, 0)] for node in NODES}
     for begin, end, nodes, level in moves:
         for node in nodes.split():
@@ -187,13 +187,14 @@ def drawing(what: str, pro: bool) -> Animation:
         nodes = " ".join(node for node in column.split() if node in lit)
         comes, goes = 33 + 81 * at, leaves + 82 * (11 - at)
         moves += (comes, comes + 160, nodes, 255), (goes, goes + 160, nodes, 0)
-    return drawn(moves if weather else moves + BLINKS, waits=pro)
+    return drawn(moves if weather else moves + BLINKS, waits=pro and weather)
 
 
 def weather(answer: str) -> Picture | None:
-    """The temperature in the hub's answer about the weather, of a whole day the highest."""
+    """The temperature in the hub's answer about the weather, of a whole day the highest. A whole
+    week is only told."""
     answer = answer.lower()
-    if (said := WEATHER.match(answer)) is None:
+    if (said := WEATHER.match(answer)) is None or len(WEATHER.findall(answer)) > 2:
         return None
     low, high, one, frost = said.groups()
     degrees = -int(low or one) if frost else int(high or one)

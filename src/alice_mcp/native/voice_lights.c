@@ -14,11 +14,11 @@
  *              The upper byte tells when: 0 now, 1 in a moment unless another S comes, 2 as soon as
  *              Quasar draws there, or if it does not
  *     P number the display shows this one first, whatever else is drawn. If it goes on for ever,
- *              its last part is over with what the ring shows
+ *              it is over with what the ring shows
  *     V bytes  the levels of her voice, one for 20 ms; none: another answer begins
  *     T bytes  a timer: the milliseconds that are left and all of them (four bytes each). While
- *              nothing else is drawn the display counts down, and the ring shows its animation 2
- *              as far as the time has gone
+ *              nothing else is drawn the display counts down, and in the last ten minutes the
+ *              ring shows its animation 2 as far as the time has gone
  *     D 1      the dot beside the time, until D 0
  *     K 0      the host is still there
  * Output: ready.
@@ -52,11 +52,12 @@ enum {
     SILENT = 15000, /* The host says something every 2 s. */
     PAUSE = 100, OVER = 150, /* Of what Quasar writes to the display. */
     LOOK = 200, REPAIR = 500,
-    SETTLE = 40, VOLUME = 2250,
+    SETTLE = 40, VOLUME = 2250, /* At the latest; before that, once the time is there again. */
     GRACE = 1600, /* Alice begins 0.5 to 1.2 s after she was asked. */
     HERS = 10000, /* Longer than any part of her drawings stands still. */
     GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
-    HOUR = 3599000 /* Up to 59:59 the display counts down; before that the dot stands for it. */
+    HOUR = 3600000, /* From 59:59 on the display counts down; the dot stands for a longer timer. */
+    LAST = 600000 /* So much of a timer is on the ring, too. */
 };
 #define NEVER INT64_MAX
 
@@ -78,7 +79,7 @@ static unsigned char voice[1 << 14];
 static unsigned said;
 static int64_t spoken; /* When the voice began. */
 static int64_t due, all; /* The timer. */
-static bool dot, passes; /* The ring shows the timer. */
+static bool dot, passes, counting; /* The ring shows the timer; the display does. */
 
 /* The display. Quasar writes all of it, the middle dot last, but only for a new minute, a new
  * second of its own timer or the next step of a drawing, which may stand still for seconds. */
@@ -178,8 +179,9 @@ static void dark(struct out *o) {
 static void rest(struct out *o, int64_t t) {
     const struct animation *a = o->list + PASSED;
     unsigned char there[WIDE];
-    if (!due || !a->count) {
+    if (!due || !a->count || due - t > LAST) {
         dark(o);
+        if (due - t > LAST) by(due - LAST);
         return;
     }
     if (passes && t < looked + LOOK) {
@@ -248,6 +250,7 @@ static void learn(int64_t t) {
     const int from = (int)((hour * 60 + minute + 1440 - (unsigned)(time(NULL) / 60 % 1440)) % 1440);
     if (!seen[COLON] || hour > 23 || minute > 59 || from % 15) return; /* A timer, or the like. */
     theirs = false;
+    if (hands > t) hands = t; /* The volume has been there. */
     if (zone < 0 || from == guess) zone = from;
     guess = from;
     level = top;
@@ -267,7 +270,7 @@ static void display(int64_t t) {
     unsigned char levels[LEDS];
     struct out *once = outs + ONCE;
     const unsigned char *drawn = frame(once, t);
-    if (once->at >= once->list[once->number].again && !outs[RING].number) {
+    if (once->list[once->number].again < once->list[once->number].count && !outs[RING].number) {
         once->number = 0;
         drawn = NULL;
     }
@@ -298,14 +301,16 @@ static void display(int64_t t) {
         return;
     }
     const int64_t left = due - t;
-    const bool counts = due && left <= HOUR;
+    const bool counts = due && left < HOUR;
+    if (counting && !counts) back = t; /* The time comes back as after a scene. */
+    counting = counts;
     if (counts) {
-        const unsigned seconds = (unsigned)((left + 999) / 1000);
-        by(due - ((int64_t)seconds - 1) * 1000);
+        const unsigned seconds = (unsigned)(left / 1000); /* The last one is 00:00. */
+        by(due - (int64_t)seconds * 1000 + 1);
         digits(levels, seconds / 60, seconds % 60);
     } else {
         face(levels, dot || due);
-        if (due) by(due - HOUR);
+        if (due) by(due - HOUR + 1);
         if (!ours) { /* All but the dot is there. */
             const unsigned char mark = levels[DOT];
             memcpy(levels, lit, LEDS);
@@ -476,7 +481,7 @@ int main(int argc, char **argv) {
         if (t >= heard + SILENT) break;
     }
     /* As it was: dark, with Quasar's own time. */
-    dot = late = false;
+    dot = late = counting = false;
     due = hands = back = outs[ONCE].number = 0;
     begin(0, now());
     draw(now());

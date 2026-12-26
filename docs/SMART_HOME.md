@@ -431,10 +431,9 @@ Other voice devices have Home Assistant's timers. Its built-in Russian sentences
 ### What a Mini 3 and a Mini 3 Pro show
 
 With `--lights` «Вега» shows there what stock Alice shows, at the same moments and for as long. What
-that is was recorded on one station of each model in the night of 2026-12-25 from the interfaces of
+that is was recorded on one station of each model on 2026-12-25 and 2026-12-26 from the interfaces of
 the lights themselves, while Alice was asked with the volume at zero. The program that repeats it
-has run on that Mini 3 in the same way, and what it drew there came within 0.07 s of what she draws.
-**No Mini 3 Pro has run it yet**, only files in place of its lights.
+has run on both in the same way, and what it drew there came within 0.07 s of what she draws.
 
 | She | Ring | Button of a Mini 3 Pro | Display of a Mini 3 | Display of a Mini 3 Pro |
 |---|---|---|---|---|
@@ -445,29 +444,31 @@ has run on that Mini 3 in the same way, and what it drew there came within 0.07 
 | rings | `timer`, green | dark | `ringing` | `ringing` |
 
 - After her answer the display of a Mini 3 is dark for 0.54 s, too, before the time comes back; a
-  countdown is there at once.
+  countdown is there at once. So it is on both when a countdown is cancelled or paused.
 - These are the station's own files, read there when the satellite starts and kept only in memory:
   purple becomes cyan and as bright as it was, everything else keeps its colour. The display is as
   bright as Quasar has made the time for the light in the room.
 - **Weather:** the temperature comes in from the right and leaves to the left, of a whole day the
   highest one. A Mini 3 Pro shows the sky on its ring while she speaks, if Quasar has shown that sky
-  once: clear, cloudy and rain are files of Yandex's server that it keeps.
+  once: clear, cloudy and rain are files of Yandex's server that it keeps. There the temperature
+  goes with the end of her answer. The weather of a whole week is only told.
 - **Timers and alarms:** the time of a new alarm, or how long a new timer of an hour or more is, comes
   and goes in the same way, and the dot beside the time blinks twice and stays as long as one of them
-  stands. In its last hour a timer counts down on the display, while the ring of a Mini 3 Pro,
-  all green at first, goes out bit by bit; a paused one shows nothing.
+  stands. In its last hour a timer counts down on the display to 00:00. In the last ten minutes the
+  ring of a Mini 3 Pro shows in green how much of the whole timer is left. A paused one shows
+  nothing.
 - **Eyes:** «ты супер», «молодец», «я тебя люблю» and the like make her shy; to «покажи глазки» and
   «подмигни» she winks, glances around or looks happy, as it comes. She says a few words to that
   herself; elsewhere such phrases go to Home Assistant and Alice.
-- A new volume is shown by Quasar, for which all this makes way for 2.25 s, and so it does for Alice
-  as soon as she begins to answer what «Вега» has handed over to her, 0.5–1.2 s after it. What she
+- A new volume is shown by Quasar, for which all this makes way until the time is there again: 1.9 s
+  on a Mini 3 Pro, 2.2 s on a Mini 3. So it does for Alice as soon as she
+  begins to answer what «Вега» has handed over to her, 0.5–1.2 s after it. What she
   draws on the display stays there until she puts the time back, a countdown of «Вега» or not.
 - One small program in the station's memory draws all this, beside Quasar and not through `led_util`.
   It ends with its connection or 15 s after the host's last word, and then leaves the lights dark and
   the time on the display. It needs `led.show`, `display.show` and the standing permission.
-- Not measured: how long the ring of a Mini 3 Pro stays dark before she thinks, what it does with a
-  weather file that ends before she does (here it begins again), and all that a Mini 3 Pro shows about
-  timers, alarms and the volume, which is taken from the Mini 3 and from Yandex's help.
+- Not measured: how long the ring of a Mini 3 Pro stays dark before she thinks, which needs a
+  voice, and what it does with a weather file that ends before she does (here it begins again).
 
 ### What nobody at home can answer
 

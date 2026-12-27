@@ -6,6 +6,7 @@ import contextlib
 import os
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -28,6 +29,7 @@ NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
     "DEGREE", "DH", "DL", "DM"]
 RING, BUTTON, CLOCK = range(3)
 NEVER, LATER = 0xffff, 1 << 24
+SOCKET = f"alice-lights-{os.getpid()}"  # Several of these tests may run at once.
 # The driver of the ring and the button: their LEDs get what is in the memory when that is sent.
 # Here they are a file beside it, and if there is another one what was sent before ends later. (To
 # write or to read the real one sends what was there before.)
@@ -132,6 +134,24 @@ class Station:
             struct.pack("<H", ms) + levels for ms, levels in frames)
         self.hears("A", len(data), data)
 
+    @contextlib.contextmanager
+    def plays(self, *levels: int) -> Iterator[None]:
+        """Music, as its player tells of it: four bands and all of it."""
+        over = threading.Event()
+
+        def tells() -> None:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as player:
+                while not over.wait(0.04):
+                    player.sendto(bytes(levels), f"\0{SOCKET}".encode().ljust(108, b"\0"))
+
+        thread = threading.Thread(target=tells)
+        thread.start()
+        try:
+            yield
+        finally:
+            over.set()
+            thread.join()
+
     def shows(self, output: int, wanted: bytes | Minute, within: float = 1.0) -> float:
         """When it is there."""
         late = time.monotonic() + within
@@ -159,8 +179,8 @@ def program(tmp_path_factory: Any) -> Path:
         pytest.skip("The synthetic station requires an existing C compiler")
     (folder / "driver.c").write_text(DRIVER)
     subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                    SOURCE, folder / "driver.c", "-o", folder / "voice-lights"], check=True,
-                   timeout=60)
+                    f'-DLIGHTS="\\0{SOCKET}"', SOURCE, folder / "driver.c",
+                    "-o", folder / "voice-lights"], check=True, timeout=60)
     return Path(folder / "voice-lights")
 
 
@@ -213,6 +233,128 @@ def test_the_light_of_a_voice_is_as_bright_as_the_voice(station: Station) -> Non
             seen.append(there[0])
         time.sleep(0.002)
     assert seen == [102, 204, 51, 15]  # And hardly at all when nothing more is known.
+
+
+def bars(*levels: tuple[int, int, int]) -> bytes:
+    """How bright the lowest, the middle and the highest part of each digit are."""
+    lit = {f"{letter}{digit}": level for digit, parts in enumerate(levels)
+           for letter, level in zip("DGA", parts, strict=True)}
+    return bytes(lit.get(node, 0) for node in NODES)
+
+
+def test_music_moves_four_bars_while_nothing_else_is_on_the_display(station: Station) -> None:
+    station.learns(30, CLOCK, [(1000, bars(*[tuple(255 * (at == step) for at in range(3))] * 4))
+                               for step in range(3)])  # type: ignore[arg-type]
+    station.learns(3, CLOCK, [(1000, segments("88:88"))])
+    station.shows(CLOCK, Minute())
+    playing = bars((90, 90, 90), (90, 46, 0), (54, 0, 0), (0, 0, 0))
+    with station.plays(255, 128, 51, 0, 255):
+        station.shows(CLOCK, playing)
+        station.stays(RING, bytes(48).__eq__, 0.1)  # This one has no light for the ring.
+        station.quasar(segments(local(), 90))  # A new minute is hardly seen.
+        station.shows(CLOCK, playing, 0.1)
+        station.hears("S", 3 << 16)
+        station.shows(CLOCK, segments("88:88", 90))
+        station.hears("S", LATER)
+        station.shows(CLOCK, playing, 0.5)  # At once: only the time waits for a moment.
+        left, whole = 65_000, 90_000
+        station.hears("T", 8, struct.pack("<II", left, whole))
+        time.sleep(0.1)
+        assert station.sees(CLOCK) in {segments(f"01:0{second}", 90) for second in (4, 5)}
+        station.hears("T", 8, bytes(8))
+        station.shows(CLOCK, playing)
+    station.shows(CLOCK, bytes(32))  # It falls slowly, and then the time comes back.
+    station.stays(CLOCK, bytes(32).__eq__, 0.4)
+    station.shows(CLOCK, Minute())
+
+
+def test_the_light_of_music_waits_for_a_program_whose_host_has_gone(
+        program: Path, tmp_path: Path) -> None:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as old:
+        old.bind(f"\0{SOCKET}".encode().ljust(108, b"\0"))
+        station = Station(program, tmp_path)
+        station.learns(30, RING, [(1000, b"\xff" * 48)])
+        station.stays(RING, bytes(48).__eq__, 0.1)
+    station.hears("K")
+    try:
+        with station.plays(0, 0, 0, 0, 255):
+            station.shows(RING, b"\xff" * 48)
+    finally:
+        station.process.kill()
+        station.process.wait()
+
+
+def test_what_alice_shows_of_a_press_is_hidden_but_no_new_volume(station: Station) -> None:
+    station.learns(30, CLOCK, [(1000, bars(*[(255, 255, 255)] * 4))])
+    station.learns(9, CLOCK, [(60, bytes(32)), (60, segments("11:77")), (600, bytes(32))], NEVER)
+    station.shows(CLOCK, Minute())
+    station.hears("H", 2000)
+    began = time.monotonic()
+    violet, playing = b"\xf3\0\xe8" * 16, bars(*[(90, 90, 90)] * 4)
+    sign = bytes(90 * (node in {"B1", "C1", "E2", "F2"}) for node in NODES)
+    both = bytes(map(max, sign, segments("2   ", 90)))  # Of the time there was a digit left.
+    for drawn in sign, bytes(32), both:
+        station.draws(RING, violet)
+        station.quasar(drawn)
+        station.shows(RING, bytes(48))
+        station.shows(CLOCK, Minute())
+    with station.plays(255, 255, 255, 255, 255):
+        station.shows(CLOCK, playing)
+        station.quasar(sign)
+        station.shows(CLOCK, playing)
+        station.hears("S", 9 << 16)  # The end of a sign is dark: there the music goes on.
+        at = station.shows(CLOCK, segments("11:77", 90))
+        assert station.shows(CLOCK, playing) - at < 0.2
+        volume = segments("5   ", 90)
+        station.draws(RING, b"\0\x20\x40" * 16)
+        time.sleep(0.02)
+        station.quasar(volume)
+        station.stays(CLOCK, volume.__eq__, 0.2)
+        station.draws(RING, bytes(48))
+        station.quasar(segments(local(), 90))
+        station.shows(CLOCK, playing)
+        for node, level in reversed(list(zip(station.nodes, both, strict=True))):
+            node.write_text(f"{level}\n")  # In any order.
+            time.sleep(0.002)
+        station.shows(CLOCK, playing, 0.1)
+        time.sleep(max(began + 2.1 - time.monotonic(), 0))
+        station.stays(CLOCK, playing.__eq__, 0.1)  # That is forgotten with the rest.
+    station.shows(CLOCK, Minute(), 2)
+    station.draws(RING, violet)
+    station.quasar(sign)
+    station.stays(CLOCK, sign.__eq__, 0.2)
+    assert station.sees(RING) == violet
+    station.draws(RING, bytes(48))
+    station.quasar(segments(local(), 90))
+
+
+def test_music_lights_the_ring_as_bright_as_it_is_loud(station: Station) -> None:
+    first, second = bytes(range(100, 148)), bytes(range(200, 248))
+    station.learns(30, RING, [(40, first), (40, second)])
+    station.learns(3, RING, [(1000, b"\7" * 48)])
+    station.learns(2, RING, [(1000, b"\5" * 48)])
+    half = [bytes(level * 128 // 255 for level in levels) for levels in (first, second)]
+    began = time.monotonic()
+    with station.plays(0, 0, 0, 0, 128):
+        station.shows(RING, half[0])
+        assert time.monotonic() - began > 0.13  # It has grown.
+        for wanted in half[1], half[0], half[1]:
+            assert station.shows(RING, wanted) - began < 1
+        station.stays(CLOCK, Minute().__eq__, 0.1)
+        station.hears("S", 3)
+        station.shows(RING, b"\7" * 48)
+        station.hears("S", 0)
+        station.shows(RING, half[0])
+        # What Quasar draws there stays until it has put it out.
+        station.draws(RING, b"\x30\x0d\xdf" * 16)
+        station.stays(RING, (b"\x30\x0d\xdf" * 16).__eq__, 0.2)
+        station.draws(RING, bytes(48))
+        station.shows(RING, half[0])
+        station.hears("T", 8, struct.pack("<II", 300_000, 600_000))
+        station.shows(RING, b"\5" * 48)
+        station.hears("T", 8, bytes(8))
+        station.shows(RING, half[1])
+    station.shows(RING, bytes(48))
 
 
 def test_a_drawing_goes_before_a_scene_and_before_the_time(station: Station) -> None:
@@ -542,7 +684,14 @@ class Home:
             if self.pro:
                 (folder / "patterns" / name / f"{vl.OUT}.led").write_text(
                     f"{'000020 ' * leds}100\n")
+            for sign, level in zip(vl.SIGNS.values(), (0x90, 0xa0, 0xb0, 0xc0), strict=True):
+                (folder / "patterns" / name / f"{sign}.led").write_text(
+                    f"{f'{level:02x}00{level // 2:02x} ' * leds}200\n")
         (folder / "patterns/clock").mkdir()
+        if not self.pro:
+            for sign, text in ("pause", "11:77"), ("next", "11:11"), ("previous", "77:11"):
+                (folder / f"patterns/clock/{vl.SIGNS[sign]}.binscled.zst").write_bytes(
+                    record(segments(text), 200))
         for name, text in ((vl.LISTENS, "11:11"), (vl.THINKS, "22:22"), (vl.SPEAKS, "33:33"),
                            ("ringing", "44:44")):
             levels = bytes(32) if self.pro and name != "ringing" else segments(text)
@@ -638,6 +787,42 @@ def test_she_shows_what_alice_shows_there_in_cyan(home: Home) -> None:
     assert (home.opened, home.failed) == (1, [])
 
 
+def test_the_homes_own_music_has_alices_signs_and_lights(home: Home) -> None:
+    dark, minute = bytes(3 * home.leds), Minute()
+    home.wishes((vl.SPEAKS, "ready"))  # Now its program runs.
+    began = time.monotonic()
+    home.lights.sign("pause")
+    home.shows(cyan(0x90, home.leds), minute if home.pro else segments("11:77", 90))
+    home.shows(dark, minute)
+    assert time.monotonic() - began < 0.9  # After a sign the time is there at once.
+    for order, level, text in (("next", 0xb0, "11:11"), ("next", 0xb0, "11:11"),
+                               ("previous", 0xc0, "77:11"), ("resume", 0xa0, "")):
+        home.lights.sign(order)  # Each takes the place of the last one, also of its like.
+        home.shows(cyan(level, 16) if home.pro else dark,  # That has other songs only there:
+                   segments(text, 90) if text and not home.pro else minute)
+        if not home.pro:
+            home.station.stays(home.output, dark.__eq__, 0.05)
+        if order == "next":
+            home.shows(dark, minute)
+    home.shows(dark, minute)
+    home.lights.sign("pressed")
+    home.lights.sign("resume")  # and «продолжи» shows nothing at all there, unlike the button.
+    home.shows(cyan(0xa0, home.leds), minute)
+    home.shows(dark, minute)
+    with home.station.plays(255, 0, 0, 0, 255):
+        late = time.monotonic() + 1
+        while home.pro:
+            lit = [max(there) for there in zip(*[iter(home.station.sees(RING))] * 3, strict=True)]
+            if sorted(lit)[-3] > 150:  # Three lights, with darkness between them.
+                assert min(lit) < 12
+                break
+            assert time.monotonic() < late
+        if not home.pro:
+            home.shows(dark, bars((90, 90, 90), *[(0, 0, 0)] * 3))
+    home.shows(dark, minute, 2)
+    assert (home.opened, home.failed) == (1, [])
+
+
 def test_the_weather_is_on_the_display_and_on_a_big_ring(home: Home) -> None:
     list(home.lights.speaks(16000, [], ("-12°", "rain")))
     home.wishes((vl.SPEAKS, "on"))
@@ -716,6 +901,20 @@ def test_a_pattern_is_read_as_the_stations_own_player_does() -> None:
     for wrong in "000000 20\n", "gradient 0 ff0000 1 00ff00 9\n", "unknown 1 2\n":
         with pytest.raises(ValueError):
             vl.rendered(wrong, 2, False)
+
+
+def test_the_light_of_music_wanders_without_a_jump() -> None:
+    again, frames = vl.wandering()
+    assert (again, {ms for ms, _ in frames}, sum(ms for ms, _ in frames)) == (0, {40}, 40_000)
+    colours = set()
+    for (_, before), (_, levels) in zip(frames, frames[1:] + frames[:1], strict=True):
+        assert max(abs(new - old) for new, old in zip(levels, before, strict=True)) < 60
+        leds = list(zip(*[iter(levels)] * 3, strict=True))
+        assert all(max(led) == led[2] for led in leds) and max(led[2] for led in leds) > 180
+        assert min(map(max, leds)) < 12  # Darkness is between them.
+        blue, green, red = max(leds, key=max)
+        colours.add("orange" if green > red / 2 else "red" if green < red / 20 else "between")
+    assert colours == {"orange", "red", "between"}
 
 
 def shown(animation: vl.Animation, at: int) -> set[str] | None:

@@ -526,6 +526,13 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
 - A new volume is shown by Quasar, for which all this makes way until the time is there again: 1.9 s
   on a Mini 3 Pro, 2.2 s on a Mini 3. It has one colour on the whole ring, never blue, and stands
   still; a picture of the sun or the light of music does not, and nothing makes way for that.
+- **[Radio and the home's own music](#radio-and-the-homes-own-music)** have the lights of hers. On
+  a Mini 3 each digit of the display is a bar, from the lowest tones on the left to the highest, as
+  high as they are loud. On a Mini 3 Pro three soft lights wander on the ring, as bright as the
+  music is loud, orange and red by turns: only purple becomes cyan. Pause, going on, the next song
+  and the last one have her signs, 0.4 to 2.2 s long. What stock Alice shows of a press of the
+  button, though she has nothing to play, is hidden for 4 s. The player itself tells the program
+  that draws how loud the music is that sounds at this moment, on the station, 25 times a second.
 - What Alice draws on the ring or the button while «Вега» shows something, as when she answers
   [there unheard](#what-nobody-at-home-can-answer), is drawn over before the LEDs have it: of a
   whole answer 1–7 ms of her light were left on both stations, once 23 ms. While she is asked and
@@ -587,7 +594,7 @@ libraries of ffmpeg.
   «включи музыку» put her music in its place, and «включи радио» this again.
 - Not known: how well «Вега» hears her name over it, and whether Quasar obeys «хватит» or «громче»
   without a name while only this sounds. Not there: the same on several stations at once, an alarm
-  with music, likes, lights of its own, swipes on the station.
+  with music, likes, swipes on the station.
 
 ### What nobody at home can answer
 

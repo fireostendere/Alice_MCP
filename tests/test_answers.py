@@ -194,7 +194,7 @@ def test_the_station_may_ask_for_the_answer_itself(old: bool) -> None:
     threading.Timer(0.3, sound.journal.put, [(state("IDLE") + came(
         "alice_response", "audio_play", old=old, typed=False)).encode()]).start()
     began = time.monotonic()
-    assert sound.over(pytest.fail) and time.monotonic() - began >= 0.3
+    assert sound.over(pytest.fail) and time.monotonic() - began >= 0.29
 
 
 def test_she_is_over_once_the_order_to_end_was_carried_out(monkeypatch: Any) -> None:

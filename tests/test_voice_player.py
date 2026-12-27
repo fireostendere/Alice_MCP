@@ -8,6 +8,7 @@ import math
 import os
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import threading
@@ -26,6 +27,7 @@ from alice_mcp.core import Controller, SafetyError
 
 SOURCE = Path(voice_player.__file__).parent / "native/voice_player.c"
 SCALE = voice_player.loudness.SCALE["station-mini3"]
+SOCKET = f"alice-lights-player-{os.getpid()}"  # Several of these tests may run at once.
 # A card with about 0.1 s of memory that begins to sound, in real time, only when this is full,
 # as a Mini 1's does: what it was told and what it sounded.
 CARD = r'''
@@ -165,7 +167,8 @@ def built(tmp_path_factory: Any) -> Path:
     if not compiler:
         pytest.skip("The synthetic card requires an existing C compiler")
     (folder / "card.c").write_text(CARD)
-    for name, *arguments in (("voice-player", SOURCE, "-Wconversion", "-ldl", "-lm"),
+    for name, *arguments in (("voice-player", SOURCE, "-Wconversion", "-ldl", "-lm",
+                              f'-DLIGHTS="\\0{SOCKET}"'),
                              ("libasound.so", folder / "card.c", "-shared", "-fPIC")):
         subprocess.run([compiler, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", *arguments,
                         "-o", folder / name], check=True, timeout=60)
@@ -528,10 +531,41 @@ def test_music_gets_softer_behind_a_voice_and_the_log_is_told_with_it_and_withou
     write("onAliceStateChanged: IDLE\n")  # And while it pauses.
     player.passes_on("onAliceStateChanged: IDLE\n")
     player.hears("W", 0)
-    write("nor for this\n")
-    player.hears("B", 48000)
-    player.hears("E")
-    assert player.says() == "done"
+    for text in "", "nor for this\n":  # Once it has obeyed.
+        write(text)
+        player.hears("B", 48000)
+        player.hears("E")
+        assert player.says() == "done"
+
+
+def test_the_lights_are_told_how_loud_the_music_is_that_is_heard(player: Player) -> None:
+    def note(hertz: float, level: int, seconds: float = 0.4) -> bytes:
+        return array("h", (round(level * math.sin(2 * math.pi * hertz * i / 48000))
+                           for i in range(round(seconds * 48000)))).tobytes()
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lights:
+        lights.bind(f"\0{SOCKET}".encode().ljust(108, b"\0"))
+        lights.settimeout(2)
+        player.hears("B", 48000)  # Her voice has a light of its own.
+        player.sound(note(60, 12000))
+        player.hears("E")
+        assert [player.says(), player.says()] == ["playing", "done"]
+        player.hears("L", 1)
+        player.hears("B", 48000)
+        began = time.monotonic()
+        player.sound(b"".join(note(hertz, 5000) for hertz in (60, 300, 1200, 9000))
+                     + bytes(38400))
+        player.hears("E")
+        told = [(lights.recv(9), time.monotonic() - began) for _ in range(44)]
+        assert [player.says(), player.says()] == ["playing", "done"]
+    assert {len(levels) for levels, _ in told} == {5}
+    assert 1.5 < told[-1][1] - told[0][1] < 2.1  # As it sounds and not as it comes.
+    # In the middle of each note its own band is the loudest, and all are equally loud.
+    for at, band in (5, 0), (15, 1), (25, 2), (35, 3):
+        levels = told[at][0]
+        assert levels[band] == max(levels[:4]) > 40, (at, list(levels))
+        assert levels[4] == pytest.approx(48, abs=8), (at, list(levels))
+    assert told[-1][0] == bytes(5)
 
 
 def test_whatever_ends_the_program_it_closes_the_card_itself(card: Card) -> None:

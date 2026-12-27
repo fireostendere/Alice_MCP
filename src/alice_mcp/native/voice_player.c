@@ -15,6 +15,7 @@
  *     S secs   nobody is heard, but on a Mini 1 she is, until S 0 or for so long at most
  *     G dB     this player alone is so much softer from now on: it plays music behind a voice
  *     W 1      everything is heard, but what S tells of LOG comes, too, until W 0
+ *     L 1      this player alone tells the station's lights how loud the music is, until L 0
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
  * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
@@ -39,7 +40,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -55,6 +58,10 @@ enum {
     PART = 480,
     ANY = 0xffff
 };
+
+#ifndef LIGHTS
+#define LIGHTS "\0alice-lights" /* The name of a socket that is no file. */
+#endif
 
 /* What Quasar itself plays through on a Mini 1 (`asoundrc` of its library), without its softvol:
  * there every program turns itself down by the station's volume, and this one does so in `share`.
@@ -91,6 +98,9 @@ static unsigned rate, up, down, phase;
 static bool speaks, ends, flows, heard;
 static size_t enough; /* Samples that must wait before the sound begins. */
 static float aim = 1, gain = 1; /* As G says, and on the way there. */
+static bool shines; /* As L says: voice_lights.c listens, if it runs there. */
+static uint64_t shone; /* Samples whose light has been told. */
+static int lamp;
 
 static int mixer = -1;
 static struct snd_ctl_elem_value volume; /* By its name. */
@@ -310,12 +320,44 @@ static bool begin(uint32_t wanted) {
     }
     in = LEAD;
     memset(ring.bytes, 0, LEAD);
-    out = 0;
+    out = shone = 0;
     phase = 0;
     enough = rate / 5;
     gain = aim;
     speaks = true;
     return true;
+}
+
+/* What is heard now, every 40 ms: how loud four bands of it are and, for a ring, all of it. Fitted
+ * so that music of -17 LUFS moves the lights as stock Alice's own does. */
+static void shine(void) {
+    static const float edge[] = {150, 600, 2500}; /* Hz */
+    static const float least[] = {-32, -30, -28, -26, -22}, span[] = {15, 10, 8, 27, 14}; /* dB */
+    static float deep[3], sum[5];
+    static unsigned count;
+    const struct sockaddr_un lights = {AF_UNIX, LIGHTS};
+    float part[3];
+    for (int k = 0; k < 3; k++) part[k] = 1 - expf(-6.2832f * edge[k] / (float)rate);
+    for (; shone + rate / 10 < out; shone++) { /* The card holds a tenth of a second. */
+        const float all = (float)ring.at[shone % RING] / 32768;
+        float below = 0;
+        for (int k = 0; k < 4; k++) {
+            const float upto = k == 3 ? all : (deep[k] += (all - deep[k]) * part[k]);
+            sum[k] += (upto - below) * (upto - below);
+            below = upto;
+        }
+        sum[4] += all * all;
+        if (++count < rate / 25) continue;
+        unsigned char levels[5];
+        for (int k = 0; k < 5; k++) {
+            const float level = (10 * log10f(sum[k] / (float)count + 1e-9f) - least[k]) / span[k];
+            levels[k] = (unsigned char)(255 * (level < 0 ? 0 : level > 1 ? 1 : level));
+            sum[k] = 0;
+        }
+        count = 0;
+        sendto(lamp, levels, sizeof levels, MSG_DONTWAIT, (const struct sockaddr *)&lights,
+               sizeof lights);
+    }
 }
 
 static bool add(const unsigned char *data, size_t size) {
@@ -358,6 +400,10 @@ static bool take(const unsigned char *data, size_t size) {
         } else if (head[0] == 'S') silence(number);
         else if (head[0] == 'G') aim = powf(10, -(float)number / 20);
         else if (head[0] == 'W') follow(&tap, number);
+        else if (head[0] == 'L') {
+            shines = number;
+            shone = out;
+        }
         else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
             if (speaks && head[0] != 'K') finish("cut");
             look();
@@ -466,7 +512,7 @@ static void quick(const char *text) {
     else if (strstr(word, "тише")) say("quieter");
 }
 
-static void listen(void) {
+static void attend(void) {
     ssize_t got;
     while (ear >= 0 && (got = news(&ear, line + length, sizeof line - 1 - length)) > 0) {
         char *from = line, *end;
@@ -498,6 +544,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN); /* Then its input ends, too. */
     find_volume();
     look();
+    lamp = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     say("ready");
     for (double seen = now(); !over;) {
         struct pollfd input[2] = {{STDIN_FILENO, POLLIN, 0}, {mixer, POLLIN, 0}};
@@ -520,7 +567,8 @@ int main(int argc, char **argv) {
             }
         } else if (now() - seen > 120) break; /* or its connection. */
         if (speaks) play();
-        if (speaks) listen();
+        if (speaks && shines) shine();
+        if (speaks) attend();
         if (mine >= 0 && now() < held && level() != mine) set(mine);
     }
     if (speaks) finish("cut");

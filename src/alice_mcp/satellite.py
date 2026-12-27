@@ -506,7 +506,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Radio and the home's own music, if there is any.
         self.music = None if library is None else music.Music(
             voice_player.Background(controller, station_id, voice.player), library, self.end_hers,
-            self.unplayed, self.log, self.closing)
+            self.unplayed, self.sign, self.log, self.closing)
         self.tuner = threading.Thread(target=self.music.run if self.music else str, daemon=True)
         self.lights = lights and lights(
             self.alarms, lambda error: self.log("no light", error=_reason(error)))
@@ -984,6 +984,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.controller, self.station_id, "stop", self.relay))
             except Exception as error:
                 self.log("music not changed", error=_reason(error))
+
+    def sign(self, order: str) -> None:
+        """What has become of it, where a station can show that."""
+        if self.lights is not None:
+            self.lights.sign(order)
 
     def unplayed(self, item: music.Item) -> None:
         """Nobody has heard anything of it. Said at once, but not into a conversation."""

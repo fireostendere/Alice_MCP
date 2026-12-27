@@ -360,6 +360,7 @@ class Station:
         self.sources: list[Source] = []
         self.ended: list[bool] = []  # How often stock Alice was told to end; whether by a press.
         self.failed: list[str] = []
+        self.signs: list[str] = []  # What the station has shown of all this.
         self.logged: list[tuple[str, dict[str, Any]]] = []
         self.closing = threading.Event()
         stations = SimpleNamespace(known=KNOWN, last="", chosen=lambda said: setattr(
@@ -367,7 +368,7 @@ class Station:
         self.player = Player()
         self.music = music.Music(
             self.player, music.Library(stations, files),  # type: ignore[arg-type]
-            self.ended.append, lambda item: self.failed.append(item.said),
+            self.ended.append, lambda item: self.failed.append(item.said), self.signs.append,
             lambda event, **fields: self.logged.append((event, fields)), self.closing)
         monkeypatch.setattr(decoder, "started", self.started)
         self.thread = threading.Thread(target=self.music.run)
@@ -428,6 +429,7 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     assert station.says("выключи радио") == ""
     until(lambda: not station.player.turn.locked())
     assert not station.failed and station.says("включи радио неизвестное") is None
+    assert station.signs == ["pause", "resume", "next", "previous", "pause"]
 
 
 def test_a_stream_that_breaks_off_begins_anew_at_another_address(station: Station) -> None:
@@ -517,6 +519,7 @@ def test_alice_makes_it_softer_ends_it_or_takes_its_place(station: Station) -> N
     station.notes("Music session changed to player_start: reason music")
     until(lambda: not station.music.items)
     assert not station.music.playing and station.ended == [False]
+    assert station.signs == ["pause", "resume"]  # Hers begins without a sign.
     station.notes("Button click: activate")  # From now on it is hers again.
     time.sleep(0.05)
     assert station.ended == [False] and len(station.sources) == 2

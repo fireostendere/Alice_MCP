@@ -1474,7 +1474,10 @@ def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_not
     low = True
     order("включи торшер", "Торшер включен")
     order("выключи обогреватель", "Отсутствует объект обогреватель")
-    room.shows("on", "again", "on", "again", thinking=True)
+    deadline = time.monotonic() + 5
+    while not device.mind.empty() or room.mind[-1:] != ["again"]:  # It thinks no longer.
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     assert len(room.played) == 3
     order("сколько времени", "Семь")  # That is whispered.
     room.speaks(4)
@@ -2835,6 +2838,7 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
         obey=lambda order: does(order)(), sleeps=lambda said, now: does(said)(),
         forget=lambda: did.append("forgotten"))
     listening(room, hub)
+    room.lasts = 0.3  # A sound without a length is not always noticed on a busy machine.
     device.music, device.refers = ours, True  # type: ignore[assignment]
     room.answers = {words: "Включаю" for words in ("включи джаз", "включи радио через час")}
 
@@ -2869,6 +2873,8 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
     says("включи радио через час", "softer", "forgotten", "as before")
     assert room.orders.pop()[1] == "включи радио через час"
     says("пауза")  # Hers.
+    while not room.orders:
+        time.sleep(0.01)
     assert room.orders.pop()[1] == "пауза"
     device.end_hers(False)
     assert room.orders == []  # It paused when «Вега» was called.

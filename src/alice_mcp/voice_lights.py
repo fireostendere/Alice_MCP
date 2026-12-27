@@ -3,7 +3,8 @@
 `native/voice_lights.c` waits on the station as the player does (voice_player.py) and draws beside
 Quasar. It is given the station's own animations, which are read there and kept nowhere else;
 where Alice is purple they are cyan. Only what she draws from an answer of Yandex is made here,
-with the times that were measured on her: a temperature, the time of an alarm, her eyes.
+with the times that were measured on her: a temperature, the time of an alarm, her eyes, the
+lights that follow her music.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "9f847fb6614f32df31fa74d6d341e2fb7f5670d7a217406082e12f16af01b49c"
+LIGHTS_SHA256 = "982c625932861adfe985b2b9bcd257796375df223bcd4e7db3c1b0a80e128014"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -47,9 +48,15 @@ NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
 LISTENS, SPEAKS, THINKS, RINGS = "alice_listening", "alice_speaking", "alice_thinking", "timer"
 OUT = "alice_listening_out"  # Nobody has said anything.
 HERS = "alice"  # What Alice draws by herself meanwhile, but in cyan.
-EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: "", HERS: ""}
+# What becomes of the home's own music (music.py), told once and for so long at most.
+SIGNS = {"pause": "player_pause", "resume": "player_continue", "next": "player_next_track",
+         "previous": "player_previous_track"}
+SIGN_S = 2.5
+HIDDEN_MS = 4000  # Alice answers to a press of the button, too, though she has nothing to play.
+EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: "", HERS: "",
+           **{sign: sign for sign in SIGNS.values()}}
 # Numbers of animations: those with a meaning for the station's program, the effects and the skies.
-VOICE, PASSED, FIRST, SKIES, DRAWING = 1, 2, 3, 10, 31
+VOICE, PASSED, FIRST, SKIES, MUSIC, DRAWING = 1, 2, 3, 13, 30, 31
 LATER = 1 << 24  # Then a scene begins in a moment, unless another one comes.
 NEVER = 0xffff
 ALIVE_S, RETRY_S = 2.0, 30.0  # As in satellite.py.
@@ -91,6 +98,11 @@ LEAST, LOUDEST = 58, 240
 LOUD, SOFT = (9, 12, 16, 13, 11, 11, 10), (4, 4, 5, 6, 6, 8, 7, 8, 9, 8, 9, 8)
 FALL = (-3, -4, -6, -7, -7, -8, -7, -6, -8, -6, -4, -5, -3, -4, -4)
 QUIET, NORMAL = 3000, 10000  # Samples: between them a syllable is soft.
+
+# The light of music on that ring: where its three parts may stand, how long they do and take to get
+# there, how much of each the next LED on either side has, and for how long it has one colour.
+PLACES = ((0, 5, 11), (2, 6, 12), (4, 10, 14))
+STAYS, WANDERS, SHARE, COLOURED = 5000, 3500, (0.05, 0.55), 10000
 
 # In the hub's words or in Alice's: «Сейчас 4 градуса тепла», «Сегодня в Белграде от +1 до +6».
 WEATHER = re.compile(
@@ -195,6 +207,34 @@ def drawing(what: str, pro: bool) -> Animation:
     return drawn(moves if degrees or room else moves + BLINKS, waits=pro and degrees and not room)
 
 
+def wandering() -> Animation:
+    """The light of music on a big ring, at its brightest: three soft ones, orange and red by
+    turns. After 40 s it begins anew."""
+    def smooth(part: float) -> float:
+        return (1 - math.cos(math.pi * min(part, 1))) / 2
+
+    places = [random.choice(PLACES) for _ in range(8)]
+    sides = [[random.uniform(*SHARE) for _ in range(40)] for _ in range(6)]
+    frames = []
+    for ms in range(0, len(places) * STAYS, 2 * STEP):
+        stop, second = ms // STAYS, ms // 1000
+        way, grown = smooth(ms % STAYS / WANDERS), smooth(ms % 1000 / 1000)
+        middles = [old + (new - old) * way
+                   for old, new in zip(places[stop - 1], places[stop], strict=True)]
+        shares = [side[second - 1] + (side[second] - side[second - 1]) * grown for side in sides]
+        red = smooth(ms % COLOURED / 400)
+        red = red if ms // COLOURED % 2 else 1 - red
+        levels = bytearray()
+        for led in range(16):
+            away = [(led - middle + 8) % 16 - 8 for middle in middles]
+            lit = max(shares[2 * at + (far > 0)] ** far ** 2 for at, far in enumerate(away))
+            edge = 1 - math.sqrt(lit)
+            for part in red * edge / 10, (1 - red) * (0.75 - edge / 2) + red / 50, 1:
+                levels.append(round(255 * lit * part))
+        frames.append((2 * STEP, bytes(levels)))
+    return 0, frames
+
+
 def weather(answer: str) -> Picture | None:
     """The temperature in an answer about the weather, of a whole day the highest. A whole week is
     only told."""
@@ -242,10 +282,15 @@ class Lights:
         self.lit: dict[str, float] = {}  # Which effects are on, and until when at most.
         self.scene, self.marks = "", [0.0, 0.0]  # What the station was told last.
         self.sky, self.drawn = 0, False  # What belongs to the next answer.
+        self.pressed = False  # The next sign is because of the button.
 
     def wish(self, effect: str, item: str, seconds: float) -> None:
         """As satellite.Wishes has it."""
         self.tasks.put(None if item == "stop" else partial(self._wish, effect, item, seconds))
+
+    def sign(self, order: str) -> None:
+        """The home's own music has done this, or the station's button was «pressed» for it."""
+        self.tasks.put(partial(self._sign, order))
 
     def speaks(self, rate: int, pieces: Iterable[bytes],
                picture: Picture | None) -> Iterable[bytes]:
@@ -286,6 +331,18 @@ class Lights:
         elif item in {"off", "away"}:
             self.lit.pop(effect, None)
 
+    def _sign(self, order: str) -> None:
+        pressed, self.pressed = self.pressed, order == "pressed"
+        if self.pressed:
+            self._send(b"H", HIDDEN_MS)
+            return
+        for sign in SIGNS.values():
+            self.lit.pop(sign, None)
+        if order != "resume" or self.pro or pressed:  # On a Mini 3 the word for it shows nothing.
+            self.lit[SIGNS[order]] = time.monotonic() + SIGN_S
+        if self.scene in SIGNS.values():
+            self.scene = ""  # The same one again begins anew.
+
     def _show(self) -> None:
         """The station is told what has changed."""
         now = time.monotonic()
@@ -295,12 +352,13 @@ class Lights:
         if effect != was:
             number = list(EFFECTS).index(effect or OUT) + FIRST
             ring = (self.sky or VOICE) if effect == SPEAKS and self.pro else number
+            first = {SPEAKS: DRAWING * self.drawn, SIGNS["pause"]: number}.get(effect, 0)
             if effect:
-                self._send(b"S", number << 16 | number << 8 | ring)
+                self._send(b"S", (0 if first == number else number) << 16 | number << 8 | ring)
             else:
                 self._send(b"S", LATER | (number * 0x010101 if was == LISTENS else 0))
-            if effect == LISTENS or effect == SPEAKS and self.drawn:
-                self._send(b"P", DRAWING * (effect == SPEAKS))
+            if first or effect == LISTENS or effect in SIGNS.values():
+                self._send(b"P", first)  # After that the time is there at once.
         running = [timer for timer in timers.standing(self.kept)
                    if timer.left and not timer.paused]
         nearest = min(running, key=lambda timer: timer.left, default=None)
@@ -371,9 +429,11 @@ class Lights:
 
     def _stock(self, station: Station) -> list[bytes]:
         outputs = MODELS[station.model][1]
+        # A Mini 3 shows another song on the display alone.
+        rings = [name for name in (*EFFECTS, "timer_countdown") if self.pro or "track" not in name]
         found = self._fetched(
             station, PATTERNS, *(f"{folder}/{name}.led" for _, folder, _ in outputs
-                                 for name in (*EFFECTS, "timer_countdown")),
+                                 for name in rings),
             *(f"clock/{name}.binscled.zst" for name in EFFECTS.values() if name))
         stock = []
         for number, (effect, name) in enumerate(EFFECTS.items(), FIRST):
@@ -394,14 +454,19 @@ class Lights:
                     if any(any(levels) for _, levels in animation[1]):  # So does a Mini 3 Pro.
                         stock.append(_packed(number, CLOCK, after(1000, animation)
                                              if effect == THINKS else animation))
-        if self.pro:
+        if not self.pro:  # The music's steps, from the lowest: they get as high as it is loud.
+            stock.append(_packed(MUSIC, CLOCK, (0, [
+                (1000, bytes(255 * (node in {f"{letter}{digit}" for digit in range(4)})
+                             for node in NODES)) for letter in "DGA"])))
+        else:
+            stock.append(_packed(MUSIC, RING, wandering()))
             stock.append(_packed(VOICE, RING, (0, [(1000, b"\xff\xff\0" * 16)])))
             if (text := found.get("ring/timer_countdown.led")) is not None:
                 stock.append(_packed(PASSED, RING, rendered(text.decode(), 16, False)))
             with contextlib.suppress(Exception):  # Quasar has shown no weather yet.
                 for number, (name, text) in enumerate(sorted(self._fetched(
                         station, CACHE, "*,weather,*_ring.led").items()), SKIES):
-                    if number < DRAWING:  # They have no «loop», but she may speak for longer.
+                    if number < MUSIC:  # They have no «loop», but she may speak for longer.
                         stock.append(_packed(
                             number, RING, (0, rendered(text.decode(), 16, False)[1])))
                         self.skies[name.split(",weather,")[1].split(",")[0]] = number

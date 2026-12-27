@@ -192,13 +192,15 @@ class Music:
     """What one station plays, or has paused.
 
     `ends_hers` ends what stock Alice plays, or is about to because of the button, if that was
-    pressed. `failed` hears of what could not be played."""
+    pressed. `failed` hears of what could not be played, and `shows` of «pause», «resume», «next»,
+    «previous» and, before the first two, «pressed»."""
 
     def __init__(self, voice: voice_player.Background, library: Library,
                  ends_hers: Callable[[bool], object], failed: Callable[[Item], object],
-                 log: Callable[..., None], closing: threading.Event) -> None:
+                 shows: Callable[[str], object], log: Callable[..., None],
+                 closing: threading.Event) -> None:
         self.voice, self.library, self.ends_hers = voice, library, ends_hers
-        self.failed, self.log, self.closing = failed, log, closing
+        self.failed, self.shows, self.log, self.closing = failed, shows, log, closing
         self.lock = threading.RLock()
         self.items: list[Item] = []  # Nothing: whatever is said of music is meant for Alice.
         self.at, self.since = 0, 0.0  # Which of them, and from which second on.
@@ -309,24 +311,28 @@ class Music:
 
     def pause(self) -> None:
         with self.lock:
+            if self.playing:
+                self.shows("pause")
             self._stop()
             self.until = None
 
     def resume(self) -> None:
         with self.lock:
             if self.items and not self.playing:
+                self.shows("resume")
                 self._begin()
 
     def skip(self, step: int) -> None:
         with self.lock:
+            self.shows("next" if step > 0 else "previous")
             if step < 0 and self.item.whole and self._place() > AGAIN_S:
                 step = 0
             self.play(self.items, (self.at + step) % len(self.items))
 
     def forget(self) -> None:
         with self.lock:
-            self.pause()
-            self.items = []
+            self._stop()
+            self.until, self.items = None, []
 
     def soften(self, on: bool, who: str = "vega") -> None:
         with self.lock:
@@ -370,6 +376,7 @@ class Music:
         elif event["pressed"] or now - self.pressed < PRESSED_S:
             if event["pressed"]:
                 self.pressed = now
+                self.shows("pressed")
                 self.pause() if self.playing else self.resume()
                 self.log("button", plays=self.playing)
             threading.Thread(target=self.ends_hers, args=(True,), daemon=True).start()

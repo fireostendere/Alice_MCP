@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "afbd00217712739a3e6bf19c8dc026ca4268b69481cf511a6c743599c04895ef"
+PLAYER_SHA256 = "e1988d6666d113bec781d318e689737d723aee2f47186e6247436fd73755dacb"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -369,7 +369,8 @@ class Voice:
 
 class Background(Voice):
     """A second player, for music. It takes no turns: it sounds beside everything else, softer
-    behind a voice, and tells what the station's program writes into its log meanwhile."""
+    behind a voice, and tells what the station's program writes into its log meanwhile, and the
+    station's lights (voice_lights.py), if they run, how loud the music is."""
 
     name = "music"
 
@@ -395,5 +396,6 @@ class Background(Voice):
 
     def _open(self) -> None:
         super()._open()
+        self._send(b"L", 1)
         self._send(b"W", 1)
         self._send(b"G", self.softer)

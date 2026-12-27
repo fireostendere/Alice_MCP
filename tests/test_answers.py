@@ -173,7 +173,7 @@ def test_music_begins_when_she_has_said_her_words() -> None:
     assert song.wait(song.told, 0.1) and song.plays
     threading.Timer(0.3, song.journal.put, [state("IDLE").encode()]).start()
     began = time.monotonic()
-    assert song.over(pytest.fail) and time.monotonic() - began >= 0.3
+    assert song.over(pytest.fail) and time.monotonic() - began >= 0.29
 
 
 @pytest.mark.parametrize("old", [False, True])

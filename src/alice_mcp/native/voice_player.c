@@ -13,6 +13,8 @@
  *     F 0      silence, now; what still comes of it is dropped
  *     D 1      on a Mini 1 all other programs become softer, until D 0
  *     S secs   nobody is heard, but on a Mini 1 she is, until S 0 or for so long at most
+ *     G dB     this player alone is so much softer from now on: it plays music behind a voice
+ *     W 1      everything is heard, but what S tells of LOG comes, too, until W 0
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
  * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
@@ -43,7 +45,10 @@
 
 enum {
     OUT = 48000,
-    RING = 1 << 19, /* Samples: 11 s at the highest rate. The host sends 8 s ahead. */
+    /* Samples: 11 s at the highest rate. The host sends 5 s ahead.
+     * shortcut: by its own clock, so after a day or more of radio without a pause this may be
+     * full, and the host begins anew with a short gap; tell it what waits here if that is heard. */
+    RING = 1 << 19,
     TAPS = 32,
     LEAD = (TAPS / 2 - 1) * 2, /* Bytes of silence, so that the first sample is heard whole. */
     PHASES = 320, /* 48000 / 150: what 22050 Hz needs. */
@@ -80,11 +85,12 @@ static long memory, silent; /* What the card holds, and the silence behind the l
 static double moved;
 
 static union { int16_t at[RING]; unsigned char bytes[RING * 2]; } ring; /* Little-endian, too. */
-static size_t in, out; /* Bytes that came and samples that went. */
+static uint64_t in, out; /* Bytes that came and samples that went: music may last for days. */
 static float filter[PHASES][TAPS];
 static unsigned rate, up, down, phase;
 static bool speaks, ends, flows, heard;
 static size_t enough; /* Samples that must wait before the sound begins. */
+static float aim = 1, gain = 1; /* As G says, and on the way there. */
 
 static int mixer = -1;
 static struct snd_ctl_elem_value volume; /* By its name. */
@@ -181,31 +187,40 @@ static void settle(void) {
 
 /* What Quasar has written since the last time. When its log begins anew, the end of the old one
  * comes first. */
-static void tell(void) {
-    static char part[8192];
+static ssize_t news(int *file, char *part, size_t size) {
     struct stat here, there;
     for (bool last = false;;) {
-        const ssize_t got = read(tap, part, sizeof part);
-        if (got > 0) {
-            dprintf(STDOUT_FILENO, "log %zd\n", got);
-            for (ssize_t at = 0, put; at < got; at += put)
-                if ((put = write(STDOUT_FILENO, part + at, (size_t)(got - at))) <= 0) return;
-        } else if (last) {
-            close(tap);
-            tap = open(journal, O_RDONLY | O_CLOEXEC);
+        const ssize_t got = read(*file, part, size);
+        if (got > 0) return got;
+        if (last) {
+            close(*file);
+            *file = open(journal, O_RDONLY | O_CLOEXEC);
             last = false;
-        } else if (!stat(journal, &there) && !fstat(tap, &here) && here.st_ino != there.st_ino)
+        } else if (!stat(journal, &there) && !fstat(*file, &here) && here.st_ino != there.st_ino)
             last = true;
-        else return;
+        else return got;
     }
+}
+
+static void tell(void) {
+    static char part[8192];
+    for (ssize_t got; (got = news(&tap, part, sizeof part)) > 0;) {
+        dprintf(STDOUT_FILENO, "log %zd\n", got);
+        for (ssize_t at = 0, put; at < got; at += put)
+            if ((put = write(STDOUT_FILENO, part + at, (size_t)(got - at))) <= 0) return;
+    }
+}
+
+static void follow(int *file, bool on) {
+    if (*file >= 0) close(*file);
+    *file = on ? open(journal, O_RDONLY | O_CLOEXEC) : -1;
+    if (*file >= 0) lseek(*file, 0, SEEK_END);
 }
 
 static void silence(unsigned seconds) {
     int on = seconds > 0;
     alone = on ? now() + seconds : 0;
-    if (tap >= 0) close(tap);
-    tap = on ? open(journal, O_RDONLY | O_CLOEXEC) : -1;
-    if (tap >= 0) lseek(tap, 0, SEEK_END);
+    follow(&tap, on);
     watched = !ioctl(mixer, SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS, &on) && on;
     settle();
     if (on && level() >= 0 && !volume.value.integer.value[0]) say("silent");
@@ -258,8 +273,7 @@ static void finish(const char *word) {
     }
     if (!own && mine >= 0 && level() == mine) set(before);
     mine = wish = -1;
-    if (ear >= 0) close(ear);
-    ear = -1;
+    follow(&ear, false);
     speaks = ends = flows = heard = false;
     say(word);
 }
@@ -299,6 +313,7 @@ static bool begin(uint32_t wanted) {
     out = 0;
     phase = 0;
     enough = rate / 5;
+    gain = aim;
     speaks = true;
     return true;
 }
@@ -341,6 +356,8 @@ static bool take(const unsigned char *data, size_t size) {
             softer = number;
             settle();
         } else if (head[0] == 'S') silence(number);
+        else if (head[0] == 'G') aim = powf(10, -(float)number / 20);
+        else if (head[0] == 'W') follow(&tap, number);
         else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
             if (speaks && head[0] != 'K') finish("cut");
             look();
@@ -397,9 +414,10 @@ static void play(void) {
     for (; (code = alsa.avail(pcm)) > 0; moved = now()) {
         int16_t part[PART * 2] = {0};
         for (count = 0; count < PART && count < code && in / 2 - out >= TAPS; count++) {
-            float sum = 0;
-            for (size_t k = 0; k < TAPS; k++) sum += filter[phase][k] * ring.at[(out + k) % RING];
-            sum *= full;
+            float sum = up > 1 ? 0 : ring.at[(out + TAPS / 2 - 1) % RING]; /* As the card has it. */
+            for (size_t k = 0; up > 1 && k < TAPS; k++)
+                sum += filter[phase][k] * ring.at[(out + k) % RING];
+            sum *= full * (gain += (aim - gain) / (OUT / 20));
             sum = sum > 32767 ? 32767 : sum < -32767 ? -32767 : sum;
             part[count * 2] = part[count * 2 + 1] = (int16_t)lrintf(sum);
             for (phase += down; phase >= up; phase -= up) out++;
@@ -421,7 +439,7 @@ static void play(void) {
         if (!heard) {
             heard = true;
             say("playing");
-            if ((ear = open(journal, O_RDONLY | O_CLOEXEC)) >= 0) lseek(ear, 0, SEEK_END);
+            follow(&ear, true);
             length = 0;
         }
     }
@@ -450,7 +468,7 @@ static void quick(const char *text) {
 
 static void listen(void) {
     ssize_t got;
-    while (ear >= 0 && (got = read(ear, line + length, sizeof line - 1 - length)) > 0) {
+    while (ear >= 0 && (got = news(&ear, line + length, sizeof line - 1 - length)) > 0) {
         char *from = line, *end;
         length += (size_t)got;
         line[length] = '\0';
@@ -483,15 +501,15 @@ int main(int argc, char **argv) {
     say("ready");
     for (double seen = now(); !over;) {
         struct pollfd input[2] = {{STDIN_FILENO, POLLIN, 0}, {mixer, POLLIN, 0}};
-        char news[1024];
+        char events[1024];
         alarm(30);
-        poll(input, watched ? 2 : 1, speaks || alone > 0 ? 10 : 10000);
+        poll(input, watched ? 2 : 1, speaks || alone > 0 ? 10 : tap >= 0 ? 50 : 10000);
         if (alone > 0) {
-            if (input[1].revents && read(mixer, news, sizeof news) < 0) watched = false;
+            if (input[1].revents && read(mixer, events, sizeof events) < 0) watched = false;
             settle(); /* Whoever sets it now gets that later. */
-            tell();
-            if (now() > alone) silence(0);
         }
+        if (tap >= 0) tell();
+        if (alone > 0 && now() > alone) silence(0);
         if (input[0].revents) {
             ssize_t got = read(STDIN_FILENO, buffer, sizeof buffer);
             if (got <= 0) break; /* The host is gone, */

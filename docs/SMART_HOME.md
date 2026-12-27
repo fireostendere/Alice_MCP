@@ -116,7 +116,8 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
-`--ask-alice` is a choice of its own ([below](#what-nobody-at-home-can-answer)).
+`--ask-alice` is a choice of its own ([below](#what-nobody-at-home-can-answer)), and so are
+`--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
 loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
@@ -346,7 +347,8 @@ them without asking for them again. What another device sends there, like a phon
   sound, stock Alice's too: seen on a real Mini 3 Pro for half an hour, and repeated with digital
   silence on both Mini 3 models. This player always closes the card itself, and starts a channel
   that somebody else has left like that.
-- It is a voice device, not a media player: Wyoming has no music playback.
+- In Home Assistant it is a voice device and no media player: Wyoming has no music playback.
+  [Radio and music](#radio-and-the-homes-own-music) are only asked for by voice.
 - Wyoming has no password. Whoever reaches a port can listen to that microphone after the
   name is said and play sound, so the default address is `localhost`.
 
@@ -410,8 +412,9 @@ Home Assistant's.
   by a person yet.
 - **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
   напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing.
-- An alarm that plays music and the timer that ends it, «выключи музыку через час», are the
-  station's own Alice's: with [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these
+- An alarm that plays music and, unless
+  [this program's own](#radio-and-the-homes-own-music) plays, the timer that ends it, «выключи
+  музыку через час», are the station's own Alice's: with [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these
   words, and the question about timers, alarms or reminders if none stands here.
 - **What is to be switched later waits here like a reminder**, and goes to Home Assistant at that
   time as if it had been said then, but nothing is spoken. First Home Assistant is asked whether it
@@ -540,6 +543,51 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
   the time on the display. It needs `led.show`, `display.show` and the standing permission.
 - Not measured: how long the ring of a Mini 3 Pro stays dark before she thinks, which needs a
   voice, and what it does with a weather file that ends before she does (here it begins again).
+
+### Radio and the home's own music
+
+`--radio RU,RS` and `--music /PRIVATE/music` play without Yandex and without an account. Both need
+`python -m pip install -e '.[music]'`: [PyAV](https://github.com/PyAV-Org/PyAV) brings the
+libraries of ffmpeg.
+
+| Say | What happens |
+|---|---|
+| «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
+| «включи джазовое радио», «включи спокойное радио» | the most heard of that kind; «дальше» leads to the next of them |
+| «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
+| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning |
+| «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
+| «выключи радио через час», «включи радио на полчаса», «отмени таймер сна» | it ends by itself |
+
+- **The stations are those of [radio-browser.info](https://www.radio-browser.info)**, a list that
+  anybody may use and add to: up to 1000 of each country, the most heard first, fetched once a
+  week. Names are looked up here, by their sound, for the recognizer writes «монте карло», «d fm»
+  or «radio energy». Nobody but the station itself learns that somebody listens. One that is not
+  in the list, and «включи джаз» or «мою волну» without the word radio, is Alice's as before.
+- **Files are found by their tags**, or by their own name and that of the folder, in whatever
+  letters and case: «включи Металлику». New ones are noticed when somebody asks for music and once
+  an hour. They are only read. «Включи Кино» without a word about music is asked here only after
+  Home Assistant has not understood it. While there is no file, music is Alice's as before.
+- **A stream or file is opened by a process of its own** that has no secrets, runs as `nobody` if
+  the satellite is root, gets at most 256 MB and may speak no more than HTTP. On the mini PC it
+  needs 44 MB and 1 % of a core. It makes everything equally loud, about −17 LUFS on one
+  loudspeaker: stations differ by 15 dB.
+- **It sounds beside stock Alice, who knows nothing of it.** A second player reads in the log of
+  her program when she is called, thinks or speaks, and is 20 dB softer then, as it is for «Вега».
+  What she begins to play takes its place. The button of a Mini 3 or a Mini 3 Pro pauses it and
+  lets it go on; the station's own program takes that press for hers, too, so she is told «стоп»
+  at once.
+- **What breaks off begins anew**, at another address of that station if the list has one: at
+  once, then after 1, 3 and 10 seconds. After that it ends without a word, for it may be night. If
+  nothing was heard within ten seconds she says that it did not work.
+- Seen on one unit of each model whose volume was held at 0, so nobody has listened yet: it began
+  0.5–2.4 s after the words were understood, paused within 0.2 s and went on within 0.3 s; the
+  player took 5–7 % of one of the station's four cores. Three presses of the button of a Mini 3 and
+  a Mini 3 Pro paused it, let it go on and paused it, and Alice began nothing of hers. On a Mini 3
+  «включи музыку» put her music in its place, and «включи радио» this again.
+- Not known: how well «Вега» hears her name over it, and whether Quasar obeys «хватит» or «громче»
+  without a name while only this sounds. Not there: the same on several stations at once, an alarm
+  with music, likes, lights of its own, swipes on the station.
 
 ### What nobody at home can answer
 

@@ -1,0 +1,446 @@
+"""Radio and the home's own music on a station, without Yandex: what is asked for, and its player.
+
+It sounds beside stock Alice, who knows nothing of it. So this listens to what her program notes in
+its log: while she is called, thinks or speaks the music is softer, what she begins to play takes
+its place, and the button of a Mini 3 or Mini 3 Pro is meant for whatever was played last.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import queue
+import re
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
+from http.client import HTTPException
+from typing import Any
+
+from alice_mcp import decoder, moments, radio, songs, voice_player
+from alice_mcp.core import SafetyError
+
+SOFTER = 20  # Decibels: as far as stock Alice turns down her own music.
+PIECE = decoder.RATE // 5  # Bytes: a tenth of a second.
+AGAIN_S = 5.0  # After so long «назад» is the beginning of a song and not the one before it.
+# What breaks off begins anew after these pauses, and is given up after the last one, or if it has
+# not begun at all so long after it was asked for.
+WAITS, NEVER_S, STEADY_S = (0, 1, 3, 10, 30), 10.0, 20.0
+BEGINS_S = 5.0  # A station that takes longer to say anything is left for its next address.
+PRESSED_S = 3.0  # What Alice plays because of the button has begun by then,
+CALLED_S = 10.0  # and what she was told after her name is known.
+KEEP_S, TICK_S = 30.0, 0.5
+EVENTS = re.compile(
+    rb"onAliceStateChanged: (?P<state>[A-Z]+)|(?P<called>onPhraseSpotted: )"
+    rb"|(?P<stopped>Parsed frames=\[personal_assistant\.scenarios\.player\.(?:pause|stop))"
+    rb"|(?P<pressed>Button click: activate\b)|(?P<hers>Music session changed to player_start)")
+
+_POLITE = r"(?:(?:а|ну|и|вега|пожалуйста|мне|нам|сейчас|просто|тогда|лучше) )*"
+_ORDER = (r"(?:включи(?:ть)?|включай|вруби|врубай|запусти|поставь|заведи|сыграй|проиграй"
+          r"|воспроизведи|переключи(?:сь|ть)? на|послушать|послушаем|слушать)")
+_WISH = (r"(?:(?:я )?(?:хочу|хотим|хочется)|можно|можешь|давай(?:те)?|найди|открой"
+         r"|пусть (?:играет|будет))")
+_PLAY = re.compile(rf"{_POLITE}(?:{_WISH} {_POLITE}(?:{_ORDER} )?|{_ORDER} ){_POLITE}")
+_BARE = re.compile(rf"{_POLITE}(?:{_WISH} {_POLITE})?{_ORDER} {_POLITE}")
+_RADIO = r"(?:радио|radio|радиостанци[юия]|радиоканал|станци[юия])"
+_SOME = (r"(?:(?:какое|какую|что|любое|любую) ?нибудь|любое|любую|интернет|онлайн|обычное|другое"
+         r"|другую)")
+# Stations that everybody calls so, without «радио».
+_NAMED = re.compile(
+    rf"\b(?:{_RADIO}|\w+радио|фм|fm|эф эм|европ\w \w*плюс|серебрян\w+ дожд\w+|монте карло"
+    r"|говорит москва|комсомольск\w+ правд\w+|студи\w двадцать один)\b")
+_NOW = r"(?:(?:это|сейчас|у тебя|тут|там|у нас|по радио|на радио|вообще) ?)*"
+_THING = (r"(?:песня|песенка|музыка|мелодия|композиция|трек|группа|исполнитель|певец|певица|радио"
+          r"|радиостанция|станция)")
+_SOUNDS = r"(?:играет|звучит|поет|включен\w)"
+NOW = re.compile(
+    rf"{_POLITE}(?:(?:скажи|подскажи|напомни) )?(?:что {_NOW}(?:{_SOUNDS}|за {_THING}) ?{_NOW}"
+    rf"{_SOUNDS}? ?{_NOW}|кто {_NOW}(?:поет|играет|исполняет) ?{_NOW}(?:эту песню|песню)?"
+    rf"|как(?:ая|ое|ой) {_NOW}{_THING} ?{_NOW}{_SOUNDS}? ?{_NOW}"
+    rf"|как {_NOW}называется {_NOW}(?:эта|этот)? ?{_THING})")
+NAMES = re.compile(
+    rf"{_POLITE}(?:(?:назови|перечисли|скажи) )?(?:как(?:ие|ое) (?:{_NOW}|есть |ты |знаешь )*"
+    r"(?:радио|радиостанции|станции)(?: (?:есть|ты|знаешь|у тебя|можешь|включить|бывают|доступны))*"
+    r"|(?:список )?радиостанци[йи])")
+OFF = re.compile(rf"{_POLITE}(?:выключи|останови|выруби|отключи|заглуши|убери) "
+                 r"(?:эт[оу] )?(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
+OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_RADIO}"
+                   rf"|переключи {_RADIO})")
+FIRST = re.compile(
+    rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй) )?"
+    r"(?:(?:эту песню|этот трек|ее|его|песню|трек) )?"
+    r"(?:еще раз|заново|сначала|с (?:самого )?начала)(?: (?:эту песню|этот трек|песню|трек))?"
+    r"|повтори(?:ть)? (?:эту |этот )?(?:песню|трек)")
+ALL = re.compile(
+    r"(?:(?:мою|мои|свою|нашу|наши|домашнюю|любую|какую ?нибудь|всю|все) )*"
+    r"(?:музыку|песни|треки|песню|музон|плейлист|мелодию)"
+    r"(?: (?:с|из|на) (?:моего |нашего |моей )?(?:сервера|компьютера|компа|диска|папки|коллекции"
+    r"|библиотеки))?")
+KIND = re.compile(r"(?:(?P<title>песню|трек|композицию|мелодию)|(?P<album>альбом)"
+                  r"|(?P<artist>группу|исполнителя|певца|певицу|песни|музыку|треки)) ")
+LASTS = re.compile(r" на (?:\w+ ){0,4}(?:час|минут|полчас)\w*$")
+# What this is, is known elsewhere.
+KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напомн|разбуди)")
+
+
+@dataclass(frozen=True)
+class Item:
+    """Something to be played, as she says it. A file and not a stream if it is `whole`."""
+
+    said: str
+    sources: tuple[str, ...]
+    whole: bool = False
+
+
+Choice = tuple[str, list[Item], int]  # What she says, all of it, and with which one it begins.
+
+
+def asked(said: str) -> tuple[str, str]:
+    """What is wanted of the player in these plain words in small letters: `now`, `names`, `off`,
+    `next`, `previous`, `first`, `radio` with its name, `music` with what of it, or nothing."""
+    for what, way in (("now", NOW), ("names", NAMES), ("off", OFF), ("first", FIRST)):
+        if way.fullmatch(said):
+            return what, ""
+    if other := OTHER.fullmatch(said):
+        return "previous" if other["back"] else "next", ""
+    ordered = _PLAY.match(said)
+    rest = said[ordered.end():] if ordered else re.sub(f"^{_POLITE}", "", said)
+    if _NAMED.search(rest) and (ordered or re.match(r"(?:радио|radio)\b", rest)):
+        return "radio", " ".join(re.sub(rf"\b(?:{_RADIO}|{_SOME}|пожалуйста)\b", " ", rest).split())
+    if ordered and (ALL.fullmatch(rest) or KIND.match(rest)):
+        return "music", "" if ALL.fullmatch(rest) else rest
+    return "", ""
+
+
+class Library:
+    """All that can be played here, the same for every station of this program."""
+
+    def __init__(self, stations: radio.Radio | None, files: songs.Songs | None) -> None:
+        self.stations, self.files = stations, files
+
+    def run(self, closing: threading.Event) -> None:
+        for each in (self.stations, self.files):
+            if each is not None:
+                threading.Thread(target=each.run, args=(closing,), daemon=True).start()
+
+    def tuned(self, name: str) -> Choice | None:
+        """A radio station by its name or its kind, and where «дальше» leads from there. Without
+        any it is the last one."""
+        known = self.stations.known if self.stations is not None else []
+        places = list(range(len(known)))
+        if self.stations is not None and not name:
+            last = self.stations.last
+            place = next((at for at in places if known[at].said == last), None)
+            place = radio.find(known, radio.FIRST) if place is None else place
+        elif (place := radio.find(known, name)) is None and (some := radio.genre(known, name)):
+            places, place = some, some[0]
+        if place is None:
+            return None
+        return (f"Включаю {known[place].said}.",
+                [Item(known[at].said, known[at].sources) for at in places], places.index(place))
+
+    def found(self, wish: str, sure: bool = True) -> Choice | None:
+        """Of the home's own files, see songs.py."""
+        if self.files is None:
+            return None
+        self.files.stirred.set()
+        said, chosen = ("", []) if wish else ("вашу музыку", songs.shuffled(self.files.all))
+        if kind := KIND.match(wish):
+            said, chosen = songs.find(
+                self.files.names, wish[kind.end():], str(kind.lastgroup), sure)
+        if wish and not chosen:  # «Группу крови» is no group.
+            said, chosen = songs.find(self.files.names, wish, sure=sure)
+        return (f"Включаю{':' * (chosen[0].said == said)} {said}.",
+                [Item(each.said, (each.path,), True) for each in chosen], 0) if chosen else None
+
+    def names(self) -> str:
+        """Some of the stations, nothing if there are none."""
+        known = self.stations.known[:6] if self.stations is not None else []
+        return f"Например, {', '.join(each.said for each in known)}." if known else ""
+
+
+class _Sound:
+    """What a source sounds like, from a process of its own."""
+
+    def __init__(self, source: str, seconds: float) -> None:
+        self.process = decoder.started(source, f"{seconds:.1f}")
+        self.late = threading.Timer(BEGINS_S, self.end)
+        if "://" in source:  # A disk may have to wake up first.
+            self.late.start()
+
+    def __iter__(self) -> Iterator[bytes]:
+        assert self.process.stdout is not None
+        while piece := self.process.stdout.read(PIECE):
+            self.late.cancel()
+            yield piece
+
+    def end(self) -> None:
+        self.process.kill()
+
+    def close(self) -> None:
+        self.late.cancel()
+        self.end()
+        assert self.process.stdout is not None
+        self.process.stdout.close()
+        self.process.wait()
+
+
+class Music:
+    """What one station plays, or has paused.
+
+    `ends_hers` ends what stock Alice plays, or is about to because of the button, if that was
+    pressed. `failed` hears of what could not be played."""
+
+    def __init__(self, voice: voice_player.Background, library: Library,
+                 ends_hers: Callable[[bool], object], failed: Callable[[Item], object],
+                 log: Callable[..., None], closing: threading.Event) -> None:
+        self.voice, self.library, self.ends_hers = voice, library, ends_hers
+        self.failed, self.log, self.closing = failed, log, closing
+        self.lock = threading.RLock()
+        self.items: list[Item] = []  # Nothing: whatever is said of music is meant for Alice.
+        self.at, self.since = 0, 0.0  # Which of them, and from which second on.
+        self.hush: threading.Event | None = None  # Belongs to what plays now.
+        self.began: float | None = None  # When it was first heard.
+        self.wanted, self.heard = 0.0, False  # Since when, and whether it has ever been heard.
+        self.source: _Sound | None = None
+        self.behind: set[str] = set()  # Who speaks now.
+        self.pressed = self.called = -math.inf
+        self.until: float | None = None  # «Выключи музыку через час».
+
+    def wish(self, said: str) -> Callable[[], str] | None:
+        """What to do about these words: it gives what she says then. None if that is not meant
+        for this, or nothing here has such a name."""
+        lasts = moments.duration(said) if LASTS.search(said) else None
+        what, name = ("", "") if KEPT.search(said) else asked(lasts[1] if lasts else said)
+        if what in {"radio", "music"}:
+            choice = self.library.tuned(name) if what == "radio" else self.library.found(name)
+            return choice and partial(self.begin, choice, lasts[0] if lasts else 0)
+        if what == "names":
+            return self.library.names if self.library.names() else None
+        if not self.items or what == "first" and not self.item.whole:
+            return None
+        ways: dict[str, Callable[[], str]] = {
+            "now": self.now, "first": self.again, "off": partial(self.obey, "stop"),
+            "next": partial(self.obey, "next"), "previous": partial(self.obey, "previous")}
+        return ways.get(what)
+
+    def bare(self, said: str) -> Callable[[], str] | None:
+        """«Включи Кино»: this may be anything, so it is asked about when nobody knew it."""
+        ordered = _BARE.match(said) if asked(said)[0] != "radio" else None
+        choice = self.library.found(said[ordered.end():], False) if ordered else None
+        return choice and partial(self.begin, choice)
+
+    def begin(self, choice: Choice, seconds: int = 0) -> str:
+        said, items, at = choice
+        threading.Thread(target=self.ends_hers, args=(False,), daemon=True).start()
+        with self.lock:
+            self.play(items, at)
+            if seconds:
+                self.until = time.monotonic() + seconds
+        self._tuned()
+        return f"{said[:-1]} на {moments.length(seconds)}." if seconds else said
+
+    def obey(self, order: str) -> str:
+        """«Пауза», «дальше» and the like."""
+        with self.lock:
+            if order in {"pause", "stop"}:
+                self.pause()
+            elif order == "resume":
+                self.resume()
+            elif order in {"next", "previous"} and self.items:
+                self.skip(1 if order == "next" else -1)
+                if not self.item.whole:
+                    self._tuned()
+                    return f"{self.item.said[0].upper()}{self.item.said[1:]}."
+            return ""
+
+    def means(self, order: str) -> bool:
+        """Whether such an order is meant for this and not for Alice."""
+        return self.playing if order in {"pause", "stop"} else bool(
+            self.items) and order in {"resume", "next", "previous"}
+
+    def now(self) -> str:
+        with self.lock:
+            if not self.items:
+                return "Сейчас ничего не играет."
+            item, title = self.item, ""
+        if not item.whole:
+            with contextlib.suppress(OSError, ValueError, HTTPException):
+                title = radio.now(item.sources[0]).replace(" - ", ", ")
+        return f"Играет {item.said}.{f' {title}.' * bool(title)}"
+
+    def again(self) -> str:
+        with self.lock:
+            if self.items:
+                self.play(self.items, self.at)
+            return ""
+
+    def sleeps(self, said: str, now: datetime) -> str:
+        """«Выключи радио через час», «таймер сна на полчаса» and the end of that."""
+        if re.match(r"(?:отмени|убери|удали|сбрось|выключи|отключи) таймер", said):
+            self.until = None
+            return "Таймер сна отменён."
+        span = moments.duration(said)
+        at = None if span else moments.understood(said, now)[1]
+        if span is None and at is None:
+            return "Не поняла, когда выключить."
+        self.until = time.monotonic() + (span[0] if at is None and span else (
+            (at or now) - now).total_seconds())
+        return ("Хорошо, выключу "
+                + (moments.spoken(at, "", now) if at else f"через {moments.length(span[0])}" if span
+                   else "") + ".")
+
+    @property
+    def playing(self) -> bool:
+        return self.hush is not None
+
+    @property
+    def item(self) -> Item:
+        return self.items[self.at]
+
+    def play(self, items: list[Item], at: int = 0) -> None:
+        with self.lock:
+            self._stop()
+            self.items, self.at, self.since = items, at, 0.0
+            self._begin()
+
+    def pause(self) -> None:
+        with self.lock:
+            self._stop()
+            self.until = None
+
+    def resume(self) -> None:
+        with self.lock:
+            if self.items and not self.playing:
+                self._begin()
+
+    def skip(self, step: int) -> None:
+        with self.lock:
+            if step < 0 and self.item.whole and self._place() > AGAIN_S:
+                step = 0
+            self.play(self.items, (self.at + step) % len(self.items))
+
+    def forget(self) -> None:
+        with self.lock:
+            self.pause()
+            self.items = []
+
+    def soften(self, on: bool, who: str = "vega") -> None:
+        with self.lock:
+            (self.behind.add if on else self.behind.discard)(who)
+            if (softer := SOFTER * bool(self.behind)) != self.voice.softer:
+                self.voice.soften(softer)
+
+    def run(self) -> None:
+        """What the station notes, and what is to be done in time."""
+        rest, late = b"", 0.0
+        while not self.closing.is_set():
+            with contextlib.suppress(queue.Empty):
+                rest += self.voice.journal.get(timeout=TICK_S)
+            *lines, rest = rest.split(b"\n")
+            for line in lines:
+                if event := EVENTS.search(line):
+                    self._noticed(event)
+            now = time.monotonic()
+            if self.until is not None and now > self.until:
+                self.log("music ends", why="timer")
+                self.pause()
+            if self.items and not self.playing and now > late:
+                late = now + KEEP_S
+                with contextlib.suppress(Exception):  # Without it only the button does nothing.
+                    self.voice.keep()
+        self.forget()
+        self.voice.close()
+
+    def _noticed(self, event: re.Match[bytes]) -> None:
+        now = time.monotonic()
+        if event["state"]:
+            self.soften(event["state"] != b"IDLE", "alice")
+        elif event["called"]:
+            self.called = now
+        elif not self.items:
+            pass
+        elif event["stopped"]:
+            # «Алиса, стоп». What this program types for itself comes without her name.
+            if now - self.called < CALLED_S:
+                self.pause()
+        elif event["pressed"] or now - self.pressed < PRESSED_S:
+            if event["pressed"]:
+                self.pressed = now
+                self.pause() if self.playing else self.resume()
+                self.log("button", plays=self.playing)
+            threading.Thread(target=self.ends_hers, args=(True,), daemon=True).start()
+        else:
+            self.log("music ends", why="alice")
+            self.forget()
+
+    def _tuned(self) -> None:
+        """«Включи радио» means this one from now on."""
+        if self.library.stations is not None and self.items and not self.item.whole:
+            self.library.stations.chosen(self.item.said)
+
+    def _place(self) -> float:
+        return self.since + (0 if self.began is None else time.monotonic() - self.began)
+
+    def _begin(self) -> None:
+        self.wanted, self.heard = time.monotonic(), False
+        self.hush = threading.Event()
+        threading.Thread(target=self._sound, args=(self.hush,), daemon=True).start()
+
+    def _stop(self) -> None:
+        hush, self.hush = self.hush, None
+        if hush is not None:
+            self.since, self.began = self._place(), None
+            hush.set()
+            self.voice.cut(hush)
+            if self.source is not None:
+                self.source.end()
+
+    def _told(self, hush: threading.Event, note: str) -> None:
+        with self.lock:
+            if self.hush is not hush:
+                return
+            if note == "playing":
+                self.began, self.heard = time.monotonic(), True
+            elif note == "hushed":  # «Стоп» without a name, which Quasar has heard.
+                self.pause()
+
+    def _sound(self, hush: threading.Event) -> None:
+        """One after the other, until something else is wanted."""
+        tries = 0
+        while True:
+            result: dict[str, Any] = {}
+            try:
+                with self.lock:
+                    if self.hush is not hush:
+                        return
+                    item = self.item
+                    self.source = source = _Sound(item.sources[tries % len(item.sources)],
+                                                  self.since if item.whole else 0)
+                try:
+                    result = self.voice.play(decoder.RATE, source, hush, partial(self._told, hush))
+                finally:
+                    source.close()
+            except Exception as error:
+                result = {"error": str(error) if isinstance(error, SafetyError)
+                          else type(error).__name__}
+            with self.lock:
+                if self.hush is not hush:
+                    return
+                played = 0.0 if self.began is None else time.monotonic() - self.began
+                self.since, self.began = self._place(), None
+                tries = 0 if played > STEADY_S else tries + 1
+                if item.whole and result.get("playback_completed"):  # Or nothing was in it.
+                    self.at, self.since = self.at + 1, 0.0
+                if self.at == len(self.items) or tries >= len(WAITS) or not self.heard and (
+                        time.monotonic() - self.wanted > NEVER_S):
+                    self.log("music ends", why="end" if self.at == len(self.items) else "source",
+                             heard=self.heard, **result)
+                    self.hush, self.items = None, []
+                    break
+            hush.wait(0 if item.whole else WAITS[tries])
+        if not self.heard:
+            self.failed(item)

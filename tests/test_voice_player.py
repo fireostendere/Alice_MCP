@@ -277,7 +277,8 @@ def test_only_a_ring_changes_the_volume_of_what_already_sounds(
         assert player.says() == "playing" and volume.read_text() == ("11  " if loud else "32  ")
         if status == "closed\n":
             player.process.terminate()  # However it ends.
-        player.hears("F")
+        else:
+            player.hears("F")
         assert player.says() == "cut" and volume.read_text() == "32  "
 
 
@@ -486,6 +487,51 @@ def test_quasars_own_quick_words_are_told_and_a_stop_ends_the_sound(
             log.flush()
             time.sleep(0.03)
     assert [player.says() for _ in range(4)] == ["louder", "quieter", "hushed", "cut"]
+
+
+def test_its_log_may_begin_anew_while_she_speaks(card: Card, player: Player) -> None:
+    player.hears("B", 22050)
+    player.sound(tone(5))
+    assert player.says() == "playing"
+    card.log.rename(card.folder / "maind.log.1")
+    card.log.write_text("something else\nspotted 'стоп'\n")
+    assert [player.says(), player.says()] == ["hushed", "cut"]
+
+
+def test_music_gets_softer_behind_a_voice_and_the_log_is_told_with_it_and_without(
+    card: Card, player: Player,
+) -> None:
+    def write(text: str) -> None:
+        with card.log.open("a") as log:
+            log.write(text)
+
+    write("nobody asks for this\n")
+    player.hears("W", 1)
+    player.hears("B", 48000)
+    player.sound(tone(3, 48000))
+    assert player.says() == "playing"
+    time.sleep(0.5)
+    player.hears("G", 20)
+    write("Button click: activate\n")
+    player.passes_on("Button click: activate\n")
+    time.sleep(0.5)
+    loud = len(card.sound())
+    player.hears("G", 0)
+    time.sleep(0.5)
+    player.hears("F")
+    assert player.says() == "cut"
+    heard = card.sound()
+    assert max(heard[:20000]) == pytest.approx(8000, rel=.02)
+    assert max(heard[loud - 4000:loud]) == pytest.approx(800, rel=.1)  # 20 dB less by then.
+    assert max(heard[-4000:]) == pytest.approx(8000, rel=.02)
+    assert max(abs(a - b) for a, b in zip(heard, heard[1:], strict=False)) < 600  # No click.
+    write("onAliceStateChanged: IDLE\n")  # And while it pauses.
+    player.passes_on("onAliceStateChanged: IDLE\n")
+    player.hears("W", 0)
+    write("nor for this\n")
+    player.hears("B", 48000)
+    player.hears("E")
+    assert player.says() == "done"
 
 
 def test_whatever_ends_the_program_it_closes_the_card_itself(card: Card) -> None:
@@ -743,6 +789,51 @@ def test_whoever_silences_it_waits_for_nothing(voice: voice_player.Voice, card: 
     assert voice.play(22050, [tone(1)], hush, told) == {
         "outcome": "applied", "playback_completed": False, "mixer": None}
     assert len(silent) == 1  # What was silenced before it began is not even sent.
+
+
+def test_what_comes_late_is_played_late_and_no_more_waits_on_the_station_for_that(
+    voice: voice_player.Voice, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(voice_player, "AHEAD_S", 0.3)
+    taken = list[float]()
+
+    def stream() -> Iterator[bytes]:
+        for at in range(30):
+            time.sleep(at == 1)  # It stands still for a second, and then there is plenty.
+            taken.append(time.monotonic())
+            yield tone(0.1, 48000)
+
+    assert voice.play(48000, stream(), threading.Event(), lambda note: None)["playback_completed"]
+    assert taken[-1] - taken[1] > 2.2  # 2.8 s of sound, of which 0.3 s may wait there.
+
+
+def test_music_has_a_player_of_its_own_that_takes_no_turns(
+    voice: voice_player.Voice, card: Card,
+) -> None:
+    music = voice_player.Background(voice.controller, "desk", voice.player)
+    hush, sounds = threading.Event(), threading.Event()
+    music.soften(20)  # Nothing plays yet, but she speaks already.
+    playing = threading.Thread(target=music.play, args=(
+        48000, pieces(tone(20, 48000)), hush, lambda note: sounds.set()))
+    playing.start()
+    try:
+        assert sounds.wait(5)
+        time.sleep(0.2)
+        assert max(card.sound()) == pytest.approx(800, rel=.1)
+        music.keep()  # It does not wait for the end of that,
+        voice.keep()  # and neither does she.
+        assert None not in {music.process, voice.process} and music.process is not voice.process
+        for text in ("Button click: activate\n", "onAliceStateChanged: BUSY\n"):
+            with card.log.open("a") as log:
+                log.write(text)
+            assert music.journal.get(timeout=5).decode() == text
+            hush.set()
+            music.cut(hush)
+            playing.join(5)
+            music.close()
+            music.keep()  # The next one tells the same, too.
+    finally:
+        music.close()
 
 
 @pytest.mark.parametrize("change, reason", [

@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "c6ccc88cd667653e808ae834551081a57f7cd353feb822e5a939debd8fb137c4"
+PLAYER_SHA256 = "afbd00217712739a3e6bf19c8dc026ca4268b69481cf511a6c743599c04895ef"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -121,6 +121,8 @@ def playable(rate: int) -> bool:
 class Voice:
     """One station's player. Any thread may silence what another one plays."""
 
+    name = "voice"  # Of its folder on the station.
+
     def __init__(self, controller: Controller, station_id: str, player: bytes) -> None:
         self.controller, self.station_id, self.player = controller, station_id, player
         self.process: subprocess.Popen[bytes] | None = None
@@ -139,13 +141,21 @@ class Voice:
         self.since = -loudness.BY_HAND_S
         self.mine: int | None = None
 
+    @property
+    def turn(self) -> threading.Lock:
+        """One sound after the other."""
+        return self.controller.execution_lock(self.station_id)
+
     def keep(self) -> None:
         """To be called now and then while nobody speaks: the player waits, or a new one does."""
-        with self.controller.execution_lock(self.station_id):
-            try:
-                self._send(b"K")
-            except OSError:
-                self._open()
+        with self.turn:
+            self._wait()
+
+    def _wait(self) -> None:
+        try:
+            self._send(b"K")
+        except OSError:
+            self._open()
 
     def play(self, rate: int, pieces: Iterable[bytes], hush: threading.Event,
              told: Callable[[str], None],
@@ -159,7 +169,7 @@ class Voice:
         station = self._permitted()
         if not playable(rate):
             raise SafetyError("Unknown sample rate; nothing was played")
-        with self.controller.execution_lock(self.station_id):
+        with self.turn:
             if self.process is None or self.process.poll() is not None:
                 self._open()
             self.told, self.sounded = told, False
@@ -191,6 +201,8 @@ class Voice:
         sent, began = 0.0, time.monotonic()
         for piece in pieces:
             for at in range(0, len(piece), FRAME):
+                # What comes late is played late, and nothing makes up for that.
+                began = max(began, time.monotonic() - sent)
                 ahead = sent - (time.monotonic() - began)
                 if hush.wait(max(ahead - AHEAD_S, 0)) or not self.ends.empty():
                     break
@@ -236,7 +248,7 @@ class Voice:
             raise SafetyError("The volume of this station may not be changed")
         self.keep()
         with (contextlib.nullcontext() if "own" in OWN.get(station.model, ())
-              else self.controller.execution_lock(self.station_id)):
+              else self.turn):
             self.silent = silent = queue.SimpleQueue[queue.SimpleQueue[bytes]]()
             try:
                 self._send(b"S", seconds)
@@ -316,7 +328,7 @@ class Voice:
         self.ends = ends = queue.SimpleQueue[str]()
         reason = "lost"
         with contextlib.suppress(OSError, queue.Empty):
-            self.process = loaded(station, "voice", self.player, PLAYER_SHA256, LOG,
+            self.process = loaded(station, self.name, self.player, PLAYER_SHA256, LOG,
                                   *OWN.get(station.model, ("libasound.so.2",)))
             threading.Thread(target=self._read, args=(self.process, ends), daemon=True).start()
             reason = ends.get(timeout=OPEN_S)
@@ -354,3 +366,34 @@ class Voice:
         self.process.stdin.write(struct.pack("<cI", letter, number) + data)
         self.process.stdin.flush()
 
+
+class Background(Voice):
+    """A second player, for music. It takes no turns: it sounds beside everything else, softer
+    behind a voice, and tells what the station's program writes into its log meanwhile."""
+
+    name = "music"
+
+    def __init__(self, controller: Controller, station_id: str, player: bytes) -> None:
+        super().__init__(controller, station_id, player)
+        self.busy, self.softer = threading.Lock(), 0
+
+    @property
+    def turn(self) -> threading.Lock:
+        return self.busy
+
+    def keep(self) -> None:
+        if self.turn.acquire(blocking=False):  # Else it plays, perhaps for hours.
+            try:
+                self._wait()
+            finally:
+                self.turn.release()
+
+    def soften(self, decibels: int) -> None:
+        self.softer = decibels
+        with contextlib.suppress(OSError):  # Then the next one begins so.
+            self._send(b"G", decibels)
+
+    def _open(self) -> None:
+        super()._open()
+        self._send(b"W", 1)
+        self._send(b"G", self.softer)

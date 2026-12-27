@@ -32,7 +32,7 @@ def _bare(word: str) -> str:
                   re.sub(rf"(?<=[^{_VOWEL}])[ое]([^{_VOWEL}])$", r"\1", re.sub("[ьъ]", "", word)))
 
 
-def _stem(word: str) -> str:
+def stem(word: str) -> str:
     """The same for every case of a word: «Орёл» and «орла», «Толстой» and «Толстому»."""
     while (rest := _ENDING.sub("", word)) != word:
         word = rest
@@ -40,8 +40,13 @@ def _stem(word: str) -> str:
     return _bare(re.sub("(церк|люб)в[ьи]?$|^(мат|доч)ер$", r"\1\2", word))
 
 
-_NUMBERS = {_stem(word): number for word, number in sums.NUMBERS.items()} | {
-    _stem(stem): number for stem, number in sums.NTH.items()}
+_NUMBERS = {stem(word): number for word, number in sums.NUMBERS.items()} | {
+    stem(begins): number for begins, number in sums.NTH.items()}
+
+
+def number(word: str) -> int | None:
+    """«Семь», «седьмое», «девяностых»."""
+    return _NUMBERS.get(stem(word))
 
 
 def words(name: str) -> list[str]:
@@ -58,7 +63,7 @@ def key(name: str) -> str:
             each = [_ROMAN[letter] for letter in word]
             number = sum(-one if one < max(each[at:]) else one for at, one in enumerate(each))
         else:
-            word = _stem(word.lower())
+            word = stem(word.lower())
             number = int(word) if word.isdecimal() else _NUMBERS.get(word, -1)
         if ten and 0 < number < 10:
             parts[-1] = str(ten + number)  # «Двадцать первый».

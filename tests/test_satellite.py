@@ -1618,19 +1618,31 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-4:]) or SimpleNamespace(
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-5:]) or SimpleNamespace(
         start=lambda: None, stop=lambda: None, join=lambda: None))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
               "--ring", "/x", "kitchen=10701", "study=10702"]
-    assert sat.main(common) == 0 and made == [(None, None, None, {})] * 2
+    assert sat.main(common) == 0 and made == [(None, None, None, {}, None)] * 2
     assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", "--signs", "/on",
                      "/off", *common]) == 0
-    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME})
+    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, None)
     assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
+    monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: None)
+    sounds = ["--radio", "RU,RS", "--music", "/m", "--music", "/n"]
+    for wrong in (sounds, ["--radio", "Russia"]):
+        with pytest.raises(SystemExit):
+            sat.main([*wrong, *common])
+    monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: name == "av")
+    ran: list[threading.Event] = []
+    monkeypatch.setattr(sat.music.Library, "run", lambda library, closing: ran.append(closing))
+    assert sat.main([*sounds, *common]) == 0
+    library = made[-1][-1]
+    assert library is made[-2][-1] and library.stations.countries == ["RU", "RS"]
+    assert library.files.folders == [Path("/m"), Path("/n")] and ran[0].is_set()
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
@@ -2798,6 +2810,79 @@ def test_the_music_makes_way_for_her_and_goes_on_unless_it_was_told_to_end(
         room.makes_way("pause", *["as before"] * ducks)
     else:
         room.makes_way(before, *["like"] * (words == "лайк"))
+
+
+def test_radio_and_the_homes_own_music_take_the_place_of_alices(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    did: list[str] = []
+    wishes = {"включи радио маяк": "Включаю Радио Маяк.", "включи радио через час": "нет",
+              "что играет": OSError("synthetic")}
+
+    def does(name: str) -> Callable[[], str]:
+        def work() -> str:
+            did.append(name)
+            if isinstance(answer := wishes.get(name, ""), OSError):
+                raise answer
+            return str(answer)
+        return work
+
+    ours = SimpleNamespace(
+        items=[], soften=lambda on: did.append("softer" if on else "as before"),
+        wish=lambda said: does(said) if said in wishes else None,
+        bare=lambda said: does(said) if said == "включи кино" else None,
+        means=lambda order: bool(ours.items) and order in {"pause", "next"},
+        obey=lambda order: does(order)(), sleeps=lambda said, now: does(said)(),
+        forget=lambda: did.append("forgotten"))
+    listening(room, hub)
+    device.music, device.refers = ours, True  # type: ignore[assignment]
+    room.answers = {words: "Включаю" for words in ("включи джаз", "включи радио через час")}
+
+    def says(words: str, *then: str) -> None:
+        hub.send("transcript", {"text": words})
+        while hub.read()[1] != sat.NOTHING:
+            pass
+        hub.send("error", {"code": "validation-error", "text": "synthetic"})
+        deadline = time.monotonic() + 5
+        while (len(did) < len(then) or device.unlit() < sat.CALM_S + 0.2) and (
+                time.monotonic() < deadline):
+            time.sleep(0.01)
+        assert did == list(then)
+        did.clear()
+
+    ours.items = ["Маяк"]
+    says("включи радио маяк", "включи радио маяк", "softer", "as before")
+    assert room.music == ["alice falls silent"]  # What she plays has not gone on.
+    assert len(room.played.pop()[1]) == len("Включаю Радио Маяк.") * 320
+    room.music.clear()
+    says("пауза", "pause")
+    says("выключи радио через час", "выключи радио через час")
+    says("что играет", "что играет", "softer", "as before")
+    assert len(room.played.pop()[1]) == len("Не получилось.") * 320
+    assert room.orders == [] and set(room.music) == {"alice falls silent"}
+    device.refer("включи кино", "Нет.", device.hush)  # The hub knows no such thing.
+    assert did.pop(0) == "включи кино" and room.orders == []
+    device.refer("включи джаз", "Нет.", device.hush)  # And nothing here has that name.
+    assert "forgotten" in did and room.orders.pop()[1] == "включи джаз"
+    did.clear()
+    ours.items = []
+    says("включи радио через час", "softer", "forgotten", "as before")
+    assert room.orders.pop()[1] == "включи радио через час"
+    says("пауза")  # Hers.
+    assert room.orders.pop()[1] == "пауза"
+    device.end_hers(False)
+    assert room.orders == []  # It paused when «Вега» was called.
+    device.end_hers(True)
+    device.model = "station-mini"
+    device.end_hers(False)
+    assert room.orders == [("kitchen", "stop", "http://hub/webhook")] * 2
+    room.played.clear()
+    device.known = True  # Somebody talks to her.
+    device.unplayed(sat.music.Item("Радио Маяк", ()))
+    device.known = False
+    device.unplayed(sat.music.Item("Радио Маяк", ()))
+    room.speaks(1)
+    assert "Маяк" not in capfd.readouterr().err
 
 
 def test_sound_comes_back_after_a_mute_that_this_program_does_not_remember(

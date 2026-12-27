@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import importlib
+import importlib.util
 import json
 import math
 import os
@@ -56,9 +57,12 @@ from alice_mcp import (
     later,
     local_tts,
     loudness,
+    music,
     owners,
+    radio,
     reminders,
     signs,
+    songs,
     station_commands,
     sums,
     timers,
@@ -407,7 +411,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                  lights: Callable[[alarms.Alarms, Callable[[Exception], None]],
                                   vl.Lights] | None = None,
                  judge: Callable[[bytes], float] | None = None, book: Path | None = None,
-                 signs: dict[str, tuple[int, bytes]] | None = None) -> None:
+                 signs: dict[str, tuple[int, bytes]] | None = None,
+                 library: music.Library | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -498,6 +503,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             state / f"{station_id}.later.json", self.carry, lambda: (
                 self.known or self.asking or self.talking.is_set() or not self.free.is_set()),
             self.log, self.closing)
+        # Radio and the home's own music, if there is any.
+        self.music = None if library is None else music.Music(
+            voice_player.Background(controller, station_id, voice.player), library, self.end_hers,
+            self.unplayed, self.log, self.closing)
+        self.tuner = threading.Thread(target=self.music.run if self.music else str, daemon=True)
         self.lights = lights and lights(
             self.alarms, lambda error: self.log("no light", error=_reason(error)))
         # What the effects of the ring shall do, see `glow`: she listens, speaks, thinks, or a
@@ -526,7 +536,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         for target in (self.serve_forever, self.speak, self.overhear, self.alarms.run,
                        self.reminders.run, self.later.run):
             threading.Thread(target=target, daemon=True).start()
-        for thread in (*self.lamps, self.listener):
+        for thread in (*self.lamps, self.listener, self.tuner):
             thread.start()
         self.mouth.put("ready")  # She may speak while the microphone is closed.
         self.mind.put("ready")
@@ -543,6 +553,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.asker.shutdown(wait=False)
         for lamp in self.lamps:
             lamp.join(25)
+        self.tuner.join(10)
         self.voice.close()
         self.server_close()
 
@@ -678,7 +689,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def quieten(self) -> None:
         """While she listens, thinks, speaks or rings, the music of the station's own Alice is
-        softer, as it is for that Alice herself."""
+        softer, as it is for that Alice herself, and so is this program's own."""
         while not self.closing.is_set():
             dark = self.unlit()
             if dark < 0 or dark >= CALM_S:
@@ -698,7 +709,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                 return
             self.held = time.monotonic() if on else None
             try:
-                if not self.voice.duck(on) and not ends:
+                ducked = self.voice.duck(on)
+                if self.music is not None and not ducked:
+                    self.music.soften(on)
+                # What is paused of hers stays so if this program's own has taken its place.
+                if not (ducked or ends or self.music is not None and self.music.items):
                     station_commands.music(
                         self.controller, self.station_id, self.relay,
                         None if held is None else time.monotonic() - held + 0.5)
@@ -920,12 +935,14 @@ class Satellite(socketserver.ThreadingTCPServer):
     def own(self, said: str) -> partial[None] | None:
         """What this program does about a phrase by itself, without the hub or the internet."""
         hers = partial(self.refer, said, "Не получилось.", self.hush)
-        if self.refers and SLEEPS.search(" ".join(_spoken(said))):
+        words = " ".join(_spoken(said))
+        if (work := self.sounds(words)) is not None:
+            return partial(self.attune, work, self.hush)
+        if self.refers and SLEEPS.search(words):
             return hers
-        if (told := sums.answer(" ".join(_spoken(said)), datetime.now())) is not None:
+        if (told := sums.answer(words, datetime.now())) is not None:
             return partial(self.say, told, self.hush)
-        if self.model == loudness.PRO and (
-                kind := air.asked(" ".join(_spoken(said)))) is not None:
+        if self.model == loudness.PRO and (kind := air.asked(words)) is not None:
             return partial(self.breathe, said, kind, self.hush)
         if self.refers and (thing := self.later.thing(said)):
             return partial(self.postpone, said, thing, self.hush)
@@ -935,11 +952,43 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.converse, said, answer, self.hush)
         if self.people is not None and (wish := self.people.wish(said)) is not None:
             return partial(self.acquaint, self.people, *wish, self.clip, self.hush)
-        if self.lights is not None and (smile := vl.smile(" ".join(_spoken(said)))) is not None:
+        if self.lights is not None and (smile := vl.smile(words)) is not None:
             return partial(self.say, smile[0], self.hush, smile[1])
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
-        return hers if self.refers and WAITS.search(" ".join(_spoken(said))) else None
+        return hers if self.refers and WAITS.search(words) else None
+
+    def sounds(self, words: str) -> Callable[[], str] | None:
+        """What these words want of radio or the home's own music, None if nothing."""
+        if self.music is None:
+            return None
+        if SLEEPS.search(words):
+            return partial(self.music.sleeps, words, datetime.now()) if self.music.items else None
+        return None if WAITS.search(words) else self.music.wish(words)
+
+    def attune(self, work: Callable[[], str], hush: threading.Event) -> None:
+        """Something about radio or the home's own music, and what she says to that."""
+        try:
+            words = work()
+        except Exception as error:
+            self.log("fault", error=type(error).__name__)
+            words = "Не получилось."
+        self.say(words, hush)
+
+    def end_hers(self, pressed: bool) -> None:
+        """What the station's own Alice plays makes way for that, or does not begin because its
+        button was `pressed`. Elsewhere than on a Mini 1 it has paused already for «Вега»."""
+        if pressed or self.model == station_commands.MINI1:
+            try:
+                self.log("told", order="stop", **station_commands.say(
+                    self.controller, self.station_id, "stop", self.relay))
+            except Exception as error:
+                self.log("music not changed", error=_reason(error))
+
+    def unplayed(self, item: music.Item) -> None:
+        """Nobody has heard anything of it. Said at once, but not into a conversation."""
+        if not (self.known or self.asking or self.talking.is_set()):
+            self.say(f"Не получилось включить {item.said}.", self.hush)
 
     def do(self, hub: _Connection, said: str) -> bool:
         """Whether it is done here; else it is the hub's."""
@@ -1076,6 +1125,9 @@ class Satellite(socketserver.ThreadingTCPServer):
     def refer(self, request: str, regret: str, hush: threading.Event) -> None:
         """What is not in the encyclopedia here is asked of the station's own Alice, whom nobody
         hears: her words are said here. If they are a question, she gets the reply, too."""
+        if self.music is not None and (work := self.music.bare(" ".join(_spoken(request)))):
+            self.attune(work, hush)
+            return
         known = None
         try:
             known = self.book and encyclopedia.answer(
@@ -1180,6 +1232,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.dye(0.0 if plays else AFTER_S)  # What plays has a light of its own.
             if plays:
                 self.mind.until = 0.0
+                if self.music is not None:
+                    self.music.forget()  # Hers has taken its place.
                 self.hold(False, ends=True)
         except answers.Called:
             self.log("alice is called")
@@ -1266,6 +1320,9 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""
+        if self.music is not None and self.music.means(order):
+            self.attune(partial(self.music.obey, order), self.hush)
+            return
         ends = order in {"pause", "stop"}
         hers = (self.refers and order in station_commands.WORDS
                 and self.model != station_commands.MINI1)  # There she says nothing to these.
@@ -1826,6 +1883,11 @@ def _ends(said: str) -> str:
     return "стоп" if order is not None and order[0] in {"stop", "mute"} else said
 
 
+def _log(event: str, **fields: Any) -> None:
+    """What is the same for all stations."""
+    print(json.dumps({"event": event, **fields}), file=sys.stderr, flush=True)
+
+
 def _reason(error: Exception) -> str:
     """Fixed texts only: never a private path or a transport error."""
     return str(error) if isinstance(error, SafetyError) else "failed; inspect locally"
@@ -1847,6 +1909,12 @@ def _pair(text: str) -> tuple[str, int]:
     if not alias or not 1024 <= int(port) <= 65535:
         raise ValueError
     return alias, int(port)
+
+
+def _countries(text: str) -> list[str]:
+    if not re.fullmatch(r"[A-Z]{2}(,[A-Z]{2})*", text):
+        raise ValueError
+    return text.split(",")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1894,6 +1962,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--encyclopedia", type=Path, metavar="FILE",
                         help="Made by scripts/encyclopedia.py: what Home Assistant does not know "
                              "is looked up there, without the internet")
+    parser.add_argument("--radio", type=_countries, metavar="COUNTRY[,COUNTRY]",
+                        help="Internet radio without Yandex: the stations that radio-browser.info "
+                             "knows in these countries, such as RU,RS; needs alice-mcp[music]")
+    parser.add_argument("--music", type=Path, action="append", metavar="FOLDER",
+                        help="The home's own music, asked for by its tags; may be given more than "
+                             "once; needs alice-mcp[music]")
     parser.add_argument("--ask-alice", action="store_true",
                         help="What nobody at home understands is asked of the station's own Alice: "
                              "the words of such a request go to Yandex")
@@ -1903,6 +1977,8 @@ def main(argv: list[str] | None = None) -> int:
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory or os.environ.get("ALICE_MCP_ALLOW_WRITES") != "1":
         parser.error("Set ALICE_MCP_INVENTORY privately and ALICE_MCP_ALLOW_WRITES=1")
+    if (args.radio or args.music) and importlib.util.find_spec("av") is None:
+        parser.error("Radio and music need alice-mcp[music]")
     shared = tempfile.TemporaryDirectory()
     controller = Controller(Path(inventory), writes=True,
                             runner=partial(run_ssh, shared=shared.name))
@@ -1923,22 +1999,26 @@ def main(argv: list[str] | None = None) -> int:
         if judge:
             judge(b"")
         people = None if args.owners is None else owners.Owners(
-            args.state / "owners.json", *owners.model(args.owners),
-            lambda event, **fields: print(json.dumps({"event": event, **fields}),
-                                          file=sys.stderr, flush=True))
+            args.state / "owners.json", *owners.model(args.owners), _log)
     except Exception:
         parser.error("A speech model cannot be used; all need alice-mcp[voices]")
+    library = None if not (args.radio or args.music) else music.Library(
+        args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
+        args.music and songs.Songs(args.state / "songs.json", args.music, _log))
     devices = [Satellite((args.listen, port), controller, alias, client,
                          voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
-                         shows.get(alias), judge, args.encyclopedia, confirm)
+                         shows.get(alias), judge, args.encyclopedia, confirm, library)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    closing = threading.Event()
+    if library is not None:
+        library.run(closing)
     for device in devices:
         device.start()
     try:
@@ -1947,6 +2027,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        closing.set()
         for device in devices:
             device.stop()
         for device in devices:

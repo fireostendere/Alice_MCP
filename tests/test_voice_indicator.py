@@ -86,6 +86,14 @@ def test_recolour_keeps_frames_timing_and_intensity() -> None:
         vi.recolor(LISTENING, "#12345")
 
 
+def test_a_light_beside_alices_is_written_all_the_time() -> None:
+    plain = vi.recolor("loop\n" + "6b0fff " * 6 + "20\n" + "000000 " * 6 + "12\n", "#00ffff")
+    assert vi.often(plain).splitlines() == [
+        "loop", *("00ffff " * 6 + "5", "00fffe " + "00ffff " * 5 + "5") * 2,
+        "000000 " * 6 + "5", "000001 " + "000000 " * 5 + "5", "000000 " * 6 + "2"]
+    assert vi.recolor(vi.often(plain), "purple")  # It is a pattern like any other.
+
+
 def test_recolour_takes_the_sixteen_zone_ring_too() -> None:
     ring = "0a022e " + "000000 " * 14 + "070222 20\n"
     assert vi.recolor(ring, "#00ffff") == "002e2e " + "000000 " * 14 + "002222 20\n"
@@ -263,7 +271,7 @@ def test_a_ready_light_starts_at_once_and_only_with_permission(
     assert not lines(station) and players(station)  # Its player runs and shows nothing yet.
     assert hold.start()
     wait(lambda: lines(station))
-    assert (station["root"] / "tmp/alice-mcp-indicator/indicator.led").read_text() == (
+    assert (station["root"] / "tmp/alice-mcp-indicator/indicator.led").read_text() == vi.often(
         vi.recolor(LISTENING, "#00ffff"))
     assert hold.release() == {"outcome": "applied", "left_running": False}
     (station["root"] / "system/vendor/quasar/maind").write_bytes(b"another firmware")
@@ -340,12 +348,14 @@ def test_the_effects_wait_side_by_side_and_each_puts_out_the_one_before(
                for name in ("speaking", "thinking", "indicator", "timer")}
     assert (folders["timer"] / "indicator.led").read_text() == (
         TIMER + "gradient 0 00ff45 1 000000 90\n")
-    assert (folders["speaking"] / "indicator.led").read_text() == vi.recolor(SPEAKING, "#00ffff")
+    assert (folders["speaking"] / "indicator.led").read_text() == vi.often(
+        vi.recolor(SPEAKING, "#00ffff"))
     drawn: list[str] = []  # The last frame of each effect that was shown, in turn.
 
     def shows(frame: str, *, ends: str = "") -> None:
         def seen() -> list[str]:
-            return [line.split()[-1] for line in lines(station) if line.startswith("start")]
+            return [" ".join(line.split()[-2:]) for line in lines(station)
+                    if line.startswith("start")]
 
         drawn.append(frame)
         wait(lambda: len(seen()) >= len(drawn))
@@ -356,25 +366,25 @@ def test_the_effects_wait_side_by_side_and_each_puts_out_the_one_before(
 
     for _ in range(2):
         assert listening.start()  # Somebody says her name,
-        shows("80")
+        shows("000000 5")
         assert listening.process.stdin is not None
         listening.process.stdin.write(b"again\n")  # and the phrase is over. Even if that is
         listening.process.stdin.flush()
         assert thinking.start()  # told first, there is no dark frame between the two.
-        shows("30")
+        shows("000909 5")
         assert listening.wait_started(prepared=True)
         assert speaking.start()
-        shows("60", ends="thinking")
+        shows("006565 5", ends="thinking")
         assert thinking.again()
         assert listening.start()  # Her name again while she speaks.
-        shows("80", ends="speaking")
+        shows("000000 5", ends="speaking")
         assert speaking.again()
         assert timer.start() and listening.again()  # A ring goes on after that phrase,
-        shows("90")
+        shows("000000 90")
         assert listening.start()  # until somebody calls her once more.
-        shows("80", ends="timer")
+        shows("000000 5", ends="timer")
         assert timer.again() and listening.again()
-        shows("100")  # Dark, now that nothing else is shown.
+        shows("000000 100")  # Dark, now that nothing else is shown.
     for hold in (speaking, thinking, listening, timer):
         assert hold.release() == {"outcome": "applied", "left_running": False}
     assert not players(station) and not list((station["root"] / "tmp").iterdir())

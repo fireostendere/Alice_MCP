@@ -28,6 +28,29 @@ NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
     "DEGREE", "DH", "DL", "DM"]
 RING, BUTTON, CLOCK = range(3)
 NEVER, LATER = 0xffff, 1 << 24
+# The driver of the ring and the button: their LEDs get what is in the memory when that is sent.
+# Here they are a file beside it. (To write or to read the real one sends what was there before.)
+DRIVER = r"""
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+ssize_t readlink(const char *name, char *path, size_t size);
+ssize_t pread(int file, void *data, size_t size, off_t at);
+int ioctl(int file, unsigned long request, ...) {
+    char name[64], path[512] = "", levels[48];
+    if (request != FBIOPAN_DISPLAY) return 0;
+    snprintf(name, sizeof name, "/proc/self/fd/%d", file);
+    if (readlink(name, path, sizeof path - 6) < 0) return -1;
+    const int leds = open(strcat(path, ".leds"), O_WRONLY);
+    const ssize_t size = pread(file, levels, sizeof levels, 0);
+    const int sent = write(leds, levels, (size_t)size) == size ? 0 : -1;
+    close(leds);
+    return sent;
+}
+"""
 
 
 def segments(text: str, level: int = 255, dot: bool = False) -> bytes:
@@ -63,8 +86,8 @@ class Station:
 
     def __init__(self, program: Path | None, folder: Path, *, button: bool = True) -> None:
         self.ring, self.button = folder / "fb1", folder / "fb0"
-        self.ring.write_bytes(bytes(48))
-        self.button.write_bytes(bytes(18))
+        for output, size in (RING, 48), (BUTTON, 18):
+            self.draws(output, bytes(size))
         self.nodes = [folder / f"x:clock{node}/brightness" for node in NODES]
         for node in self.nodes:
             node.parent.mkdir()
@@ -85,8 +108,12 @@ class Station:
                 file.write(f"{level}\n")
 
     def draws(self, output: int, levels: bytes) -> None:
-        with (self.ring, self.button)[output].open("r+b", buffering=0) as file:
-            file.write(levels)
+        memory = (self.ring, self.button)[output]
+        for path in memory, Path(f"{memory}.leds"):
+            path.touch()
+            with path.open("r+b", buffering=0) as file:
+                file.write(levels)
+            levels = memory.read_bytes()  # Somebody may have drawn over it before it is sent.
 
     def clock(self) -> bytes:
         return bytes(int(node.read_text().split()[0]) for node in self.nodes)
@@ -111,7 +138,9 @@ class Station:
         return time.monotonic()
 
     def sees(self, output: int) -> bytes:
-        return self.clock() if output == CLOCK else (self.ring, self.button)[output].read_bytes()
+        """What shines there, whatever is in the memory."""
+        return self.clock() if output == CLOCK else Path(
+            f"{(self.ring, self.button)[output]}.leds").read_bytes()
 
     def stays(self, output: int, wanted: Callable[[bytes], bool], seconds: float) -> None:
         late = time.monotonic() + seconds
@@ -125,8 +154,10 @@ def program(tmp_path_factory: Any) -> Path:
     compiler, folder = shutil.which("cc"), tmp_path_factory.mktemp("built")
     if not compiler:
         pytest.skip("The synthetic station requires an existing C compiler")
+    (folder / "driver.c").write_text(DRIVER)
     subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                    SOURCE, "-o", folder / "voice-lights"], check=True, timeout=60)
+                    SOURCE, folder / "driver.c", "-o", folder / "voice-lights"], check=True,
+                   timeout=60)
     return Path(folder / "voice-lights")
 
 
@@ -295,6 +326,21 @@ def test_alices_light_is_drawn_over_at_once(station: Station) -> None:
     assert purple < looks / 4 and seen < looks / 4
     station.shows(RING, b"\xff\xff\x00" * 16, 0.05)
     station.shows(BUTTON, b"\xff\xff\x00" * 6, 0.05)
+
+
+def test_alices_drawing_holds_nothing_up(station: Station) -> None:
+    """Quasar sends what is in the memory only where she draws, and only while she does."""
+    first, last = b"\x09\x09\x00" * 16, b"\x08\x08\x00" * 16
+    station.learns(3, RING, [(100, first), (5000, last)])
+    station.learns(3, BUTTON, [(20, bytes([level, level, 0]) * 6) for level in range(1, 31)])
+    station.hears("S", 0x0303)
+    began, seen = station.shows(RING, first), set()
+    while time.monotonic() < began + 0.095:
+        station.draws(RING, b"\xff\x0f\x33" * 16)
+        time.sleep(0.015)
+        seen.add(station.sees(BUTTON))
+    assert len(seen) > 2
+    station.shows(RING, last, 0.5)
 
 
 @pytest.mark.parametrize("number", ["  40", "30  "])
@@ -567,7 +613,7 @@ def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     home.thread.join(5)
     assert (home.opened, len(home.failed)) == (2, 3)  # It broke, and may not begin again:
     assert "no standing authorization" in home.failed[-1]  # that is not tried over and over.
-    home.station.ring.write_bytes(bytes(48))  # What a killed one leaves behind.
+    home.station.draws(RING, bytes(48))  # What a killed one leaves behind.
     home.station.draws(BUTTON, bytes(18))
     home.station.quasar(segments(local(), 90))
 

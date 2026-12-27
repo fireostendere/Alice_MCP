@@ -30,7 +30,9 @@
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <linux/fb.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -38,6 +40,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -53,6 +57,8 @@ enum {
     PAUSE = 100, OVER = 150, /* Of what Quasar writes to the display. */
     LOOK = 200, REPAIR = 500,
     SETTLE = 40, VOLUME = 2250, /* At the latest; before that, once the time is there again. */
+    LULL = 45, /* Alice draws every 20 or 40 ms, or no more. */
+    EARLY = 100, /* Microseconds: what she has drawn since is not on the LEDs yet. */
     HERS = 10000, /* Longer than any part of her drawings stands still. */
     GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
     HOUR = 3600000, /* From 59:59 on the display counts down; the dot stands for a longer timer. */
@@ -67,8 +73,12 @@ static struct out {
     unsigned size, number, at;
     int64_t until; /* When its frame is over. */
     int file;
+    struct fb_var_screeninfo mode;
+    unsigned char *memory; /* Quasar draws there, too, and nothing tells of that. */
     unsigned char shown[WIDE];
     bool ours, unsure; /* What is there was drawn here, unless Quasar has drawn meanwhile. */
+    bool waits; /* It has not been sent from here. */
+    int64_t drew, watched; /* When Alice last drew over it; the last look, in microseconds. */
 } outs[OUTS];
 static uint32_t next; /* What S has announced, */
 static int64_t limit = NEVER; /* and when it begins. */
@@ -82,7 +92,6 @@ static bool dot, passes, counting; /* The ring shows the timer; the display does
 /* The display. Quasar writes all of it, the middle dot last, but only for a new minute, a new
  * second of its own timer or the next step of a drawing, which may stand still for seconds. */
 static int leds[LEDS], notes = -1;
-static int strokes = -1; /* Somebody has written to the ring or the button. */
 static unsigned char lit[LEDS], seen[LEDS]; /* What is there, and what Quasar wrote last. */
 static bool sure, ours, off, hers, late, theirs; /* Quasar shows something else than the time. */
 static unsigned level = 10;
@@ -94,11 +103,13 @@ static const unsigned char font[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66,
 static volatile sig_atomic_t over;
 static void end(int number) { over = number; }
 
-static int64_t now(void) {
+static int64_t micro(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
+
+static int64_t now(void) { return micro() / 1000; }
 
 static void by(int64_t when) { if (when < soon) soon = when; }
 
@@ -128,19 +139,31 @@ static const unsigned char *frame(struct out *o, int64_t t) {
     return frame_at(o, o->at) + 2;
 }
 
-static void put(struct out *o, const unsigned char *levels) {
-    if (o->ours && !o->unsure && !memcmp(o->shown, levels, o->size)) return;
-    memcpy(o->shown, levels, o->size);
-    o->ours = pwrite(o->file, levels, o->size, 0) == (ssize_t)o->size;
+/* The LEDs get what is in the memory when it is sent. To write or to read the file sends what was
+ * there before: a light that is put out so stays on until somebody draws again. While Alice draws,
+ * Quasar sends whatever is there; to send it here takes 1 to 2 ms, in which nobody looks. */
+static void send(struct out *o, bool waits) {
+    memcpy(o->memory, o->shown, o->size);
+    o->ours = waits || !ioctl(o->file, FBIOPAN_DISPLAY, &o->mode);
     o->unsure = false;
+    o->waits = waits;
+}
+
+static void put(struct out *o, const unsigned char *levels, bool waits) {
+    const bool there = o->ours && !o->unsure && (waits || !o->waits);
+    if (there && !memcmp(o->shown, levels, o->size)) return;
+    memcpy(o->shown, levels, o->size);
+    send(o, waits);
 }
 
 /* Whether nobody else has drawn there since, or nothing is lit. If somebody has: what. */
 static bool alone(const struct out *o, unsigned char *there) {
     static const unsigned char none[WIDE];
-    return pread(o->file, there, o->size, 0) == (ssize_t)o->size &&
-           !memcmp(there, o->ours ? o->shown : none, o->size);
+    memcpy(there, o->memory, o->size);
+    return !memcmp(there, o->ours ? o->shown : none, o->size);
 }
+
+static bool draws(const struct out *o, int64_t t) { return t < o->drew + LULL; }
 
 static void away(int64_t t) {
     hands = t + VOLUME;
@@ -156,23 +179,30 @@ static void begin(uint32_t scene, int64_t t) {
 /* Whether Quasar has drawn there since: Alice, or the volume, which is never blue. Darkness and her
  * light are drawn over, on the button at once only the latter: the volume comes to the ring. */
 static void foreign(int i, int64_t t) {
-    struct out *o = outs + i;
+    struct out *o = outs + i, *twin = outs + (i == RING ? BUTTON : RING);
     unsigned char there[WIDE];
     unsigned blue = 0, other = 0;
+    const int64_t at = micro(), before = o->watched;
+    o->watched = at;
     if (t < hands || !o->number || !o->ours || o->unsure || alone(o, there)) return;
     for (unsigned k = 0; k < o->size; k++) {
         if (k % 3 && there[k] > other) other = there[k];
         if (k % 3 == 0 && there[k] > blue) blue = there[k];
     }
-    if (i == RING) outs[RING].unsure = outs[BUTTON].unsure = true;
-    else o->unsure = blue * 3 > other;
     if (i == RING && blue * 3 < other) away(t);
+    else if (i == RING || blue * 3 > other) {
+        send(o, at < before + EARLY);
+        o->drew = t;
+        /* Her next frame is far away: now the other one can be sent. */
+        if (twin->ours && !draws(twin, t) && (twin->waits || !alone(twin, there)))
+            send(twin, false);
+    }
 }
 
 static void dark(struct out *o) {
     static const unsigned char none[WIDE];
     unsigned char there[WIDE];
-    if (o->ours && alone(o, there)) put(o, none);
+    if (o->ours && alone(o, there)) put(o, none, false);
     o->ours = false;
 }
 
@@ -197,12 +227,12 @@ static void rest(struct out *o, int64_t t) {
         return;
     }
     const int64_t at = all > 0 && due - t < all ? (all - (due - t)) * a->count / all : 0;
-    put(o, a->frames + (size_t)at * (o->size + 2) + 2);
+    put(o, a->frames + (size_t)at * (o->size + 2) + 2, false);
 }
 
-static void forget(int file) {
+static void forget(void) {
     char text[1024];
-    while (read(file, text, sizeof text) > 0) {}
+    while (read(notes, text, sizeof text) > 0) {}
 }
 
 static void light(const unsigned char *levels) {
@@ -214,7 +244,7 @@ static void light(const unsigned char *levels) {
         if (pwrite(leds[i], text, (size_t)length, 0) < 0) return;
     }
     sure = true;
-    forget(notes); /* That was not Quasar. */
+    forget(); /* That was not Quasar. */
 }
 
 static void digits(unsigned char *levels, unsigned left, unsigned right) {
@@ -353,18 +383,29 @@ static void draw(int64_t t) {
             by(spoken + (at + 1) * 20);
             drawn = levels;
         }
-        if (drawn) put(o, drawn);
+        if (drawn) put(o, drawn, draws(outs + RING, t) || draws(outs + BUTTON, t));
         if (drawn && i == RING) passes = false;
         if (!drawn && i == RING) rest(o, t);
         if (!drawn && i != RING) dark(o);
+        if (drawn) by(t + 1);
     }
     display(t);
+}
+
+/* The driver looks into the memory some 40 us after Alice has drawn there. Whoever does nothing but
+ * look for that has drawn over it by then, and nobody sees her frame. */
+static void lurk(void) {
+    for (int64_t t; (t = now()) < soon && t >= hands;) {
+        if (!draws(outs + RING, t) && !draws(outs + BUTTON, t)) return;
+        foreign(RING, t);
+        foreign(BUTTON, t);
+    }
 }
 
 /* Somebody else has written to the last LED of the display. */
 static void other(int64_t t) {
     const int64_t since = t - moved;
-    forget(notes);
+    forget();
     moved = t;
     sure = false;
     late = since < PAUSE;
@@ -439,14 +480,15 @@ static bool find(int argc, char **argv) {
         if ((leds[i] = open(path, O_RDWR | O_CLOEXEC)) < 0) return false;
     }
     notes = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
-    strokes = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (notes < 0 || inotify_add_watch(notes, path, IN_MODIFY) < 0) return false;
     for (int i = RING; i <= BUTTON && 2 * i + 3 < argc; i++) {
+        struct out *o = outs + i;
         const int size = atoi(argv[2 * i + 3]);
-        outs[i].file = open(argv[2 * i + 2], O_RDWR | O_CLOEXEC);
-        if (size < 1 || size > WIDE || outs[i].file < 0 ||
-            inotify_add_watch(strokes, argv[2 * i + 2], IN_MODIFY) < 0) return false;
-        outs[i].size = (unsigned)size;
+        o->file = open(argv[2 * i + 2], O_RDWR | O_CLOEXEC);
+        o->memory = mmap(NULL, WIDE, PROT_READ | PROT_WRITE, MAP_SHARED, o->file, 0);
+        if (size < 1 || size > WIDE || o->memory == MAP_FAILED ||
+            ioctl(o->file, FBIOGET_VSCREENINFO, &o->mode) < 0) return false;
+        o->size = (unsigned)size;
     }
     outs[CLOCK].size = outs[ONCE].size = LEDS;
     for (int i = 0; i < OUTS; i++) outs[i].list = known[i < CLOCK ? i : CLOCK];
@@ -463,19 +505,21 @@ int main(int argc, char **argv) {
         puts("failed files");
         return 1;
     }
+    /* As the thread of Quasar that draws: it would else take the processor away from whoever looks
+     * for what it draws. */
+    sched_setscheduler(0, SCHED_RR, &(struct sched_param){.sched_priority = 31});
     learn(now());
     puts("ready");
     fflush(stdout);
     int64_t heard = now();
     while (!over) {
-        struct pollfd ready[3] = {
-            {STDIN_FILENO, POLLIN, 0}, {notes, POLLIN, 0}, {strokes, POLLIN, 0}};
+        struct pollfd ready[2] = {{STDIN_FILENO, POLLIN, 0}, {notes, POLLIN, 0}};
         draw(now());
         by(heard + SILENT);
+        lurk();
         const int64_t wait = soon - now();
-        if (poll(ready, 3, wait > 0 ? (int)wait : 0) < 0) continue;
+        if (poll(ready, 2, wait > 0 ? (int)wait : 0) < 0) continue;
         const int64_t t = now();
-        if (ready[2].revents) forget(strokes);
         if (ready[1].revents) other(t);
         if (ready[0].revents) {
             if (!take(t)) break;

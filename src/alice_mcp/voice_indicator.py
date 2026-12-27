@@ -46,6 +46,7 @@ IDLE = "01" + "00" * 18
 STALE_S = 15.0  # The plugin rewrites its state every 5 s; older means no opencode is there.
 POLL_S = 0.25
 PATTERN_LIMIT = 60000
+PIECE_MS = 5  # The stock player of a Mini 1 does not keep up with less.
 HEADERS = frozenset({"gammacorrection", "loop"})
 FRAME = re.compile(r"(?:(?:[0-9A-Fa-f]{6}[ \t]+){6}|(?:[0-9A-Fa-f]{6}[ \t]+){16})[0-9]{1,6}")
 FADE = re.compile(r"gradient 0 [0-9A-Fa-f]{6} 1 [0-9A-Fa-f]{6} [0-9]{1,6}|smooth [0-9]{1,3}")
@@ -391,6 +392,22 @@ def _result(text: str) -> dict[str, Any]:
 Runner = Callable[[Station, "str | SSHInput"], str]
 
 
+def often(pattern: str) -> str:
+    """The same light, but written every PIECE_MS: what Alice draws there meanwhile is gone before
+    anybody sees it. The player leaves out a frame like the last one, so the lowest bit of a level
+    tells them apart."""
+    out = []
+    for line in pattern.splitlines():
+        if not FRAME.fullmatch(line):
+            out.append(line)
+            continue
+        first, *others, ms = line.split()
+        for at in range(0, int(ms), PIECE_MS):
+            out.append(" ".join([f"{int(first, 16) ^ at // PIECE_MS % 2:06x}", *others,
+                                 str(min(PIECE_MS, int(ms) - at))]))
+    return "\n".join(out) + "\n"
+
+
 def read_pattern(runner: Runner, station: Station, *, verified: bool = False,
                  effect: str = "alice_listening") -> str:
     """The stock pattern of this effect, format-checked."""
@@ -514,9 +531,9 @@ def ready(controller: Controller, station_id: str, color: str, seconds: int,
         raise SafetyError("Light not authorized, or this model's stock effect is not known")
     ssh = _ssh(station)
     # Reading the pattern has just checked the firmware pin.
+    pattern = recolor(read_pattern(controller.runner, ssh, effect=effect), color)
     command = _command(ssh, "prepare_verified", seconds,
-                       recolor(read_pattern(controller.runner, ssh, effect=effect), color),
-                       effect=effect)
+                       pattern if color == "purple" else often(pattern), effect=effect)
     hold = Hold(_spawn(ssh, command), command.data)
     if not hold.wait_started(prepared=True):
         raise SafetyError(hold.release().get("error_code", "Light player did not start"))

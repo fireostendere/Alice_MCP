@@ -139,6 +139,15 @@ WAITS = re.compile(r"\bчерез (?:\w+ ){0,3}(?:секунд|минут|час
 # How Home Assistant says that it knows no such request or no such thing: Alice may.
 UNABLE = re.compile(r"Обращение не распознано|Нет (?:зоны|этажа|объект)|Отсутству[ею]т |Доступ к "
                     r"|Дублирование названий|Запросу соответствует|Функция не поддерживается")
+# Questions that a language model has words for, as most have. Typed on a Mini 1 itself they are
+# answered in its log alone, a second sooner than Yandex's cloud has her say it. Not so what she
+# knows without one, and nothing that must not be done twice: then the cloud is asked for it.
+WRITTEN = re.compile(
+    r"^(?!.*\b(?:сколько будет|по \w+ски|перев\w+|умеешь|день недели|пробк\w+|температур\w+"
+    r"|влажност\w+|игра\w+|пое[тш]\w*|песн\w+|телефон\w*)\b)"
+    r"(?:(?:а|ну|и|вега|скажи|подскажи) )*(?:кто|что|где|куда"
+    r"|откуда|когда|почему|зачем|чем|чей|чья|как|как(?:ой|ая|ое|ие|ую)|сколько"
+    r"|(?:расскажи|объясни)(?: мне)?(?: \w+)? (?:про|об?|обо|что|как|почему|зачем))\b")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
 ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew.
 AFTER_S = 2.0  # Her light after «стоп» begins 0.1-0.5 s later and goes on for 1.1 s.
@@ -1042,10 +1051,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         ends = order in {("stop", None), ("pause", None)}
         music = not ends and bool(order or SLEEPS.search(" ".join(_spoken(request))))
 
-        def asked(request: str, seconds: float, *, twice: bool = False) -> answers.Answer:
+        def asked(request: str, seconds: float, *, twice: bool = False,
+                  typed: bool = False) -> answers.Answer:
             answer, began = answers.Answer(journal), time.monotonic()
-            self.log("asked alice", **station_commands.ask(
-                self.controller, self.station_id, request, self.relay))
+            self.log("asked alice", typed=typed, **station_commands.ask(
+                self.controller, self.station_id, request, "" if typed else self.relay))
             # What has not reached a Mini 1 yet cannot be ended there.
             if answer.wait(lambda: answer.arrived or answer.refused,
                            seconds if here else ARRIVES_S) and not answer.refused:
@@ -1072,7 +1082,14 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if music:
                     self.mind.until = 0.0  # The light stays, but it must play for that.
                     self.hold(False)
-                answer = asked(request, ALICE_S)
+                written = None
+                if here and WRITTEN.search(" ".join(_spoken(request))):
+                    with contextlib.suppress(SafetyError):  # It is too long, or no client is here.
+                        written = asked(request, ALICE_S, typed=True)
+                # Only what has been answered, but without a word, may be asked once more.
+                answer = written if written and (
+                    not written.names or written.text or written.plays or hush.is_set()
+                ) else asked(request, ALICE_S)
                 if answer.hidden and not (music or hush.is_set()) and answer.over(end):
                     answer = asked(REPEAT, REPEATS_S)  # That is in the log as a whole.
                     text = answer.text or regret

@@ -191,6 +191,8 @@ class Room:
         # What she answers to which request, "" if it never comes and "…" if she only thinks; any
         # other she only does. While nobody hears her the station's log is here.
         self.answers: dict[str, str] = {}
+        self.written: dict[str, str] = {}  # What stands in the log if that is typed on a Mini 1.
+        self.types = True  # There is a client for that.
         self.last = ""  # That is what she repeats.
         self.journal: queue.SimpleQueue[bytes] | None = None
         self.refuses = 0  # So many requests do not get through: the link's key is too old.
@@ -249,10 +251,20 @@ class Room:
 
     def ask(self, controller: Any, station_id: str, request: str, relay: str) -> dict[str, Any]:
         assert self.journal is not None, "she would be heard"
+        if not (relay or self.types):
+            raise SafetyError("synthetic")
         result = self.say(controller, station_id, request, relay)
         if self.refuses:
             self.refuses -= 1
             self.journal.put(log.linked(refused=True).encode())
+            return result
+        if not relay:
+            written = self.written.get(request)
+            self.journal.put((
+                log.line("routeDirective (xx1)alice_request.TEXT_INPUT via AliceCapability")
+                + ("" if written == "…" else log.came(*log.STREAMED[:1], old=True)
+                   if written is None else
+                   log.came(*log.STREAMED[:2], old=True) + log.grown(written, True))).encode())
             return result
         words = self.last if request == "повтори" else self.answers.get(request)
         self.last, plays = words or "", words == "Включаю"
@@ -2420,6 +2432,44 @@ def test_the_music_of_a_mini_1_goes_on_when_alice_ends(
     room.answers, room.plays = {"сколько будет": "Два"}, beside
     device.refer("сколько будет", "Нет.", device.hush)
     assert room.music[3:4] == ["alice falls silent" + " beside music" * beside]
+
+
+@pytest.mark.parametrize("request_, typed", [
+    ("А кто такой Пушкин?", True), ("Вега, где находится Мальта?", True),
+    ("Какая погода в Токио?", True), ("расскажи мне коротко про космос", True),
+    ("Объясни, почему идёт дождь", True), ("Сколько будет семь на восемь?", False),
+    ("Как по-английски яблоко?", False), ("Кто это поёт?", False), ("Где мой телефон?", False),
+    ("расскажи сказку", False), ("включи джаз", False), ("вызови такси", False),
+])
+def test_only_what_has_words_in_the_log_is_typed(request_: str, typed: bool) -> None:
+    assert bool(sat.WRITTEN.search(" ".join(sat._spoken(request_)))) is typed
+
+
+def test_a_question_is_typed_on_a_mini_1_and_the_cloud_asked_only_for_what_that_does_not_tell(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    device.model, hub = "station-mini", "http://hub/webhook"
+    room.written = {"А кто такой Пушкин?": "Поэт."}
+    room.answers = {"Как мычит корова?": "Му", "сколько будет два и два": "4", "вызови такси": "Да"}
+    said = "А кто такой Пушкин?", "Как мычит корова?", "сколько будет два и два", "вызови такси"
+    for request in said:
+        device.refer(request, "Нет.", device.hush)
+    room.speaks(4)
+    assert [len(sound) // 320 for _, sound in room.played] == [len("Поэт."), 2, 1, 2]
+    room.obeys(("kitchen", said[0], ""), ("kitchen", said[1], ""),
+               *(("kitchen", request, hub) for request in said[1:]))
+    # What is written there was not said, so there is nothing to end.
+    assert room.music.index("alice falls silent") > room.music.index(said[1])
+    # An answer that comes too late would be heard if the cloud was asked for another one.
+    monkeypatch.setattr(sat, "ALICE_S", 0.3)
+    room.written["Кто там?"] = "…"
+    device.refer("Кто там?", "Нет.", device.hush)
+    room.speaks(5)
+    assert len(room.played[4][1]) // 320 == len("Нет.") and room.orders[-1][2] == ""
+    room.types = False  # Then the cloud is asked at once.
+    device.refer("Как мычит корова?", "Нет.", device.hush)
+    room.speaks(6)
+    assert len(room.played[5][1]) // 320 == 2
 
 
 def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(

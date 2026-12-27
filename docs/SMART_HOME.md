@@ -531,7 +531,8 @@ own Alice. Nobody hears her: «Вега» says the answer in her own voice.
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station
   has its own volume back then, or the one that somebody has set meanwhile: at the latest after
-  30 s, and also when the player has ended or its connection is gone.
+  30 s, and also when the player has ended or its connection is gone. Somebody who calls «Алиса»
+  meanwhile hears her: the volume is back at once, and «Вега» falls silent.
 - **Her words are read in the log of the station's own program**, which has them 0.05–0.3 s before
   her first sound, on all three models alike. They are kept nowhere and never logged here. As soon
   as all of them are there «Вега» makes speech of them, and Alice is told to end.
@@ -557,19 +558,22 @@ own Alice. Nobody hears her: «Вега» says the answer in her own voice.
   still reported by «Вега».
 - **The words of such a request go to Yandex**, as after «Алиса», and no others do. Without the
   option «Вега» says that she did not understand.
-- A Mini 3 and a Mini 3 Pro get the words through the webhook above, over the home network. So
-  does a Mini 1, but its Alice is asked through Yandex's cloud, as the integration does it for a
-  station that it has no link to, and that takes at most 100 characters. Without the webhook
-  `quasar_client` types them to her: then she does what she is told, but answers without a word.
-- **Measured on 2026-12-27** with some 50 harmless questions on one station of each model, at volume
-  0 and with digital silence for the voice of «Вега». From the order to Alice until all her words
-  were known:
+- A Mini 3 and a Mini 3 Pro get the words through the webhook above, over the home network.
+- **On a Mini 1 `quasar_client` types a question**, like «кто такой …», «почему …», «какая погода
+  в …» or «расскажи про …». Alice says nothing to that, but what a language model answers is in the
+  log all the same. What has no words there, like a sum or a translation, and all that is no question
+  goes through Yandex's cloud, as the integration does it for a station that it has no link to: that
+  takes a second longer, and at most 100 characters. Without the webhook everything is typed: then
+  she does what she is told, but answers without a word.
+- **Measured on 2026-12-27** with some 150 harmless questions on one station of each model, at
+  volume 0 and with digital silence for the voice of «Вега». From the order to Alice until all her
+  words were known:
 
   | Station | «Сколько будет …» | «Расскажи коротко про …» |
   |---|---|---|
-  | Mini 3 Pro | 0.9–1.1 s | 2.4–2.8 s, with «повтори» |
-  | Mini 3 | 1.1–1.2 s | 2.7–3.2 s, with «повтори» |
-  | Mini 1 | 2.3–2.7 s | 2.4–3.1 s, once 8 s: the cloud took 6 s to pass the order on |
+  | Mini 3 Pro | 0.9–1.1 s | 1.8–2.5 s, once 2.9 s, with «повтори» |
+  | Mini 3 | 1.1–1.2 s | 2.4–3.0 s, twice 3.3 s, with «повтори» |
+  | Mini 1 | 2.3–2.7 s, through the cloud | 1.0–1.9 s, typed |
 
   The first sound of «Вега» follows 0.1–0.35 s later. Such a request is on its way 0.15–0.95 s
   after its last word, as a rehearsal with the real Home Assistant and recognizer showed.

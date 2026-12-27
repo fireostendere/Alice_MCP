@@ -31,7 +31,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "4f1fece14fcd047e08b78a6cde7c19feab39b5e850ec447a44e3536c4963dafc"
+LIGHTS_SHA256 = "e2099eefc6bfd4bfb35a574b2dcb7ba6a35cef9911c9e7b5f44fc96183ac3db5"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)

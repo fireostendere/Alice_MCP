@@ -140,7 +140,9 @@ class Answer:
         was so before."""
         states = [event["state"] for event in self.events if event["state"]]
         return (any(event["typed"] and event.start() >= place for event in self.events)
-                and states[-1:] in ([], [b"IDLE"]) and time.monotonic() - self.since > SETTLED_S)
+                and states[-1:] in ([], [b"IDLE"])
+                # What only has to be repeated was being said: she has nothing else to begin.
+                and (self.hidden or time.monotonic() - self.since > SETTLED_S))
 
     def _said(self) -> bool:
         states = self._states()

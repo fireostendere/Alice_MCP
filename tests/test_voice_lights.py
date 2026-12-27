@@ -345,6 +345,26 @@ def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
     station.stays(RING, (b"\x01\x89\x14" * 16).__eq__, 0.3)
 
 
+def test_her_frame_does_not_stay_if_it_comes_after_ours(station: Station) -> None:
+    """The driver may still be sending it then. Nothing in the memory tells of that."""
+    ours, hers = cyan(0x80, 16), b"\xff\x0f\x33" * 16
+    station.learns(3, RING, [(1000, ours)])
+    station.hears("S", 3)
+    station.shows(RING, ours)
+
+    def hidden() -> bool:
+        station.draws(RING, hers)
+        late = time.monotonic() + 0.1
+        while station.sees(RING) != ours and time.monotonic() < late:
+            pass
+        with Path(f"{station.ring}.leds").open("r+b", buffering=0) as file:
+            file.write(hers)
+        time.sleep(0.08)  # So she is not looked for all the time any more.
+        return station.sees(RING) == ours
+
+    assert any(hidden() for _ in range(8))  # At times this test itself is too slow.
+
+
 @pytest.mark.parametrize("picture", [
     bytes(12) + b"\x00\x01\x01" * 3 + bytes(27), b"\x00\x1b\x6b\x00\x6c\xba" * 5 + bytes(18),
 ], ids=["sun", "music"])

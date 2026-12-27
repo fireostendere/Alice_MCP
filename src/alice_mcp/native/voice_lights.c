@@ -60,7 +60,8 @@ enum {
     LOOK = 200, REPAIR = 500,
     SETTLE = 40, VOLUME = 2250, /* At the latest; before that, once the time is there again. */
     LULL = 45, /* Alice draws every 20 or 40 ms, or no more. */
-    EARLY = 30, /* Microseconds: what she has drawn since is not on the LEDs yet. */
+    EARLY = 10, /* Microseconds: what she has drawn since is not on the LEDs yet. */
+    TWICE = 3, /* Else the driver is sending it, and that may end after what is sent here. */
     HERS = 10000, /* Longer than any part of her drawings stands still. */
     GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
     HOUR = 3600000, /* From 59:59 on the display counts down; the dot stands for a longer timer. */
@@ -81,6 +82,7 @@ static struct out {
     bool ours, unsure; /* What is there was drawn here, unless Quasar has drawn meanwhile. */
     bool waits; /* It has not been sent from here. */
     int64_t drew, watched; /* When Alice last drew over it; the last look, in microseconds. */
+    int64_t twice; /* When it has to be sent once more. */
 } outs[OUTS];
 static uint32_t next; /* What S has announced, */
 static int64_t limit = NEVER; /* and when it begins. */
@@ -207,6 +209,7 @@ static void foreign(int i, int64_t t) {
             else o->shown[k] = k % 3 == 2 ? 0 : top > led[1] ? top : led[1];
         }
         send(o, at < before + EARLY);
+        if (!o->waits) o->twice = now() + TWICE;
         o->drew = t;
         /* Her next frame is far away: now the other one can be sent. */
         if (twin->ours && !draws(twin, t) && (twin->waits || !alone(twin, there)))
@@ -400,6 +403,10 @@ static void draw(int64_t t) {
         }
         if (drawn && o->number == ALICE && o->drew >= spoken) drawn = o->shown;
         if (drawn) put(o, drawn, draws(outs + RING, t) || draws(outs + BUTTON, t));
+        if (drawn && o->twice && t >= o->twice) {
+            o->twice = 0;
+            send(o, false);
+        }
         if (drawn && i == RING) passes = false;
         if (!drawn && i == RING) rest(o, t);
         if (!drawn && i != RING) dark(o);

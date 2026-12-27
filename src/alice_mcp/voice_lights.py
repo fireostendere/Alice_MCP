@@ -31,7 +31,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "e2099eefc6bfd4bfb35a574b2dcb7ba6a35cef9911c9e7b5f44fc96183ac3db5"
+LIGHTS_SHA256 = "9f847fb6614f32df31fa74d6d341e2fb7f5670d7a217406082e12f16af01b49c"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -177,19 +177,22 @@ def drawn(moves: list[Move], *, waits: bool = False) -> Animation:
 
 
 def drawing(what: str, pro: bool) -> Animation:
-    """«4°», «14:35» or her eyes."""
+    """«4°» outdoors, «=17°» or «=67» in the room, «14:35» or her eyes."""
     if what in FACES:
         return drawn(FACES[what])
-    weather = what.endswith("°")
-    leaves = (5925 if pro else 2940) if weather else 1950
-    lit = {f"{letter}{at}" for at, sign in enumerate(what.strip("°").replace(":", "").rjust(4))
-           for letter in rt.SEGMENTS[sign]} | ({"DEGREE"} if weather else {"DH", "DL"})
+    room, degrees = what[0] == "=", what[-1] == "°"
+    leaves = (5925 if pro else 2940) if degrees else 1950
+    lit = {f"{letter}{at}" for at, sign in enumerate(what.strip("=°").replace(":", "").rjust(4))
+           for letter in rt.SEGMENTS[sign]} | ({"DEGREE"} if degrees else set() if room else
+                                               {"DH", "DL"})
     moves: list[Move] = []
-    for at, column in enumerate(COLUMNS):
+    # In the room all is faster, and the sign comes last.
+    for at, column in enumerate((*COLUMNS[1:6], *COLUMNS[:1], *COLUMNS[7:]) if room else COLUMNS):
         nodes = " ".join(node for node in column.split() if node in lit)
-        comes, goes = 33 + 81 * at, leaves + 82 * (11 - at)
+        comes, goes = (40 * at, 2975 - 40 * at) if room else (
+            33 + 81 * at, leaves + 82 * (11 - at))
         moves += (comes, comes + 160, nodes, 255), (goes, goes + 160, nodes, 0)
-    return drawn(moves if weather else moves + BLINKS, waits=pro and weather)
+    return drawn(moves if degrees or room else moves + BLINKS, waits=pro and degrees and not room)
 
 
 def weather(answer: str) -> Picture | None:

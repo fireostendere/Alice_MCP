@@ -170,6 +170,16 @@ def test_a_currency_without_a_rate_is_not_exchanged(services: Any) -> None:
     assert services.exchanged(1, "JPY", "RUB") == ""
 
 
+def test_small_talk_has_an_answer_to_everything_it_understands() -> None:
+    talk: Any = Environment(loader=FileSystemLoader(HOME / "custom_templates")).get_template(
+        "vega_talk.jinja").module
+    said = (HOME / "custom_sentences/ru/vega_talk.yaml").read_text(encoding="utf-8")
+    about = set(re.findall(r'about: "(\w+)"', said))
+    assert "name" in about and all(talk.talk(one).strip() for one in about)
+    assert "Вега" in talk.talk("name")
+    assert {talk.talk("number", 3) for _ in range(200)} == {"1", "2", "3"}
+
+
 @pytest.fixture(scope="module")
 def cities() -> Any:
     """packages/vega_city.py, which Home Assistant runs."""

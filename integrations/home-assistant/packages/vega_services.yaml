@@ -174,7 +174,7 @@ intent_script:
   VegaRates:
     speech:
       text: >-
-        {% from 'vega.jinja' import plural, sentence, MONEY %}
+        {% from 'vega.jinja' import money, plural, sentence, MONEY %}
         {% set known = state_attr('sensor.vega_facts', 'known') or {} %}
         {% set ns = namespace(said=[]) %}
         {% for c in (['USD', 'EUR'] if code == 'ALL' else [code]) %}
@@ -186,7 +186,7 @@ intent_script:
             {% set kop = (r.Value * 100) | round | int %}
             {% set in_roubles = ((kop // 100) ~ ' ' ~ plural(kop // 100, 'рубль', 'рубля', 'рублей') ~ ' ' if kop >= 100 else '') ~ (kop % 100) ~ ' ' ~ plural(kop % 100, 'копейка', 'копейки', 'копеек') %}
           {% endif %}
-          {% set in_dinars = ((d.exchange_middle * n / d.parity) | round(1) | string | replace('.', ',')) ~ ' динара' if d else '' %}
+          {% set in_dinars = money((d.exchange_middle * n / d.parity) | round(1), 'RSD') if d else '' %}
           {% if in_roubles or in_dinars %}
             {% set ns.said = ns.said + [(sentence(MONEY[c][0]) if n == 1 else n ~ ' ' ~ MONEY[c][2]) ~ ': ' ~ [in_roubles, in_dinars] | select | join(', или ')] %}
           {% endif %}

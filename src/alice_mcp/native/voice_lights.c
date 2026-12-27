@@ -211,8 +211,10 @@ static void foreign(int i, int64_t t) {
         send(o, at < before + EARLY);
         if (!o->waits) o->twice = now() + TWICE;
         o->drew = t;
-        /* Her next frame is far away: now the other one can be sent. */
-        if (twin->ours && !draws(twin, t) && (twin->waits || !alone(twin, there)))
+        /* Her next frame is far away: now the other one can be sent. But what she has drawn there
+         * meanwhile is wanted in cyan: that comes next. */
+        if (twin->ours && !draws(twin, t) &&
+            (alone(twin, there) ? twin->waits : twin->number != ALICE))
             send(twin, false);
     }
 }

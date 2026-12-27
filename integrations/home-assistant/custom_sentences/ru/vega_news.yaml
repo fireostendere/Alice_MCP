@@ -24,19 +24,19 @@ lists:
       - {in: "научные", out: "science"}
       - {in: "(спортивные|футбольные)", out: "sport"}
 expansion_rules:
-  vega_news_tell: "(расскажи|скажи|прочитай|почитай|прочти|зачитай|включи|давай|покажи|узнай|озвучь|какие|какие есть|хочу [послушать|узнать]) [мне]"
+  vega_news_tell: "(расскажи|скажи|прочитай|почитай|прочти|зачитай|включи|давай|покажи|узнай|озвучь|какие|какие есть|хочу [послушать|узнать]) [мне] [про|о]"
   vega_news_fresh: "(последние|свежие|главные|важные|срочные|сегодняшние|новые|другие)"
   vega_news_when: "(сегодня|на сегодня|за сегодня|дня|за день|к этому часу)"
 intents:
   VegaNews:
     data:
       - sentences:
-          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] {vega_news_kind:topic} новост(и|ь) [<vega_news_when>]"
-          - "[<vega_news_tell>] [<vega_news_fresh>] новост(и|ь) [<vega_news_when>] {vega_news_of:topic} [<vega_news_when>]"
+          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] {vega_news_kind:topic} новост(и|ь|ях) [<vega_news_when>]"
+          - "[<vega_news_tell>] [<vega_news_fresh>] новост(и|ь|ях) [<vega_news_when>] {vega_news_of:topic} [<vega_news_when>]"
           - "что [сегодня] [нового|происходит|случилось|творится] {vega_news_of:topic} [нового|происходит|случилось|творится] [сегодня]"
           - "[расскажи] [что] нового {vega_news_of:topic}"
       - sentences:
-          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] новост(и|ь) [<vega_news_when>]"
+          - "[<vega_news_tell>] [<vega_news_when>] [<vega_news_fresh>] новост(и|ь|ях) [<vega_news_when>]"
           - "[расскажи] [мне] что [сегодня] нового [сегодня]"
           - "[расскажи] [мне] [о ч(е|ё)м|что] [там] [сегодня] [пишут|говорят|передают] в новостях [сегодня]"
         slots: {topic: "world"}

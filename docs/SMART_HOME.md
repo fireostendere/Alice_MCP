@@ -355,6 +355,7 @@ Home Assistant's.
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор» | one after the other | the same |
 | «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «какая температура в комнате», «какая здесь влажность», «сколько углекислого газа», «душно ли в комнате» | Home Assistant's thermometers | on a Mini 3 Pro its [climate module](#climate-module-and-ring-on-the-mini-3-pro), read in the station's own log; without one as on a Mini 1 |
 
 - **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
   the same order that Alice gives it. Seen on one unit of each model, asked from this program and
@@ -493,6 +494,8 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
   highest one. A Mini 3 Pro shows the sky on its ring while she speaks, if Quasar has shown that sky
   once: clear, cloudy and rain are files of Yandex's server that it keeps. There the temperature
   goes with the end of her answer. The weather of a whole week is only told.
+- **The air in the room**, on a Mini 3 Pro: the temperature or the humidity that its own module
+  measures comes and goes in the same way, only faster, and is gone after 3.1 s.
 - **Timers and alarms:** the time of a new alarm, or how long a new timer of an hour or more is, comes
   and goes in the same way, and the dot beside the time blinks twice and stays as long as one of them
   stands. In its last hour a timer counts down on the display to 00:00. In the last ten minutes the
@@ -524,10 +527,21 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
 
 ### What nobody at home can answer
 
-This program is asked first, then Home Assistant. With `--ask-alice` what neither of them
-understands, like «включи джаз», «закажи такси» or «кто такой Пушкин», goes as text to the station's
-own Alice. Nobody hears her: «Вега» says the answer in her own voice.
+This program is asked first, then Home Assistant, then an encyclopedia at home, if there is one.
+With `--ask-alice` what none of them knows, like «включи джаз», «закажи такси» or «почему небо
+голубое», goes as text to the station's own Alice. Nobody hears her: «Вега» says the answer in her
+own voice.
 
+- **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
+  Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
+  Пугачёвой», «кто написал Войну и мир», «сколько километров от Белграда до Москвы» without the
+  internet: with the beginning of an article, or with a line of its fact card. What is not there
+  for sure is left to Alice, and without her «Вега» says that she did not understand.
+- The file is made of an offline copy of the Russian Wikipedia by `scripts/encyclopedia.py`, whose
+  first lines say how. It is not in this repository: the text is licensed CC BY-SA 4.0.
+- It knows what was true when the copy was made; Kiwix makes a new one every few months. Somebody
+  else may be president, mayor, coach or owner by now, so Alice is asked who that is. If she cannot
+  be, «Вега» says it with the month: «По данным октября 2026 года …».
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station
@@ -560,8 +574,8 @@ own Alice. Nobody hears her: «Вега» says the answer in her own voice.
 - The sign is Home Assistant's own Russian sentence, like «Обращение не распознано» or «Отсутствует
   объект …», which is then not spoken. A device that Home Assistant knows and cannot switch is
   still reported by «Вега».
-- **The words of such a request go to Yandex**, as after «Алиса», and no others do. Without the
-  option «Вега» says that she did not understand.
+- **The words of what Alice is asked go to Yandex**, as after «Алиса», and no others do. Without
+  the option «Вега» says that she did not understand.
 - A Mini 3 and a Mini 3 Pro get the words through the webhook above, over the home network.
 - **On a Mini 1 `quasar_client` types a question**, like «кто такой …», «почему …», «какая погода
   в …» or «расскажи про …». Alice says nothing to that, but what a language model answers is in the

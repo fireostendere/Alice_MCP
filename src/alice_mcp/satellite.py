@@ -30,6 +30,7 @@ import re
 import signal
 import socket
 import socketserver
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -48,8 +49,10 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from alice_mcp import (
+    air,
     alarms,
     answers,
+    encyclopedia,
     later,
     local_tts,
     loudness,
@@ -400,7 +403,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                  people: owners.Owners | None = None, refers: bool = False,
                  lights: Callable[[alarms.Alarms, Callable[[Exception], None]],
                                   vl.Lights] | None = None,
-                 judge: Callable[[bytes], float] | None = None) -> None:
+                 judge: Callable[[bytes], float] | None = None, book: Path | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -408,7 +411,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.judge = judge  # If there is one, it alone tells whether that was the name.
         self.chime = chime  # The rate and sound of a ring.
         self.relay = relay  # The hub's webhook for what station_commands says to Alice.
-        # Whether she is asked what the hub does not understand: this, whose regret is dropped.
+        self.book = book  # The encyclopedia, where what the hub does not know is looked up;
+        # and whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
         self.verdict: queue.SimpleQueue[bool | None] | None = None
@@ -595,9 +599,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             request, self.request = self.request, ""
             unable = UNABLE.match(answer) is not None
             if self.verdict is not None:
-                self.dropped = self.quiet or unable and self.refers
+                self.dropped = self.quiet or unable and self.further
                 self.verdict.put(not unable)
-            elif self.refers and request and unable:
+            elif self.further and request and unable:
                 self.dropped = True
                 threading.Thread(target=self.refer, args=(request, answer, self.hush),
                                  daemon=True).start()
@@ -905,6 +909,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             return hers
         if (told := sums.answer(" ".join(_spoken(said)), datetime.now())) is not None:
             return partial(self.say, told, self.hush)
+        if self.model == loudness.PRO and (
+                kind := air.asked(" ".join(_spoken(said)))) is not None:
+            return partial(self.breathe, said, kind, self.hush)
         if self.refers and (thing := self.later.thing(said)):
             return partial(self.postpone, said, thing, self.hush)
         if (answer := self.kept(said)) is not None:
@@ -936,7 +943,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         for each in two:
             self.mind.put("on")
             work = self.own(each)
-            if (self.through(each) is False and self.refers if work is None
+            if (self.through(each) is False and self.further if work is None
                     else work.func == self.refer):
                 hers.append(each)
                 if later.AND.search(said):
@@ -996,6 +1003,21 @@ class Satellite(socketserver.ThreadingTCPServer):
         else:
             self.converse(said, self.later.said(said), hush)
 
+    def breathe(self, said: str, kind: str, hush: threading.Event) -> None:
+        """What the station's climate module measures. Without one the hub may know it."""
+        try:
+            measured = self.controller.probe(self.station_id, "climate")["data"]
+            if measured["age_seconds"] > air.STALE_S:
+                raise SafetyError("The climate module is silent")
+        except SafetyError as error:
+            self.log("no climate module", error=_reason(error))
+            if self.through(said) is False:
+                self.refer(said, "Не получилось.", hush)
+            return
+        self.say(air.told(kind, measured), hush, {  # Alice shows these two.
+            "temperature_celsius": (f"={round(measured['temperature_celsius'])}°", ""),
+            "humidity_percent": (f"={round(measured['humidity_percent'])}", "")}.get(kind))
+
     def carry(self, words: str) -> bool:
         """What has waited until now. While the hub is away it waits on, but not for long."""
         known = [self.through(each, quiet=True) for each in later.parts(words) or [words]]
@@ -1030,9 +1052,26 @@ class Satellite(socketserver.ThreadingTCPServer):
             answer = "Не поняла, всё осталось как было."
         self.say("Не поняла." if answer is None else answer, hush)
 
+    @property
+    def further(self) -> bool:
+        """Whether anybody is asked what the hub cannot answer."""
+        return self.refers or self.book is not None
+
     def refer(self, request: str, regret: str, hush: threading.Event) -> None:
-        """What nobody at home can answer is asked of the station's own Alice, whom nobody hears:
-        her words are said here. If they are a question, she gets the reply, too."""
+        """What is not in the encyclopedia here, or may have changed since, is asked of the
+        station's own Alice, whom nobody hears: her words are said here. If they are a question,
+        she gets the reply, too."""
+        known = None
+        try:
+            known = self.book and encyclopedia.answer(
+                self.book, " ".join(_spoken(request)), datetime.now())
+        except sqlite3.Error as error:
+            self.log("fault", error=type(error).__name__)
+        regret, lasts = known or (regret, False)
+        if lasts or not self.refers:
+            self.log("looked up", known=bool(known))
+            self.say(regret, hush)
+            return
         with self.referring:
             for more in range(TURNS, -1, -1):
                 if hush.is_set():
@@ -1824,9 +1863,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owners", type=Path, metavar="MODEL",
                         help="A speaker model for sherpa-onnx: with it she gets to know the "
                              "voices of the home (docs/SMART_HOME.md)")
+    parser.add_argument("--encyclopedia", type=Path, metavar="FILE",
+                        help="Made by scripts/encyclopedia.py: what Home Assistant does not know "
+                             "is looked up there, without the internet")
     parser.add_argument("--ask-alice", action="store_true",
-                        help="What Home Assistant does not understand is asked of the station's "
-                             "own Alice: the words of such a request go to Yandex")
+                        help="What nobody at home understands is asked of the station's own Alice: "
+                             "the words of such a request go to Yandex")
     parser.epilog = ("ALICE_HUB_COMMANDS is Home Assistant's webhook that passes the volume, "
                      "«пауза» and the like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md)")
     args = parser.parse_args(argv)
@@ -1863,7 +1905,7 @@ def main(argv: list[str] | None = None) -> int:
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
-                         shows.get(alias), judge)
+                         shows.get(alias), judge, args.encyclopedia)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

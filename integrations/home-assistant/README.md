@@ -21,9 +21,10 @@ among them. No account, no key.
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
+| «привет», «как тебя зовут», «что ты умеешь», «спасибо», «брось монетку», «число от одного до десяти» | the answers in `vega_talk.jinja` | `vega_talk.yaml` |
 
 The phrases are in `custom_sentences/ru/`, one file for each package, and the wording is in
-`custom_templates/`: weather and news in `vega.jinja`, lists in `vega_lists.jinja`. Alarms,
+`custom_templates/`: weather and news in `vega.jinja`, the others in a file of their own. Alarms,
 reminders and a station's timers are not here: the stations' program keeps them itself. So does
 it with «выключи свет через час», but only if «знаком ли тебе свет» is answered with «Да» here.
 

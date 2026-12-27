@@ -350,6 +350,24 @@ def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
     station.stays(RING, (b"\x01\x89\x14" * 16).__eq__, 0.3)
 
 
+def test_what_alice_draws_on_both_at_once_is_lost_on_neither(station: Station) -> None:
+    """Else a light that she puts out after a while stays on."""
+    for output, leds in (RING, 16), (BUTTON, 6):
+        station.learns(8, output, [(1000, cyan(1, leds))])
+    station.hears("S", 0x0808)
+    for output, leds in (RING, 16), (BUTTON, 6):
+        station.shows(output, cyan(1, leds))  # So it has begun.
+    for level in 0x40, 0x00:
+        station.process.send_signal(signal.SIGSTOP)  # It sees both frames in one look.
+        os.waitid(os.P_PID, station.process.pid, os.WSTOPPED)
+        for output, leds in (RING, 16), (BUTTON, 6):
+            station.draws(output, bytes([level, level // 16, level // 5]) * leds)
+        station.process.send_signal(signal.SIGCONT)
+        for output, leds in (RING, 16), (BUTTON, 6):
+            station.shows(output, cyan(level, leds))
+        station.stays(BUTTON, cyan(level, 6).__eq__, 0.15)
+
+
 def test_her_frame_does_not_stay_if_it_comes_after_ours(station: Station) -> None:
     """The driver may still be sending it then. Nothing in the memory tells of that."""
     station.learns(3, RING, [(1000, cyan(0x80, 16))])
@@ -718,6 +736,10 @@ EYES = "A0 B0 F0 G0 A3 B3 F3 G3"
     ("11:11", False, {1300: "B0 C0 B1 C1 DH DL B2 C2 B3 C3", 2900: "B3 C3", 3265: "DEGREE",
                       3605: "", 3950: "DEGREE", 4300: None}),
     ("11:11", True, {3950: "DEGREE", 4300: None}),  # That does not wait.
+    ("=17°", True, {30: "B3 C3", 60: "A3 B3 C3", 300: "B2 C2 A3 B3 C3 DEGREE",
+                    2950: "B2 C2 A3 B3 C3", 3100: "B3 C3", 3140: None}),
+    ("=60", True, {300: "A2 C2 D2 E2 F2 G2 A3 B3 C3 D3 E3 F3",
+                   2990: "A2 C2 D2 G2 A3 B3 C3 D3 E3 F3", 3140: None}),
     ("shy", True, {500: EYES, 1000: "A0 B0 A3 F3", 4000: EYES, 4500: "", 4800: None}),
     ("wink", False, {500: EYES, 1500: "A0 B0 F0 G0 G3", 2000: EYES, 3600: None}),
     ("happy", False, {500: EYES, 2000: "A0 B0 F0 A3 B3 F3", 4000: EYES, 4300: "", 4780: None}),

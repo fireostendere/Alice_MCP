@@ -30,6 +30,7 @@ import test_answers as log
 from alice_mcp import answers, loudness, owners, reminders, whispers
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
+from scripts import encyclopedia as builder
 
 
 class Hub:
@@ -1568,16 +1569,16 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-2:]) or SimpleNamespace(
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-3:]) or SimpleNamespace(
         start=lambda: None, stop=lambda: None, join=lambda: None))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
               "--ring", "/x", "kitchen=10701", "study=10702"]
-    assert sat.main(common) == 0 and made == [(None, None)] * 2
-    assert sat.main(["--lights", "/x", "--judge", "/x", *common]) == 0
-    assert made[2] == (None, str) and made[3][1] is str
+    assert sat.main(common) == 0 and made == [(None, None, None)] * 2
+    assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", *common]) == 0
+    assert made[2] == (None, str, Path("/y")) and made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
 
 
@@ -2316,6 +2317,71 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     assert "джаз" not in capfd.readouterr().err
 
 
+def test_a_mini_3_pro_tells_what_its_climate_module_measures(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    here = {"temperature_celsius": 16.51, "humidity_percent": 67.2, "co2_ppm": 700}
+    device.controller.probe = lambda *_: (  # type: ignore[method-assign]
+        {"data": here | {"age_seconds": age}})
+    listening(room, hub)
+    shown, device.lights = [], None
+    say, device.say = device.say, lambda *a: (  # type: ignore[method-assign]
+        shown.append(a[2:]), say(*a))[1]
+    age, device.model = 40, "station-mini3-pro"
+    hub.send("transcript", {"text": "Какая температура в комнате?"})
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Температура 17 градусов") * 320
+    assert shown == [(("=17°", ""),)]
+    age, device.taken = 4000, False  # The module was taken off: perhaps the hub knows.
+    hub.send("transcript", {"text": "Какая температура в комнате?"})
+    passed_on(device, hub, "Какая температура в комнате?", "В комнате 20 градусов")
+    assert len(room.played) == 1 and len(shown) == 1
+    device.model = "station-mini3"  # That one has no such module.
+    assert device.own("Какая температура в комнате?") is None
+
+
+def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, capfd: Any,
+) -> None:
+    device.book = tmp_path / "encyclopedia.db"
+    page = f'<div id="mw-content-text"><p>{LONG}</p></div>'
+    card = '<table class="infobox"><tr><th>Мэр</th><td>Кто-то</td></tr></table>'
+    articles = [builder.entry(title, [], 9, page + more) for title, more in (
+        ("Байкал", ""), ("Белград", card))]
+    assert builder.write(filter(None, articles), device.book, 202610) == 2
+    listening(room, hub)
+    for request, spoken in [("Что такое Байкал?", LONG), ("Кто такой Ктототам?", UNKNOWN)]:
+        hub.send("transcript", {"text": request})
+        hub.send("synthesize", {"text": UNKNOWN, "voice": None})
+        reply(hub, tone(400, 8000, 22050))
+        assert hub.read()[0] == "played"
+        room.speaks(1 if spoken == LONG else 2)
+        assert len(room.played[-1][1]) == len(spoken) * 320
+    device.refers, room.answers = True, {"Кто такой Ктототам?": "Не слышала о таком"}
+    device.refer("Что такое Байкал?", UNKNOWN, device.hush)
+    device.refer("Кто такой Ктототам?", UNKNOWN, device.hush)
+    room.speaks(4)
+    assert room.music.count("Кто такой Ктототам?") == 1 and "Что такое Байкал?" not in room.music
+    # Alice knows better who that is now.
+    old = "По данным октября 2026 года мэр Белграда — Кто-то"
+    room.answers["Кто мэр Белграда?"] = "Он"
+    device.refer("Кто мэр Белграда?", UNKNOWN, device.hush)
+    room.speaks(5)
+    room.answers["Кто мэр Белграда?"] = ""  # Now she does not answer.
+    device.refer("Кто мэр Белграда?", UNKNOWN, device.hush)
+    room.speaks(6)
+    device.refers = False
+    device.refer("Кто мэр Белграда?", UNKNOWN, device.hush)
+    room.speaks(7)
+    device.refers = True
+    assert [len(played[1]) // 320 for played in room.played[4:]] == [2, len(old), len(old)]
+    device.book.write_bytes(b"no such file" * 99)  # A broken one does not silence Alice.
+    device.refer("Кто такой Ктототам?", UNKNOWN, device.hush)
+    room.speaks(8)
+    assert len(room.played[-1][1]) == len("Не слышала о таком") * 320
+    assert "Байкал" not in capfd.readouterr().err
+
+
 @pytest.mark.parametrize("words, text", [
     ("Да.", ""), ("Да, новость", "новость"), ("Так, ну а какая погода?", "какая погода?"),
     ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома"),
@@ -2453,7 +2519,7 @@ def test_only_what_has_words_in_the_log_is_typed(request_: str, typed: bool) -> 
 def test_a_question_is_typed_on_a_mini_1_and_the_cloud_asked_only_for_what_that_does_not_tell(
     room: Room, device: sat.Satellite, monkeypatch: Any,
 ) -> None:
-    device.model, hub = "station-mini", "http://hub/webhook"
+    device.refers, device.model, hub = True, "station-mini", "http://hub/webhook"
     room.written = {"А кто такой Пушкин?": "Поэт."}
     room.answers = {"Как мычит корова?": "Му", "сколько будет два и два": "4", "вызови такси": "Да"}
     said = "А кто такой Пушкин?", "Как мычит корова?", "сколько будет два и два", "вызови такси"
@@ -2464,7 +2530,8 @@ def test_a_question_is_typed_on_a_mini_1_and_the_cloud_asked_only_for_what_that_
     room.obeys(("kitchen", said[0], ""), ("kitchen", said[1], ""),
                *(("kitchen", request, hub) for request in said[1:]))
     # What is written there was not said, so there is nothing to end.
-    assert room.music.index("alice falls silent") > room.music.index(said[1])
+    assert "alice falls silent" not in room.music[room.music.index(said[0]):
+                                                  room.music.index(said[1])]
     # An answer that comes too late would be heard if the cloud was asked for another one.
     monkeypatch.setattr(sat, "ALICE_S", 0.3)
     room.written["Кто там?"] = "…"
@@ -2526,6 +2593,7 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     room: Room, device: sat.Satellite, monkeypatch: Any, model: str,
 ) -> None:
     room.answers, device.model = {"сколько будет": "" if model == "station-mini" else "…"}, model
+    device.refers = True
     asked = threading.Thread(target=device.refer, args=("сколько будет", "Нет.", device.hush))
     asked.start()
     room.obeys(("kitchen", "сколько будет", "http://hub/webhook"))
@@ -2565,7 +2633,7 @@ def test_a_pause_that_may_have_been_refused_is_ordered_once_more(
 def test_whoever_calls_alice_meanwhile_hears_her_and_nobody_else(
     room: Room, device: sat.Satellite, model: str, capfd: Any,
 ) -> None:
-    room.answers, device.model = {"сколько будет": "…"}, model
+    room.answers, device.model, device.refers = {"сколько будет": "…"}, model, True
     asked = threading.Thread(target=device.refer, args=("сколько будет", "Нет.", device.hush))
     asked.start()
     room.obeys(("kitchen", "сколько будет", "http://hub/webhook"))

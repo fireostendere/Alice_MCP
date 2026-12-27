@@ -168,7 +168,7 @@ def test_opencode_integration_allows_reviewed_source_but_no_local_configuration(
 
 def test_home_assistant_configuration_allows_only_packages_sentences_and_templates() -> None:
     base = "integrations/home-assistant/"
-    for name in ("README.md", "packages/vega_services.yaml",
+    for name in ("README.md", "packages/vega_services.yaml", "packages/vega_city.py",
                  "custom_sentences/ru/vega_timers.yaml", "custom_templates/vega.jinja"):
         assert path_rule(base + name) is None
     for name in ("secrets.yaml", "configuration.yaml", "packages/.env", "packages/nested/a.yaml",

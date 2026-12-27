@@ -138,7 +138,7 @@ def source_allowed(path: str) -> bool:
                             "panel.jsx", "tui.js"}
     if parts[:2] == ["integrations", "home-assistant"]:
         return parts[2:] == ["README.md"] or (*parts[2:-1], suffix) in {
-            ("packages", ".yaml"), ("custom_sentences", "ru", ".yaml"),
+            ("packages", ".yaml"), ("packages", ".py"), ("custom_sentences", "ru", ".yaml"),
             ("custom_templates", ".jinja")}
     if parts[0] in {"tests", "scripts"}:
         return suffix == ".py"

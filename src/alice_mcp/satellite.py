@@ -58,6 +58,7 @@ from alice_mcp import (
     loudness,
     owners,
     reminders,
+    signs,
     station_commands,
     sums,
     timers,
@@ -230,8 +231,9 @@ class Answer:
 
     def __init__(self, rate: int, hush: threading.Event,
                  loud: Callable[[str, int], int] | None = None,
-                 picture: vl.Picture | None = None) -> None:
+                 picture: vl.Picture | None = None, *, sign: bool = False) -> None:
         self.rate, self.hush, self.room = rate, hush, rate * 2 * ANSWER_S
+        self.sign = sign  # A sound instead of words, as loud as it is.
         self.loud = loud  # How loud the station shall be meanwhile, if not as for any answer.
         self.picture = picture  # What its display shows meanwhile.
         self.pieces: queue.SimpleQueue[bytes] = queue.SimpleQueue()
@@ -250,7 +252,8 @@ class Answer:
 
     def __iter__(self) -> Iterator[bytes]:
         """As loud as stock Alice, as far as it is known yet: the rest may be louder."""
-        peak, late = PEAK, time.monotonic() + LOST_S
+        peak = voice_player.LOUDEST if self.sign else PEAK
+        late = time.monotonic() + LOST_S
         while not self.hush.is_set() and time.monotonic() < late:
             try:
                 pcm = self.pieces.get(timeout=0.1)
@@ -403,13 +406,15 @@ class Satellite(socketserver.ThreadingTCPServer):
                  people: owners.Owners | None = None, refers: bool = False,
                  lights: Callable[[alarms.Alarms, Callable[[Exception], None]],
                                   vl.Lights] | None = None,
-                 judge: Callable[[bytes], float] | None = None, book: Path | None = None) -> None:
+                 judge: Callable[[bytes], float] | None = None, book: Path | None = None,
+                 signs: dict[str, tuple[int, bytes]] | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
         self.recognized, self.quick, self.synthesized = recognized, quick, synthesized
         self.judge = judge  # If there is one, it alone tells whether that was the name.
-        self.chime = chime  # The rate and sound of a ring.
+        self.chime = chime  # The rate and sound of a ring,
+        self.signs = signs or {}  # and those that confirm an order, if there are any.
         self.relay = relay  # The hub's webhook for what station_commands says to Alice.
         self.book = book  # The encyclopedia, where what the hub does not know is looked up;
         # and whether she is asked the rest: this, for which the hub's regret is dropped.
@@ -425,6 +430,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.idle.set()
         self.pings = 0  # Since the hub muted this satellite.
         self.free = threading.Event()  # The hub has no phrase that it has not answered yet.
+        self.given = self.answering = 0  # How many it got, and which the last answer is to.
         self.closing = threading.Event()
         self.logged = ""
         # The microphone thread's own state, except that the hub's replies end `asking` and
@@ -598,6 +604,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.question = answer.rstrip(' "»)').endswith("?")
             request, self.request = self.request, ""
             unable = UNABLE.match(answer) is not None
+            sign = self.signs.get(signs.sign(request, answer))
             if self.verdict is not None:
                 self.dropped = self.quiet or unable and self.further
                 self.verdict.put(not unable)
@@ -605,12 +612,16 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.dropped = True
                 threading.Thread(target=self.refer, args=(request, answer, self.hush),
                                  daemon=True).start()
+            if sign and not self.dropped:
+                self.dropped = True
+                if not self.known:  # Else somebody has called her again since.
+                    self.confirm(sign, self.hush)
         elif kind == "audio-start":
             if (data["width"], data["channels"]) != (2, 1) or not 16000 <= data["rate"] <= 48000:
                 raise ValueError
             self.answer.end()
             self.answer = Answer(data["rate"], self.hush, picture=self.picture)
-            self.picture = None
+            self.picture, self.answering = None, self.given
             # Or her name was said since that question.
             if self.dropped or self.known and not self.free.is_set():
                 self.answer.hush = threading.Event()
@@ -623,7 +634,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.answer.add(payload)
         elif kind == "audio-stop":
             spoken = self.answer
-            if self.known or not spoken.hush.is_set():
+            if self.answering == self.given:
                 self.free.set()  # Else the next question has begun, and waits for its own.
             spoken.end()
             spoken.over.add_done_callback(partial(self.played, peer, self.question, spoken.hush))
@@ -773,6 +784,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                 # Whoever has just set the volume gets that one, whatever the room is like.
                 room = b"" if self.voice.by_hand() else bytes(self.recent)
                 low = answer.loud is None and self.low()
+                if low and answer.sign:  # Whoever whispers an order wants to hear nothing.
+                    self.log("done in silence")
+                    continue
                 pieces = answer if self.lights is None else self.lights.speaks(
                     answer.rate, answer, answer.picture)
                 result = self.voice.play(
@@ -783,8 +797,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                     spoken = True if result["outcome"] == "applied" else None
             except Exception as error:
                 self.log("not spoken", error=_reason(error))
-            self.fall_silent()
-            answer.over.set_result(spoken)
+            finally:
+                self.fall_silent()
+                answer.over.set_result(spoken)
 
     def fall_silent(self) -> None:
         self.talking.clear()
@@ -978,7 +993,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.known or self.asking:
                 return None
             self.free.clear()
-            self.request, self.dropped, self.taken, self.quiet = "", False, True, quiet
+            self.given += 1
+            self.request, self.dropped, self.taken, self.quiet = words, False, True, quiet
             self.verdict = verdict = queue.SimpleQueue[bool | None]()
             # Its speech-to-text service knows them by the sound, of which there is no other.
             self.head, self.text = b"\1" + os.urandom(LEAD - 1), Future()
@@ -994,7 +1010,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.mind.put("off")
                 return None
             finally:
-                self.verdict = None
+                self.verdict, self.request = None, ""
 
     def postpone(self, said: str, thing: str, hush: threading.Event) -> None:
         """What the hub cannot switch is Alice's from the beginning: she does it without a word."""
@@ -1083,6 +1099,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 text, reply = words.get(), None
                 if more and text.endswith("?"):
                     reply = None if hush.is_set() else self.ask(text)
+                elif sign := self.signs.get(signs.sign(request, text)):
+                    self.confirm(sign, hush)
                 elif not hush.is_set():
                     self.say(text, hush, vl.weather(text))
                 asking.join()
@@ -1356,6 +1374,13 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.log("not acquainted", error=type(error).__name__)
             self.mind.put("off")
 
+    def confirm(self, sign: tuple[int, bytes], hush: threading.Event) -> None:
+        """That an order was carried out."""
+        answer = Answer(sign[0], hush, sign=True)
+        answer.add(sign[1])
+        answer.end()
+        self.speech.put(answer)
+
     def ask(self, text: str) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None
         if somebody called or silenced her meanwhile."""
@@ -1606,6 +1631,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             hub.send("run-pipeline", NOTHING)
             self.free.wait(1)
         self.free.clear()
+        self.given += 1
         self.replying = last == "asr"  # Then there is no command to be carried out at once.
         self.patience = REPLY if self.replying else QUIET
         self.command, self.asked, self.said = None, 0, False
@@ -1813,7 +1839,7 @@ def _chime(path: Path) -> tuple[int, bytes]:
                 return rate, pcm
     except (wave.Error, EOFError):
         pass
-    raise SafetyError("The sound of a ring must be a WAV file, mono S16")
+    raise SafetyError("The sounds must be WAV files, mono S16")
 
 
 def _pair(text: str) -> tuple[str, int]:
@@ -1853,6 +1879,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ring", required=True, type=Path, metavar="WAV",
                         help="What a timer or an alarm sounds like, mono S16: the station's own "
                              "sound (docs/SMART_HOME.md)")
+    parser.add_argument("--signs", nargs=2, type=Path, metavar=("ON", "OFF"),
+                        help="Two more such files, instead of «включаю» and «выключаю»: with them "
+                             "an order to the home is confirmed by a sound, and a whispered one by "
+                             "nothing")
     parser.add_argument("--scribe", required=True, type=int, metavar="PORT",
                         help="Port of a Wyoming speech-to-text service for Home Assistant's "
                              "pipeline: it knows what the stations hear before it is asked")
@@ -1881,6 +1911,7 @@ def main(argv: list[str] | None = None) -> int:
         player = read_pinned(args.player, voice_player.PLAYER_SHA256, 64 * 1024)
         lights = args.lights and read_pinned(args.lights, vl.LIGHTS_SHA256, 64 * 1024)
         chime = _chime(args.ring)
+        confirm = dict(zip((signs.ON, signs.OFF), map(_chime, args.signs or ()), strict=False))
         wl.Mww(args.mww, MODEL).close()  # The pinned build is there and starts.
         shows = {alias: partial(vl.Lights, controller, alias, lights) for alias, _ in args.stations
                  if controller.station(alias).model in vl.MODELS and lights}
@@ -1903,7 +1934,7 @@ def main(argv: list[str] | None = None) -> int:
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
-                         shows.get(alias), judge, args.encyclopedia)
+                         shows.get(alias), judge, args.encyclopedia, confirm)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

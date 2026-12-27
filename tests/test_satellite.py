@@ -1437,6 +1437,55 @@ def test_a_whisper_is_answered_in_a_whisper(
     assert room.played.pop()[1] == answer
 
 
+SIGNS = {"on": (48000, tone(1000, 11000, 48000)), "off": (48000, tone(1000, 12000, 48000))}
+
+
+def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_nothing(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: pytest.MonkeyPatch, capfd: Any,
+) -> None:
+    device.refers, device.signs = True, SIGNS
+    room.answers = {"выключи обогреватель": "Окей", "включи ночник": "Ночник не отвечает"}
+    listening(room, hub)
+    low = False
+    monkeypatch.setattr(whispers, "whispered", lambda pcm: low)
+
+    def order(words: str, answer: str) -> None:
+        device.asking = True
+        device.enough()
+        device.free.clear()
+        device.mind.put("on")
+        hub.send("transcript", {"text": words})
+        hub.send("synthesize", {"text": answer, "voice": None})
+        reply(hub, tone(400, 8000, 22050))
+        while hub.read()[0] != "played":
+            pass
+
+    order("включи торшер", "Торшер включен")
+    order("выключи торшер", "Торшер выключен")
+    room.speaks(2)
+    order("выключи обогреватель", "Отсутствует объект обогреватель")  # Only Alice knows it.
+    room.speaks(3)
+    assert room.played == [SIGNS[way] for way in ("on", "off", "off")]  # As loud as they are.
+    assert device.free.wait(1)  # What was to be done later need not wait for the next phrase.
+    order("включи ночник", "Отсутствует объект ночник")
+    room.speaks(4)
+    assert len(room.played.pop()[1]) == len("Ночник не отвечает") * 320
+    room.mind.clear()
+    low = True
+    order("включи торшер", "Торшер включен")
+    order("выключи обогреватель", "Отсутствует объект обогреватель")
+    room.shows("on", "again", "on", "again", thinking=True)
+    assert len(room.played) == 3
+    order("сколько времени", "Семь")  # That is whispered.
+    room.speaks(4)
+    low = False
+    monkeypatch.setattr(device, "low", lambda: False)
+    device.known = True  # Somebody calls her again before the hub has answered.
+    order("включи торшер", "Торшер включен")
+    assert len(room.played) == 4
+    assert "торшер" not in capfd.readouterr().err
+
+
 def test_the_answer_plays_on_this_station_and_is_reported_played(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
@@ -1569,16 +1618,18 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-3:]) or SimpleNamespace(
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-4:]) or SimpleNamespace(
         start=lambda: None, stop=lambda: None, join=lambda: None))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
               "--ring", "/x", "kitchen=10701", "study=10702"]
-    assert sat.main(common) == 0 and made == [(None, None, None)] * 2
-    assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", *common]) == 0
-    assert made[2] == (None, str, Path("/y")) and made[3][1:] == made[2][1:]
+    assert sat.main(common) == 0 and made == [(None, None, None, {})] * 2
+    assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", "--signs", "/on",
+                     "/off", *common]) == 0
+    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME})
+    assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
 
 

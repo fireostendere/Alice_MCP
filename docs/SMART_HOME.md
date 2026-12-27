@@ -112,7 +112,8 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --recognizer http://localhost:10306/v1/audio/transcriptions \
   --judge /PRIVATE/vega.onnx \
   --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
-  --ring /PRIVATE/timer.wav --state /PRIVATE/satellite kitchen=10701 bedroom=10702
+  --ring /PRIVATE/timer.wav --signs /PRIVATE/turn-on.wav /PRIVATE/turn-off.wav \
+  --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
 `--ask-alice` is a choice of its own ([below](#what-nobody-at-home-can-answer)).
@@ -138,6 +139,17 @@ models. It is an MP3 there, whatever its name says, and must be a mono S16 WAV h
 ```sh
 ssh -p 2222 root@STATION cat /system/vendor/quasar/sounds/common/timer.wav |
   ffmpeg -i - -ac 1 -c:a pcm_s16le /PRIVATE/timer.wav
+```
+
+`--signs` is what she says instead of «торшер включен» or «окей»: the two sounds with which stock
+Alice confirms an order to the home, for on and for off. On a Mini 3 Pro they lie beside the one
+above, on the other two in `/data/quasar/data/sounds/common`. Without them she says it in words.
+
+```sh
+for way in on off; do
+  ssh -p 2222 root@STATION cat /system/vendor/quasar/sounds/common/alice-iot-sounds-turn-$way.opus |
+    ffmpeg -i - -ac 1 -c:a pcm_s16le /PRIVATE/turn-$way.wav
+done
 ```
 
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
@@ -408,6 +420,10 @@ Home Assistant's.
   is no timer: Home Assistant says yes to any words before «через десять минут» and forgets those
   that it does not understand. As with her, music and the like cannot wait. If Home Assistant is
   away at that time, it is asked again for an hour.
+- **An order to the home that is carried out is confirmed by a sound** (`--signs`), whether Home
+  Assistant did it or stock Alice was asked: hers, instead of «есть» and «окей». Whatever tells
+  more is said, above all why something was not done. An order that was whispered is carried out
+  without any sound.
 - **A whisper is answered in a whisper**, some 8 dB softer, as by stock Alice. She whispers if no
   pitch is found even in the loud moments of a phrase: so with 120 of 120 whispers in a quiet
   room, made from synthetic voices, and with 2 of 9842 recordings of ordinary speech. Beside a

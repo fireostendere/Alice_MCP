@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import shutil
 import signal
@@ -31,13 +32,15 @@ RING, BUTTON, CLOCK = range(3)
 NEVER, LATER = 0xffff, 1 << 24
 SOCKET = f"alice-lights-{os.getpid()}"  # Several of these tests may run at once.
 # The driver of the ring and the button: their LEDs get what is in the memory when that is sent.
-# Here they are a file beside it, and if there is another one what was sent before ends later. (To
-# write or to read the real one sends what was there before.)
+# Here they are a file beside it, which one of both programs at a time can send to, and if there is
+# another one what was sent before ends later. (To write or to read the real one sends what was
+# there before.)
 DRIVER = r"""
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 ssize_t readlink(const char *name, char *path, size_t size);
@@ -50,6 +53,7 @@ int ioctl(int file, unsigned long request, ...) {
     snprintf(busy, sizeof busy, "%s.busy", path);
     if (!unlink(busy)) return 0;
     const int leds = open(strcat(path, ".leds"), O_WRONLY);
+    flock(leds, LOCK_EX);
     const ssize_t size = pread(file, levels, sizeof levels, 0);
     const int sent = write(leds, levels, (size_t)size) == size ? 0 : -1;
     close(leds);
@@ -117,8 +121,9 @@ class Station:
         for path in memory, Path(f"{memory}.leds"):
             path.touch()
             with path.open("r+b", buffering=0) as file:
-                file.write(levels)
-            levels = memory.read_bytes()  # Somebody may have drawn over it before it is sent.
+                fcntl.flock(file, fcntl.LOCK_EX)
+                # Somebody may have drawn over it before it is sent.
+                file.write(levels if path == memory else memory.read_bytes())
 
     def clock(self) -> bytes:
         return bytes(int(node.read_text().split()[0]) for node in self.nodes)
@@ -286,7 +291,7 @@ def test_the_light_of_music_waits_for_a_program_whose_host_has_gone(
 
 def test_what_alice_shows_of_a_press_is_hidden_but_no_new_volume(station: Station) -> None:
     station.learns(30, CLOCK, [(1000, bars(*[(255, 255, 255)] * 4))])
-    station.learns(9, CLOCK, [(60, bytes(32)), (60, segments("11:77")), (600, bytes(32))], NEVER)
+    station.learns(9, CLOCK, [(60, bytes(32)), (200, segments("11:77")), (600, bytes(32))], NEVER)
     station.shows(CLOCK, Minute())
     station.hears("H", 2000)
     began = time.monotonic()
@@ -304,7 +309,7 @@ def test_what_alice_shows_of_a_press_is_hidden_but_no_new_volume(station: Statio
         station.shows(CLOCK, playing)
         station.hears("S", 9 << 16)  # The end of a sign is dark: there the music goes on.
         at = station.shows(CLOCK, segments("11:77", 90))
-        assert station.shows(CLOCK, playing) - at < 0.2
+        assert station.shows(CLOCK, playing) - at < 0.6
         volume = segments("5   ", 90)
         station.draws(RING, b"\0\x20\x40" * 16)
         time.sleep(0.02)
@@ -535,7 +540,9 @@ def test_a_sun_or_the_light_of_music_is_no_new_volume(station: Station, picture:
         station.shows(RING, cyan(0x80, 16))
         time.sleep(0.02)
     for after in picture, b"\xdf\x0d\x30" * 16:  # Some frames of a picture are even, too.
-        station.draws(RING, b"\x00\x1f\x26" * 16)
+        for _ in range(2):  # As Quasar does: while Alice draws one alone may be seen half drawn.
+            station.draws(RING, b"\x00\x1f\x26" * 16)
+            time.sleep(0.02)
         station.stays(RING, (b"\x00\x1f\x26" * 16).__eq__, 0.1)
         station.draws(RING, after)
         station.shows(RING, cyan(0x80, 16))

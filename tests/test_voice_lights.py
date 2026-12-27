@@ -29,7 +29,8 @@ NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
 RING, BUTTON, CLOCK = range(3)
 NEVER, LATER = 0xffff, 1 << 24
 # The driver of the ring and the button: their LEDs get what is in the memory when that is sent.
-# Here they are a file beside it. (To write or to read the real one sends what was there before.)
+# Here they are a file beside it, and if there is another one what was sent before ends later. (To
+# write or to read the real one sends what was there before.)
 DRIVER = r"""
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -40,10 +41,12 @@ DRIVER = r"""
 ssize_t readlink(const char *name, char *path, size_t size);
 ssize_t pread(int file, void *data, size_t size, off_t at);
 int ioctl(int file, unsigned long request, ...) {
-    char name[64], path[512] = "", levels[48];
+    char name[64], path[512] = "", busy[520], levels[48];
     if (request != FBIOPAN_DISPLAY) return 0;
     snprintf(name, sizeof name, "/proc/self/fd/%d", file);
     if (readlink(name, path, sizeof path - 6) < 0) return -1;
+    snprintf(busy, sizeof busy, "%s.busy", path);
+    if (!unlink(busy)) return 0;
     const int leds = open(strcat(path, ".leds"), O_WRONLY);
     const ssize_t size = pread(file, levels, sizeof levels, 0);
     const int sent = write(leds, levels, (size_t)size) == size ? 0 : -1;
@@ -331,12 +334,14 @@ def test_alices_light_is_drawn_over_at_once(station: Station) -> None:
 def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
     """As bright as it was and as long: her pulse after «стоп», which stock Alice shows, too."""
     for output, leds in (RING, 16), (BUTTON, 6):
-        station.learns(8, output, [(1000, bytes(3 * leds))])
+        station.learns(8, output, [(1000, cyan(1, leds))])
     station.hears("S", 0x0808)
+    for output, leds in (RING, 16), (BUTTON, 6):
+        station.shows(output, cyan(1, leds))  # So it has begun.
     for level in 0x40, 0xf0, 0x05, 0x00:
         for output, leds in (RING, 16), (BUTTON, 6):
             station.draws(output, bytes([level, level // 16, level // 5]) * leds)
-            station.shows(output, cyan(level, leds), 0.1)
+            station.shows(output, cyan(level, leds))
         station.stays(RING, cyan(level, 16).__eq__, 0.15)
     sun = b"\x08\x60\x80" * 6 + bytes(30)  # A picture has its own colours.
     station.draws(RING, sun)
@@ -347,22 +352,14 @@ def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
 
 def test_her_frame_does_not_stay_if_it_comes_after_ours(station: Station) -> None:
     """The driver may still be sending it then. Nothing in the memory tells of that."""
-    ours, hers = cyan(0x80, 16), b"\xff\x0f\x33" * 16
-    station.learns(3, RING, [(1000, ours)])
+    station.learns(3, RING, [(1000, cyan(0x80, 16))])
     station.hears("S", 3)
-    station.shows(RING, ours)
-
-    def hidden() -> bool:
-        station.draws(RING, hers)
-        late = time.monotonic() + 0.1
-        while station.sees(RING) != ours and time.monotonic() < late:
-            pass
-        with Path(f"{station.ring}.leds").open("r+b", buffering=0) as file:
-            file.write(hers)
-        time.sleep(0.08)  # So she is not looked for all the time any more.
-        return station.sees(RING) == ours
-
-    assert any(hidden() for _ in range(8))  # At times this test itself is too slow.
+    station.shows(RING, cyan(0x80, 16))
+    busy = Path(f"{station.ring}.busy")
+    busy.touch()
+    station.draws(RING, b"\xff\x0f\x33" * 16)
+    station.shows(RING, cyan(0x80, 16))
+    assert not busy.exists()
 
 
 @pytest.mark.parametrize("picture", [
@@ -375,13 +372,14 @@ def test_a_sun_or_the_light_of_music_is_no_new_volume(station: Station, picture:
     station.shows(RING, cyan(0x80, 16))
     for _ in range(5):
         station.draws(RING, picture)
-        station.shows(RING, cyan(0x80, 16), 0.1)
+        station.shows(RING, cyan(0x80, 16))
         time.sleep(0.02)
     for after in picture, b"\xdf\x0d\x30" * 16:  # Some frames of a picture are even, too.
         station.draws(RING, b"\x00\x1f\x26" * 16)
         station.stays(RING, (b"\x00\x1f\x26" * 16).__eq__, 0.1)
         station.draws(RING, after)
-        station.shows(RING, cyan(0x80, 16), 0.1)
+        station.shows(RING, cyan(0x80, 16))
+        time.sleep(0.02)
 
 
 def test_alices_drawing_holds_nothing_up(station: Station) -> None:

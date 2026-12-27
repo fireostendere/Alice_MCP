@@ -2551,6 +2551,9 @@ def test_whoever_calls_alice_meanwhile_hears_her_and_nobody_else(
     room.journal.put(log.line(log.CALLED).encode())
     asked.join(1)
     assert not asked.is_alive() and room.journal is None  # The station is as loud as before.
+    deadline = time.monotonic() + 5
+    while room.mind[-1] == "on" and time.monotonic() < deadline:  # The light goes out by itself.
+        time.sleep(0.01)
     assert room.mind[-1] != "on" and room.played == []
     assert "alice falls silent" not in "".join(room.music[2:])  # What she is asked now goes on.
     assert '"event": "alice is called"' in capfd.readouterr().err

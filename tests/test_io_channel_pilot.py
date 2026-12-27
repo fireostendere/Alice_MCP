@@ -320,7 +320,8 @@ def test_stream_stops_on_any_format_change(helper: Path, bad: bytes) -> None:
 
 
 def test_stream_stops_when_the_detector_pipe_closes(helper: Path) -> None:
-    server = FakeIPC([audio(channel(6, b"vqe_0", [9] * 256), full_message=True)] * 4)
+    # With more than this one unread the reset at its end takes back what the helper has sent.
+    server = FakeIPC([audio(channel(6, b"vqe_0", [9] * 256), full_message=True)])
     read, write = os.pipe()
     os.close(read)
     try:

@@ -11,6 +11,8 @@
  *              frames, each its milliseconds (two bytes) and its levels
  *     S number these are drawn: ring, button and display in the three lower bytes, 0 for nothing.
  *              1 on the ring is the light of her voice, whose only frame is as bright as V says.
+ *              8 on the ring or the button is what Alice draws there meanwhile, but her purple
+ *              is cyan
  *              The upper byte tells when: 0 now, 1 in a moment unless another S comes
  *     P number the display shows this one first, whatever else is drawn. If it goes on for ever,
  *              it is over with what the ring shows
@@ -50,7 +52,7 @@ enum {
     LEDS = 32, DOT = 28, COLON = 29, /* Of the display: 4 x A-G, the dot, both of the colon, - */
     WIDE = 48, /* Bytes of the longest frame. */
     SLOTS = 32,
-    VOICE = 1, PASSED = 2, /* Animations of the ring with a meaning. */
+    VOICE = 1, PASSED = 2, ALICE = 8, /* Animations with a meaning. */
     DIMMEST = 15, /* Of the light of a voice. */
     /* Milliseconds. */
     SILENT = 15000, /* The host says something every 2 s. */
@@ -58,7 +60,7 @@ enum {
     LOOK = 200, REPAIR = 500,
     SETTLE = 40, VOLUME = 2250, /* At the latest; before that, once the time is there again. */
     LULL = 45, /* Alice draws every 20 or 40 ms, or no more. */
-    EARLY = 100, /* Microseconds: what she has drawn since is not on the LEDs yet. */
+    EARLY = 30, /* Microseconds: what she has drawn since is not on the LEDs yet. */
     HERS = 10000, /* Longer than any part of her drawings stands still. */
     GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
     HOUR = 3600000, /* From 59:59 on the display counts down; the dot stands for a longer timer. */
@@ -85,7 +87,7 @@ static int64_t limit = NEVER; /* and when it begins. */
 static int64_t hands, soon; /* Quasar shows the volume until then; there is something to do. */
 static unsigned char voice[1 << 14];
 static unsigned said;
-static int64_t spoken; /* When the voice began. */
+static int64_t spoken; /* When this scene began, and so the voice. */
 static int64_t due, all; /* The timer. */
 static bool dot, passes, counting; /* The ring shows the timer; the display does. */
 
@@ -152,7 +154,7 @@ static void send(struct out *o, bool waits) {
 static void put(struct out *o, const unsigned char *levels, bool waits) {
     const bool there = o->ours && !o->unsure && (waits || !o->waits);
     if (there && !memcmp(o->shown, levels, o->size)) return;
-    memcpy(o->shown, levels, o->size);
+    memmove(o->shown, levels, o->size);
     send(o, waits);
 }
 
@@ -176,21 +178,34 @@ static void begin(uint32_t scene, int64_t t) {
     limit = NEVER;
 }
 
-/* Whether Quasar has drawn there since: Alice, or the volume, which is never blue. Darkness and her
- * light are drawn over, on the button at once only the latter: the volume comes to the ring. */
+/* Whether Quasar has drawn there since: Alice, or the volume, which is never blue, has the same
+ * colour everywhere and stands still. Darkness and her light are drawn over, on the button at once
+ * only the latter: the volume comes to the ring. */
 static void foreign(int i, int64_t t) {
     struct out *o = outs + i, *twin = outs + (i == RING ? BUTTON : RING);
     unsigned char there[WIDE];
     unsigned blue = 0, other = 0;
+    bool even = true;
     const int64_t at = micro(), before = o->watched;
     o->watched = at;
-    if (t < hands || !o->number || !o->ours || o->unsure || alone(o, there)) return;
+    if (!o->number || !o->ours || (o->unsure && t >= hands) || alone(o, there)) return;
     for (unsigned k = 0; k < o->size; k++) {
         if (k % 3 && there[k] > other) other = there[k];
         if (k % 3 == 0 && there[k] > blue) blue = there[k];
+        if (abs(there[k] - there[k % 3]) > there[k] >> 7) even = false;
     }
-    if (i == RING && blue * 3 < other) away(t);
-    else if (i == RING || blue * 3 > other) {
+    if (t < hands) {
+        if (i != RING || (even && blue * 3 <= other)) return;
+        hands = t; /* That was a frame of a picture. */
+    }
+    if (i == RING && even && blue * 3 < other) away(t);
+    else if (i == RING || blue * 3 > other || o->number == ALICE) {
+        for (unsigned k = 0; o->number == ALICE && k < o->size; k++) {
+            const unsigned char *led = there + k / 3 * 3;
+            const unsigned char top = led[0] > led[2] ? led[0] : led[2];
+            if (blue * 3 < other) o->shown[k] = there[k]; /* The sun, or the light of music. */
+            else o->shown[k] = k % 3 == 2 ? 0 : top > led[1] ? top : led[1];
+        }
         send(o, at < before + EARLY);
         o->drew = t;
         /* Her next frame is far away: now the other one can be sent. */
@@ -367,7 +382,7 @@ static void draw(int64_t t) {
     foreign(RING, t);
     foreign(BUTTON, t);
     if (t < hands) {
-        by(hands);
+        by(outs[RING].number ? t + 1 : hands);
         return;
     }
     for (int i = RING; i <= BUTTON; i++) {
@@ -383,6 +398,7 @@ static void draw(int64_t t) {
             by(spoken + (at + 1) * 20);
             drawn = levels;
         }
+        if (drawn && o->number == ALICE && o->drew >= spoken) drawn = o->shown;
         if (drawn) put(o, drawn, draws(outs + RING, t) || draws(outs + BUTTON, t));
         if (drawn && i == RING) passes = false;
         if (!drawn && i == RING) rest(o, t);

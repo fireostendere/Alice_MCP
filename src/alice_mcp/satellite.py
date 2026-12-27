@@ -141,6 +141,7 @@ UNABLE = re.compile(r"Обращение не распознано|Нет (?:з�
                     r"|Дублирование названий|Запросу соответствует|Функция не поддерживается")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
 ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew.
+AFTER_S = 2.0  # Her light after «стоп» begins 0.1-0.5 s later and goes on for 1.1 s.
 REPEAT, REPEATS_S = "повтори", 5.0
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
 # What needs no name while she speaks or rings.
@@ -1066,6 +1067,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.log("alice not interrupted", error=_reason(error))
 
         try:
+            self.dye(ALONE_S)
             with self.voice.alone(ALONE_S) as journal:
                 if music:
                     self.mind.until = 0.0  # The light stays, but it must play for that.
@@ -1086,15 +1088,28 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if music and text and not hush.is_set():  # It makes way for these words again.
                     self.mind.put("on")
                     self.hold(True)
-            if answer.plays and not ends:
+            plays = answer.plays and not ends
+            self.dye(0.0 if plays else AFTER_S)  # What plays has a light of its own.
+            if plays:
                 self.mind.until = 0.0
                 self.hold(False, ends=True)
+        except answers.Called:
+            self.log("alice is called")
+            self.dye(0.0)
+            self.silence()
+            text = ""
         except Exception as error:
             self.log("alice not asked", error=_reason(error))
+            self.dye(0.0)
             words.put(text)
             return False
         words.put(text)
         return True
+
+    def dye(self, seconds: float) -> None:
+        """For so long what Alice draws by herself has the colour of «Вега»."""
+        if self.lights is not None:
+            self.lights.wish(vl.HERS, "on", seconds)
 
     def attend(self, hub: _Connection) -> None:
         """In every pause the home's recognizer writes down what was said so far. A command as

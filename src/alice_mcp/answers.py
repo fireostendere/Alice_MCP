@@ -10,15 +10,19 @@ hears Alice (docs/SMART_HOME.md). They stay in RAM and are never logged.
 
 from __future__ import annotations
 
+import itertools
 import queue
 import re
 import time
 from collections.abc import Callable
 
-# A typed request is answered: the names of all that the station does now, in their order. Else
-# what Alice does since.
-EVENTS = re.compile(rb"Completed \[?\(\w+\)alice_request\.TEXT_INPUT\S* \[?(?P<does>\S*)"
-                    rb"(?P<beside>[^\n]*)\n|onAliceStateChanged: (?P<state>[A-Z]+)")
+# A request that was typed is answered, or one that the station has made by itself: the names of
+# all that it does now, in their order. Else what Alice does since.
+EVENTS = re.compile(rb"Completed \[?\(\w+\)alice_request\.(?:(?P<typed>TEXT_INPUT)|@@)\S* \[?"
+                    rb"(?P<does>\S*)(?P<beside>[^\n]*)\n|onAliceStateChanged: (?P<state>[A-Z]+)")
+# Only this: the station asks by itself for what is to play, and that is the answer. A Mini 1 has
+# the second name.
+FORWARD = ["start_text_input_directive"], ["alice_request"]
 GROWS = re.compile(rb"Got AliceDeferred Response message: Text(=(?P<text>.*?)|Size=\d+), "
                    rb"IsLast=(?P<last>[01]), ", re.DOTALL)
 SPEAKS = re.compile(rb"onAliceStateChanged: SPEAKING[^\n]*?outputSpeech='(.*?)'\n", re.DOTALL)
@@ -36,6 +40,14 @@ ENDS_S, SAYS_S = 3.0, 12.0  # She has fallen silent by then, or has said all of 
 BEGINS_S = 1.0  # Mostly it takes 0.2 s from the text to the sound.
 # Marks for her own voice and for the eye.
 UNSPOKEN = re.compile(r"<[^<>]*>|\+(?=[аеёиоуыэюя])|[*_#`~|]", re.IGNORECASE)
+
+
+def _names(event: re.Match[bytes]) -> list[str]:
+    return re.findall(r"\)([a-z_]+)", event["does"].decode())
+
+
+class Called(Exception):
+    """Somebody has called Alice by her own name since, and is to hear her."""
 
 
 class Answer:
@@ -57,21 +69,27 @@ class Answer:
                 return False
             try:
                 self.log += self.journal.get(timeout=0.05)
-                self._read()
             except queue.Empty:
-                pass
+                continue
+            if b"onPhraseSpotted" in self.log:
+                raise Called
+            self._read()
         return True
 
     def _read(self) -> None:
         events = list(EVENTS.finditer(self.log))
         if len(events) > len(self.events):
             self.events, self.since = events, time.monotonic()
-        came = next((event for event in events if event["state"] is None), None)
+        done = iter([event for event in events if event["state"] is None])
+        came = next((event for event in done if event["typed"]), None)
+        while came is not None and [name for name in _names(came) if name != "alice_response"
+                                    ] in FORWARD:
+            came = next((event for event in done if not event["typed"]), None)
         if self.whole or came is None:
             return
-        self.names = re.findall(r"\)([a-z_]+)", came["does"].decode())
+        self.names = _names(came)
         self.music = b"CONTENT_CHANNEL=[" in came["beside"]
-        words, self.whole = b"", not {WORDS, STREAM} & set(self.names)
+        words, self.whole = b"", self.plays or not {WORDS, STREAM} & set(self.names)
         if (said := LOCAL.search(self.log, 0, came.end())) or STREAM not in self.names and (
                 said := SPEAKS.search(self.log, came.end())):
             words, self.whole = said[1], True
@@ -114,21 +132,21 @@ class Answer:
 
     def _nothing(self) -> bool:
         """She was asked and has fallen idle since, for so long already."""
-        return (bool(self.names) and self.events[-1]["state"] == b"IDLE"
+        return (bool(self.names) and self._states()[-1:] == [b"IDLE"]
                 and time.monotonic() - self.since > NOTHING_S)
 
     def _ended(self, place: int) -> bool:
         """The order that came later than this place was carried out, and she is idle since then or
         was so before."""
         states = [event["state"] for event in self.events if event["state"]]
-        return (any(event["state"] is None and event.start() >= place for event in self.events)
+        return (any(event["typed"] and event.start() >= place for event in self.events)
                 and states[-1:] in ([], [b"IDLE"]) and time.monotonic() - self.since > SETTLED_S)
 
     def _said(self) -> bool:
         states = self._states()
         return self._nothing() or b"SPEAKING" in states and states[-1] in {b"IDLE", b"LISTENING"}
 
-    def _states(self) -> list[bytes | None]:
+    def _states(self) -> list[bytes]:
         """What she has done since she was asked."""
-        states = [event["state"] for event in self.events]
-        return states[states.index(None):] if None in states else []
+        since = itertools.dropwhile(lambda event: not event["typed"], self.events)
+        return [event["state"] for event in since if event["state"]]

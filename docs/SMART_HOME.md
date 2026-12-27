@@ -501,10 +501,13 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
   «подмигни» she winks, glances around or looks happy, as it comes. She says a few words to that
   herself; elsewhere such phrases go to Home Assistant and Alice.
 - A new volume is shown by Quasar, for which all this makes way until the time is there again: 1.9 s
-  on a Mini 3 Pro, 2.2 s on a Mini 3. What Alice draws on the ring or the button while «Вега» shows
-  something, as when she answers [there unheard](#what-nobody-at-home-can-answer), is drawn over
-  before the LEDs have it: of a whole answer 1–7 ms of her light were left on both stations, once
-  23 ms. On the display it stays until she puts the time back, a countdown of «Вега» or not.
+  on a Mini 3 Pro, 2.2 s on a Mini 3. It has one colour on the whole ring, never blue, and stands
+  still; a picture of the sun or the light of music does not, and nothing makes way for that.
+- What Alice draws on the ring or the button while «Вега» shows something, as when she answers
+  [there unheard](#what-nobody-at-home-can-answer), is drawn over before the LEDs have it: of a
+  whole answer 1–7 ms of her light were left on both stations, once 23 ms. While she is asked and
+  for 2 s after that her own drawings are cyan, too, like the pulse of a Mini 3 Pro after «стоп».
+  On the display they stay until she puts the time back, a countdown of «Вега» or not.
 - A Mini 1 has no such memory, and Alice's light and that of «Вега» take turns there. So the one of
   «Вега» is written every 5 ms and not every 20: Alice's was seen for 15 % of the 0.7–1.2 s that she
   draws, instead of 60–90 %. That costs 4 % of one processor.
@@ -538,8 +541,9 @@ own Alice. Nobody hears her: «Вега» says the answer in her own voice.
 - An order that comes to a Mini 3 or a Mini 3 Pro after a long time can be refused, for the key of
   the link is too old. The station's log tells that, and Alice is asked once more.
 - What sounds itself, like music, begins after Alice's unheard «включаю», and «Вега» says nothing to
-  it. What is done without a word stays so. If Alice asks something, «Вега» asks it, and the reply
-  needs no name.
+  it. For the sound of rain the station is first told no more than to ask for what is to play, and
+  that second answer is waited for. What is done without a word stays so. If Alice asks something,
+  «Вега» asks it, and the reply needs no name.
 - «Дальше», «лайк», «включи блютуз» and the like go the same way on a Mini 3 and a Mini 3 Pro, for
   Alice may have something to say to them, and so do «стоп», «хватит» and «пауза»: at the end of a
   game she has a last word. On a Mini 1 they are typed, and she says nothing to that.

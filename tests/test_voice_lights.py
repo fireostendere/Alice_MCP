@@ -328,6 +328,42 @@ def test_alices_light_is_drawn_over_at_once(station: Station) -> None:
     station.shows(BUTTON, b"\xff\xff\x00" * 6, 0.05)
 
 
+def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
+    """As bright as it was and as long: her pulse after «стоп», which stock Alice shows, too."""
+    for output, leds in (RING, 16), (BUTTON, 6):
+        station.learns(8, output, [(1000, bytes(3 * leds))])
+    station.hears("S", 0x0808)
+    for level in 0x40, 0xf0, 0x05, 0x00:
+        for output, leds in (RING, 16), (BUTTON, 6):
+            station.draws(output, bytes([level, level // 16, level // 5]) * leds)
+            station.shows(output, cyan(level, leds), 0.1)
+        station.stays(RING, cyan(level, 16).__eq__, 0.15)
+    sun = b"\x08\x60\x80" * 6 + bytes(30)  # A picture has its own colours.
+    station.draws(RING, sun)
+    station.stays(RING, sun.__eq__, 0.15)
+    station.draws(RING, b"\x01\x89\x14" * 16)  # A new volume.
+    station.stays(RING, (b"\x01\x89\x14" * 16).__eq__, 0.3)
+
+
+@pytest.mark.parametrize("picture", [
+    bytes(12) + b"\x00\x01\x01" * 3 + bytes(27), b"\x00\x1b\x6b\x00\x6c\xba" * 5 + bytes(18),
+], ids=["sun", "music"])
+def test_a_sun_or_the_light_of_music_is_no_new_volume(station: Station, picture: bytes) -> None:
+    """That has one colour on the whole ring. All else makes way for her light, as Alice does."""
+    station.learns(3, RING, [(1000, cyan(0x80, 16))])
+    station.hears("S", 3)
+    station.shows(RING, cyan(0x80, 16))
+    for _ in range(5):
+        station.draws(RING, picture)
+        station.shows(RING, cyan(0x80, 16), 0.1)
+        time.sleep(0.02)
+    for after in picture, b"\xdf\x0d\x30" * 16:  # Some frames of a picture are even, too.
+        station.draws(RING, b"\x00\x1f\x26" * 16)
+        station.stays(RING, (b"\x00\x1f\x26" * 16).__eq__, 0.1)
+        station.draws(RING, after)
+        station.shows(RING, cyan(0x80, 16), 0.1)
+
+
 def test_alices_drawing_holds_nothing_up(station: Station) -> None:
     """Quasar sends what is in the memory only where she draws, and only while she does."""
     first, last = b"\x09\x09\x00" * 16, b"\x08\x08\x00" * 16
@@ -554,6 +590,14 @@ def test_she_shows_what_alice_shows_there_in_cyan(home: Home) -> None:
     home.wishes((vl.LISTENS, "off"))  # Nobody has said anything.
     if home.pro:
         home.station.shows(RING, cyan(0x20, 16))
+    home.shows(dark, minute)
+    home.wishes((vl.HERS, "on"))
+    late = time.monotonic() + 1
+    while home.station.sees(home.output) != cyan(0xdf, home.leds):  # Whatever Alice draws herself.
+        assert time.monotonic() < late
+        home.station.draws(home.output, b"\xdf\x0d\x30" * home.leds)
+        time.sleep(0.02)
+    home.wishes((vl.HERS, "off"))
     home.shows(dark, minute)
     assert (home.opened, home.failed) == (1, [])
 

@@ -16,15 +16,19 @@ STREAMED = ("alice_response", "response_stream_start", "tts_play_placeholder",
             "response_stream_placeholder", "listen.VOICE_INPUT")
 MUSIC = "alice_response", "tts_play_placeholder", "audio_play"
 STOPPED = "divui_hide_view", "tts_play_placeholder", "player_pause", "clear_queue"
+PAUSED = "alice_response", "draw_animation_directive", "playback_pause"
+CALLED = "[alice_capability.cpp:604] onPhraseSpotted: синтетика"
 
 
 def line(text: str) -> str:
     return f"[1853:1869] [2026-01-01 00:00:00.000] [sdk] [info] {text}\n"
 
 
-def came(*names: str, old: bool = False, plays: bool = False) -> str:
-    """A typed request is answered, as the program of a Mini 1 writes it or that of the others."""
-    request = "(xx1b2c3d4e)alice_request.TEXT_INPUT,vins=synthetic"
+def came(*names: str, old: bool = False, plays: bool = False, typed: bool = True) -> str:
+    """A typed request is answered, as the program of a Mini 1 writes it or that of the others. Or
+    one that the station makes by itself."""
+    request = (f"(xx1b2c3d4e)alice_request.{'TEXT_INPUT' if typed else '@@synthetic_get_next'},"
+               "vins=synthetic")
     does = ";".join(f"(xx{at:08x}){name}{'' if old or '.' in name else '.Glagol'}"
                     for at, name in enumerate(names))
     return line("[directive_sequencer.cpp:661] onHandleDirectiveCompleted " + (
@@ -114,6 +118,16 @@ def test_a_request_that_the_station_has_refused_is_known() -> None:
     assert not new.wait(lambda: new.refused, 0.2)
 
 
+def test_somebody_who_calls_alice_is_to_hear_her() -> None:
+    asked = heard(came(*STREAMED), state("BUSY"), line(CALLED), state("LISTENING"))
+    with pytest.raises(answers.Called):
+        asked.wait(asked.told, 0.2)
+    ends = heard(came(*SPOKEN), state("SPEAKING", "Да"))
+    assert ends.wait(ends.told, 0.1)
+    with pytest.raises(answers.Called):
+        ends.over(lambda: ends.journal.put(line(CALLED).encode()))
+
+
 def test_what_plays_beside_an_answer_is_seen() -> None:
     for old in (False, True):
         for plays in (False, True):
@@ -160,6 +174,27 @@ def test_music_begins_when_she_has_said_her_words() -> None:
     threading.Timer(0.3, song.journal.put, [state("IDLE").encode()]).start()
     began = time.monotonic()
     assert song.over(pytest.fail) and time.monotonic() - began >= 0.3
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_the_station_may_ask_for_the_answer_itself(old: bool) -> None:
+    """So it is with sounds and books: first comes only the order to ask for what is to play."""
+    before = came(*MUSIC, old=old, typed=False)  # Something else that was playing.
+    more = "alice_request.@@synthetic_get_next" if old else "start_text_input_directive"
+    forward = "alice_response", more
+    sound = heard(before, state("SPEAKING", "Не это"), state("IDLE"), came(*forward, old=old),
+                  state("BUSY"))
+    assert not sound.wait(sound.told, 0.1) and sound.names == [] and sound.arrived
+    # A Mini 1 does not note the words then, which nobody needs: what plays speaks for itself.
+    sound.journal.put((came(*forward, old=old, typed=False) + came(
+        *MUSIC, more, old=old, typed=False)
+        + state("SPEAKING", None if old else "Включаю")).encode())
+    assert sound.wait(sound.told, 0.1) and sound.plays
+    # What follows is asked for at once.
+    threading.Timer(0.3, sound.journal.put, [(state("IDLE") + came(
+        "alice_response", "audio_play", old=old, typed=False)).encode()]).start()
+    began = time.monotonic()
+    assert sound.over(pytest.fail) and time.monotonic() - began >= 0.3
 
 
 def test_she_is_over_once_the_order_to_end_was_carried_out(monkeypatch: Any) -> None:

@@ -123,10 +123,14 @@ class Display:
     def __init__(self, kept: Any, failed: Callable[[Exception], None]) -> None:
         self.did: list[str] = []  # What each effect was to do,
         self.shown: list[Any] = []  # and the picture of every answer.
+        self.hers: list[float] = []  # For how long Alice's own light is in cyan.
         self.new: Any = None  # What has been set since the last one.
         self.over = threading.Event()
 
     def wish(self, effect: str, item: str, seconds: float) -> None:
+        if effect == sat.vl.HERS:
+            self.hers.append(seconds)
+            return
         self.did.append(f"{effect.removeprefix('alice_')} {item}")
         if item == "stop":
             self.over.set()
@@ -255,7 +259,9 @@ class Room:
         text = "" if words == "" else (
             log.line("routeDirective (xx1)alice_request.TEXT_INPUT via AliceCapability")
             + log.state("BUSY")) + (
-            "" if words == "…" else log.came("alice_response") if words is None else
+            "" if words == "…" else
+            log.came(*(log.PAUSED if request in {"стоп", "пауза"} else log.PAUSED[:1]))
+            if words is None else
             log.came(*log.STREAMED) + log.grown(len(words.encode()), True) + log.state("SPEAKING")
             if len(words) > 60 and request != "повтори" else
             log.came(*(log.MUSIC if plays else log.SPOKEN), plays=self.plays)
@@ -1522,6 +1528,13 @@ def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
     hub.send("transcript", {"text": "выключи музыку через час"})
     room.obeys(("kitchen", "выключи музыку через час", "http://hub/webhook"))
     assert lights.did[-1] == "thinking off"
+    assert lights.hers == [sat.ALONE_S, sat.AFTER_S]
+    room.answers = {"включи джаз": "Включаю"}  # What plays has a light of its own.
+    device.refer("включи джаз", "Нет.", device.hush)
+    assert lights.hers[2:] == [sat.ALONE_S, 0.0]
+    device.model = "station-mini3-pro"
+    device.obey("stop", None)  # She shows that she has understood.
+    assert lights.hers[4:] == [sat.ALONE_S, sat.AFTER_S]
     device.blink()  # Quasar's own drawing is noticed there.
     assert lights.did[-1] != "speaking on"
     room.shows()  # Nothing of all this was asked of the other lights.
@@ -2474,6 +2487,23 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(1)
     assert len(room.played[0][1]) == len("Нет.") * 320
+
+
+@pytest.mark.parametrize("model", ["station-mini", "station-mini3"])
+def test_whoever_calls_alice_meanwhile_hears_her_and_nobody_else(
+    room: Room, device: sat.Satellite, model: str, capfd: Any,
+) -> None:
+    room.answers, device.model = {"сколько будет": "…"}, model
+    asked = threading.Thread(target=device.refer, args=("сколько будет", "Нет.", device.hush))
+    asked.start()
+    room.obeys(("kitchen", "сколько будет", "http://hub/webhook"))
+    assert room.journal is not None
+    room.journal.put(log.line(log.CALLED).encode())
+    asked.join(1)
+    assert not asked.is_alive() and room.journal is None  # The station is as loud as before.
+    assert room.mind[-1] != "on" and room.played == []
+    assert "alice falls silent" not in "".join(room.music[2:])  # What she is asked now goes on.
+    assert '"event": "alice is called"' in capfd.readouterr().err
 
 
 def test_her_name_ends_what_alice_says_but_not_what_she_is_asked_then(

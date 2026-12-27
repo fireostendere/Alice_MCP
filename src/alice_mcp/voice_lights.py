@@ -31,7 +31,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "0cb0f4cf2ff4f7d564f037935696671ba5cd5c5cc247db56a646da4829b90454"
+LIGHTS_SHA256 = "4f1fece14fcd047e08b78a6cde7c19feab39b5e850ec447a44e3536c4963dafc"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -46,7 +46,8 @@ NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
 # What she does, the most important first, with what the display shows meanwhile.
 LISTENS, SPEAKS, THINKS, RINGS = "alice_listening", "alice_speaking", "alice_thinking", "timer"
 OUT = "alice_listening_out"  # Nobody has said anything.
-EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: ""}
+HERS = "alice"  # What Alice draws by herself meanwhile, but in cyan.
+EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: "", HERS: ""}
 # Numbers of animations: those with a meaning for the station's program, the effects and the skies.
 VOICE, PASSED, FIRST, SKIES, DRAWING = 1, 2, 3, 10, 31
 LATER = 1 << 24  # Then a scene begins in a moment, unless another one comes.
@@ -373,7 +374,9 @@ class Lights:
         stock = []
         for number, (effect, name) in enumerate(EFFECTS.items(), FIRST):
             for output, (_, folder, leds) in enumerate(outputs):
-                if (text := found.get(f"{folder}/{effect}.led")) is not None:
+                if effect == HERS:  # Dark until she does.
+                    stock.append(_packed(number, output, (0, [(1000, bytes(3 * leds))])))
+                elif (text := found.get(f"{folder}/{effect}.led")) is not None:
                     animation = rendered(text.decode(), leds, effect != RINGS)
                     if effect == THINKS and self.pro and output == RING:
                         # shortcut: this dark lasts at least 0.2 s, longer was not measured; do

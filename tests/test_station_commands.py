@@ -344,10 +344,13 @@ def test_alice_falls_silent_only_if_she_is_busy(house: House, hub: Any) -> None:
     assert sc.interrupt(house.controller, "kitchen", hub.url)
     (house.path / "maind.log.1").unlink()  # Whoever knows that she is busy need not look.
     assert sc.interrupt(house.controller, "kitchen", hub.url, sure=True)
+    # «Стоп» would end the music of a Mini 1, too, but «ничего» may answer a question of hers.
+    assert sc.interrupt(house.controller, "kitchen", hub.url, sure=True, music=False)
     if house.station.model == sc.MINI1:
-        assert typed.read_text().splitlines() == ["--send-text ничего"] * 5 and not hub.asked
+        assert typed.read_text().splitlines() == [
+            *["--send-text ничего"] * 5, "--send-text стоп"] and not hub.asked
     else:
-        assert hub.asked == [for_alice(command="sendText", text="стоп")] * 5
+        assert hub.asked == [for_alice(command="sendText", text="стоп")] * 6
 
 
 def test_music_goes_on_only_if_it_has_paused_for_her(keyed: House, hub: Any) -> None:

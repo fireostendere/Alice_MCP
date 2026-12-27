@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 import test_answers as log
 
-from alice_mcp import loudness, owners, reminders, whispers
+from alice_mcp import answers, loudness, owners, reminders, whispers
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 
@@ -184,10 +184,13 @@ class Room:
         self.level = 4.0
         self.ducks = False  # Whether the music there becomes softer without her voice.
         self.music: list[str] = []  # What happened to it, and what Alice was told.
-        # What she answers to which request, "" for never; any other she only does. While nobody
-        # hears her the station's log is here.
+        # What she answers to which request, "" if it never comes and "…" if she only thinks; any
+        # other she only does. While nobody hears her the station's log is here.
         self.answers: dict[str, str] = {}
+        self.last = ""  # That is what she repeats.
         self.journal: queue.SimpleQueue[bytes] | None = None
+        self.refuses = 0  # So many requests do not get through: the link's key is too old.
+        self.plays = False  # Whether something does while she answers.
         self.opened = threading.Semaphore(0)
         self.ring: list[str] = []  # What happened to the light of listening,
         self.mouth: list[str] = []  # to that of speaking,
@@ -223,9 +226,9 @@ class Room:
         self.music.append("pauses" if paused is None else "goes on")
 
     def interrupt(self, controller: Any, station_id: str, relay: str, *,
-                  sure: bool = False) -> bool:
+                  sure: bool = False, music: bool = True) -> bool:
         assert (station_id, relay) == ("kitchen", "http://hub/webhook")
-        self.music.append("alice falls silent")
+        self.music.append("alice falls silent" + " beside music" * (sure and music))
         if sure:
             assert self.journal is not None, "she was heard"
             self.journal.put((log.came(*log.STOPPED) + log.state("IDLE")).encode())
@@ -243,11 +246,20 @@ class Room:
     def ask(self, controller: Any, station_id: str, request: str, relay: str) -> dict[str, Any]:
         assert self.journal is not None, "she would be heard"
         result = self.say(controller, station_id, request, relay)
-        words = self.answers.get(request)
-        plays = words == "Включаю"
-        text = log.state("BUSY") + (
-            "" if words == "" else log.came("alice_response") if words is None else
-            log.came(*(log.MUSIC if plays else log.SPOKEN)) + log.state("SPEAKING", words))
+        if self.refuses:
+            self.refuses -= 1
+            self.journal.put(log.linked(refused=True).encode())
+            return result
+        words = self.last if request == "повтори" else self.answers.get(request)
+        self.last, plays = words or "", words == "Включаю"
+        text = "" if words == "" else (
+            log.line("routeDirective (xx1)alice_request.TEXT_INPUT via AliceCapability")
+            + log.state("BUSY")) + (
+            "" if words == "…" else log.came("alice_response") if words is None else
+            log.came(*log.STREAMED) + log.grown(len(words.encode()), True) + log.state("SPEAKING")
+            if len(words) > 60 and request != "повтори" else
+            log.came(*(log.MUSIC if plays else log.SPOKEN), plays=self.plays)
+            + log.state("SPEAKING", words))
         self.journal.put((text + log.state("IDLE") * plays).encode())
         return result
 
@@ -2330,6 +2342,73 @@ def test_what_alice_answers_is_said_here_while_nobody_hears_her(
     assert "+1" not in capfd.readouterr().err
 
 
+LONG = "Байкал — самое глубокое озеро на Земле, его глубина больше тысячи шестисот метров."
+
+
+def test_words_that_the_log_hides_are_said_once_alice_has_repeated_them(
+    room: Room, device: sat.Satellite,
+) -> None:
+    device.refers, room.answers = True, {"расскажи про байкал": LONG}
+    device.refer("расскажи про байкал", "Нет.", device.hush)
+    room.speaks(1)
+    assert len(room.played[0][1]) == len(LONG) * 320
+    assert [each for each in room.music if each != "goes on"] == [
+        "pauses", "alice falls silent", "расскажи про байкал",
+        "alice falls silent", "повтори", "alice falls silent"]
+
+
+def test_a_request_that_the_station_has_refused_is_asked_again(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    device.refers, room.answers = True, {"сколько будет": "Два"}
+    room.refuses = 1
+    device.refer("сколько будет", "Нет.", device.hush)
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Два") * 320
+    assert room.music.count("сколько будет") == 2
+    room.refuses = 9  # But not for ever, and nobody waits for what has never come.
+    monkeypatch.setattr(sat, "ARRIVES_S", 0.2)
+    monkeypatch.setattr(answers, "ENDS_S", 0.2)
+    room.music.clear()
+    began = time.monotonic()
+    device.refer("сколько будет", "Нет.", device.hush)
+    room.speaks(2)
+    assert room.music.count("сколько будет") == 2 and time.monotonic() - began < 5
+    assert len(room.played[1][1]) == len("Нет.") * 320
+
+
+def test_at_the_end_of_a_game_alices_last_word_is_said_here(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    device.refers, device.model = True, "station-mini3"
+    listening(room, hub)
+    device.mind.put("on")
+    room.makes_way("pauses", "alice falls silent")
+    hub.send("transcript", {"text": "пауза"})  # Mostly she has nothing to say to that.
+    room.makes_way("пауза")
+    room.answers, room.lasts = {"стоп": "Будет скучно — обращайтесь."}, 0.2
+    hub.send("transcript", {"text": "хватит"})
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Будет скучно — обращайтесь.") * 320
+    # Whatever still plays there makes way for this.
+    room.makes_way("стоп", "alice falls silent", "pauses", "alice falls silent", "goes on")
+    room.answers = {"стоп": ""}  # If it does not get there, nobody waits for that for long.
+    monkeypatch.setattr(sat, "ARRIVES_S", 0.2)
+    began = time.monotonic()
+    device.obey("stop", None)
+    assert time.monotonic() - began < 1
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_the_music_of_a_mini_1_goes_on_when_alice_ends(
+    room: Room, device: sat.Satellite, beside: bool,
+) -> None:
+    device.refers, device.model = True, "station-mini"
+    room.answers, room.plays = {"сколько будет": "Два"}, beside
+    device.refer("сколько будет", "Нет.", device.hush)
+    assert room.music[3:4] == ["alice falls silent" + " beside music" * beside]
+
+
 def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
@@ -2346,8 +2425,11 @@ def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(
         device.replying = False  # Another phrase, after her name.
         unknown(hub, "погода")
         replies(hub, "хватит")
-        room.speaks(4)
-        room.obeys(("kitchen", "погода", "http://hub/webhook"))
+        room.speaks(4)  # She is told that, too.
+        room.obeys(*(("kitchen", said, "http://hub/webhook") for said in ("погода", "хватит")))
+        deadline = time.monotonic() + 5
+        while device.referring.locked() and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert not device.referring.locked()
     device.mind.put("off")
     assert room.mind[-1] == "again"
@@ -2375,7 +2457,7 @@ def test_what_alice_answers_to_a_command_is_said_here_too(
 def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     room: Room, device: sat.Satellite, monkeypatch: Any, model: str,
 ) -> None:
-    room.answers, device.model = {"сколько будет": ""}, model
+    room.answers, device.model = {"сколько будет": "" if model == "station-mini" else "…"}, model
     asked = threading.Thread(target=device.refer, args=("сколько будет", "Нет.", device.hush))
     asked.start()
     room.obeys(("kitchen", "сколько будет", "http://hub/webhook"))
@@ -2386,7 +2468,8 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     if room.journal is not None:
         room.journal.put((log.came(*log.SPOKEN) + log.state("SPEAKING", "Два")).encode())
     asked.join(5)
-    assert "alice falls silent" in room.music and room.played == []
+    assert "alice falls silent" + " beside music" * (model == "station-mini3") in room.music
+    assert room.played == []
     monkeypatch.setattr(sat, "ALICE_S", 0.2)  # And if she never answers:
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(1)

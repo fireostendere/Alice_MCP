@@ -280,12 +280,14 @@ def ask(controller: Controller, station_id: str, request: str, relay: str = "") 
     return {"outcome": "sent"}
 
 
-def interrupt(controller: Controller, station_id: str, relay: str, *, sure: bool = False) -> bool:
+def interrupt(controller: Controller, station_id: str, relay: str, *, sure: bool = False,
+              music: bool = True) -> bool:
     """What the station's own Alice says ends, and what she listens for after it, as at her own
-    name. Whether there was any of that, unless the caller is `sure` of it."""
+    name. Whether there was any of that, unless the caller is `sure` of it. On a Mini 1 `music`
+    that plays meanwhile goes on."""
     station = _allowed(controller, station_id)
-    # On a Mini 1 the music goes on, which «стоп» would end; to this she says nothing there.
-    words = "ничего" if station.model == MINI1 else WORDS["stop"]
+    # «Стоп» would end that, too. But if she has just asked something, this is a reply to it.
+    words = "ничего" if station.model == MINI1 and music else WORDS["stop"]
     if not sure:
         result = _run(controller, station, "hush", words=words if station.model == MINI1 else "")
         if result["outcome"] != "busy":

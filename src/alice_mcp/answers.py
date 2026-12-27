@@ -2,8 +2,10 @@
 
 On all three models that notes, 0.05-0.3 s before the first sound, the words of an answer, whole
 or growing while they are still being made; before them all that it was told to do for this
-request, and after them what Alice does. So «Вега» says these words herself, and nobody hears
-Alice (docs/SMART_HOME.md). They stay in RAM and are never logged.
+request, and after them what Alice does. Of words that grow a Mini 3 and a Mini 3 Pro note no
+more than their size once they are longer than 100 bytes; what she says at once is there as a
+whole, and that is how she repeats an answer. So «Вега» says these words herself, and nobody
+hears Alice (docs/SMART_HOME.md). They stay in RAM and are never logged.
 """
 
 from __future__ import annotations
@@ -15,17 +17,23 @@ from collections.abc import Callable
 
 # A typed request is answered: the names of all that the station does now, in their order. Else
 # what Alice does since.
-EVENTS = re.compile(rb"Completed \[?\(\w+\)alice_request\.TEXT_INPUT\S* \[?(\S*)[^\n]*\n"
-                    rb"|onAliceStateChanged: ([A-Z]+)")
-GROWS = re.compile(rb"Got AliceDeferred Response message: Text=(.*?), IsLast=([01]), ", re.DOTALL)
+EVENTS = re.compile(rb"Completed \[?\(\w+\)alice_request\.TEXT_INPUT\S* \[?(?P<does>\S*)"
+                    rb"(?P<beside>[^\n]*)\n|onAliceStateChanged: (?P<state>[A-Z]+)")
+GROWS = re.compile(rb"Got AliceDeferred Response message: Text(=(?P<text>.*?)|Size=\d+), "
+                   rb"IsLast=(?P<last>[01]), ", re.DOTALL)
 SPEAKS = re.compile(rb"onAliceStateChanged: SPEAKING[^\n]*?outputSpeech='(.*?)'\n", re.DOTALL)
 # What the station has answered without the cloud stands before all this, mostly without a word.
 LOCAL = re.compile(rb"Response directives=\[[^\]\n]*\]; outputSpeech=([^\n]*)\n")
+# The key of Home Assistant's link to the station was too old. What came with it is not done, and
+# the link begins anew by itself.
+REFUSED = re.compile(rb"Wrong client: Invalid token.*WebSocket Connection [^\n]*HomeAssistant",
+                     re.DOTALL)
 WORDS, STREAM = "tts_play_placeholder", "response_stream_start"
 AFTER_WORDS = {"response_stream_placeholder", "listen"}  # Nothing that has to be waited for.
 # She is idle for a moment between two requests, too, and before her words.
 SETTLED_S, NOTHING_S = 0.15, 1.0
-ENDS_S, SAYS_S = 5.0, 12.0  # She has fallen silent by then, or has said all of it.
+ENDS_S, SAYS_S = 3.0, 12.0  # She has fallen silent by then, or has said all of it.
+BEGINS_S = 1.0  # Mostly it takes 0.2 s from the text to the sound.
 # Marks for her own voice and for the eye.
 UNSPOKEN = re.compile(r"<[^<>]*>|\+(?=[аеёиоуыэюя])|[*_#`~|]", re.IGNORECASE)
 
@@ -36,7 +44,8 @@ class Answer:
     def __init__(self, journal: queue.SimpleQueue[bytes]) -> None:
         self.journal, self.log = journal, b""
         self.names: list[str] = []
-        self.text, self.whole = "", False  # Whether nothing more is to come.
+        self.text, self.whole = "", False  # Whether nothing more is to come,
+        self.hidden = self.music = False  # the log has only its size, something plays meanwhile.
         self.events: list[re.Match[bytes]] = []
         self.since = time.monotonic()  # When the last of them came.
 
@@ -57,23 +66,28 @@ class Answer:
         events = list(EVENTS.finditer(self.log))
         if len(events) > len(self.events):
             self.events, self.since = events, time.monotonic()
-        came = next((event for event in events if event[2] is None), None)
+        came = next((event for event in events if event["state"] is None), None)
         if self.whole or came is None:
             return
-        self.names = re.findall(r"\)([a-z_]+)", came[1].decode())
-        words, self.whole = b"", WORDS not in self.names
+        self.names = re.findall(r"\)([a-z_]+)", came["does"].decode())
+        self.music = b"CONTENT_CHANNEL=[" in came["beside"]
+        words, self.whole = b"", not {WORDS, STREAM} & set(self.names)
         if (said := LOCAL.search(self.log, 0, came.end())) or STREAM not in self.names and (
                 said := SPEAKS.search(self.log, came.end())):
             words, self.whole = said[1], True
-        for grown, last in [] if self.whole else GROWS.findall(self.log, came.end()):
-            words, self.whole = grown, last == b"1"
+        for grown in () if self.whole else GROWS.finditer(self.log, came.end()):
+            words, self.hidden = grown["text"] or b"", grown["text"] is None
+            self.whole = grown["last"] == b"1"
         self.text = " ".join(UNSPOKEN.sub("", words.decode("utf-8", "replace")).split())
 
-    def idle(self, seconds: float, place: int = 0) -> bool:
-        """For so long she has done nothing, after a request that came later than this place."""
-        return (time.monotonic() - self.since > seconds
-                and any(event[2] is None and event.start() >= place for event in self.events)
-                and self.events[-1][2] == b"IDLE")
+    @property
+    def arrived(self) -> bool:
+        return b"alice_request.TEXT_INPUT" in self.log
+
+    @property
+    def refused(self) -> bool:
+        """It has never come to Alice, and may be asked again."""
+        return not self.arrived and REFUSED.search(self.log) is not None
 
     @property
     def plays(self) -> bool:
@@ -82,7 +96,7 @@ class Answer:
 
     def told(self) -> bool:
         """Whether all of it is known."""
-        return self.whole or self.idle(NOTHING_S)
+        return self.whole or self._nothing()
 
     def over(self, end: Callable[[], object] | None) -> bool:
         """Until she is silent. `end` makes her so, unless there is none or something is still to
@@ -90,13 +104,31 @@ class Answer:
         after = self.names[self.names.index(WORDS) + 1:] if WORDS in self.names else self.names
         if end is None or self.whole and (self.plays or set(after) - AFTER_WORDS):
             return WORDS not in self.names or self.wait(self._said, SAYS_S)
+        if self.whole and WORDS in self.names:
+            # While she is silent «стоп» goes to Yandex, and «повтори» would repeat that.
+            self.wait(lambda: b"SPEAKING" in self._states(), BEGINS_S)
         place = len(self.log)
         end()
-        return (self.wait(lambda: self.idle(SETTLED_S, place), ENDS_S)
-                or self.wait(self._said, SAYS_S))
+        return (self.wait(lambda: self._ended(place), ENDS_S)
+                or bool(self.names) and self.wait(self._said, SAYS_S))
+
+    def _nothing(self) -> bool:
+        """She was asked and has fallen idle since, for so long already."""
+        return (bool(self.names) and self.events[-1]["state"] == b"IDLE"
+                and time.monotonic() - self.since > NOTHING_S)
+
+    def _ended(self, place: int) -> bool:
+        """The order that came later than this place was carried out, and she is idle since then or
+        was so before."""
+        states = [event["state"] for event in self.events if event["state"]]
+        return (any(event["state"] is None and event.start() >= place for event in self.events)
+                and states[-1:] in ([], [b"IDLE"]) and time.monotonic() - self.since > SETTLED_S)
 
     def _said(self) -> bool:
-        states = [event[2] for event in self.events]
-        states = states[states.index(None):] if None in states else []  # Since she was asked.
-        return self.idle(NOTHING_S) or b"SPEAKING" in states and states[-1] in {
-            b"IDLE", b"LISTENING"}
+        states = self._states()
+        return self._nothing() or b"SPEAKING" in states and states[-1] in {b"IDLE", b"LISTENING"}
+
+    def _states(self) -> list[bytes | None]:
+        """What she has done since she was asked."""
+        states = [event["state"] for event in self.events]
+        return states[states.index(None):] if None in states else []

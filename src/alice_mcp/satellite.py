@@ -140,6 +140,8 @@ WAITS = re.compile(r"\bчерез (?:\w+ ){0,3}(?:секунд|минут|час
 UNABLE = re.compile(r"Обращение не распознано|Нет (?:зоны|этажа|объект)|Отсутству[ею]т |Доступ к "
                     r"|Дублирование названий|Запросу соответствует|Функция не поддерживается")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
+ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew.
+REPEAT, REPEATS_S = "повтори", 5.0
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
 # What needs no name while she speaks or rings.
 QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "пауза": "stop", "тише": "quieter",
@@ -1023,53 +1025,76 @@ class Satellite(socketserver.ThreadingTCPServer):
                 asking.join()
                 if reply is None:
                     return
-                if not reply[0] or station_commands.understood(reply[0]) == ("stop", None):
+                # On the others she is told that, too: it may end a game of hers.
+                if not reply[0] or self.model == station_commands.MINI1 and (
+                        station_commands.understood(reply[0]) == ("stop", None)):
                     self.mind.put("off")
                     return
                 request, hush = reply[0], self.hush
 
     def consult(self, request: str, regret: str, hush: threading.Event,
-                words: queue.SimpleQueue[str]) -> None:
+                words: queue.SimpleQueue[str]) -> bool:
         """Alice answers this unheard. Her words are given back as soon as all of them are known,
-        and she ends: nobody needs to wait until she has said them."""
+        and she ends: nobody needs to wait until she has said them. False if she was not asked."""
+        text, here = regret, self.model == station_commands.MINI1
+        order = station_commands.understood(request)
+        ends = order in {("stop", None), ("pause", None)}
+        music = not ends and bool(order or SLEEPS.search(" ".join(_spoken(request))))
+
+        def asked(request: str, seconds: float, *, twice: bool = False) -> answers.Answer:
+            answer, began = answers.Answer(journal), time.monotonic()
+            self.log("asked alice", **station_commands.ask(
+                self.controller, self.station_id, request, self.relay))
+            # What has not reached a Mini 1 yet cannot be ended there.
+            if answer.wait(lambda: answer.arrived or answer.refused,
+                           seconds if here else ARRIVES_S) and not answer.refused:
+                answer.wait(lambda: answer.told() or hush.is_set() and bool(
+                    answer.names or not (here or music)), seconds)
+            self.log("alice answered" if answer.told() else "no answer from alice",
+                     does=answer.names, hidden=answer.hidden, refused=answer.refused,
+                     after_s=round(time.monotonic() - began, 1))
+            if twice or not answer.refused:
+                return answer
+            self.closing.wait(0.1)  # The new link is there, and Home Assistant knows it soon.
+            return asked(request, seconds, twice=True)
+
         def end() -> None:
             try:
-                station_commands.interrupt(self.controller, self.station_id, self.relay, sure=True)
+                station_commands.interrupt(self.controller, self.station_id, self.relay, sure=True,
+                                           music=answer.music or not answer.names)
             except Exception as error:
                 self.log("alice not interrupted", error=_reason(error))
 
-        text, here = regret, self.model == station_commands.MINI1
-        music = bool(SLEEPS.search(" ".join(_spoken(request)))
-                     or station_commands.understood(request))
         try:
             with self.voice.alone(ALONE_S) as journal:
                 if music:
                     self.mind.until = 0.0  # The light stays, but it must play for that.
                     self.hold(False)
-                answer, began = answers.Answer(journal), time.monotonic()
-                self.log("asked alice", **station_commands.ask(
-                    self.controller, self.station_id, request, self.relay))
-                # What has not reached a Mini 1 yet cannot be ended there.
-                told = answer.wait(lambda: answer.told() or hush.is_set() and bool(
-                    answer.names or not (here or music)), ALICE_S)
-                self.log("alice answered" if told else "no answer from alice", does=answer.names,
-                         after_s=round(time.monotonic() - began, 1))
-                if told:
+                answer = asked(request, ALICE_S)
+                if answer.hidden and not (music or hush.is_set()) and answer.over(end):
+                    answer = asked(REPEAT, REPEATS_S)  # That is in the log as a whole.
+                    text = answer.text or regret
+                elif answer.told():
                     text = "" if answer.plays else answer.text
                 if not answer.plays:
                     words.put(text)
-                # Elsewhere she ends with «стоп», and so would the music.
-                if not answer.over(None if answer.names and music and not here else end):
+                # Elsewhere she ends with «стоп», and so would the music. But that is what she was
+                # told if she is to end anyway.
+                if not answer.over(None if ends and not answer.names
+                                   or answer.names and music and not here else end):
                     self.log("alice may be heard")
                 if music and text and not hush.is_set():  # It makes way for these words again.
                     self.mind.put("on")
                     self.hold(True)
-            if answer.plays:
+            if answer.plays and not ends:
                 self.mind.until = 0.0
                 self.hold(False, ends=True)
         except Exception as error:
             self.log("alice not asked", error=_reason(error))
+            words.put(text)
+            return False
         words.put(text)
+        return True
 
     def attend(self, hub: _Connection) -> None:
         """In every pause the home's recognizer writes down what was said so far. A command as
@@ -1139,11 +1164,21 @@ class Satellite(socketserver.ThreadingTCPServer):
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""
         ends = order in {"pause", "stop"}
-        if (self.refers and order in station_commands.WORDS and not ends
-                and self.model != station_commands.MINI1):  # There she says nothing to these.
+        hers = (self.refers and order in station_commands.WORDS
+                and self.model != station_commands.MINI1)  # There she says nothing to these.
+        if hers and not ends:
             self.refer(station_commands.WORDS[order], "Не получилось.", self.hush)
             return
         self.mind.put("off")  # The ring is Quasar's, which shows the new volume there.
+        if hers:
+            words, hush = queue.SimpleQueue[str](), self.hush
+            with self.holding:
+                told = self.consult(station_commands.WORDS[order], "", hush, words)
+                if told:
+                    self.hold(False, ends=True)
+            if told:
+                self.say(words.get(), hush)  # At the end of a game she has a last word.
+                return
         if order in station_commands.WORDS:
             with self.holding:
                 if not ends:

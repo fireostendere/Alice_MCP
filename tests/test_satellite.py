@@ -448,6 +448,7 @@ def room(monkeypatch: Any) -> Room:
     monkeypatch.setattr(sat.station_commands, "ask", room.ask)
     monkeypatch.setattr(sat.station_commands, "music", room.pause)
     monkeypatch.setattr(sat.station_commands, "interrupt", room.interrupt)
+    monkeypatch.setattr(sat, "LINK_S", 60)
     return room
 
 
@@ -2537,6 +2538,23 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(1)
     assert len(room.played[0][1]) == len("Нет.") * 320
+
+
+def test_a_pause_that_may_have_been_refused_is_ordered_once_more(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "LINK_S", 0.2)
+    device.mind.put("on")
+    room.makes_way("pauses", "pauses")
+    device.hold(False)
+    room.makes_way("goes on")
+    device.mind.put("off")
+    time.sleep(sat.CALM_S + 0.1)
+    device.mind.put("on")
+    room.makes_way("pauses")
+    device.hold(False)  # That was a short one: the music is not to stop for good.
+    time.sleep(0.3)
+    room.makes_way("goes on")
 
 
 @pytest.mark.parametrize("model", ["station-mini", "station-mini3"])

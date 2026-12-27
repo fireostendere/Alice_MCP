@@ -540,7 +540,10 @@ own Alice. Nobody hears her: «Вега» says the answer in her own voice.
   size, once it is longer than 100 bytes: the weather, or all that a language model says. Then Alice
   is ended as soon as she begins, and told «повтори». What she repeats is in the log as a whole.
 - An order that comes to a Mini 3 or a Mini 3 Pro after a long time can be refused, for the key of
-  the link is too old. The station's log tells that, and Alice is asked once more.
+  the link is too old, and the link begins anew. So it is tried as soon as «Вега» hears her name,
+  with the integration's `ping`, which nobody sees or hears, and the music is told to pause once
+  more 0.8 s later. If a request is refused all the same, which the station's log tells, Alice is
+  asked again.
 - What sounds itself, like music, begins after Alice's unheard «включаю», and «Вега» says nothing to
   it. For the sound of rain the station is first told no more than to ask for what is to play, and
   that second answer is waited for. What is done without a word stays so. If Alice asks something,

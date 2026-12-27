@@ -149,7 +149,8 @@ WRITTEN = re.compile(
     r"|откуда|когда|почему|зачем|чем|чей|чья|как|как(?:ой|ая|ое|ие|ую)|сколько"
     r"|(?:расскажи|объясни)(?: мне)?(?: \w+)? (?:про|об?|обо|что|как|почему|зачем))\b")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
-ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew.
+ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew:
+LINK_S = 0.8  # Home Assistant knows by then what plays there.
 AFTER_S = 2.0  # Her light after «стоп» begins 0.1-0.5 s later and goes on for 1.1 s.
 REPEAT, REPEATS_S = "повтори", 5.0
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
@@ -683,11 +684,21 @@ class Satellite(socketserver.ThreadingTCPServer):
                     station_commands.music(
                         self.controller, self.station_id, self.relay,
                         None if held is None else time.monotonic() - held + 0.5)
+                    if on:
+                        again = threading.Timer(LINK_S, self.pause, (self.held,))
+                        again.daemon = True
+                        again.start()
                 if on and self.refers and station_commands.interrupt(
                         self.controller, self.station_id, self.relay):
                     self.log("interrupted alice")
             except Exception as error:
                 self.log("music not changed", error=_reason(error))
+
+    def pause(self, held: float) -> None:
+        """Once more, for the first order may have been refused. What has paused stays so."""
+        with self.holding, contextlib.suppress(Exception):
+            if self.held == held:
+                station_commands.music(self.controller, self.station_id, self.relay)
 
     def unlit(self) -> float:
         """For how long no effect of the ring has been on, less than 0 while one is."""

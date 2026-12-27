@@ -360,6 +360,7 @@ def test_music_goes_on_only_if_it_has_paused_for_her(keyed: House, hub: Any) -> 
     assert hub.asked == [
         {"station": "kitchen", "action": "media_player.media_pause", "data": {},
          "state": "playing"},
+        for_alice(command="ping"),  # Now it shows whether the key of the link is too old.
         {"station": "kitchen", "action": "media_player.media_play", "data": {},
          "state": "paused", "within": 7.3}]
     keyed.controls["allowed_actions"] = ["alice.ask"]

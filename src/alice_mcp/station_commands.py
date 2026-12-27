@@ -316,6 +316,9 @@ def music(controller: Controller, station_id: str, relay: str,
         return
     if paused is None:
         _hub(relay, station_id, {}, "media_player.media_pause", state="playing")
+        # The first order after a long time is refused, and the link begins anew then: better now
+        # than when Alice is asked something.
+        _hub(relay, station_id, {"command": "ping"})
     else:
         _hub(relay, station_id, {}, "media_player.media_play", state="paused",
              within=round(paused, 1))

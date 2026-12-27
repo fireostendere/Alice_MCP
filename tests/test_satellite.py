@@ -8,6 +8,7 @@ import email.message
 import io
 import json
 import os
+import queue
 import socket
 import sys
 import threading
@@ -24,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import test_answers as log
 
 from alice_mcp import loudness, owners, reminders, whispers
 from alice_mcp import satellite as sat
@@ -182,6 +184,10 @@ class Room:
         self.level = 4.0
         self.ducks = False  # Whether the music there becomes softer without her voice.
         self.music: list[str] = []  # What happened to it, and what Alice was told.
+        # What she answers to which request, "" for never; any other she only does. While nobody
+        # hears her the station's log is here.
+        self.answers: dict[str, str] = {}
+        self.journal: queue.SimpleQueue[bytes] | None = None
         self.opened = threading.Semaphore(0)
         self.ring: list[str] = []  # What happened to the light of listening,
         self.mouth: list[str] = []  # to that of speaking,
@@ -216,10 +222,34 @@ class Room:
         assert paused is None or 0.5 < paused < 10
         self.music.append("pauses" if paused is None else "goes on")
 
-    def interrupt(self, controller: Any, station_id: str, relay: str) -> bool:
+    def interrupt(self, controller: Any, station_id: str, relay: str, *,
+                  sure: bool = False) -> bool:
         assert (station_id, relay) == ("kitchen", "http://hub/webhook")
         self.music.append("alice falls silent")
+        if sure:
+            assert self.journal is not None, "she was heard"
+            self.journal.put((log.came(*log.STOPPED) + log.state("IDLE")).encode())
         return True
+
+    @contextlib.contextmanager
+    def alone(self, seconds: int) -> Iterator[queue.SimpleQueue[bytes]]:
+        assert self.journal is None and seconds >= sat.ALICE_S
+        self.journal = queue.SimpleQueue()
+        try:
+            yield self.journal
+        finally:
+            self.journal = None
+
+    def ask(self, controller: Any, station_id: str, request: str, relay: str) -> dict[str, Any]:
+        assert self.journal is not None, "she would be heard"
+        result = self.say(controller, station_id, request, relay)
+        words = self.answers.get(request)
+        plays = words == "Включаю"
+        text = log.state("BUSY") + (
+            "" if words == "" else log.came("alice_response") if words is None else
+            log.came(*(log.MUSIC if plays else log.SPOKEN)) + log.state("SPEAKING", words))
+        self.journal.put((text + log.state("IDLE") * plays).encode())
+        return result
 
     def makes_way(self, *music: str) -> None:
         """Exactly this happened to the music since the last time, in this order."""
@@ -385,7 +415,7 @@ def room(monkeypatch: Any) -> Room:
     monkeypatch.setattr(sat.vi, "ready", room.light)
     monkeypatch.setattr(sat.station_commands, "volume", room.volume)
     monkeypatch.setattr(sat.station_commands, "say", room.say)
-    monkeypatch.setattr(sat.station_commands, "ask", room.say)
+    monkeypatch.setattr(sat.station_commands, "ask", room.ask)
     monkeypatch.setattr(sat.station_commands, "music", room.pause)
     monkeypatch.setattr(sat.station_commands, "interrupt", room.interrupt)
     return room
@@ -1479,7 +1509,7 @@ def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
     assert lights.shown == [("4°", "cloudy"), None, ("shy", ""), ("07:00", "")]
     hub.send("transcript", {"text": "выключи музыку через час"})
     room.obeys(("kitchen", "выключи музыку через час", "http://hub/webhook"))
-    assert "thinking linger" in lights.did
+    assert lights.did[-1] == "thinking off"
     device.blink()  # Quasar's own drawing is noticed there.
     assert lights.did[-1] != "speaking on"
     room.shows()  # Nothing of all this was asked of the other lights.
@@ -2165,8 +2195,8 @@ def passed_on(device: sat.Satellite, hub: Hub, words: str, answer: str) -> None:
 
 
 @pytest.mark.parametrize("two, passes, told", [
-    ("поставь лайк и сделай громче", [], ["like", "louder"]),
-    # What only Alice can do comes last: she would talk at the same time.
+    ("поставь лайк и сделай громче", [], ["лайк", "louder"]),
+    # What only Alice can do comes last: it takes longest.
     ("Включи музыку и сделай громкость 2.", [("Включи музыку", "Обращение не распознано")],
      [2, "Включи музыку"]),
     ("включи джаз и закажи такси и расскажи сказку",
@@ -2268,23 +2298,99 @@ def test_what_answers_her_question_keeps_its_yes(device: sat.Satellite) -> None:
     assert device.asks(said) == "Да, Белград"
 
 
-def test_the_ring_thinks_on_until_alice_begins_to_answer(
-    room: Room, device: sat.Satellite, monkeypatch: pytest.MonkeyPatch,
+def unknown(hub: Hub, request: str) -> None:
+    """The hub does not know what to do about this."""
+    hub.send("transcript", {"text": request})
+    hub.send("synthesize", {"text": UNKNOWN, "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    while (kind := hub.read()[0]) != "played":
+        assert kind == "audio-chunk"
+
+
+def test_what_alice_answers_is_said_here_while_nobody_hears_her(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
 ) -> None:
-    monkeypatch.setattr(sat.station_commands, "ask",
-                        lambda *_: {"outcome": "sent", "answers_s": 1.0})
-    room.shows("ready", thinking=True)
+    device.refers, weather = True, "Сейчас +1, сегодня от +1 до +6."
+    room.answers = {"погода в белграде": weather, "включи джаз": "Включаю", "сколько будет": ""}
+    listening(room, hub)
     device.mind.put("on")
-    room.shows("on", thinking=True)
-    asked = threading.Thread(target=device.refer, args=("включи джаз", "", device.hush))
+    room.makes_way("pauses", "alice falls silent")
+    unknown(hub, "погода в белграде")
+    room.speaks(1)
+    assert [(rate, len(pcm)) for rate, pcm in room.played] == [(16000, len(weather) * 320)]
+    room.shows("ready", "on", "again", thinking=True)  # From the request on until she speaks.
+    # The music waits until all of that is over.
+    room.makes_way("погода в белграде", "alice falls silent", "goes on")
+    unknown(hub, "включи джаз")  # That sounds itself, and what was there does not come back.
+    room.makes_way("pauses", "alice falls silent", "включи джаз")
+    room.shows("on", "again", thinking=True)
+    time.sleep(sat.CALM_S + 0.1)
+    room.makes_way()
+    room.speaks(1)
+    assert "+1" not in capfd.readouterr().err
+
+
+def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.refers = True
+    room.answers = {"погода": "В каком городе?", "нет": "Тогда в другом?", "в белграде": "Дождь."}
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        unknown(hub, "погода")
+        replies(hub, "нет")
+        replies(hub, "в белграде")
+        room.speaks(3)
+        room.obeys(*(("kitchen", said, "http://hub/webhook")
+                     for said in ("погода", "нет", "в белграде")))
+        device.replying = False  # Another phrase, after her name.
+        unknown(hub, "погода")
+        replies(hub, "хватит")
+        room.speaks(4)
+        room.obeys(("kitchen", "погода", "http://hub/webhook"))
+        assert not device.referring.locked()
+    device.mind.put("off")
+    assert room.mind[-1] == "again"
+
+
+def test_what_alice_answers_to_a_command_is_said_here_too(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.refers, device.model = True, "station-mini3"
+    room.answers = {"лайк": "Запомнила."}
+    listening(room, hub)
+    device.mind.put("on")
+    room.makes_way("pauses", "alice falls silent")
+    hub.send("transcript", {"text": "лайк"})
+    # That is about what plays, so it plays, and «стоп» would end that, too.
+    room.makes_way("goes on", "лайк")
+    assert room.journal is not None
+    room.journal.put(log.state("IDLE").encode())
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Запомнила.") * 320
+    room.makes_way("pauses", "alice falls silent", "goes on")
+
+
+@pytest.mark.parametrize("model", ["station-mini", "station-mini3"])
+def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
+    room: Room, device: sat.Satellite, monkeypatch: Any, model: str,
+) -> None:
+    room.answers, device.model = {"сколько будет": ""}, model
+    asked = threading.Thread(target=device.refer, args=("сколько будет", "Нет.", device.hush))
     asked.start()
-    deadline = time.monotonic() + 0.8
-    while room.music[-1:] != ["goes on"] and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert room.music == ["pauses", "goes on"]  # Hers is not kept waiting.
-    room.shows(thinking=True)
-    asked.join()
-    room.shows("again", thinking=True)
+    room.obeys(("kitchen", "сколько будет", "http://hub/webhook"))
+    device.silence()
+    asked.join(0.5)
+    # What Yandex's cloud has not brought to a Mini 1 yet cannot be ended there.
+    assert asked.is_alive() is (model == "station-mini")
+    if room.journal is not None:
+        room.journal.put((log.came(*log.SPOKEN) + log.state("SPEAKING", "Два")).encode())
+    asked.join(5)
+    assert "alice falls silent" in room.music and room.played == []
+    monkeypatch.setattr(sat, "ALICE_S", 0.2)  # And if she never answers:
+    device.refer("сколько будет", "Нет.", device.hush)
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Нет.") * 320
 
 
 def test_her_name_ends_what_alice_says_but_not_what_she_is_asked_then(

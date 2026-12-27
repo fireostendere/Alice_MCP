@@ -18,7 +18,7 @@ import struct
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from alice_mcp import controls, loudness
@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "07e04ebb555ad7d65d0c4798c5e657615c48d957ec745ae7289b33930bd06ee5"
+PLAYER_SHA256 = "c6ccc88cd667653e808ae834551081a57f7cd353feb822e5a939debd8fb137c4"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -35,6 +35,7 @@ FRAME = 8192
 OPEN_S = 15.0  # Until the station has checked and loaded the player: mostly 1 s.
 LATE_S = 5.0  # A station that is silent for so long after the last sound is lost.
 STUCK_S = 0.2
+SILENT_S = 2.0  # Until the station says that nobody else is heard: mostly 0.02 s.
 # The sound library, where it is not the system's own, and the player's route to the card.
 OWN = {"station-mini": ("/system/vendor/quasar/libs/libasound.so.2", "own")}
 NOTES = frozenset({"playing", "hushed", "louder", "quieter"})
@@ -128,6 +129,9 @@ class Voice:
         self.hush: threading.Event | None = None  # Belongs to what plays now.
         self.told: Callable[[str], None] = lambda note: None
         self.sounded = False
+        # What `alone` waits for, and the station's log since then.
+        self.silent: queue.SimpleQueue[queue.SimpleQueue[bytes]] = queue.SimpleQueue()
+        self.journal: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         # The mixer's value there, the one that is usual, when somebody last changed it, and its
         # value for what plays now if that has one of its own.
         self.level: int | None = None
@@ -222,6 +226,29 @@ class Voice:
                 self._send(b"D", on)
         return True
 
+    @contextlib.contextmanager
+    def alone(self, seconds: int) -> Iterator[queue.SimpleQueue[bytes]]:
+        """Meanwhile nobody else is heard on the station, for so long at most, and what its program
+        writes into its log comes here. Where the volume is that of the card, she would not be
+        heard either: there she speaks after this."""
+        station = self._permitted()
+        if self._most(station) is None:
+            raise SafetyError("The volume of this station may not be changed")
+        self.keep()
+        with (contextlib.nullcontext() if "own" in OWN.get(station.model, ())
+              else self.controller.execution_lock(self.station_id)):
+            self.silent = silent = queue.SimpleQueue[queue.SimpleQueue[bytes]]()
+            try:
+                self._send(b"S", seconds)
+                try:
+                    journal = silent.get(timeout=SILENT_S)
+                except queue.Empty:
+                    raise SafetyError("The station did not fall silent") from None
+                yield journal
+            finally:
+                with contextlib.suppress(OSError):  # Then its player ends, and this with it.
+                    self._send(b"S")
+
     def _volume(self, station: Station, loud: Callable[[str, int], int],
                 ring: bool) -> int | None:
         """What a V says, None if this shall be as loud as the station is."""
@@ -308,6 +335,11 @@ class Voice:
                 self._changed(int(number))
             elif word == "loud":
                 self.mine = int(number)
+            elif word == "silent":
+                self.journal = queue.SimpleQueue()
+                self.silent.put(self.journal)
+            elif word == "log":
+                self.journal.put(process.stdout.read(int(number)))
             else:
                 ends.put(f"{word} {number}".strip())
         ends.put("lost")

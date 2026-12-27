@@ -300,8 +300,7 @@ def test_a_request_reaches_alice_in_the_words_it_was_said_in(house: House, hub: 
     for said, sent in [("92 евро — сколько в рублях?", "92 евро — сколько в рублях?"),
                        ("+7 что за код", "+7 что за код"), ("громче", "громче"),
                        (' включи "Чайф"\\\n', "включи Чайф")]:
-        assert sc.ask(house.controller, "kitchen", said, hub.url) == {
-            "outcome": "sent", "answers_s": sc.ANSWERS_S[house.station.model]}
+        assert sc.ask(house.controller, "kitchen", said, hub.url) == {"outcome": "sent"}
         if house.station.model == sc.MINI1:
             assert hub.asked[-1] == {
                 "station": "kitchen", "action": "media_player.play_media",
@@ -343,10 +342,12 @@ def test_alice_falls_silent_only_if_she_is_busy(house: House, hub: Any) -> None:
         assert sc.interrupt(house.controller, "kitchen", hub.url) is busy, state
     log.rename(house.path / "maind.log.1")  # Rotated while she thinks.
     assert sc.interrupt(house.controller, "kitchen", hub.url)
+    (house.path / "maind.log.1").unlink()  # Whoever knows that she is busy need not look.
+    assert sc.interrupt(house.controller, "kitchen", hub.url, sure=True)
     if house.station.model == sc.MINI1:
-        assert typed.read_text().splitlines() == ["--send-text ничего"] * 4 and not hub.asked
+        assert typed.read_text().splitlines() == ["--send-text ничего"] * 5 and not hub.asked
     else:
-        assert hub.asked == [for_alice(command="sendText", text="стоп")] * 4
+        assert hub.asked == [for_alice(command="sendText", text="стоп")] * 5
 
 
 def test_music_goes_on_only_if_it_has_paused_for_her(keyed: House, hub: Any) -> None:

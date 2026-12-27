@@ -27,7 +27,7 @@ SOURCE = Path(voice_player.__file__).parent / "native/voice_lights.c"
 NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
     "DEGREE", "DH", "DL", "DM"]
 RING, BUTTON, CLOCK = range(3)
-NEVER, LATER, YIELDS = 0xffff, 1 << 24, 2 << 24
+NEVER, LATER = 0xffff, 1 << 24
 
 
 def segments(text: str, level: int = 255, dot: bool = False) -> bytes:
@@ -83,6 +83,10 @@ class Station:
         for node, level in zip(self.nodes, levels, strict=True):
             with node.open("r+") as file:
                 file.write(f"{level}\n")
+
+    def draws(self, output: int, levels: bytes) -> None:
+        with (self.ring, self.button)[output].open("r+b", buffering=0) as file:
+            file.write(levels)
 
     def clock(self) -> bytes:
         return bytes(int(node.read_text().split()[0]) for node in self.nodes)
@@ -255,25 +259,42 @@ def test_quasar_shows_a_volume_and_alice_whatever_she_does(station: Station) -> 
     other = b"\xfe\xfe\x00" * 16
     station.learns(3, RING, [(20, mine), (20, other)])
     station.learns(3, CLOCK, [(20, segments("88:88")), (20, segments("8  8"))])
-    ours = {mine, other}
     station.hears("S", 0x030003)
     station.shows(RING, mine)
     station.quasar(segments("  40", 90))
-    station.ring.write_bytes(green)
+    station.draws(RING, green)
     began = time.monotonic()
     station.stays(RING, green.__eq__, 1)
     station.stays(CLOCK, segments("  40", 90).__eq__, 1)
-    station.ring.write_bytes(bytes(48))
+    station.draws(RING, bytes(48))
     station.quasar(segments(local(), 90))
     assert 2 < station.shows(RING, mine, 0.05) - began < 2.15
-    station.ring.write_bytes(purple)  # Alice, while nothing is said about her: a slip.
-    station.stays(RING, lambda there: there in ours | {purple}, 0.1)
-    assert station.sees(RING) in ours
-    station.hears("S", YIELDS)
-    station.stays(RING, ours.__contains__, 0.2)
-    station.ring.write_bytes(purple)
+    station.hears("S")
+    station.shows(RING, bytes(48))
+    station.draws(RING, purple)  # Alice, while nothing else is shown.
     station.stays(RING, purple.__eq__, 0.3)
     station.shows(CLOCK, Minute())
+
+
+def test_alices_light_is_drawn_over_at_once(station: Station) -> None:
+    """She answers there unheard, and her frames come as fast as her own ones."""
+    for output, size in (RING, 48), (BUTTON, 18):
+        station.learns(3, output, [(5000, b"\xff\xff\x00" * (size // 3))])
+    station.hears("S", 0x0303)
+    station.shows(BUTTON, b"\xff\xff\x00" * 6)
+    purple, seen, looks = 0, 0, 0
+    for frame in range(25):
+        light = bytes([0xff - frame, 0x0f, 0x33])
+        station.draws(RING, light * 16)
+        station.draws(BUTTON, light * 6)
+        late = time.monotonic() + 0.02
+        while time.monotonic() < late:
+            looks += 1
+            purple += station.sees(RING)[2] != 0
+            seen += station.sees(BUTTON)[2] != 0
+    assert purple < looks / 4 and seen < looks / 4
+    station.shows(RING, b"\xff\xff\x00" * 16, 0.05)
+    station.shows(BUTTON, b"\xff\xff\x00" * 6, 0.05)
 
 
 @pytest.mark.parametrize("number", ["  40", "30  "])
@@ -320,22 +341,13 @@ def test_what_alice_draws_stays_until_she_shows_the_time(station: Station) -> No
         station.shows(CLOCK, Minute())
 
 
-def test_alice_has_a_moment_to_begin(station: Station) -> None:
-    station.learns(3, RING, [(1000, b"\x07" * 48)])
-    station.hears("S", 3)
-    station.shows(RING, b"\x07" * 48)
-    station.hears("S", YIELDS)
-    station.stays(RING, (b"\x07" * 48).__eq__, 1.4)
-    station.shows(RING, bytes(48), 0.4)  # She has nothing to say.
-
-
 def test_what_quasar_puts_out_lights_again_at_once(station: Station) -> None:
     for output, size in (RING, 48), (BUTTON, 18):
         station.learns(3, output, [(20, b"\x07" * size)] * 2)
     station.hears("S", 0x0303)
     station.shows(RING, b"\x07" * 48)
-    station.button.write_bytes(bytes(18))
-    station.ring.write_bytes(bytes(48))
+    station.draws(BUTTON, bytes(18))
+    station.draws(RING, bytes(48))
     station.shows(RING, b"\x07" * 48, 0.2)
     station.shows(BUTTON, b"\x07" * 18, 0.2)
 
@@ -376,7 +388,6 @@ def test_without_its_files_it_says_so(program: Path, tmp_path: Path) -> None:
 
 
 CYAN = b"\xff\xff\x00"
-PURPLE = b"\xff\x0f\x33"
 # Made up: how bright each of the station's own patterns is, on all LEDs at once.
 BRIGHT = {vl.LISTENS: 0x80, vl.THINKS: 0x40, vl.SPEAKS: 0x60, vl.RINGS: 0x08}
 
@@ -537,19 +548,6 @@ def test_timers_and_alarms_stand_on_the_display(home: Home) -> None:
     home.keeps("отмени будильник")
 
 
-def test_alice_gets_the_lights_when_she_begins(home: Home) -> None:
-    home.wishes((vl.THINKS, "on"))
-    home.station.shows(home.output, cyan(0x40, home.leds))
-    home.wishes((vl.LISTENS, "linger"), (vl.THINKS, "linger"))
-    home.station.stays(home.output, cyan(0x40, home.leds).__eq__, 0.2)
-    home.wishes((vl.THINKS, "off"))  # She needs a little longer than usual.
-    home.station.stays(home.output, cyan(0x40, home.leds).__eq__, 0.3)
-    hers = PURPLE * home.leds
-    (home.station.ring if home.pro else home.station.button).write_bytes(hers)
-    home.station.stays(home.output, hers.__eq__, 0.5)
-    (home.station.ring if home.pro else home.station.button).write_bytes(bytes(len(hers)))
-
-
 def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     home: Home, monkeypatch: Any,
 ) -> None:
@@ -570,7 +568,7 @@ def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     assert (home.opened, len(home.failed)) == (2, 3)  # It broke, and may not begin again:
     assert "no standing authorization" in home.failed[-1]  # that is not tried over and over.
     home.station.ring.write_bytes(bytes(48))  # What a killed one leaves behind.
-    home.station.button.write_bytes(bytes(18))
+    home.station.draws(BUTTON, bytes(18))
     home.station.quasar(segments(local(), 90))
 
 
@@ -653,6 +651,10 @@ def test_a_voice_is_a_light_that_swells_with_each_syllable(home: Home) -> None:
     ("Сейчас 4 градуса, ясно. Сегодня от 1 до 5 градусов, дождь.", ("4°", "rain")),
     ("Сегодня от 1 до 5 градусов, ясно. Завтра от 2 до 6 градусов, ясно. Послезавтра от 0 до 3"
      " градусов, ясно.", None),  # A whole week is only told.
+    # In Alice's words:
+    ("Сейчас в Белграде +1, сегодня от +1 до +16, дождь.", ("1°", "rain")),
+    ("Завтра днём в Ростове-на-Дону от −5 до −1, ясно.", ("-1°", "clear")),
+    ("Сегодня 27 декабря, воскресенье.", None), ("Сейчас в Белграде 4 часа 46 минут.", None),
     ("В спальне 22 градуса.", None), ("Да, сегодня дождь днём.", None)])
 def test_the_weather_has_a_temperature_and_a_sky(answer: str, picture: Any) -> None:
     assert vl.weather(answer) == picture

@@ -12,11 +12,13 @@
  *     E 0      this was the end of it
  *     F 0      silence, now; what still comes of it is dropped
  *     D 1      on a Mini 1 all other programs become softer, until D 0
+ *     S secs   nobody is heard, but on a Mini 1 she is, until S 0 or for so long at most
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
  * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
  * the mixer's value at first and whenever somebody else has changed it, and loud and its value
- * when that of V is in force.
+ * when that of V is in force. After S it says silent, and until the end of that everything that
+ * Quasar writes into LOG: log, the number of bytes and, on the next line, these.
  *
  * The card is open only while something sounds. The end of the input ends the sound. It must
  * never be killed with the card open: the next sound of the station would not begin (see
@@ -35,6 +37,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -89,10 +92,13 @@ static unsigned channels;
 static long told = -1, wish = -1, instead, mine = -1, before; /* What V has set, and what was. */
 static double held; /* Until then nobody else changes it. */
 static bool others; /* Something sounded already. */
-static long turned = -1, low; /* The volume before D has turned the others down, and since. */
+static long turned = -1, low; /* The volume before the others were turned down, and since. */
+static bool softer; /* As D says. */
+static double alone; /* As S says: until then, 0 for not. */
+static bool watched; /* The kernel tells of every change of the volume. */
 
 static const char *journal;
-static int ear = -1;
+static int ear = -1, tap = -1; /* For the quick words, and for all of it. */
 static char line[4096];
 static size_t length;
 
@@ -163,17 +169,52 @@ static void set(long value) {
     ioctl(mixer, SNDRV_CTL_IOCTL_ELEM_WRITE, &volume);
 }
 
-/* 20 dB for all the others: hers is only her own share. On a Mini 3 the volume is that of the
- * card, and she would be softer, too. */
-static void duck(bool on) {
-    long value = level();
-    if (own && on && turned < 0 && value > 11) {
-        set(low = value - 11);
-        turned = value;
-    } else if (!on && turned >= 0) {
-        set(turned);
-        turned = -1;
+/* How loud all the others may be now: 20 dB softer, or not at all. Hers is only her own share. On
+ * a Mini 3 the volume is that of the card, and she would be softer, too. */
+static void settle(void) {
+    const long value = level();
+    if (value < 0) return;
+    low = alone > 0 ? 0 : softer && own && value > 11 ? value - 11 : value;
+    if (volume.value.integer.value[0] != low) set(low);
+    turned = low == value ? -1 : value;
+}
+
+/* What Quasar has written since the last time. When its log begins anew, the end of the old one
+ * comes first. */
+static void tell(void) {
+    static char part[8192];
+    struct stat here, there;
+    for (bool last = false;;) {
+        const ssize_t got = read(tap, part, sizeof part);
+        if (got > 0) {
+            dprintf(STDOUT_FILENO, "log %zd\n", got);
+            for (ssize_t at = 0, put; at < got; at += put)
+                if ((put = write(STDOUT_FILENO, part + at, (size_t)(got - at))) <= 0) return;
+        } else if (last) {
+            close(tap);
+            tap = open(journal, O_RDONLY | O_CLOEXEC);
+            last = false;
+        } else if (!stat(journal, &there) && !fstat(tap, &here) && here.st_ino != there.st_ino)
+            last = true;
+        else return;
     }
+}
+
+static void silence(unsigned seconds) {
+    int on = seconds > 0;
+    alone = on ? now() + seconds : 0;
+    if (tap >= 0) close(tap);
+    tap = on ? open(journal, O_RDONLY | O_CLOEXEC) : -1;
+    if (tap >= 0) lseek(tap, 0, SEEK_END);
+    watched = !ioctl(mixer, SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS, &on) && on;
+    settle();
+    if (on && level() >= 0 && !volume.value.integer.value[0]) say("silent");
+}
+
+/* A driver that never answers ends this program. The volume must not stay as it is. */
+static void stuck(int number) {
+    if (turned >= 0) set(turned);
+    _exit(number);
 }
 
 /* As softvol has it: 32 steps up to full, 60 dB. Level 3 if nobody knows the volume. */
@@ -296,7 +337,10 @@ static bool take(const unsigned char *data, size_t size) {
             wish = speaks ? (long)(number & ANY) : -1;
             instead = (long)(number >> 16);
             if (flows) loud();
-        } else if (head[0] == 'D') duck(number);
+        } else if (head[0] == 'D') {
+            softer = number;
+            settle();
+        } else if (head[0] == 'S') silence(number);
         else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
             if (speaks && head[0] != 'K') finish("cut");
             look();
@@ -431,16 +475,24 @@ int main(int argc, char **argv) {
         return 1;
     }
     journal = argv[1];
+    signal(SIGALRM, stuck);
     signal(SIGTERM, end);
     signal(SIGPIPE, SIG_IGN); /* Then its input ends, too. */
     find_volume();
     look();
     say("ready");
     for (double seen = now(); !over;) {
-        struct pollfd input = {STDIN_FILENO, POLLIN, 0};
-        alarm(30); /* A driver that never answers ends this program, and so the sound. */
-        int some = poll(&input, 1, speaks ? 10 : 10000);
-        if (some > 0) {
+        struct pollfd input[2] = {{STDIN_FILENO, POLLIN, 0}, {mixer, POLLIN, 0}};
+        char news[1024];
+        alarm(30);
+        poll(input, watched ? 2 : 1, speaks || alone > 0 ? 10 : 10000);
+        if (alone > 0) {
+            if (input[1].revents && read(mixer, news, sizeof news) < 0) watched = false;
+            settle(); /* Whoever sets it now gets that later. */
+            tell();
+            if (now() > alone) silence(0);
+        }
+        if (input[0].revents) {
             ssize_t got = read(STDIN_FILENO, buffer, sizeof buffer);
             if (got <= 0) break; /* The host is gone, */
             seen = now();
@@ -454,6 +506,7 @@ int main(int argc, char **argv) {
         if (mine >= 0 && now() < held && level() != mine) set(mine);
     }
     if (speaks) finish("cut");
-    duck(false);
+    softer = false;
+    silence(0);
     return 0;
 }

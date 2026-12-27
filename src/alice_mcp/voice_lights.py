@@ -31,7 +31,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "aa19adf87aaea67c8843dbb89929e4ed035206c924f2b9268b09e3226917cec7"
+LIGHTS_SHA256 = "36325d7d4901f505112dbae5bf1a64d3b57ab90b2d55dfee69efbc877872c616"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -49,9 +49,7 @@ OUT = "alice_listening_out"  # Nobody has said anything.
 EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: ""}
 # Numbers of animations: those with a meaning for the station's program, the effects and the skies.
 VOICE, PASSED, FIRST, SKIES, DRAWING = 1, 2, 3, 10, 31
-# When a scene begins: in a moment unless another one comes, or once Quasar draws there itself, at
-# the latest when Alice would have.
-LATER, YIELDS = 1 << 24, 2 << 24
+LATER = 1 << 24  # Then a scene begins in a moment, unless another one comes.
 NEVER = 0xffff
 ALIVE_S, RETRY_S = 2.0, 30.0  # As in satellite.py.
 STEP = 20  # Milliseconds of a frame.
@@ -93,10 +91,12 @@ LOUD, SOFT = (9, 12, 16, 13, 11, 11, 10), (4, 4, 5, 6, 6, 8, 7, 8, 9, 8, 9, 8)
 FALL = (-3, -4, -6, -7, -7, -8, -7, -6, -8, -6, -4, -5, -3, -4, -4)
 QUIET, NORMAL = 3000, 10000  # Samples: between them a syllable is soft.
 
+# In the hub's words or in Alice's: «Сейчас 4 градуса тепла», «Сегодня в Белграде от +1 до +6».
 WEATHER = re.compile(
     r"(?:сейчас|сегодня|завтра|послезавтра|в (?:понедельник|среду|четверг|пятницу|субботу"
-    r"|воскресенье)|во вторник)(?: ночью| утром| днём| вечером)? "
-    r"(?:от (-?\d+) до \+?(\d+)|(\d+)) градус\w*( мороза)?")
+    r"|воскресенье)|во вторник)(?: ночью| утром| дн[её]м| вечером)?(?: во? [^\d,.]+?)? "
+    r"(?:от ([+-]?\d+) до ([+-]?\d+)|([+-]?\d+))\b"
+    r"(?:(?<=[+-]\d)|(?<=[+-]\d\d)|(?= градус))(?: градус\w*( мороза)?)?")
 SKY = (("rain", "дожд|лив|морос|гроз"), ("cloudy", "облачн|пасмурн"), ("clear", "ясн"))
 PRAISE = re.compile(
     r"(?:(?:какая )?ты (?:очень |такая |просто |самая |у меня |у нас )*)?"
@@ -191,9 +191,9 @@ def drawing(what: str, pro: bool) -> Animation:
 
 
 def weather(answer: str) -> Picture | None:
-    """The temperature in the hub's answer about the weather, of a whole day the highest. A whole
-    week is only told."""
-    answer = answer.lower()
+    """The temperature in an answer about the weather, of a whole day the highest. A whole week is
+    only told."""
+    answer = answer.lower().replace("−", "-")
     if (said := WEATHER.match(answer)) is None or len(WEATHER.findall(answer)) > 2:
         return None
     low, high, one, frost = said.groups()
@@ -280,10 +280,6 @@ class Lights:
             self.lit[effect] = time.monotonic() + seconds
         elif item in {"off", "away"}:
             self.lit.pop(effect, None)
-        elif item == "linger" and self.scene == effect:  # Alice takes over, whenever she begins.
-            self._send(b"S", YIELDS)
-            self.lit.pop(effect, None)
-            self.scene = ""
 
     def _show(self) -> None:
         """The station is told what has changed."""

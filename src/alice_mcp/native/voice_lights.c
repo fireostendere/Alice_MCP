@@ -11,8 +11,7 @@
  *              frames, each its milliseconds (two bytes) and its levels
  *     S number these are drawn: ring, button and display in the three lower bytes, 0 for nothing.
  *              1 on the ring is the light of her voice, whose only frame is as bright as V says.
- *              The upper byte tells when: 0 now, 1 in a moment unless another S comes, 2 as soon as
- *              Quasar draws there, or if it does not
+ *              The upper byte tells when: 0 now, 1 in a moment unless another S comes
  *     P number the display shows this one first, whatever else is drawn. If it goes on for ever,
  *              it is over with what the ring shows
  *     V bytes  the levels of her voice, one for 20 ms; none: another answer begins
@@ -24,7 +23,8 @@
  * Output: ready.
  *
  * A new volume is shown by Quasar itself, for which everything else makes way. What Alice draws on
- * the display stays there until she puts the time back.
+ * the ring is drawn over at once while anything else is; on the display it stays there until she
+ * puts the time back.
  *
  * The end of the input, or a host that is silent for too long, ends the program and its drawings.
  */
@@ -53,7 +53,6 @@ enum {
     PAUSE = 100, OVER = 150, /* Of what Quasar writes to the display. */
     LOOK = 200, REPAIR = 500,
     SETTLE = 40, VOLUME = 2250, /* At the latest; before that, once the time is there again. */
-    GRACE = 1600, /* Alice begins 0.5 to 1.2 s after she was asked. */
     HERS = 10000, /* Longer than any part of her drawings stands still. */
     GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
     HOUR = 3600000, /* From 59:59 on the display counts down; the dot stands for a longer timer. */
@@ -73,7 +72,6 @@ static struct out {
 } outs[OUTS];
 static uint32_t next; /* What S has announced, */
 static int64_t limit = NEVER; /* and when it begins. */
-static bool yields;
 static int64_t hands, soon; /* Quasar shows the volume until then; there is something to do. */
 static unsigned char voice[1 << 14];
 static unsigned said;
@@ -84,6 +82,7 @@ static bool dot, passes, counting; /* The ring shows the timer; the display does
 /* The display. Quasar writes all of it, the middle dot last, but only for a new minute, a new
  * second of its own timer or the next step of a drawing, which may stand still for seconds. */
 static int leds[LEDS], notes = -1;
+static int strokes = -1; /* Somebody has written to the ring or the button. */
 static unsigned char lit[LEDS], seen[LEDS]; /* What is there, and what Quasar wrote last. */
 static bool sure, ours, off, hers, late, theirs; /* Quasar shows something else than the time. */
 static unsigned level = 10;
@@ -152,20 +151,22 @@ static void begin(uint32_t scene, int64_t t) {
     for (int i = RING; i <= CLOCK; i++) show(outs + i, scene >> 8 * i & 255, t);
     spoken = t;
     limit = NEVER;
-    yields = false;
 }
 
-/* Quasar has drawn on the ring: Alice, or the volume, which is never blue. Darkness and what is
- * left of her light are drawn over. */
-static void yield(const unsigned char *there, unsigned size, int64_t t) {
+/* Whether Quasar has drawn there since: Alice, or the volume, which is never blue. Darkness and her
+ * light are drawn over, on the button at once only the latter: the volume comes to the ring. */
+static void foreign(int i, int64_t t) {
+    struct out *o = outs + i;
+    unsigned char there[WIDE];
     unsigned blue = 0, other = 0;
-    for (unsigned i = 0; i < size; i++) {
-        if (i % 3 && there[i] > other) other = there[i];
-        if (i % 3 == 0 && there[i] > blue) blue = there[i];
+    if (t < hands || !o->number || !o->ours || o->unsure || alone(o, there)) return;
+    for (unsigned k = 0; k < o->size; k++) {
+        if (k % 3 && there[k] > other) other = there[k];
+        if (k % 3 == 0 && there[k] > blue) blue = there[k];
     }
-    outs[RING].unsure = outs[BUTTON].unsure = true;
-    if (yields && blue + other) begin(next, t);
-    else if (blue * 3 < other) away(t);
+    if (i == RING) outs[RING].unsure = outs[BUTTON].unsure = true;
+    else o->unsure = blue * 3 > other;
+    if (i == RING && blue * 3 < other) away(t);
 }
 
 static void dark(struct out *o) {
@@ -199,9 +200,9 @@ static void rest(struct out *o, int64_t t) {
     put(o, a->frames + (size_t)at * (o->size + 2) + 2);
 }
 
-static void forget(void) {
+static void forget(int file) {
     char text[1024];
-    while (read(notes, text, sizeof text) > 0) {}
+    while (read(file, text, sizeof text) > 0) {}
 }
 
 static void light(const unsigned char *levels) {
@@ -213,7 +214,7 @@ static void light(const unsigned char *levels) {
         if (pwrite(leds[i], text, (size_t)length, 0) < 0) return;
     }
     sure = true;
-    forget(); /* That was not Quasar. */
+    forget(notes); /* That was not Quasar. */
 }
 
 static void digits(unsigned char *levels, unsigned left, unsigned right) {
@@ -333,9 +334,8 @@ static void draw(int64_t t) {
     if (t >= due) due = 0;
     if (t >= limit) begin(next, t);
     by(limit);
-    unsigned char there[WIDE];
-    if (t >= hands && outs[RING].number && outs[RING].ours && !outs[RING].unsure &&
-        !alone(outs + RING, there)) yield(there, outs[RING].size, t);
+    foreign(RING, t);
+    foreign(BUTTON, t);
     if (t < hands) {
         by(hands);
         return;
@@ -364,7 +364,7 @@ static void draw(int64_t t) {
 /* Somebody else has written to the last LED of the display. */
 static void other(int64_t t) {
     const int64_t since = t - moved;
-    forget();
+    forget(notes);
     moved = t;
     sure = false;
     late = since < PAUSE;
@@ -395,8 +395,7 @@ static bool obey(unsigned char letter, uint32_t number, const unsigned char *dat
     if (letter == 'A') return keep(data, number);
     if (letter == 'S') {
         next = number;
-        yields = number >> 24 == 2;
-        limit = t + (yields ? GRACE : (number >> 24) * SETTLE);
+        limit = t + (number >> 24) * SETTLE;
     } else if (letter == 'P') show(outs + ONCE, number, t);
     else if (letter == 'V') {
         if (!number) said = 0;
@@ -440,11 +439,13 @@ static bool find(int argc, char **argv) {
         if ((leds[i] = open(path, O_RDWR | O_CLOEXEC)) < 0) return false;
     }
     notes = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    strokes = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (notes < 0 || inotify_add_watch(notes, path, IN_MODIFY) < 0) return false;
     for (int i = RING; i <= BUTTON && 2 * i + 3 < argc; i++) {
         const int size = atoi(argv[2 * i + 3]);
         outs[i].file = open(argv[2 * i + 2], O_RDWR | O_CLOEXEC);
-        if (size < 1 || size > WIDE || outs[i].file < 0) return false;
+        if (size < 1 || size > WIDE || outs[i].file < 0 ||
+            inotify_add_watch(strokes, argv[2 * i + 2], IN_MODIFY) < 0) return false;
         outs[i].size = (unsigned)size;
     }
     outs[CLOCK].size = outs[ONCE].size = LEDS;
@@ -467,12 +468,14 @@ int main(int argc, char **argv) {
     fflush(stdout);
     int64_t heard = now();
     while (!over) {
-        struct pollfd ready[2] = {{STDIN_FILENO, POLLIN, 0}, {notes, POLLIN, 0}};
+        struct pollfd ready[3] = {
+            {STDIN_FILENO, POLLIN, 0}, {notes, POLLIN, 0}, {strokes, POLLIN, 0}};
         draw(now());
         by(heard + SILENT);
         const int64_t wait = soon - now();
-        if (poll(ready, 2, wait > 0 ? (int)wait : 0) < 0) continue;
+        if (poll(ready, 3, wait > 0 ? (int)wait : 0) < 0) continue;
         const int64_t t = now();
+        if (ready[2].revents) forget(strokes);
         if (ready[1].revents) other(t);
         if (ready[0].revents) {
             if (!take(t)) break;

@@ -324,11 +324,11 @@ them without asking for them again. What another device sends there, like a phon
   everything else becomes 20 dB softer. On a Mini 3 and a Mini 3 Pro the volume is that of the
   amplifier, so she would be softer, too: there Home Assistant pauses what plays, through the
   webhook below, and lets it go on only if it has paused for her. After «пауза» or «стоп» it stays
-  paused, and Alice finds it as it was when a request is hers. Seen on a Mini 3 whose volume was
-  held at 0 meanwhile: the music paused 9–13 ms after the order and began again 0.6 s after the
-  other one; neither did anything when nothing had played. On a Mini 1 the volume was back at once
-  when the program had ended or its connection was cut. How far stock Alice turns her own music
-  down was not measured, and nobody has listened to this yet.
+  paused, and when Alice has been asked for other music it does not come back. Seen on a Mini 3
+  whose volume was held at 0 meanwhile: the music paused 9–13 ms after the order and began again 0.6
+  s after the other one; neither did anything when nothing had played. On a Mini 1 the volume was
+  back at once when the program had ended or its connection was cut. How far stock Alice turns her
+  own music down was not measured, and nobody has listened to this yet.
 - **Never kill a program that plays on a station.** All programs share one channel there (dmix),
   so she can speak while something else sounds, and what a killed one leaves behind mutes the next
   sound, stock Alice's too: seen on a real Mini 3 Pro for half an hour, and repeated with digital
@@ -413,8 +413,8 @@ Home Assistant's.
   person has heard it yet. Reminders, rings and announcements are never whispered.
 - **Two requests in one phrase** are cut at «и», «потом» or «затем» if both halves begin like
   requests, or if one verb is for two things or places. They are done in turn, but what only Alice
-  can do comes last, for she would talk at the same time; if that is both, she gets the phrase as
-  it was said. Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
+  can do comes last, for that takes longest; if that is both, she gets the phrase as it was said.
+  Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
@@ -501,9 +501,9 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
   «подмигни» she winks, glances around or looks happy, as it comes. She says a few words to that
   herself; elsewhere such phrases go to Home Assistant and Alice.
 - A new volume is shown by Quasar, for which all this makes way until the time is there again: 1.9 s
-  on a Mini 3 Pro, 2.2 s on a Mini 3. So it does for Alice as soon as she
-  begins to answer what «Вега» has handed over to her, 0.5–1.2 s after it. What she
-  draws on the display stays there until she puts the time back, a countdown of «Вега» or not.
+  on a Mini 3 Pro, 2.2 s on a Mini 3. What Alice draws on the ring or the button while «Вега» shows
+  something, as when she answers [there unheard](#what-nobody-at-home-can-answer), is drawn over at
+  once. On the display it stays until she puts the time back, a countdown of «Вега» or not.
 - One small program in the station's memory draws all this, beside Quasar and not through `led_util`.
   It ends with its connection or 15 s after the host's last word, and then leaves the lights dark and
   the time on the display. It needs `led.show`, `display.show` and the standing permission.
@@ -514,8 +514,23 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
 
 This program is asked first, then Home Assistant. With `--ask-alice` what neither of them
 understands, like «включи джаз», «закажи такси» or «кто такой Пушкин», goes as text to the station's
-own Alice, who answers there as if she had been asked:
+own Alice. Nobody hears her: «Вега» says the answer in her own voice.
 
+- **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
+  somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
+  on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station
+  has its own volume back then, or the one that somebody has set meanwhile: at the latest after
+  30 s, and also when the player has ended or its connection is gone.
+- **Her words are read in the log of the station's own program**, which has them 0.05–0.3 s before
+  her first sound, on all three models alike. They are kept nowhere and never logged here. As soon
+  as all of them are there «Вега» makes speech of them, and Alice is told to end.
+- What sounds itself, like music, begins after Alice's unheard «включаю», and «Вега» says nothing to
+  it. What is done without a word stays so. If Alice asks something, «Вега» asks it, and the reply
+  needs no name.
+- «Дальше», «лайк», «включи блютуз» and the like go the same way on a Mini 3 and a Mini 3 Pro, for
+  Alice may have something to say to them. On a Mini 1 they are typed, and she says nothing to that.
+- It needs `alice.ask` and the right to change the volume. Without them, or without an answer within
+  15 s, «Вега» speaks Home Assistant's sentence.
 - Give the stations an Assist pipeline of their own whose conversation agent is *Home Assistant*:
   it says within 0.05 s that it does not understand. A language model has something to say about
   everything, so with one as the agent nothing reaches Alice.
@@ -528,12 +543,11 @@ own Alice, who answers there as if she had been asked:
   does a Mini 1, but its Alice is asked through Yandex's cloud, as the integration does it for a
   station that it has no link to, and that takes at most 100 characters. Without the webhook
   `quasar_client` types them to her: then she does what she is told, but answers without a word.
-  If they cannot be handed over, «Вега» speaks Home Assistant's sentence after all.
 - Seen on 2026-12-24 in the logs of one station of each model, with the volume at zero: Alice began
   to answer 0.9 s after she was asked on the Mini 3 Pro, after 1.1 s on the Mini 3 and after 3 s on
-  the Mini 1, and then listened for 5 s for more, without her name. The ring thinks on until then.
-  In a rehearsal with the real Home Assistant and recognizer such requests were on their way
-  0.15–0.95 s after their last word. No person has tried it yet.
+  the Mini 1, and then listened for 5 s for more, without her name. In a rehearsal with the real
+  Home Assistant and recognizer such requests were on their way 0.15–0.95 s after their last word.
+  That «Вега» says the answer has run only in tests so far, and not on a station.
 - **«Вега» ends what Alice says or listens for**, as her own name does. Else both would answer what
   is said to «Вега» in those 5 s. The station's log tells whether Alice is busy; only then a word is
   typed to her, and the music is as before afterwards. With the volume at zero she stopped 0.4 s

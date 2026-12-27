@@ -45,8 +45,6 @@ WORDS = {"pause": "пауза", "stop": "стоп", "resume": "продолжи"
          "like": "лайк", "dislike": "дизлайк"}
 TYPED_MOST = 160  # Bytes that the pinned client takes,
 CLOUD_MOST = 100  # and characters that Yandex's cloud does.
-# So long after she was asked she begins to answer, as seen once on each model on 2026-12-24.
-ANSWERS_S = {MINI1: 2.7, "station-mini3": 0.9, "station-mini3-pro": 0.9}
 # How people say them, as the home's recognizer (GigaAM-v4) writes that, slips included.
 # «Да», «так», «га», «ка», «я» and «вау» are often all it hears of the end of «Вега».
 _EMPTY = {"пожалуйста", "вега", "vega", "ну", "а", "да", "так", "га", "ка", "я", "вау"}
@@ -269,32 +267,31 @@ def say(controller: Controller, station_id: str, order: str, relay: str = "") ->
 
 
 def ask(controller: Controller, station_id: str, request: str, relay: str = "") -> dict[str, Any]:
-    """This request to the station's own Alice, who answers it there as if she had heard it, and
-    after how many seconds. Without the `relay` a Mini 1 only does what it is told."""
+    """This request to the station's own Alice, who answers it there as if she had heard it.
+    Without the `relay` a Mini 1 only does what it is told."""
     words = " ".join(re.sub(r'[\x00-\x1f\x7f"\\]', " ", request).split())
     station = _allowed(controller, station_id, "alice.ask")
-    if station.model != MINI1:
-        sent = _tell(controller, station, words, relay)
-    elif not relay:
+    if station.model != MINI1 or not relay:
         return _tell(controller, station, words, relay)
-    elif len(words) > CLOUD_MOST:
+    if len(words) > CLOUD_MOST:
         raise SafetyError("Too long a request for this station")
-    else:
-        _hub(relay, station_id, {"media_content_type": "command", "media_content_id": words},
-             "media_player.play_media")
-        sent = {"outcome": "sent"}
-    return sent | {"answers_s": ANSWERS_S[station.model]}
+    _hub(relay, station_id, {"media_content_type": "command", "media_content_id": words},
+         "media_player.play_media")
+    return {"outcome": "sent"}
 
 
-def interrupt(controller: Controller, station_id: str, relay: str) -> bool:
+def interrupt(controller: Controller, station_id: str, relay: str, *, sure: bool = False) -> bool:
     """What the station's own Alice says ends, and what she listens for after it, as at her own
-    name. Whether there was any of that."""
+    name. Whether there was any of that, unless the caller is `sure` of it."""
     station = _allowed(controller, station_id)
     # On a Mini 1 the music goes on, which «стоп» would end; to this she says nothing there.
-    result = _run(controller, station, "hush", words="ничего" if station.model == MINI1 else "")
-    if result["outcome"] == "busy":
-        _hub(relay, station_id, {"command": "sendText", "text": WORDS["stop"]})
-    return result["outcome"] in {"busy", "sent"}
+    words = "ничего" if station.model == MINI1 else WORDS["stop"]
+    if not sure:
+        result = _run(controller, station, "hush", words=words if station.model == MINI1 else "")
+        if result["outcome"] != "busy":
+            return bool(result["outcome"] == "sent")
+    _tell(controller, station, words, relay)
+    return True
 
 
 def _tell(controller: Controller, station: Station, words: str, relay: str) -> dict[str, Any]:

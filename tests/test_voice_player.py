@@ -14,6 +14,7 @@ import threading
 import time
 from array import array
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -200,6 +201,16 @@ class Player:
         for at in range(0, len(pcm), 2048):
             self.hears("A", len(pcm[at:at + 2048]), pcm[at:at + 2048])
 
+    def passes_on(self, text: str) -> None:
+        """Exactly this from the station's log comes next, in one piece or more."""
+        got = b""
+        assert self.process.stdout is not None
+        while len(got) < len(text.encode()):
+            word, size = self.says().split()
+            assert word == "log"
+            got += self.process.stdout.read(int(size))
+        assert got.decode() == text
+
 
 @pytest.fixture
 def mixer(card: Card) -> Iterator[tuple[Path, Player]]:
@@ -323,6 +334,53 @@ def test_on_a_mini_1_she_and_the_others_have_a_volume_each(card: Card) -> None:
     assert player.process.stdin is not None
     player.process.stdin.close()  # The host is lost.
     assert player.process.wait(timeout=2) == 0 and volume.read_text() == "20  "
+
+
+@pytest.mark.parametrize("own, low", [((), 20), (("own",), 9)])
+def test_nobody_else_is_heard_for_a_while_and_the_stations_log_is_told_meanwhile(
+    card: Card, own: tuple[str, ...], low: int,
+) -> None:
+    volume = card.folder / "volume"
+    volume.write_text("24  ")
+    card.environment["LD_PRELOAD"] = str(card.library)
+    player = Player(card, *own, first="level 24")
+    assert player.says() == "ready"
+    player.hears("D", 1)
+    player.hears("S", 20)
+    assert player.says() == "silent" and volume.read_text() == "0   "
+    with card.log.open("a") as log:
+        for text in ("SPEAKING, 'Два\nсло", "ва'\n", "x" * 20000):
+            log.write(text)
+            log.flush()
+            player.passes_on(text)
+        log.write("the end of this one\n")
+        card.log.rename(card.folder / "maind.log.1")
+        card.log.write_text("another\n")
+    player.passes_on("the end of this one\nanother\n")
+    volume.write_text("20  ")  # Quasar has its own idea of it.
+    time.sleep(0.1)
+    assert volume.read_text() == "0   "
+    player.hears("K")
+    assert player.says() == "level 20"
+    if own:  # She has a volume of her own there.
+        player.hears("B", 22050)
+        player.sound(tone(0.3))
+        player.hears("E")
+        assert [player.says(), player.says()] == ["playing", "done"]
+        assert max(card.sound()) == pytest.approx(8000 * 10 ** (-12 * 1.875 / 20), rel=.02)
+    player.hears("S", 0)
+    time.sleep(0.1)
+    assert volume.read_text() == f"{low:<4}"
+    with card.log.open("a") as log:
+        log.write("nobody asks for this\n")
+    for ends in (lambda: player.hears("S", 0), lambda: time.sleep(1.1),
+                 player.process.terminate):  # However it ends.
+        player.hears("S", 1)
+        assert player.says() == "silent" and volume.read_text() == "0   "
+        ends()
+        time.sleep(0.1)
+        assert volume.read_text() == (f"{low:<4}" if player.process.poll() is None else "20  ")
+    assert player.process.wait(timeout=2) == 0
 
 
 @pytest.fixture
@@ -613,6 +671,48 @@ def test_who_sets_the_volume_by_hand_is_told_from_stock_alice(
     assert is_now(66, 10)
     voice.touched()  # Set to what it was before, but set.
     assert is_now(66, 299) and not is_now(66, 2)
+
+
+def test_what_the_station_writes_down_comes_while_nobody_else_is_heard(
+    voice: voice_player.Voice, card: Card, monkeypatch: Any,
+) -> None:
+    volume = card.folder / "volume"
+    volume.write_text("32  ")
+    monkeypatch.setenv("LD_PRELOAD", str(card.library))
+
+    def write(text: str) -> None:
+        with card.log.open("a") as log:
+            log.write(text)
+
+    answers = ThreadPoolExecutor(1)
+    for text in ("first ответ\n", "second\n"):
+        with voice.alone(20) as journal:
+            assert volume.read_text() == "0   "
+            write(text)
+            assert journal.get(timeout=5).decode() == text
+            # What is said now waits, and is not lost.
+            answer = answers.submit(voice.play, 22050, [tone(0.3)], threading.Event(),
+                                    lambda note: None)
+            time.sleep(0.3)
+            assert "default" not in card.notes()
+        assert answer.result(5)["playback_completed"] and volume.read_text() == "32  "
+        (card.folder / "notes").write_text("")
+        write("between\n")
+    voice.close()
+    monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library), "own")})
+    with voice.alone(20):  # Her own volume is another one there.
+        assert voice.play(22050, [tone(0.3)], threading.Event(),
+                          lambda note: None)["playback_completed"]
+        assert volume.read_text() == "0   "
+    allow(voice, allowed_actions=["speech.say"])
+    with pytest.raises(SafetyError, match="may not be changed"), voice.alone(20):
+        pass
+    allow(voice, allowed_actions=["speech.say", "quasar.volume"])
+    monkeypatch.setattr(voice_player, "SILENT_S", 0.2)
+    volume.unlink()  # There is no such control any more.
+    voice.close()
+    with pytest.raises(SafetyError, match="did not fall silent"), voice.alone(20):
+        pass
 
 
 def test_a_player_whose_host_is_gone_makes_way_for_the_next(

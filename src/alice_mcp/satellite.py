@@ -48,6 +48,7 @@ from typing import Any, ClassVar
 
 from alice_mcp import (
     alarms,
+    answers,
     later,
     local_tts,
     loudness,
@@ -138,6 +139,7 @@ WAITS = re.compile(r"\bчерез (?:\w+ ){0,3}(?:секунд|минут|час
 # How Home Assistant says that it knows no such request or no such thing: Alice may.
 UNABLE = re.compile(r"Обращение не распознано|Нет (?:зоны|этажа|объект)|Отсутству[ею]т |Доступ к "
                     r"|Дублирование названий|Запросу соответствует|Функция не поддерживается")
+ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
 HEARD_LEVEL = 3  # «Включи звук» after a mute that this program knows nothing of.
 # What needs no name while she speaks or rings.
 QUICK = {"стоп": "stop", "хватит": "stop", "замолчи": "stop", "пауза": "stop", "тише": "quieter",
@@ -261,13 +263,6 @@ class Wishes(queue.SimpleQueue[str]):
             super().put(item)
         else:
             self.lights.wish(self.effect, item, self.seconds)
-        self.stirred.set()
-
-    def linger(self) -> None:
-        """What is lit stays so, but the music need not wait for it any more."""
-        self.until = min(self.until, time.monotonic())
-        if self.lights is not None:
-            self.lights.wish(self.effect, "linger", 0)
         self.stirred.set()
 
 
@@ -402,6 +397,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
         self.verdict: queue.SimpleQueue[bool | None] | None = None
         self.quiet, self.passing = False, threading.Lock()
+        self.referring = threading.Lock()
         self.turning = threading.Lock()
         self.muted: float | None = None  # The level before «выключи звук».
         self.hub: _Connection | None = None  # The one connection that runs this satellite.
@@ -599,8 +595,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.dropped or self.known and not self.free.is_set():
                 self.answer.hush = threading.Event()
                 self.answer.hush.set()
+                self.answer.over.set_result(False)
+            else:
+                self.speech.put(self.answer)
             self.dropped = False
-            self.speech.put(self.answer)
         elif kind == "audio-chunk":
             self.answer.add(payload)
         elif kind == "audio-stop":
@@ -904,8 +902,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         return True
 
     def both(self, said: str, two: list[str], hush: threading.Event) -> None:
-        """Two requests in one phrase, one after the other. What only Alice can do comes last: she
-        would talk at the same time."""
+        """Two requests in one phrase, one after the other. What only Alice can do comes last: it
+        takes longest."""
         hers = []
         for each in two:
             self.mind.put("on")
@@ -1005,19 +1003,73 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.say("Не поняла." if answer is None else answer, hush)
 
     def refer(self, request: str, regret: str, hush: threading.Event) -> None:
-        """What nobody at home can answer is asked of the station's own Alice. Its music is hers at
-        once, and its ring when she begins to answer."""
-        self.mind.linger()
-        self.hold(False)
+        """What nobody at home can answer is asked of the station's own Alice, whom nobody hears:
+        her words are said here. If they are a question, she gets the reply, too."""
+        with self.referring:
+            for more in range(TURNS, -1, -1):
+                if hush.is_set():
+                    return  # Somebody has called or silenced her since.
+                self.mind.put("on")
+                self.hold(True)  # That silences her, too: not what she is asked now.
+                words = queue.SimpleQueue[str]()
+                asking = threading.Thread(
+                    target=self.consult, args=(request, regret, hush, words), daemon=True)
+                asking.start()
+                text, reply = words.get(), None
+                if more and text.endswith("?"):
+                    reply = None if hush.is_set() else self.ask(text)
+                elif not hush.is_set():
+                    self.say(text, hush, vl.weather(text))
+                asking.join()
+                if reply is None:
+                    return
+                if not reply[0] or station_commands.understood(reply[0]) == ("stop", None):
+                    self.mind.put("off")
+                    return
+                request, hush = reply[0], self.hush
+
+    def consult(self, request: str, regret: str, hush: threading.Event,
+                words: queue.SimpleQueue[str]) -> None:
+        """Alice answers this unheard. Her words are given back as soon as all of them are known,
+        and she ends: nobody needs to wait until she has said them."""
+        def end() -> None:
+            try:
+                station_commands.interrupt(self.controller, self.station_id, self.relay, sure=True)
+            except Exception as error:
+                self.log("alice not interrupted", error=_reason(error))
+
+        text, here = regret, self.model == station_commands.MINI1
+        music = bool(SLEEPS.search(" ".join(_spoken(request)))
+                     or station_commands.understood(request))
         try:
-            asked = station_commands.ask(self.controller, self.station_id, request, self.relay)
+            with self.voice.alone(ALONE_S) as journal:
+                if music:
+                    self.mind.until = 0.0  # The light stays, but it must play for that.
+                    self.hold(False)
+                answer, began = answers.Answer(journal), time.monotonic()
+                self.log("asked alice", **station_commands.ask(
+                    self.controller, self.station_id, request, self.relay))
+                # What has not reached a Mini 1 yet cannot be ended there.
+                told = answer.wait(lambda: answer.told() or hush.is_set() and bool(
+                    answer.names or not (here or music)), ALICE_S)
+                self.log("alice answered" if told else "no answer from alice", does=answer.names,
+                         after_s=round(time.monotonic() - began, 1))
+                if told:
+                    text = "" if answer.plays else answer.text
+                if not answer.plays:
+                    words.put(text)
+                # Elsewhere she ends with «стоп», and so would the music.
+                if not answer.over(None if answer.names and music and not here else end):
+                    self.log("alice may be heard")
+                if music and text and not hush.is_set():  # It makes way for these words again.
+                    self.mind.put("on")
+                    self.hold(True)
+            if answer.plays:
+                self.mind.until = 0.0
+                self.hold(False, ends=True)
         except Exception as error:
             self.log("alice not asked", error=_reason(error))
-            self.say(regret, hush)
-            return
-        self.log("asked alice", **asked)
-        hush.wait(asked.get("answers_s", 0))
-        self.mind.put("off")
+        words.put(text)
 
     def attend(self, hub: _Connection) -> None:
         """In every pause the home's recognizer writes down what was said so far. A command as
@@ -1086,10 +1138,14 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""
+        ends = order in {"pause", "stop"}
+        if (self.refers and order in station_commands.WORDS and not ends
+                and self.model != station_commands.MINI1):  # There she says nothing to these.
+            self.refer(station_commands.WORDS[order], "Не получилось.", self.hush)
+            return
         self.mind.put("off")  # The ring is Quasar's, which shows the new volume there.
         if order in station_commands.WORDS:
             with self.holding:
-                ends = order in {"pause", "stop"}
                 if not ends:
                     self.hold(False)
                 try:

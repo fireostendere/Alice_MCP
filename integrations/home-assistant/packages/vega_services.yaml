@@ -43,6 +43,14 @@ rest:
         icon: mdi:cash
         value_template: "{{ value_json.rates[0].date }}"
         json_attributes: [rates]
+  - resource: https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd,rub
+    scan_interval: 1800
+    sensor:
+      - name: Vega source bitcoin
+        unique_id: vega_source_bitcoin
+        icon: mdi:bitcoin
+        value_template: "{{ value_json.bitcoin.usd }}"
+        json_attributes: [bitcoin]
 
 command_line:
   # Templates know only the home's own time zone; summer time elsewhere is picked up within an hour.
@@ -75,6 +83,7 @@ template:
           - sensor.vega_source_rain
           - sensor.vega_source_roubles
           - sensor.vega_source_dinars
+          - sensor.vega_source_bitcoin
           - sensor.vega_source_clocks
     sensor:
       - name: Vega facts
@@ -84,7 +93,7 @@ template:
         attributes:
           known: >-
             {% set ns = namespace(known=this.attributes.get('known') or {}) %}
-            {% for source in ['gismeteo', 'rain', 'roubles', 'dinars', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
+            {% for source in ['gismeteo', 'rain', 'roubles', 'dinars', 'bitcoin', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
               {% set ns.known = combine(ns.known, states['sensor.vega_source_' ~ source].attributes) %}
             {% endfor %}
             {{ ns.known }}
@@ -161,6 +170,14 @@ intent_script:
         {% from 'vega.jinja' import outside %}
         {{ outside(what, action_response | default(none)) }}
 
+  VegaStorm:
+    speech:
+      text: "{% from 'vega.jinja' import storm %}{{ storm(when | default('0')) }}"
+
+  VegaClothes:
+    speech:
+      text: "{% from 'vega.jinja' import clothes %}{{ clothes(when | default('')) }}"
+
   # «Какая температура в …»: a room of the home, or else a place of the world.
   VegaInside:
     action: *elsewhere
@@ -192,6 +209,14 @@ intent_script:
           {% endif %}
         {% endfor %}
         {{ ns.said | join('. ') if ns.said else 'Курсы валют пока не загрузились' }}
+
+  VegaBitcoin:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import money %}
+        {% set price = (state_attr('sensor.vega_facts', 'known') or {}).get('bitcoin') %}
+        {% if price %}Биткоин: {{ money(price.usd | round(-2), 'USD') }}, или {{ money(price.rub | round(-4), 'RUB') }}
+        {% else %}Не знаю: курс биткоина пока не загрузился{% endif %}
 
   VegaMoney:
     speech:

@@ -11,8 +11,10 @@ among them. No account, no key.
 |---|---|---|
 | «какая погода», «погода завтра вечером», «погода на выходные», «какой ветер» | Gismeteo | `vega_services.yaml` |
 | «будет ли завтра дождь», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
-| all of this «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked at that moment by `vega_city.py` | the same |
+| «есть ли сегодня магнитная буря», «что мне надеть завтра» | the same forecast: its planetary K index, a storm from 5 on, and its temperatures | the same |
+| weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked at that moment by `vega_city.py` | the same |
 | «курс доллара», «курсы валют», «сто евро в динарах» | Bank of Russia, National Bank of Serbia | the same |
+| «курс биткоина» | CoinGecko | the same |
 | «какой сегодня день», «когда закат» | Home Assistant itself | the same |
 | «сколько времени в Токио», «который час в Самаре» | Home Assistant itself; for places that it does not know by name, Gismeteo's time zone | the same |
 | «какая температура в гостиной», «какая влажность дома», «жарко ли в спальне» | the thermometers and hygrometers in Home Assistant's areas | the same |

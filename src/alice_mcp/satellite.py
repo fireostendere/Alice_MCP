@@ -1058,19 +1058,17 @@ class Satellite(socketserver.ThreadingTCPServer):
         return self.refers or self.book is not None
 
     def refer(self, request: str, regret: str, hush: threading.Event) -> None:
-        """What is not in the encyclopedia here, or may have changed since, is asked of the
-        station's own Alice, whom nobody hears: her words are said here. If they are a question,
-        she gets the reply, too."""
+        """What is not in the encyclopedia here is asked of the station's own Alice, whom nobody
+        hears: her words are said here. If they are a question, she gets the reply, too."""
         known = None
         try:
             known = self.book and encyclopedia.answer(
                 self.book, " ".join(_spoken(request)), datetime.now())
         except sqlite3.Error as error:
             self.log("fault", error=type(error).__name__)
-        regret, lasts = known or (regret, False)
-        if lasts or not self.refers:
+        if known or not self.refers:
             self.log("looked up", known=bool(known))
-            self.say(regret, hush)
+            self.say(known or regret, hush)
             return
         with self.referring:
             for more in range(TURNS, -1, -1):

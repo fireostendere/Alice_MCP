@@ -85,7 +85,11 @@ MOSCOW = {"now": "2026-12-27T17:20:00", "called": "в Москве", "village": 
 DUKHOVKA = MOSCOW | {"called": "в Духовке, Курганская область,", "village": True}
 SENSORS = {"living": {"sensor.warm": ("temperature", "26.5"), "sensor.damp": ("humidity", "41")},
            "study": {"sensor.broken": ("temperature", "unavailable")}, "bedroom": {}}
-KNOWN = {"rates": [{"code": "EUR", "parity": 1, "exchange_middle": 117.78},
+DAYS = [("27", "2", "7", "0", "3"), ("28", "13", "14", "0.4", "5"), ("29", "-9", "-5", "1", "4"),
+        ("30", "20", "31", "0", "2")]  # Their lowest and highest temperature, rain and K index.
+KNOWN = {"day": [{"@date": f"2026-12-{date}", "@tmin": low, "@tmax": high, "@pr": rain,
+                  "@ws": "2", "@grademax": storm} for date, low, high, rain, storm in DAYS],
+         "rates": [{"code": "EUR", "parity": 1, "exchange_middle": 117.78},
                    {"code": "HUF", "parity": 100, "exchange_middle": 32.1}],
          "Valute": {"EUR": {"Value": 87.6, "Nominal": 1}, "UAH": {"Value": 18.2, "Nominal": 10}}}
 
@@ -147,6 +151,30 @@ def test_the_weather_of_a_named_place_is_told_with_its_name(
 ) -> None:
     there = {"stdout": "" if place is None else json.dumps(place)}
     assert services.weather(when, 0, ask, there) == told
+
+
+@pytest.mark.parametrize(("when", "told"), [
+    ("0", "Сегодня магнитной бури нет"), ("1", "Завтра ожидается магнитная буря, 5 баллов из 9"),
+    ("w1", "Послезавтра магнитной бури не ожидается, только небольшие возмущения"),
+    ("week", "Завтра ожидается магнитная буря, 5 баллов из 9"),
+    ("w2", "В среду магнитной бури не ожидается"),
+    ("weekend", "Сегодня магнитной бури нет"),
+    ("w4", "Не знаю: прогноз магнитных бурь пока не загрузился")])
+def test_a_magnetic_storm_is_told_from_the_highest_index_of_a_day(
+    services: Any, when: str, told: str,
+) -> None:
+    assert services.storm(when) == told
+
+
+@pytest.mark.parametrize(("when", "told"), [
+    ("", "Сегодня от 2 до 7 градусов тепла: нужны тёплая куртка и шапка"),
+    ("1", "Завтра от 13 до 14 градусов тепла: подойдёт лёгкая куртка или свитер, и пригодится "
+          "зонт"),
+    ("2", "Послезавтра от 5 до 9 градусов мороза: нужны зимняя куртка, шапка, шарф и перчатки"),
+    ("w2", "В среду от 20 до 31 градуса тепла: хватит самой лёгкой одежды"),
+    ("w5", "Не знаю: прогноз погоды пока не загрузился")])
+def test_what_to_put_on_follows_from_the_weather(services: Any, when: str, told: str) -> None:
+    assert services.clothes(when) == told
 
 
 def test_what_else_is_known_of_another_place(services: Any) -> None:

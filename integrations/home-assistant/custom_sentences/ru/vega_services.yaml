@@ -181,6 +181,23 @@ intents:
         slots: {what: "pressure"}
       - sentences: ["[<vega_tell>] [какая|какова] [<vega_now>] влажность [воздуха] [<vega_now>] [<vega_outdoors>] [<vega_now>]"]
         slots: {what: "humidity"}
+  # «Буря» alone is weather.
+  VegaStorm:
+    data:
+      - sentences:
+          - "[<vega_tell>|скажи] [есть|какая|какие|бывает] [ли] [сейчас] [{vega_when:when}] [<vega_rain_will>] [ли] [сейчас] [{vega_when:when}] (магнитн(ая|ой|ую|ые|ых)|геомагнитн(ая|ой|ую|ые|ых)) бур(я|и|ю|ь) [сейчас] [<vega_rain_will>] [{vega_when:when}]"
+      - sentences:
+          - "когда [<vega_rain_will>] [следующая|ближайшая] (магнитн(ая|ые)|геомагнитн(ая|ые)) бур(я|и) [<vega_rain_will>]"
+        slots: {when: "week"}
+  VegaClothes:
+    data:
+      - sentences:
+          - "[скажи|подскажи|посоветуй] (что|как) [мне|нам] [лучше] [{vega_when:when}] [мне|нам] [лучше] (надеть|одеть|надевать|одевать|одеться|одеваться) [мне|нам] [{vega_when:when}] [на улицу|на прогулку] [{vega_when:when}]"
+  VegaBitcoin:
+    data:
+      - sentences:
+          - "[какой|скажи|назови|узнай|<vega_tell>] [сейчас|сегодня] курс[е] бит(ко|ка)(и|й)н[а|у|е|ов] [в рублях|в долларах|к рублю|к доллару] [сейчас|сегодня]"
+          - "[скажи] (сколько [сейчас|сегодня] стоит|поч(е|ё)м) [сейчас|сегодня] бит(ко|ка)(и|й)н [в рублях|в долларах] [сейчас|сегодня]"
   VegaRates:
     data:
       - sentences:
@@ -200,4 +217,5 @@ intents:
           - "[скажи] (сколько [сейчас] стоит|поч(е|ё)м) {vega_currency:code} (в|во) {vega_currency:into}"
           - "{vega_currency:code} (к|в) {vega_currency:into}"
           - "[а] сколько [будет] {vega_currency:into} (в|за) {vega_currency:code}"
+          - "[а] сколько {vega_currency:into} [сейчас] стоит [один|1] {vega_currency:code}"
         slots: {amount: 1}

@@ -539,9 +539,12 @@ own voice.
   for sure is left to Alice, and without her «Вега» says that she did not understand.
 - The file is made of an offline copy of the Russian Wikipedia by `scripts/encyclopedia.py`, whose
   first lines say how. It is not in this repository: the text is licensed CC BY-SA 4.0.
-- It knows what was true when the copy was made; Kiwix makes a new one every few months. Somebody
-  else may be president, mayor, coach or owner by now, so Alice is asked who that is. If she cannot
-  be, «Вега» says it with the month: «По данным октября 2026 года …».
+- It knows what was true when the copy was made; Kiwix makes a new one every few months. Who is
+  president, mayor, coach or owner **now**, and «какой сегодня праздник», is asked of the living
+  Wikipedia then, 0.4 to 0.5 s: it gets the title of the article or the date, nothing else that
+  was said, and needs no account. If it cannot be reached, «Вега» names the one in the copy, with
+  its month: «По данным октября 2026 года …». Of the holidays those of the world, of Russia and of
+  Serbia are told (`HERE` in `today.py`).
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station

@@ -84,6 +84,18 @@
 {{- ns.top -}}
 {%- endmacro -%}
 
+{#- Which days from today on these are, as JSON: 0…2, w0…w6 (weekday), weekend, week. -#}
+{%- macro days_of(when, today) -%}
+{{- (range(7) | list if when == 'week' else [0] if when == 'weekend' and today == 6
+     else [5 - today, 6 - today] if when == 'weekend'
+     else [(when[1:] | int - today) % 7] if when[:1] == 'w' else [when | int(0)]) | to_json -}}
+{%- endmacro -%}
+
+{%- macro day_name(ahead, today) -%}
+{{- ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else
+    ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[(today + ahead) % 7] -}}
+{%- endmacro -%}
+
 {#- when: '' (now and the day ahead), now, 0…2 (days from today), w0…w6 (weekday), weekend, week.
     part: 1 night, 2 morning, 3 day, 4 evening, as Gismeteo counts them; 0 is the whole day.
     ask: '' (everything), rain, umbrella, chance.
@@ -97,13 +109,9 @@
 {%- set place = city.called ~ ' ' if city else '' -%}
 {%- set ns = namespace(said=[], dry=false) -%}
 
-{%- if when == 'week' -%}{%- set days = range(7) | list -%}
-{%- elif when == 'weekend' -%}{%- set days = [0] if today == 6 else [5 - today, 6 - today] -%}
-{%- elif when[:1] == 'w' -%}{%- set days = [(when[1:] | int - today) % 7] -%}
-{%- elif when in ('1', '2') -%}{%- set days = [when | int] -%}
-{%- elif part -%}{%- set days = [1 if hour >= 6 * part else 0] -%}
+{%- if part and when in ('', '0', 'now') -%}{%- set days = [1 if hour >= 6 * part else 0] -%}
 {%- elif when == '' -%}{%- set days = [1 if hour >= (22 if ask else 20) else 0] -%}
-{%- else -%}{%- set days = [0] -%}
+{%- else -%}{%- set days = days_of(when, today) | from_json -%}
 {%- endif -%}
 
 {%- set fact = known.get('fact') or {} -%}
@@ -122,8 +130,7 @@
 {%- set date = (clock + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
 {%- set day = (known.get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
 {%- if '@tmin' in day -%}
-{%- set name = ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else
-      ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[(today + ahead) % 7] -%}
+{%- set name = day_name(ahead, today) -%}
 {%- set parts = ('', 'ночью', 'утром', 'днём', 'вечером') -%}
 {%- set steps = day.get('forecast') or [] -%}
 {%- set steps = ([steps] if steps is mapping else steps)
@@ -174,6 +181,52 @@
 {%- endfor -%}
 {{- nobody(city) if there and not city else ns.said | join('. ') if ns.said
     else sentence(place ~ 'осадков не ожидается') if ns.dry else 'Прогноз погоды пока не загрузился' -}}
+{%- endmacro -%}
+
+{#- Gismeteo has the highest planetary K index of each day, 0 to 9: from 5 on it is a storm. -#}
+{%- macro storm(when) -%}
+{%- set today = now().weekday() -%}
+{%- set ns = namespace(said=[], known=false) -%}
+{%- set days = days_of(when, today) | from_json -%}
+{%- for ahead in days -%}
+{%- set date = (now() + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
+{%- set day = ((state_attr('sensor.vega_facts', 'known') or {}).get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
+{%- if '@grademax' in day -%}
+{%- set ns.known = true -%}
+{%- set k = day['@grademax'] | int -%}
+{%- set name = day_name(ahead, today) -%}
+{%- if k >= 5 -%}
+{%- set ns.said = ns.said + [sentence(name) ~ (' ожидается' if ahead) ~ ' магнитная буря, ' ~ k ~ ' ' ~ plural(k, 'балл', 'балла', 'баллов') ~ ' из 9'] -%}
+{%- elif days | length == 1 -%}
+{%- set ns.said = [sentence(name) ~ ' магнитной бури ' ~ ('не ожидается' if ahead else 'нет') ~ (', только небольшие возмущения' if k == 4)] -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{{- ns.said | join('. ') if ns.said else 'Магнитных бурь в эти дни не ожидается' if ns.known
+    else 'Не знаю: прогноз магнитных бурь пока не загрузился' -}}
+{%- endmacro -%}
+
+{#- What to put on: by day, or tomorrow when the day is over. -#}
+{%- macro clothes(when) -%}
+{%- set today = now().weekday() -%}
+{%- set ahead = (days_of(when, today) | from_json)[0] if when else 1 if now().hour >= 20 else 0 -%}
+{%- set date = (now() + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
+{%- set day = ((state_attr('sensor.vega_facts', 'known') or {}).get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
+{%- if '@tmin' in day -%}
+{%- set steps = day.get('forecast') or [] -%}
+{%- set steps = ([steps] if steps is mapping else steps) | rejectattr('@tod', 'eq', '1')
+      | selectattr('@valid', 'gt', (now() - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')) | list -%}
+{%- set t = steps | map(attribute='values.@t') | map('int') | list or [day['@tmin'] | int, day['@tmax'] | int] -%}
+{%- set wet = steps | rejectattr('values.@pr', 'eq', '0') | list | length > 0 if steps else day['@pr'] != '0' -%}
+{%- set feels = ((t | min) + (t | max)) / 2 - (3 if day.get('@ws', 0) | int > 6 else 0) -%}
+{{- sentence(day_name(ahead, today)) ~ ' ' ~ between(t | min, t | max) ~ ': ' ~ (
+    'хватит самой лёгкой одежды' if feels >= 25 else 'хватит футболки или рубашки' if feels >= 18
+    else 'подойдёт лёгкая куртка или свитер' if feels >= 12 else 'нужна куртка' if feels >= 6
+    else 'нужны тёплая куртка и шапка' if feels >= -4 else 'нужны зимняя куртка, шапка, шарф и перчатки')
+    ~ (', и пригодится зонт' if wet and feels > 0) -}}
+{%- else -%}
+Не знаю: прогноз погоды пока не загрузился
+{%- endif -%}
 {%- endmacro -%}
 
 {%- macro outside(what, there=none) -%}

@@ -409,7 +409,7 @@ DAY_NAMES = ("понедельник", "вторник", "среда", "четв
 DAY = "день|дня|дней"
 
 
-def _easter(year: int) -> datetime:
+def easter(year: int) -> datetime:
     """The Orthodox one, by the rule for the Julian calendar, which is 13 days behind."""
     moon = (19 * (year % 19) + 15) % 30
     day = moon + (2 * (year % 4) + 4 * (year % 7) - moon + 34) % 7 + 114
@@ -432,7 +432,7 @@ def _date(name: str, now: datetime) -> datetime | None:
     """The next day that is called so."""
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if re.fullmatch("(?:православн\\w+ )?пасх[аи]", name):
-        return next(at for at in map(_easter, (now.year, now.year + 1)) if at > today)
+        return next(at for at in map(easter, (now.year, now.year + 1)) if at > today)
     for pattern, (month, day) in HOLIDAYS:
         if pattern.fullmatch(name):
             this = datetime(now.year, month, day)

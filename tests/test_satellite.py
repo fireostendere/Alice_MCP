@@ -2344,11 +2344,8 @@ def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
     room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, capfd: Any,
 ) -> None:
     device.book = tmp_path / "encyclopedia.db"
-    page = f'<div id="mw-content-text"><p>{LONG}</p></div>'
-    card = '<table class="infobox"><tr><th>Мэр</th><td>Кто-то</td></tr></table>'
-    articles = [builder.entry(title, [], 9, page + more) for title, more in (
-        ("Байкал", ""), ("Белград", card))]
-    assert builder.write(filter(None, articles), device.book, 202610) == 2
+    article = builder.entry("Байкал", [], 9, f'<div id="mw-content-text"><p>{LONG}</p></div>')
+    assert article and builder.write([article], device.book, 202610) == 1
     listening(room, hub)
     for request, spoken in [("Что такое Байкал?", LONG), ("Кто такой Ктототам?", UNKNOWN)]:
         hub.send("transcript", {"text": request})
@@ -2362,22 +2359,9 @@ def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
     device.refer("Кто такой Ктототам?", UNKNOWN, device.hush)
     room.speaks(4)
     assert room.music.count("Кто такой Ктототам?") == 1 and "Что такое Байкал?" not in room.music
-    # Alice knows better who that is now.
-    old = "По данным октября 2026 года мэр Белграда — Кто-то"
-    room.answers["Кто мэр Белграда?"] = "Он"
-    device.refer("Кто мэр Белграда?", UNKNOWN, device.hush)
-    room.speaks(5)
-    room.answers["Кто мэр Белграда?"] = ""  # Now she does not answer.
-    device.refer("Кто мэр Белграда?", UNKNOWN, device.hush)
-    room.speaks(6)
-    device.refers = False
-    device.refer("Кто мэр Белграда?", UNKNOWN, device.hush)
-    room.speaks(7)
-    device.refers = True
-    assert [len(played[1]) // 320 for played in room.played[4:]] == [2, len(old), len(old)]
     device.book.write_bytes(b"no such file" * 99)  # A broken one does not silence Alice.
     device.refer("Кто такой Ктототам?", UNKNOWN, device.hush)
-    room.speaks(8)
+    room.speaks(5)
     assert len(room.played[-1][1]) == len("Не слышала о таком") * 320
     assert "Байкал" not in capfd.readouterr().err
 

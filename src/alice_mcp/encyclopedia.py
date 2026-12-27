@@ -1,8 +1,8 @@
 """What «Вега» knows by heart: who and what is what, and the plain facts of the fact cards.
 
 «Кто такой Гагарин», «что такое фотосинтез», «какая высота Эвереста», «сколько лет Пугачёвой».
-The file is made by scripts/encyclopedia.py from an offline copy of the Russian Wikipedia; nothing
-is asked of the internet. Whatever it does not hold is somebody else's question.
+The file is made by scripts/encyclopedia.py from an offline copy of the Russian Wikipedia. Only what
+passes is asked of the internet, by today.py. Whatever is not here is somebody else's question.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from math import asin, cos, radians, sin, sqrt
 from os.path import commonprefix
 from pathlib import Path
 
-from alice_mcp import moments, sums
+from alice_mcp import moments, sums, today
 
 _ENDING = re.compile(
     r"(?<=\w\w)(?:[ыия]ми|ами|[еио]го|[еио]му|и?ях|и?ям|и[ейюя]|ие[йм]|ии|[ыиоея]й|ая|[оеыи]е|яя|[ыиоея]м|ам"
@@ -86,8 +86,8 @@ FACTS = table("""
 валюта = валюта|денежная единица|национальная валюта
 язык = язык|официальный язык|государственный язык
 президент = президент
-премьер-министр = премьер|премьер министр|глава правительства
-король = король|монарх|королева|император
+премьер-министр = премьер|премьер министр|глава правительства|канцлер
+король = король|монарх|император|князь|эмир|султан
 мэр = мэр|глава
 губернатор = губернатор
 рождение = дата рождения|день рождения|год рождения
@@ -175,12 +175,10 @@ WAY = re.compile(
 PLACE = {"место", "страна", "столица", "площадь"}
 SHOWN = {"режиссёр", "актёры", "исполнитель"}  # A film or a song, no thing and nobody.
 SOMEBODY = re.compile(r"персонаж|\b(?:геро(?:й|иня)|злодей|суперзлодей|бог|богиня)\b")
-# Somebody else may be that by now.
-PASSING = {"президент", "премьер-министр", "король", "мэр", "губернатор", "тренер", "владелец"}
 SURE = {  # Whatever has these is of one kind only: a film, a book, a song, a town, a country.
     "автор", "композитор", "исполнитель", "режиссёр", "актёры", "выход", "длительность", "бюджет",
-    "сборы", "население", "столица", "валюта", "язык", "президент", "премьер-министр", "король",
-    "мэр", "губернатор", "телефонный код", "тренер", "место"}
+    "сборы", "население", "столица", "валюта", "язык", "президент", "премьер-министр", "мэр",
+    "губернатор", "телефонный код", "тренер", "место"}
 # «Расскажи про себя», «кто такая Алиса»: that is no question about an article.
 NOBODY = set("себя себе тебя тебе меня мне нас нам вас него нее них нем ней это этого этом что чем"
              " кого ком алиса вега".split())
@@ -256,8 +254,10 @@ def _found(file: sqlite3.Connection, said: list[str], fact: str = "", asks: str 
                     f"{row['title']} {row['name']} {row['text'][:150]}"))),
                 not fact or bool(needs & known), row))
         best = max((one for one in some if one[1]), key=lambda one: one[0], default=None)
-        # «Какая скорость гепарда» is not about the tank, even if only that one's is known.
-        if best and (fact in {"", "где", *SURE} or best[0] > max(one[0] for one in some) - .3):
+        # «Какая скорость гепарда» is not about the tank, even if only that one's is known, nor
+        # «глава Китая» about Кито, which is read a hundred times less.
+        less = 2 if fact in {"где", *SURE} else .3
+        if best and best[0] > max(one[0] for one in some) - less:
             return best[2]["name"], best[2]
     return None
 
@@ -305,20 +305,17 @@ def _way(file: sqlite3.Connection, start: list[str], end: list[str], between: bo
             f" {sums.amount(Fraction(int(way)), 'километр|километра|километров')} по прямой")
 
 
-def answer(path: Path, said: str, now: datetime) -> tuple[str, bool] | None:
-    """What a phrase without punctuation asks for, and whether that lasts: a president does not.
-    None if it is not to be found there."""
+def answer(path: Path, said: str, now: datetime) -> str | None:
+    """What a phrase without punctuation asks for; None if it is not to be found there."""
     phrase = said.lower().replace("ё", "е").strip()
+    if told := today.holidays(phrase, now):
+        return told
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as file:
         file.row_factory = sqlite3.Row
         if (found := _answer(file, phrase, now)) is None:
             return None
         told, fact = found
-        if fact not in PASSING:
-            return f"{told[0].upper()}{told[1:]}" if fact else told, True  # «iPhone» stays so.
-        year, month = divmod(file.execute("PRAGMA user_version").fetchone()[0], 100)
-        since = f"По данным {moments.MONTHS[month - 1]} {year} года"
-        return f"{since} {'' if ' — ' in told else '— '}{told}", False
+        return f"{told[0].upper()}{told[1:]}" if fact else told  # «iPhone» stays so.
 
 
 def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, str] | None:
@@ -339,7 +336,7 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
         for size in (3, 2, 1):
             if len(name) > size and (known := NOUNS.get(key(" ".join(name[:size])))):
                 noun, fact = known
-                if start and start["asks"] or fact == "население":
+                if fact not in today.OFFICES and (start and start["asks"] or fact == "население"):
                     instead = " ".join(name)
                 # «Какой высоты Эверест»: the name is in another case than the answer needs.
                 if name[:size][-1] not in {noun, re.sub("а$", "у", noun)} and noun != " ".join(
@@ -367,10 +364,16 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
     called, row = found
     if not fact:
         return str(row["text"] if story and not asks else row["text"][:row["short"]]), ""
-    facts = json.loads(row["facts"])
+    facts, since = json.loads(row["facts"]), ""
     value = _age(facts, now) if fact == AGE else facts[fact]
     if value is None:
         return None
+    if fact in today.OFFICES:  # Somebody else may be that by now.
+        if who := today.holder(row["title"], fact):
+            value = who
+        else:
+            year, month = divmod(file.execute("PRAGMA user_version").fetchone()[0], 100)
+            since = f"по данным {moments.MONTHS[month - 1]} {year} года {'' if noun else '— '}"
     if fact == "дети" and (value.isdecimal() or not noun):  # Their number, or their names.
         value, names = (value, "") if value.isdecimal() else (
             str(value.count(", ") + 1), f": {value}")
@@ -382,4 +385,4 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
         value = f"{named} {value}"
     else:
         value = re.sub(r"^(\d{3,4}) год$", r"в \1 году", value)
-    return value, fact
+    return since + value, fact

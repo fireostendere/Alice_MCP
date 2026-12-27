@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from alice_mcp import encyclopedia
+from alice_mcp import encyclopedia, today
 from scripts import encyclopedia as builder
 
 NOW = datetime(2026, 12, 27, 16)
@@ -22,6 +22,14 @@ def page(text: str, rows: dict[str, str] | None = None, place: str = "") -> str:
             '<div id="mw-content-text"><div class="hatnote">Это другая статья.</div>'
             f"<table class='infobox'><tr><th colspan='2'>Name</th></tr>{card}</table>"
             f"<style>p {{}}</style>{text}</div></body></html>")
+
+
+@pytest.fixture(autouse=True)
+def living(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], str]:
+    """Who holds an office today, as the living Wikipedia has it."""
+    now: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr(today, "holder", lambda title, office: now.get((title, office), ""))
+    return now
 
 
 PAGES: list[tuple[str, list[str], int, str]] = [
@@ -76,8 +84,16 @@ PAGES: list[tuple[str, list[str], int, str]] = [
     ("Пётр I", ["Пётр Великий"], 2000, page("<p>Пётр I — первый император России.</p>", {
         "Рождение": "30 мая (9 июня) 1672", "Супруга": "Екатерина I"})),
     ("Орёл", ["Орлы"], 500, page("<p>Орёл — хищная птица.</p>")),
-    ("Чехия", [], 700, page("<p>Чехия — государство в Европе.</p>", {"Валюта": "чешская крона"})),
+    ("Чехия", [], 700, page("<p>Чехия — государство в Европе.</p>", {
+        "Валюта": "чешская крона", "Федеральный<br>канцлер": "Кто-то"})),
     ("Чехи", [], 100, page("<p>Чехи — народ.</p>")),
+    # Once it had a king.
+    ("Королевство Чехия", ["Чехия"], 90, page("<p>Чехия — старое государство.</p>", {
+        "Король": "Кто-то"})),
+    ("Испания", [], 700, page("<p>Испания — государство.</p>", {"Король": "Кто-то"})),
+    ("Китай", [], 900, page("<p>Китай — государство.</p>")),
+    ("Кито", [], 90, page("<p>Кито — город.</p>", {"Мэр": "Кто-то"})),
+    ("Союз", ["Президент союза"], 90, page("<p>Союз — объединение 27 стран.</p>")),
     ("Новость", ["Новости"], 90, page("<p>Новость — свежее известие.</p>")),
     ("Дело", ["Моё дело"], 90, page("<p>Дело — занятие.</p>")),
     ("Песня (фильм)", [], 90, page("<p>«Песня» — фильм.</p>", {"Автор": "Кто-то"})),
@@ -159,17 +175,26 @@ def book(tmp_path_factory: pytest.TempPathFactory) -> Path:
      "Между Москвой и Пушкином примерно 610 километров по прямой"),
 ])
 def test_what_is_asked_in_any_case_of_a_name_is_found(book: Path, said: str, told: str) -> None:
-    assert encyclopedia.answer(book, said, NOW) == (told, True)
+    assert encyclopedia.answer(book, said, NOW) == told
 
 
-@pytest.mark.parametrize("said, told", [
-    ("кто президент сербии", "По данным октября 2026 года президент Сербии — Такая-то, временно"
-                             " исполняет обязанности"),
-    ("какой мэр в белграде", "По данным октября 2026 года мэр в Белграде — Кто-то Кто-тович")])
-def test_who_holds_an_office_is_told_with_the_month_when_that_was_so(
-    book: Path, said: str, told: str,
+@pytest.mark.parametrize("said, now, then", [
+    ("кто президент сербии", "Президент Сербии — Новый Человек", "По данным октября 2026 года"
+     " президент Сербии — Такая-то, временно исполняет обязанности"),
+    ("какой мэр в белграде", "Мэр в Белграде — Новый Человек",
+     "По данным октября 2026 года мэр в Белграде — Кто-то Кто-тович"),
+    ("кто канцлер чехии", "Канцлер Чехии — Новый Человек",
+     "По данным октября 2026 года канцлер Чехии — Кто-то"),
+    ("кто король испании", "Король Испании — Новый Человек",
+     "По данным октября 2026 года король Испании — Кто-то"),
+    ("кто королева испании", "Новый Человек", "По данным октября 2026 года — Кто-то")])
+def test_who_holds_an_office_is_asked_anew_and_else_told_with_the_month_when_that_was_so(
+    book: Path, living: dict[tuple[str, str], str], said: str, now: str, then: str,
 ) -> None:
-    assert encyclopedia.answer(book, said, NOW) == (told, False)
+    assert encyclopedia.answer(book, said, NOW) == then
+    living.update(dict.fromkeys((("Сербия", "президент"), ("Белград", "мэр"), (
+        "Чехия", "премьер-министр"), ("Испания", "король")), "Новый Человек"))
+    assert encyclopedia.answer(book, said, NOW) == now
 
 
 @pytest.mark.parametrize("said", [
@@ -179,7 +204,7 @@ def test_who_holds_an_office_is_told_with_the_month_when_that_was_so(
     "эверест", "где находится демократия", "сколько километров до москвы", "какая скорость ветра",
     "сколько километров от белграда до абракадабры", "когда родилась москва", "",
     "расскажи о новостях", "расскажи про мои дела", "кто автор песни", "что это за песня",
-    "какая высота горы"])
+    "какая высота горы", "кто король чехии", "кто глава китая", "кто президент союза"])
 def test_whatever_is_not_known_for_sure_is_left_to_others(book: Path, said: str) -> None:
     assert encyclopedia.answer(book, said, NOW) is None
 

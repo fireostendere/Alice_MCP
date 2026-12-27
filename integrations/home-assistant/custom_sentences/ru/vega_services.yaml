@@ -1,8 +1,12 @@
-# For custom_sentences/ru/. Date, time elsewhere, sun, weather and exchange rates; the answers are
-# in packages/vega_services.yaml. The recognizer writes «е» for «ё» and sometimes «зон» or «zont» for
-# «зонт», so all of them are accepted.
+# For custom_sentences/ru/. Date, time elsewhere, sun, weather, exchange rates and the temperature in
+# the rooms; the answers are in packages/vega_services.yaml. The recognizer writes «е» for «ё» and
+# sometimes «зон» or «zont» for «зонт», so all of them are accepted.
 language: ru
 lists:
+  vega_place:
+    wildcard: true
+  vega_at:
+    values: ["в", "во", "на"]
   vega_day:
     values:
       - {in: "сегодня", out: 0}
@@ -45,26 +49,34 @@ lists:
       - {in: "екатеринбурге", out: "Asia/Yekaterinburg"}
       - {in: "новосибирске", out: "Asia/Novosibirsk"}
       - {in: "владивостоке", out: "Asia/Vladivostok"}
+  # In digits only, as the program of the stations writes them: Home Assistant would list every
+  # number of the range in words before the first answer, and hang.
+  vega_amount:
+    range: {from: 0, to: 1000000000, fractions: tenths, words: false}
   vega_currency:
     values:
-      - {in: "доллар[а|у|ов]", out: "USD"}
+      - {in: "[американск(ий|ого|их)] доллар[а|у|ов|ы|ам|ах]", out: "USD"}
       - {in: "евро", out: "EUR"}
-      - {in: "юан(ь|я|ю|ей)", out: "CNY"}
-      - {in: "фунт[а|ов] [стерлингов]", out: "GBP"}
-      - {in: "[швейцарск(ий|ого)] франк[а]", out: "CHF"}
-      - {in: "[турецк(ой|ая)] лир(а|ы)", out: "TRY"}
-      - {in: "[японск(ой|ая)] (иена|иены|йена|йены)", out: "JPY"}
-      - {in: "дирхам[а]", out: "AED"}
-      - {in: "лари", out: "GEL"}
-      - {in: "[армянск(ий|ого)] драм[а]", out: "AMD"}
+      - {in: "[китайск(ий|ого|их)] юан(ь|я|ю|ей|и|ям|ях)", out: "CNY"}
+      - {in: "фунт[а|у|ов|ы|ам|ах] [стерлингов]", out: "GBP"}
+      - {in: "[швейцарск(ий|ого|их)] франк[а|у|ов|и|ам|ах]", out: "CHF"}
+      - {in: "[турецк(ой|ая|их|ие)] лир[а|ы|е|у|ам|ах]", out: "TRY"}
+      - {in: "[японск(ой|ая|их|ие)] (иен|йен)[а|ы|е|у|ам|ах]", out: "JPY"}
+      - {in: "дирхам[а|у|ов|ы|ам|ах]", out: "AED"}
+      - {in: "[грузинск(ий|ого|их)] лари", out: "GEL"}
+      - {in: "[армянск(ий|ого|их)] драм[а|у|ов|ы|ам|ах]", out: "AMD"}
       - {in: "тенге", out: "KZT"}
-      - {in: "белорусск(ий|ого) рубл(ь|я)", out: "BYN"}
-      - {in: "[сербск(ий|ого)] динар[а]", out: "RSD"}
-      - {in: "[российск(ий|ого)] рубл(ь|я)", out: "RUB"}
+      - {in: "белорусск(ий|ого|их|ие) рубл(ь|я|ю|ей|и|ям|ях)", out: "BYN"}
+      - {in: "[украинск(ой|ая|их|ие)] (гривн(а|ы|е|у|ам|ах)|гривен)", out: "UAH"}
+      - {in: "[венгерск(ий|ого|их)] форинт[а|у|ов|ы|ам|ах]", out: "HUF"}
+      - {in: "[сербск(ий|ого|их|ие)] динар[а|у|ов|ы|ам|ах]", out: "RSD"}
+      - {in: "[российск(ий|ого|их|ие)] рубл(ь|я|ю|ей|и|ям|ях)", out: "RUB"}
 expansion_rules:
   vega_tell: "(скажи|расскажи|подскажи|узнай|покажи|давай) [мне] [про|о]"
   vega_now: "(сейчас|сегодня)"
   vega_outdoors: "(на улице|за окном|снаружи|в городе|за бортом)"
+  vega_there: "{vega_at:at} [городе] {vega_place:place}"
+  vega_home: "(дома|в доме|в квартире|в комнат(е|ах)|в помещении|здесь|тут|у (нас|меня) [дома])"
   vega_rain: "(дождь|дождик|дожди|снег|снегопад|осадки|ливень|гроза)"
   vega_rain_will: "(будет|будут|пойд(е|ё)т|ожидается|ожидаются|обещают|начн(е|ё)тся|намечается|ид(е|ё)т)"
   vega_umbrella: "(нужен|понадобится|пригодится|[надо|нужно|стоит] [ли] [мне] [{vega_when:when}] (брать|взять|захватить)) [ли] [мне] [{vega_when:when}] [будет] [с собой] (зонт|зонтик|зонд|зон|zont)"
@@ -94,6 +106,9 @@ intents:
           - "[скажи] сколько [сейчас] времени [сейчас] (в|во) {vega_city:zone}"
           - "[скажи] который [сейчас] час [сейчас] (в|во) {vega_city:zone}"
           - "[скажи] [какое] [сейчас] время [сейчас] (в|во) {vega_city:zone}"
+          - "[скажи|подскажи] сколько [сейчас] врем(я|ени) [сейчас] <vega_there>"
+          - "[скажи|подскажи] который [сейчас] час [сейчас] <vega_there>"
+          - "[скажи|подскажи] [какое] [сейчас] время [сейчас] <vega_there>"
   VegaSun:
     data:
       - sentences:
@@ -108,41 +123,80 @@ intents:
           - "[<vega_tell>] [какая|какой|какова|как] [{vega_when:when}] [{vega_part:part}] [будет|там] (погода|погоду|погоде|прогноз [погоды]) [будет] [<vega_outdoors>] [{vega_when:when}] [{vega_part:part}] [будет] [<vega_outdoors>]"
           - "(что|как) [там] [{vega_when:when}] [{vega_part:part}] [будет] (с погодой|по погоде) [{vega_when:when}] [{vega_part:part}]"
           - "(что [там]|как [там]) <vega_outdoors>"
-          # Without a day, «какая температура» is about the rooms.
+          - "[<vega_tell>] [какая|какой|какова|как] [{vega_when:when}] [{vega_part:part}] [будет|там] (погода|погоду|погоде|прогноз [погоды]) [будет] [{vega_when:when}] [{vega_part:part}] <vega_there> [{vega_when:when}] [{vega_part:part}]"
+          - "(что|как) [там] [{vega_when:when}] [{vega_part:part}] [будет] (с погодой|по погоде) [{vega_when:when}] <vega_there> [{vega_when:when}] [{vega_part:part}]"
+          - "[<vega_tell>] [какая|сколько] [{vega_when:when}] [будет] [{vega_when:when}] (температура [воздуха]|градусов) [будет] <vega_there> {vega_when:when} [{vega_part:part}]"
+          - "[<vega_tell>] [какая|сколько] {vega_when:when} [будет] (температура [воздуха]|градусов) [будет] <vega_there>"
           - "[<vega_tell>] [какая] [будет] температура [воздуха] [<vega_outdoors>] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
           - "[<vega_tell>] [какая|сколько] [будет] {vega_when:when} [{vega_part:part}] [будет] (температура [воздуха]|градусов) [<vega_outdoors>]"
           - "[скажи] сколько [будет] градусов [будет] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
       - sentences:
           - "[<vega_tell>] [какая] [сейчас] погода [<vega_outdoors>] (сейчас|прямо сейчас)"
           - "[<vega_tell>] [какая] сейчас погода [<vega_outdoors>]"
+          # «Какая температура» alone is about the weather, as Alice has it.
           - "[скажи] сколько [<vega_now>] [градусов|тепла|мороза] <vega_outdoors> [<vega_now>] [градусов]"
-          - "[скажи] [какая] [<vega_now>] температура [воздуха] <vega_outdoors> [<vega_now>]"
+          - "[скажи] сколько [<vega_now>] градусов [<vega_now>]"
+          - "[<vega_tell>] [какая|какова] [<vega_now>] температура [воздуха] [<vega_now>] [<vega_outdoors>] [<vega_now>]"
           - "[<vega_now>] (тепло|холодно) [ли] [<vega_now>] <vega_outdoors> [<vega_now>]"
+          - "[<vega_tell>] [какая] сейчас погода <vega_there>"
+          - "[<vega_tell>] [какая] погода [сейчас] <vega_there> [прямо] сейчас"
         slots: {when: "now"}
-
+  VegaInside:
+    data:
+      - sentences:
+          - "[<vega_tell>] [какая|какова] [<vega_now>] температура [воздуха] [<vega_now>] (<vega_home>|<vega_there>) [<vega_now>]"
+          - "[скажи] сколько [<vega_now>] градусов [<vega_now>] (<vega_home>|<vega_there>) [<vega_now>]"
+          - "[скажи] что [там] с температурой (<vega_home>|<vega_there>)"
+          - "[<vega_now>] (тепло|холодно|жарко) [ли] [<vega_now>] (<vega_home>|<vega_there>) [<vega_now>]"
+        slots: {what: "temperature"}
+      - sentences:
+          - "[<vega_tell>] [какая|какова] [<vega_now>] влажность [воздуха] [<vega_now>] (<vega_home>|<vega_there>) [<vega_now>]"
+          - "[скажи] что [там] с влажностью (<vega_home>|<vega_there>)"
+        slots: {what: "humidity"}
   VegaRain:
     data:
       - sentences:
           - "[скажи] [{vega_when:when}] [{vega_part:part}] <vega_rain_will> [ли] [{vega_when:when}] [{vega_part:part}] <vega_rain> [{vega_when:when}] [{vega_part:part}]"
           - "[{vega_when:when}] [{vega_part:part}] <vega_rain> [{vega_when:when}] [{vega_part:part}] <vega_rain_will> [{vega_when:when}] [{vega_part:part}]"
           - "(когда|во сколько) [{vega_when:when}] <vega_rain_will> <vega_rain> [{vega_when:when}]"
+          - "[скажи] [{vega_when:when}] <vega_rain_will> [ли] [{vega_when:when}] <vega_rain> [{vega_when:when}] <vega_there> [{vega_when:when}] [{vega_part:part}]"
+          - "[скажи] [{vega_when:when}] <vega_rain_will> [ли] <vega_there> [{vega_when:when}] <vega_rain> [{vega_when:when}]"
         slots: {ask: "rain"}
-      - sentences: ["[скажи] [мне] [{vega_when:when}] [мне] <vega_umbrella> [{vega_when:when}] [{vega_part:part}]"]
+      - sentences:
+          - "[скажи] [мне] [{vega_when:when}] [мне] <vega_umbrella> [{vega_when:when}] [{vega_part:part}]"
+          - "[скажи] [мне] <vega_umbrella> <vega_there> [{vega_when:when}] [{vega_part:part}]"
         slots: {ask: "umbrella"}
-      - sentences: ["[скажи] [какая|какова|какой] [{vega_when:when}] [{vega_part:part}] (вероятность|шанс) (дождя|осадков|снега|что пойд(е|ё)т дождь) [{vega_when:when}] [{vega_part:part}]"]
+      - sentences:
+          - "[скажи] [какая|какова|какой] [{vega_when:when}] [{vega_part:part}] (вероятность|шанс) (дождя|осадков|снега|что пойд(е|ё)т дождь) [{vega_when:when}] [{vega_part:part}]"
+          - "[скажи] [какая|какова|какой] [{vega_when:when}] (вероятность|шанс) (дождя|осадков|снега) [{vega_when:when}] <vega_there> [{vega_when:when}] [{vega_part:part}]"
         slots: {ask: "chance"}
   VegaOutside:
     data:
-      - sentences: ["[скажи] [какой|какая|сильный [ли]] [<vega_now>] (ветер|скорость ветра|сила ветра) [<vega_now>] [<vega_outdoors>] [<vega_now>]"]
+      - sentences:
+          - "[скажи] [какой|какая|сильный [ли]] [<vega_now>] (ветер|скорость ветра|сила ветра) [<vega_now>] [<vega_outdoors>] [<vega_now>]"
+          - "[скажи] [какой|какая|сильный [ли]] [<vega_now>] (ветер|скорость ветра|сила ветра) [<vega_now>] <vega_there> [<vega_now>]"
         slots: {what: "wind"}
-      - sentences: ["[скажи] [какое] [<vega_now>] [атмосферное] давление [<vega_now>] [<vega_outdoors>]"]
+      - sentences:
+          - "[скажи] [какое] [<vega_now>] [атмосферное] давление [<vega_now>] [<vega_outdoors>|<vega_there>]"
         slots: {what: "pressure"}
-      - sentences: ["[скажи] [какая] [<vega_now>] влажность [воздуха] [<vega_now>] <vega_outdoors> [<vega_now>]"]
+      - sentences: ["[<vega_tell>] [какая|какова] [<vega_now>] влажность [воздуха] [<vega_now>] [<vega_outdoors>] [<vega_now>]"]
         slots: {what: "humidity"}
   VegaRates:
     data:
       - sentences:
-          - "[какой|скажи|назови|узнай] [сейчас|сегодня] курс {vega_currency:code} [сейчас|сегодня] [к рублю|к динару]"
+          - "[какой|скажи|назови|узнай] [сейчас|сегодня] курс {vega_currency:code} [сейчас|сегодня]"
           - "[скажи] (сколько стоит|поч(е|ё)м|сколько сейчас стоит|сколько) [сейчас|сегодня] {vega_currency:code} [сейчас|сегодня]"
       - sentences: ["[какой|какие|скажи|назови|узнай] [сейчас|сегодня] курс[ы] валют[ы] [сейчас|сегодня]"]
         slots: {code: "ALL"}
+  VegaMoney:
+    data:
+      - sentences:
+          - "[а] [сколько|переведи|перевести|посчитай] [это] [будет] {vega_amount:amount} {vega_currency:code} [это] [сколько] [будет] (в|во) {vega_currency:into}"
+          - "[а] сколько [будет] {vega_currency:into} [будет] (в|за) {vega_amount:amount} {vega_currency:code}"
+          - "{vega_amount:amount} {vega_currency:code} [это] сколько [это] [будет] {vega_currency:into}"
+          - "[скажи] (сколько [сейчас] сто(ит|ят)|поч(е|ё)м) {vega_amount:amount} {vega_currency:code} [(в|во) {vega_currency:into}]"
+      - sentences:
+          - "[какой|скажи|назови|узнай] [сейчас|сегодня] курс {vega_currency:code} (к|в) {vega_currency:into}"
+          - "[скажи] (сколько [сейчас] стоит|поч(е|ё)м) {vega_currency:code} (в|во) {vega_currency:into}"
+          - "{vega_currency:code} (к|в) {vega_currency:into}"
+        slots: {amount: 1}

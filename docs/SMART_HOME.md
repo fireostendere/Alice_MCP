@@ -354,6 +354,7 @@ Home Assistant's.
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор» | one after the other | the same |
+| «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
 
 - **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
   the same order that Alice gives it. Seen on one unit of each model, asked from this program and
@@ -628,8 +629,9 @@ sherpa-onnx:
 ### Weather, news and rates without Yandex
 
 [`integrations/home-assistant`](../integrations/home-assistant/README.md) is configuration for
-Home Assistant: weather and rain, news by topic, exchange rates and the time elsewhere are loaded
-in advance and answered without a language model.
+Home Assistant: weather and rain, news by topic and exchange rates are loaded in advance and
+answered without a language model, and the weather and the time of any other place are looked up
+when somebody asks. The rooms are as warm as Home Assistant's own thermometers say.
 
 ### Devices without Yandex's servers
 

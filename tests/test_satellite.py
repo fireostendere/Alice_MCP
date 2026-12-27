@@ -2302,21 +2302,25 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     listening(room, hub)
     for request, answer in [("включи джаз", UNKNOWN),
                             ("включи торшер", "Отсутствует объект торшер"),
+                            ("сколько градусов в духовке", "Не знаю такого места"),
                             ("какие окна открыты", "Открытые окна отсутствуют.")]:
         hub.send("transcript", {"text": request})
         hub.send("synthesize", {"text": answer, "voice": None})
         reply(hub, tone(400, 8000, 22050))
         assert hub.read()[0] == "played"  # The hub waits for that in any case.
     room.obeys(("kitchen", "включи джаз", "http://hub/webhook"),
-               ("kitchen", "включи торшер", "http://hub/webhook"))
+               ("kitchen", "включи торшер", "http://hub/webhook"),
+               ("kitchen", "сколько градусов в духовке", "http://hub/webhook"))
     room.speaks(1)  # Only the last one is an answer.
-    assert asked.acquire(timeout=5) and asked.acquire(timeout=5)
+    assert all(asked.acquire(timeout=5) for _ in range(3))
     assert "джаз" not in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("words, text", [
     ("Да.", ""), ("Да, новость", "новость"), ("Так, ну а какая погода?", "какая погода?"),
-    ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома")])
+    ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома"),
+    # Home Assistant knows an amount of money only in digits.
+    ("Сколько будет сто двадцать евро в динарах?", "сколько будет 120 евро в динарах")])
 def test_the_rest_of_her_name_is_no_part_of_a_request(
     room: Room, device: sat.Satellite, hub: Hub, words: str, text: str,
 ) -> None:
@@ -2831,6 +2835,17 @@ def test_an_alarm_is_set_answered_here_and_rings_without_the_hub(
         time.sleep(0.01)
     device.alarms.hush("test is over")
     ended(device, room)
+
+
+@pytest.mark.parametrize("said, told", [
+    ("Сколько будет семью восемь?", "56"), ("сложи пять и семь", "12"),
+    ("Сколько сантиметров в дюйме?", "В дюйме 2,54 сантиметра")])
+def test_a_sum_is_worked_out_here(room: Room, hub: Hub, said: str, told: str) -> None:
+    listening(room, hub)
+    hub.send("transcript", {"text": said})
+    assert hub.read()[:2] == ("run-pipeline", sat.NOTHING)
+    room.speaks(1)
+    assert hub.quiet() and len(room.played[0][1]) == len(told) * 320
 
 
 def test_the_voice_of_the_home_is_asked_as_the_hub_asks_it() -> None:

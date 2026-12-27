@@ -1,6 +1,8 @@
-# Date, time elsewhere, sun, weather and exchange rates for the voice assistant. Everything is
-# loaded in advance: an answer needs neither a request nor a language model, and the last values
-# stay when a source or the internet is away. No account, no key.
+# Date, time elsewhere, sun, weather, exchange rates and what the sensors in the rooms measure, for
+# the voice assistant. Everything about the home is loaded in advance: an answer needs neither a
+# request nor a language model, and the last values stay when a source or the internet is away.
+# Only the weather and the time of a place that somebody names are asked for then, 0.7 s. No
+# account, no key.
 # Sentences: custom_sentences/ru/vega_services.yaml, wording: custom_templates/vega.jinja.
 
 rest:
@@ -57,6 +59,10 @@ command_line:
       value_template: "{{ value_json.offsets | length }}"
       json_attributes: [offsets]
 
+shell_command:
+  # The place in the words of whoever asks. It becomes arguments, never a command of a shell.
+  vega_city: "python3 /config/packages/vega_city.py {{ at }} {{ place | regex_replace('[^\\w -]', '') }}"
+
 template:
   # The last good answer of every source, also after a restart of Home Assistant, when the sources
   # are there before the triggers.
@@ -104,8 +110,18 @@ intent_script:
       text: "Сейчас {{ now().year }} год"
 
   VegaWorldTime:
+    action: &elsewhere
+      - if: "{% from 'vega.jinja' import room %}{{ place is defined and not room(place) }}"
+        then:
+          - action: shell_command.vega_city
+            data: {at: "{{ at }}", place: "{{ place }}"}
+            response_variable: there
+          - stop: ""
+            response_variable: there
     speech:
       text: >-
+        {% from 'vega.jinja' import clock %}
+        {% if place is defined %}{{ clock(action_response) }}{% else %}
         {% set names = {'Europe/Moscow': 'В Москве', 'Europe/London': 'В Лондоне',
            'America/New_York': 'В Нью-Йорке', 'America/Los_Angeles': 'В Лос-Анджелесе',
            'Asia/Tokyo': 'В Токио', 'Asia/Shanghai': 'В Китае', 'Asia/Dubai': 'В Дубае',
@@ -114,7 +130,7 @@ intent_script:
            'Asia/Novosibirsk': 'В Новосибирске', 'Asia/Vladivostok': 'Во Владивостоке'} %}
         {% set offsets = (state_attr('sensor.vega_facts', 'known') or {}).get('offsets') or {} %}
         {% if zone in offsets %}{{ names[zone] }} сейчас {{ (utcnow() + timedelta(seconds=offsets[zone])).strftime('%-H:%M') }}
-        {% else %}Не знаю, сколько там сейчас времени{% endif %}
+        {% else %}Не знаю, сколько там сейчас времени{% endif %}{% endif %}
 
   VegaSun:
     speech:
@@ -125,32 +141,40 @@ intent_script:
         {{ 'Рассвет' if event == 'rise' else 'Закат' }} {{ 'сегодня' if at.date() == now().date() else 'завтра' }} в {{ at.strftime('%-H:%M') }}
 
   VegaWeather:
+    action: *elsewhere
     speech:
       text: >-
         {% from 'vega.jinja' import weather %}
-        {{ weather(when | default(''), part | default(0) | int) }}
+        {{ weather(when | default(''), part | default(0) | int, '', action_response | default(none)) }}
 
   VegaRain:
+    action: *elsewhere
     speech:
       text: >-
         {% from 'vega.jinja' import weather %}
-        {{ weather(when | default(''), part | default(0) | int, ask) }}
+        {{ weather(when | default(''), part | default(0) | int, ask, action_response | default(none)) }}
 
   VegaOutside:
+    action: *elsewhere
     speech:
       text: >-
         {% from 'vega.jinja' import outside %}
-        {{ outside(what) }}
+        {{ outside(what, action_response | default(none)) }}
+
+  # «Какая температура в …»: a room of the home, or else a place of the world.
+  VegaInside:
+    action: *elsewhere
+    speech:
+      text: >-
+        {% from 'vega.jinja' import inside, outside, weather %}
+        {% if not action_response | default(none) %}{{ inside(what, at | default(''), place | default('')) }}
+        {% elif what == 'temperature' %}{{ weather('now', 0, '', action_response) }}
+        {% else %}{{ outside(what, action_response) }}{% endif %}
 
   VegaRates:
     speech:
       text: >-
-        {% from 'vega.jinja' import plural %}
-        {% set names = {'USD': ['Доллар', 'долларов'], 'EUR': ['Евро', 'евро'], 'CNY': ['Юань', 'юаней'],
-           'GBP': ['Фунт', 'фунтов'], 'CHF': ['Франк', 'франков'], 'TRY': ['Турецкая лира', 'турецких лир'],
-           'JPY': ['Иена', 'иен'], 'AED': ['Дирхам', 'дирхамов'], 'GEL': ['Лари', 'лари'],
-           'AMD': ['Драм', 'драмов'], 'KZT': ['Тенге', 'тенге'], 'BYN': ['Белорусский рубль', 'белорусских рублей'],
-           'RSD': ['Динар', 'динаров'], 'RUB': ['Рубль', 'рублей']} %}
+        {% from 'vega.jinja' import plural, sentence, MONEY %}
         {% set known = state_attr('sensor.vega_facts', 'known') or {} %}
         {% set ns = namespace(said=[]) %}
         {% for c in (['USD', 'EUR'] if code == 'ALL' else [code]) %}
@@ -164,7 +188,17 @@ intent_script:
           {% endif %}
           {% set in_dinars = ((d.exchange_middle * n / d.parity) | round(1) | string | replace('.', ',')) ~ ' динара' if d else '' %}
           {% if in_roubles or in_dinars %}
-            {% set ns.said = ns.said + [(names[c][0] if n == 1 else n ~ ' ' ~ names[c][1]) ~ ': ' ~ [in_roubles, in_dinars] | select | join(', или ')] %}
+            {% set ns.said = ns.said + [(sentence(MONEY[c][0]) if n == 1 else n ~ ' ' ~ MONEY[c][2]) ~ ': ' ~ [in_roubles, in_dinars] | select | join(', или ')] %}
           {% endif %}
         {% endfor %}
         {{ ns.said | join('. ') if ns.said else 'Курсы валют пока не загрузились' }}
+
+  VegaMoney:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import exchanged, money %}
+        {% set sums = [exchanged(amount, code, into) | float(0)] if into is defined else
+           [exchanged(amount, code, 'RUB') | float(0), exchanged(amount, code, 'RSD') | float(0)] %}
+        {% if sums | min == 0 %}Не знаю такого курса
+        {% elif into is defined %}{{ money(amount, code) }} это {{ money(sums[0], into) }}
+        {% else %}{{ money(amount, code) }} это {{ money(sums[0], 'RUB') }}, или {{ money(sums[1], 'RSD') }}{% endif %}

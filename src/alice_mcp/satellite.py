@@ -41,6 +41,7 @@ from array import array
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, InvalidStateError, ThreadPoolExecutor
+from datetime import datetime
 from functools import partial
 from io import BufferedIOBase
 from pathlib import Path
@@ -55,6 +56,7 @@ from alice_mcp import (
     owners,
     reminders,
     station_commands,
+    sums,
     timers,
     voice_player,
     whispers,
@@ -138,7 +140,8 @@ SLEEPS = re.compile(
 WAITS = re.compile(r"\bчерез (?:\w+ ){0,3}(?:секунд|минут|час|полчаса)")
 # How Home Assistant says that it knows no such request or no such thing: Alice may.
 UNABLE = re.compile(r"Обращение не распознано|Нет (?:зоны|этажа|объект)|Отсутству[ею]т |Доступ к "
-                    r"|Дублирование названий|Запросу соответствует|Функция не поддерживается")
+                    r"|Дублирование названий|Запросу соответствует|Функция не поддерживается"
+                    r"|Не знаю")
 # Questions that a language model has words for, as most have. Typed on a Mini 1 itself they are
 # answered in its log alone, a second sooner than Yandex's cloud has her say it. Not so what she
 # knows without one, and nothing that must not be done twice: then the cloud is asked for it.
@@ -900,6 +903,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         hers = partial(self.refer, said, "Не получилось.", self.hush)
         if self.refers and SLEEPS.search(" ".join(_spoken(said))):
             return hers
+        if (told := sums.answer(" ".join(_spoken(said)), datetime.now())) is not None:
+            return partial(self.say, told, self.hush)
         if self.refers and (thing := self.later.thing(said)):
             return partial(self.postpone, said, thing, self.hush)
         if (answer := self.kept(said)) is not None:
@@ -1202,7 +1207,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.log("fault", error=type(error).__name__)
             self.taken = False
         with contextlib.suppress(InvalidStateError):
-            text.set_result(said)
+            text.set_result(sums.money(" ".join(_spoken(said))) or said)
 
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""

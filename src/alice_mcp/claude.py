@@ -56,14 +56,15 @@ do — дом может это выполнить или ответить са�
 любой прибор, который не нужен или мешает; «сажусь играть» — «включи режим игра»; кофе кончился —
 «добавь кофе в список покупок»; музыка мешает — «тише»; «говори громче», «тебя не слышно» —
 «громче»; «хватит болтать» — «пауза».
-- Осушитель только сушит. Сыро, влажность высокая — «включи осушитель»; сухо, влажность низкая,
-прибавить влаги — «выключи осушитель».
+- «Слишком сухо» — дышать сухо, воздух пересушен, влажность низкая, просят повлажнее; «слишком
+сыро» — сыро, плесень, влажность высокая, просят посуше. Что тут включить, дом решит сам. «Включи
+осушитель» и «выключи осушитель» — только если назвали прибор.
 - Вопрос о доме часто звучит как утверждение: знаков вопроса в записи нет. Любые слова о том, что
 прибор или свет работает, спит, горит, погас, выключен, закончил, — это «включен ли ЧТО»: «чайник
 выключен», «чайник закипел», «на кухне горит лампа» — «включен ли чайник», «включен ли свет на
 кухне». «Ничего не осталось включённым» — «что сейчас включено»; «в детской не душно» — «какая
-температура в детской»; «воздух не слишком влажный» — «какая влажность». Ничего при этом не включай
-и не выключай.
+температура в детской»; «дома не слишком сухо» — «какая влажность». Ничего при этом не включай и не
+выключай.
 - Погода, время, число, новости, курсы — это тоже do: «зонт нужен» — «будет ли дождь»; «какой будет
 четверг» — «какая погода в четверг»; «на улице морозно» — «какая температура на улице»; «скоро
 похолодает» — «погода на неделю»; «в Праге сейчас жарко» — «какая погода в праге»; «фунт подорожал»
@@ -179,8 +180,13 @@ HERS = {*signs.ORDERS, *"""вызови закажи купи найди поз�
     покажи повтори почитай прочитай прочти""".split()}
 RECORDED = re.compile(r"\b(?:сказк|стих(?:а|и|ов|отвор\w+)?\b|пес(?:н|ен)|подкаст|аудиокниг"
                       r"|анекдот|шутк|загад)")
-# Nothing is lost without these: whoever names a lamp that is not at home means the light.
-SPARE = re.compile("комнат|верхн|настольн|ламп|люстр|торшер|увлажнит|(?:еще|сейчас)$")
+# Nothing is lost without these: whoever names a lamp that is not at home means the light, and what
+# somebody complains of is why it is done.
+SPARE = re.compile("комнат|верхн|настольн|ламп|люстр|торшер|увлажнит|(?:еще|сейчас|что|нибудь)$"
+                   r"|(?:темн|душн|жарк|холодн|сух|сыр|влажн|грязн|громк)\w*о$")
+# Asked for the dehumidifier itself, it had often switched that on in air that was too dry.
+AIR = {"слишком сухо": "выключи осушитель", "слишком сыро": "включи осушитель"}
+IS_IT = re.compile(r"\bне (?:(?:слишком|очень|так|ли) )*(?:сух|сыр|влажн)")  # Only a question.
 POLITE = {"а", "и", "ну", "вега", "пожалуйста", "можешь", "ты"}
 SENTENCE = re.compile(r"[.!?…]+[»\")]*\s")
 # Links, marks and little pictures, and letters that her voice does not know.
@@ -314,7 +320,7 @@ class Claude:
         parsed = importlib.import_module("jiter").from_json
         with self.client.messages.stream(
                 timeout=HEARS_S, max_tokens=1000, system=MEANS.format(
-                    commands="; ".join(router.offers()), about=self.about, now=_now()),
+                    commands="; ".join((*AIR, *router.offers())), about=self.about, now=_now()),
                 messages=messages, tools=FUNCTIONS, output_config={"effort": "low"},
                 tool_choice={"type": "any", "disable_parallel_tool_use": True}, **EASY) as stream:
             name, text, told = "", "", 0
@@ -396,7 +402,9 @@ def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
     """These commands, if all are the home's own and nothing is lost of which the model says so
     itself: words of the phrase that are in none of them in any form."""
     commands = given.get("commands")
-    orders = [router.known(str(each)) for each in commands] if isinstance(commands, list) else []
+    does = [str(each).lower() for each in commands] if isinstance(commands, list) else []
+    air = dict.fromkeys(AIR, "какая влажность") if IS_IT.search(said.lower()) else AIR
+    orders = [router.known(re.sub("|".join(air), lambda now: air[now[0]], each)) for each in does]
     if not 0 < len(orders) <= MOST or not all(orders):
         return None
     named, wanted = ({*re.findall(r"\w{3,}|\d+", text.lower().replace("ё", "е"))}
@@ -404,7 +412,8 @@ def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
     begins = [word[:max(3, len(word) - 2)] for word in named & wanted if not SPARE.match(word)]
     told = " ".join(orders).split()
     lost = not all(any(each.startswith(begin) for each in told) for begin in begins)
-    return None if lost and not all(each.startswith("какие у меня ") for each in orders) else orders
+    whole = all(each.startswith(("какие у меня ", *AIR)) for each in does)  # Told or meant as such.
+    return None if lost and not whole else orders
 
 
 def _hers(low: str) -> bool:

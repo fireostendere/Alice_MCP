@@ -95,6 +95,8 @@ COLOURS = {re.sub("(ый|ой|ий)$", "", colour): colour for colour in (  # Al
 _COLOUR = re.compile(rf"\b({'|'.join(COLOURS)})(?:[ыио]й|[ео]го|[ыиое]м|[ую]ю|[ая]я|ое"
                      r"|(?<=син)е[ей]|еньк\w+|[ое]ват\w+|(?<!тепл)(?<!холодн)о)\b")
 _TOO = re.compile(r"\b(?:слишком|чересчур)\b")
+# To the model that looks like «потише» and «погромче».
+_NOT_LOUD = re.compile(r"\bпо(?:суш|влаж|медл|быстр)")
 # «Клубный свет» is more than the light, but «верхний свет» is not.
 _KIND = (rf"(?!{'|'.join(ROOMS)}|верхн|нижн|общ|основн|главн|больш|обычн|нормальн|[кт]ак|друг|сам"
          r"|включ|зажж)\w{3,}(?:[ыио]й|[ыи]м)\b")
@@ -199,7 +201,8 @@ def phrase(name: str, said: str, now: datetime,
     if name == "all_off":
         return said  # In the very words: it is Alice's, and may be meant for the lamps alone.
     form = COOLS if name == "cool_on" and not _AIR.search(said) else COMMANDS.get(name)
-    if form is None or MORE.search(said) or name != "night_on" and NAMED.search(said):
+    if form is None or MORE.search(said) or name != "night_on" and NAMED.search(said) or (
+            name in {"louder", "quieter"} and _NOT_LOUD.search(said)):
         return None
     wanted = set(re.findall(r"\{(\w+)\}", form))
     if (_LEVEL.search(said) and not wanted & {"length", "moment", "money"}

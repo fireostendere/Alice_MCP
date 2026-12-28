@@ -642,13 +642,16 @@ home's own words, «включи свет в зале», and the home does it as
   gets the words and the list of commands, such as «включи свет [в КОМНАТА]», but no names of rooms
   or devices, and decides everything in one call: it names commands, keeps silent, answers, or leaves
   the phrase to somebody else. What was meant was known after 0.82 s for half of 231 phrases made up
-  for this, and after 0.93 s for nine in ten.
+  for this, and after 0.96 s for nine in ten.
   - Only commands of that list are carried out, up to four. The model has to name the words that got
     into none of them, too: «по москве», «в сбербанке», «только коридор». If there are any, or if a
     number, a colour or «везде» is lost, or a room was made up, the station's own Alice gets the
     words that were said.
+  - Which way a dehumidifier helps it mixed up: of 70 answers about air that was too dry 15 switched
+    it on. So it only tells what the air is like, «слишком сухо» or «слишком сыро», and this program
+    knows what to do. Then all of 148 answers were right.
   - **Whether it was said to her at all** is a part of that, for a detector may take a television for
-    her name. If hardly, «Вега» goes dark without a word: so it did with 27 of 30 scraps of other
+    her name. If hardly, «Вега» goes dark without a word: so it did with 26 of 30 scraps of other
     talk, but also with some remarks that ask whether something is on, like «принтер допечатал».
 - **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
   known at home, such as the time, the weather, timers and alarms. What the small model knows for a
@@ -699,7 +702,7 @@ The voice is always that of «Вега».
   - **`claude-haiku-5-5` is asked once, and always has to call a function**: do, ignore, leave it to
     Alice, think, search or say. Free to write a text, it thought aloud before a quarter of its
     calls. The text of «say» is spoken sentence by sentence while it is being written: the first was
-    there after 0.86 s in half of 32 answers, after 1.04 s in nine of ten. Such a phrase costs a
+    there after 0.9 s in half of 33 answers, after 1.1 s in nine of ten. Such a phrase costs a
     twentieth of a US cent.
   - **Sums in several steps, choices, advice, plans** and whatever begins with «подумай» go to
     `claude-opus-5-6`, known for such by the small model at home or by that one. Half of 16 questions
@@ -723,7 +726,7 @@ The voice is always that of «Вега».
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
     reply. A question that goes on from the answer needs her name.
   - If there is no sign of an answer for 2.5 s, it is asked once more. Then, and without the
-    internet or means, Alice is asked, or «Вега» says that she did not understand. In some 1,600
+    internet or means, Alice is asked, or «Вега» says that she did not understand. In some 2,700
     calls made for these numbers, on the mini PC and without a station, that never happened.
   - The address may name engines: `…/search?engines=yahoo,bing+news`. One that hangs makes every
     answer wait for the SearXNG's own three seconds.

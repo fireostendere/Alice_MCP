@@ -75,6 +75,8 @@ NOW = datetime(2026, 12, 28, 15, 0)  # A Monday.
     ("dry_on", "увлажнитель на сорок процентов", "осушитель на сорок процентов"),
     ("dimmer", "приглуши подсветку", None), ("light_off", "гаси ночник", None),
     ("night_on", "зажги ночник", "включи ночник"),
+    ("quieter", "сделай потише", "тише"), ("quieter", "сделай посуше", None),
+    ("quieter", "говори помедленнее", None), ("louder", "давай повлажнее", None),
     ("facts", "почему небо голубое", None), ("nobody", "да ладно тебе", None)])
 def test_a_command_is_said_as_the_home_knows_it(name: str, said: str, order: str | None) -> None:
     assert router.phrase(name, said, NOW) == order

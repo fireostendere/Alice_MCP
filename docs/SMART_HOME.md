@@ -116,8 +116,8 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
-`--ask-alice` is a choice of its own ([below](#what-nobody-at-home-can-answer)), and so are
-`--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
+`--ask-alice` and `--google` are choices of their own ([below](#what-nobody-at-home-can-answer)),
+and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
 loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
@@ -604,9 +604,10 @@ libraries of ffmpeg.
 ### What nobody at home can answer
 
 This program is asked first, then Home Assistant, then an encyclopedia at home, if there is one.
-With `--ask-alice` what none of them knows, like «включи джаз», «закажи такси» or «почему небо
-голубое», goes as text to the station's own Alice. Nobody hears her: «Вега» says the answer in her
-own voice.
+With `--google` a question that none of them can answer, like «почему небо голубое» or «что
+посмотреть вечером», goes as text to Google's Gemini. With `--ask-alice` the rest, like «включи
+джаз» or «закажи такси», goes as text to the station's own Alice, whom nobody hears. The voice is
+always that of «Вега».
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
@@ -621,6 +622,32 @@ own voice.
   was said, and needs no account. If it cannot be reached, «Вега» names the one in the copy, with
   its month: «По данным октября 2026 года …». Of the holidays those of the world, of Russia and of
   Serbia are told (`HERE` in `today.py`).
+- **`--google http://localhost:8888/search`** needs `python -m pip install -e '.[realtime]'`, a
+  [key](https://aistudio.google.com/apikey) in `GEMINI_API_KEY` and a
+  [SearXNG](https://docs.searxng.org) that answers in JSON, whose address this is.
+  - **Only words leave the home**: those of the question, as the recognizer wrote them, with the
+    questions and answers that this station had from Google in the last three minutes, at most three.
+    No sound, no names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her
+    name a connection is opened, so Google can tell when she is called. What is searched for goes to
+    the engines behind the SearXNG. Without billing Google may use the words to improve its products
+    and let people read them; with billing it does not ([terms](https://ai.google.dev/gemini-api/terms)).
+  - **The model is `gemini-4-live`**, whose free tier had no limit a day in December 2026. It is made
+    to speak, but gives its answer as text if it is to call a function with it: all of it is there
+    after 0.3–0.6 s, while its own voice would take as long as the speech. For what may have changed
+    since it was trained it asks for a search; the eight best results go into a second talk with it,
+    1.0–2.5 s in all. It named the acting president of Serbia and the world champion of football of
+    that day, which a text model without a search did not.
+  - **An order stays at home or is Alice's**: whatever begins with «включи», «позвони», «закажи» and
+    the like, and tales, poems, songs and jokes, of which she has recordings. What the model takes
+    for one it gives back after 0.3 s: «какие пробки», «где мой телефон».
+  - If it asks something itself, as after «загадай загадку», the reply needs no name.
+  - Without an answer within four seconds for a step, without the internet or with the quota used
+    up, Alice is asked as before, or «Вега» says that she did not understand.
+  - One time in four it begins to talk all the same. Then it is asked once more beside that, and the
+    first text counts. Tried on the mini PC with questions made up for it, without a station: all 47
+    plain ones but one were answered, half of them within 0.53 s and nine of ten within 1.3 s, and
+    19 of 20 that needed a search, within 0.9–2.5 s. After some seventy searches in twenty minutes
+    the engine behind the SearXNG refused more. What is not found is asked of Alice.
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station
@@ -654,7 +681,7 @@ own voice.
   объект …», which is then not spoken. A device that Home Assistant knows and cannot switch is
   still reported by «Вега».
 - **The words of what Alice is asked go to Yandex**, as after «Алиса», and no others do. Without
-  the option «Вега» says that she did not understand.
+  that option «Вега» says that she did not understand.
 - A Mini 3 and a Mini 3 Pro get the words through the webhook above, over the home network.
 - **On a Mini 1 `quasar_client` types a question**, like «кто такой …», «почему …», «какая погода
   в …» or «расскажи про …». Alice says nothing to that, but what a language model answers is in the

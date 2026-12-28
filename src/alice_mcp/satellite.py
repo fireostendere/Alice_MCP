@@ -54,6 +54,7 @@ from alice_mcp import (
     alarms,
     answers,
     encyclopedia,
+    gemini,
     later,
     local_tts,
     loudness,
@@ -412,7 +413,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                                   vl.Lights] | None = None,
                  judge: Callable[[bytes], float] | None = None, book: Path | None = None,
                  signs: dict[str, tuple[int, bytes]] | None = None,
-                 library: music.Library | None = None) -> None:
+                 library: music.Library | None = None,
+                 google: gemini.Gemini | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -422,6 +424,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.signs = signs or {}  # and those that confirm an order, if there are any.
         self.relay = relay  # The hub's webhook for what station_commands says to Alice.
         self.book = book  # The encyclopedia, where what the hub does not know is looked up;
+        self.google = google  # then this is asked;
         # and whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
@@ -624,7 +627,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.verdict.put(not unable)
             elif self.further and request and unable:
                 self.dropped = True
-                threading.Thread(target=self.refer, args=(request, answer, self.hush),
+                threading.Thread(target=self.refer, args=(request, answer, self.hush, self.google),
                                  daemon=True).start()
             if sign and not self.dropped:
                 self.dropped = True
@@ -1128,11 +1131,13 @@ class Satellite(socketserver.ThreadingTCPServer):
     @property
     def further(self) -> bool:
         """Whether anybody is asked what the hub cannot answer."""
-        return self.refers or self.book is not None
+        return self.refers or self.book is not None or self.google is not None
 
-    def refer(self, request: str, regret: str, hush: threading.Event) -> None:
-        """What is not in the encyclopedia here is asked of the station's own Alice, whom nobody
-        hears: her words are said here. If they are a question, she gets the reply, too."""
+    def refer(self, request: str, regret: str, hush: threading.Event,
+              google: gemini.Gemini | None = None) -> None:
+        """What is not in the encyclopedia here is asked of `google`, and what that has no answer
+        to of the station's own Alice, whom nobody hears: the words of either are said here. If
+        they are a question, the reply is asked in the same way."""
         if self.music is not None and (work := self.music.bare(" ".join(_spoken(request)))):
             self.attune(work, hush)
             return
@@ -1142,7 +1147,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.book, " ".join(_spoken(request)), datetime.now())
         except sqlite3.Error as error:
             self.log("fault", error=type(error).__name__)
-        if known or not self.refers:
+        if known or not (self.refers or google):
             self.log("looked up", known=bool(known))
             self.say(known or regret, hush)
             return
@@ -1155,19 +1160,29 @@ class Satellite(socketserver.ThreadingTCPServer):
                 words = queue.SimpleQueue[str]()
                 asking = threading.Thread(
                     target=self.consult, args=(request, regret, hush, words), daemon=True)
-                asking.start()
+                told = google.answer(self.station_id, request, hush) if google else None
+                if told is not None:
+                    words.put(told)
+                elif self.refers:
+                    google = None  # She may ask something, too.
+                    asking.start()
+                else:
+                    words.put(regret)
                 text, reply = words.get(), None
                 if more and text.endswith("?"):
+                    if google is not None:
+                        google.prepare()
                     reply = None if hush.is_set() else self.ask(text)
                 elif sign := self.signs.get(signs.sign(request, text)):
                     self.confirm(sign, hush)
                 elif not hush.is_set():
                     self.say(text, hush, vl.weather(text))
-                asking.join()
+                if asking.ident is not None:
+                    asking.join()
                 if reply is None:
                     return
-                # On the others she is told that, too: it may end a game of hers.
-                if not reply[0] or self.model == station_commands.MINI1 and (
+                # Elsewhere than on a Mini 1 Alice is told that, too: it may end a game of hers.
+                if not reply[0] or (google or self.model == station_commands.MINI1) and (
                         station_commands.understood(reply[0]) == ("stop", None)):
                     self.mind.put("off")
                     return
@@ -1630,6 +1645,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             lit, self.guessed = self.guessed or self.fed, 0
             self.silence()
             self.light.put("on")
+            if self.google is not None:
+                self.google.prepare()
             self.lit, self.turns = lit, 0
             self.unasked()
             self.log("wake", loud=round(loud), **{
@@ -1976,6 +1993,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--music", type=Path, action="append", metavar="FOLDER",
                         help="The home's own music, asked for by its tags; may be given more than "
                              "once; needs alice-mcp[music]")
+    parser.add_argument("--google", metavar="URL",
+                        help="What nobody at home knows is asked of Google's Gemini: the words of "
+                             "such a question go to Google. Fresh facts it gets from the SearXNG "
+                             "at this address, such as http://localhost:8888/search; needs "
+                             "GEMINI_API_KEY and alice-mcp[realtime]")
     parser.add_argument("--ask-alice", action="store_true",
                         help="What nobody at home understands is asked of the station's own Alice: "
                              "the words of such a request go to Yandex")
@@ -1987,6 +2009,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Set ALICE_MCP_INVENTORY privately and ALICE_MCP_ALLOW_WRITES=1")
     if (args.radio or args.music) and importlib.util.find_spec("av") is None:
         parser.error("Radio and music need alice-mcp[music]")
+    key = os.environ.pop("GEMINI_API_KEY", "")  # No process that this one starts needs it.
+    if args.google and not (key and importlib.util.find_spec("websockets")):
+        parser.error("Google needs GEMINI_API_KEY and alice-mcp[realtime]")
     shared = tempfile.TemporaryDirectory()
     controller = Controller(Path(inventory), writes=True,
                             runner=partial(run_ssh, shared=shared.name))
@@ -2013,13 +2038,14 @@ def main(argv: list[str] | None = None) -> int:
     library = None if not (args.radio or args.music) else music.Library(
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log))
+    google = gemini.Gemini(key, args.google, _log) if args.google else None
     devices = [Satellite((args.listen, port), controller, alias, client,
                          voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
-                         shows.get(alias), judge, args.encyclopedia, confirm, library)
+                         shows.get(alias), judge, args.encyclopedia, confirm, library, google)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

@@ -1621,17 +1621,17 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-5:]) or SimpleNamespace(
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-6:]) or SimpleNamespace(
         start=lambda: None, stop=lambda: None, join=lambda: None))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
               "--ring", "/x", "kitchen=10701", "study=10702"]
-    assert sat.main(common) == 0 and made == [(None, None, None, {}, None)] * 2
+    assert sat.main(common) == 0 and made == [(None, None, None, {}, None, None)] * 2
     assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", "--signs", "/on",
                      "/off", *common]) == 0
-    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, None)
+    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, None, None)
     assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
     monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: None)
@@ -1639,13 +1639,20 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     for wrong in (sounds, ["--radio", "Russia"]):
         with pytest.raises(SystemExit):
             sat.main([*wrong, *common])
-    monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: name == "av")
+    monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: name in {"av", "websockets"})
     ran: list[threading.Event] = []
     monkeypatch.setattr(sat.music.Library, "run", lambda library, closing: ran.append(closing))
     assert sat.main([*sounds, *common]) == 0
-    library = made[-1][-1]
-    assert library is made[-2][-1] and library.stations.countries == ["RU", "RS"]
+    library = made[-1][-2]
+    assert library is made[-2][-2] and library.stations.countries == ["RU", "RS"]
     assert library.files.folders == [Path("/m"), Path("/n")] and ran[0].is_set()
+    google = ["--google", "http://x/search", *common]
+    with pytest.raises(SystemExit):
+        sat.main(google)
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+    assert sat.main(google) == 0 and made[-1][-1] is made[-2][-1]
+    assert (made[-1][-1].key, made[-1][-1].search) == ("synthetic", "http://x/search")
+    assert "GEMINI_API_KEY" not in sat.os.environ
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
@@ -2618,6 +2625,73 @@ def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(
         assert not device.referring.locked()
     device.mind.put("off")
     assert room.mind[-1] == "again"
+
+
+class Google:
+    """gemini.Gemini's surface."""
+
+    def __init__(self, answers: dict[str, str]) -> None:
+        self.answers, self.asked, self.prepared = answers, list[str](), 0
+
+    def prepare(self) -> None:
+        self.prepared += 1
+
+    def answer(self, station: str, said: str, hush: Any) -> str | None:
+        assert station == "kitchen" and hush is not None
+        self.asked.append(said)
+        return self.answers.get(said)
+
+
+def test_google_is_asked_before_alice_and_goes_on_with_a_question_of_its_own(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.google = google = Google({  # type: ignore[assignment]
+        "почему небо голубое": "Свет.", "загадай загадку": "Что это?", "лампочка": "Груша!"})
+    device.refers, room.answers = True, {"какие пробки": "Их нет."}
+    heard, _ = listening(room, hub)
+
+    def is_over() -> None:
+        deadline = time.monotonic() + 5
+        while device.referring.locked() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not device.referring.locked()
+        device.replying = False
+
+    with sounding(heard):
+        unknown(hub, "почему небо голубое")
+        room.speaks(1)
+        unknown(hub, "загадай загадку")
+        replies(hub, "лампочка")
+        room.speaks(3)
+        is_over()
+        assert len(room.played[-1][1]) == len("Груша!") * 320 and google.prepared == 1
+        unknown(hub, "загадай загадку")
+        replies(hub, "хватит")
+        is_over()
+        assert room.orders == []  # Alice has not been asked, and need not be told.
+        unknown(hub, "какие пробки")
+        room.speaks(5)
+        room.obeys(("kitchen", "какие пробки", "http://hub/webhook"))
+        is_over()
+        device.refer("какие у меня будильники", "Их нет.", device.hush)  # Only she may know.
+        assert room.orders.pop()[1] == "какие у меня будильники"
+    assert google.asked == ["почему небо голубое", "загадай загадку", "лампочка",
+                            "загадай загадку", "какие пробки"]
+    device.refers = False
+    device.refer("почему", "Не знаю.", device.hush, device.google)
+    room.speaks(6)
+    assert len(room.played[-1][1]) == len("Не знаю.") * 320
+
+
+def test_a_connection_to_google_is_there_as_soon_as_she_is_called(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.google = google = Google({})  # type: ignore[assignment]
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    assert google.prepared == 0
+    said(heard, (600, 100))
+    assert hub.read()[0] == "detection" and google.prepared == 1 and not google.asked
 
 
 def test_what_alice_answers_to_a_command_is_said_here_too(

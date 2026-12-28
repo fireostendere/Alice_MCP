@@ -18,6 +18,7 @@ _ON = set("""включи включить вруби врубить зажги 
     подними поднять приглуши переключи переключить измени изменить смени сменить поменяй поменять
     верни вернуть отправь отправить нагрей охлади убери уберись убирай пропылесось помой запри
     отопри заблокируй разблокируй активируй объяви""".split())
+ORDERS = _ON | _OFF
 # How Home Assistant says it,
 _DONE = re.compile(
     r"(?:.+ )?(?:(?:в|вы|от)ключен|запущен|установлен|изменен|задан)[аоы]?(?: (?:в|на|зоны) .+)?"
@@ -38,7 +39,7 @@ _NOT = re.compile(r"\b(?:не|нет|но|ни\w+|ошибк\w*|позже|из�
 def sign(request: str, answer: str) -> str:
     """Which sound tells as much as this answer to this request; none if it tells more."""
     words, said = set(_plain(request).split()), _plain(answer)
-    if words.isdisjoint(_ON | _OFF) or "?" in answer or not (
+    if words.isdisjoint(ORDERS) or "?" in answer or not (
             _DONE.fullmatch(said) or _BARE.fullmatch(said) and not _NOT.search(said)):
         return ""
     return ON if words.isdisjoint(_OFF) else OFF

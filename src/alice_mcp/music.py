@@ -42,9 +42,9 @@ _POLITE = r"(?:(?:а|ну|и|вега|пожалуйста|мне|нам|сей�
 _ORDER = (r"(?:включи(?:ть)?|включай|вруби|врубай|запусти|поставь|заведи|сыграй|проиграй"
           r"|воспроизведи|переключи(?:сь|ть)? на|послушать|послушаем|слушать)")
 _WISH = (r"(?:(?:я )?(?:хочу|хотим|хочется)|можно|можешь|давай(?:те)?|найди|открой"
-         r"|пусть (?:играет|будет))")
+         r"|пусть (?:(?:по)?играет|будет))")
 _PLAY = re.compile(rf"{_POLITE}(?:{_WISH} {_POLITE}(?:{_ORDER} )?|{_ORDER} ){_POLITE}")
-_BARE = re.compile(rf"{_POLITE}(?:{_WISH} {_POLITE})?{_ORDER} {_POLITE}")
+_BARE = re.compile(rf"{_POLITE}(?:(?:{_WISH} {_POLITE})?{_ORDER}|(?:за|по)?играй) {_POLITE}")
 _RADIO = r"(?:радио|radio|радиостанци[юия]|радиоканал|станци[юия])"
 _SOME = (r"(?:(?:какое|какую|что|любое|любую) ?нибудь|любое|любую|интернет|онлайн|обычное|другое"
          r"|другую)")
@@ -70,7 +70,8 @@ OFF = re.compile(rf"{_POLITE}(?:выключи|останови|выруби|о�
                  r"(?:эт[оу] )?(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
 _TITLE = rf"(?:{_RADIO}|музыку|песню|песенку|трек|мелодию)"
 OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
-                   rf"|(?:переключи|смени|поменяй) {_TITLE})")
+                   rf"|(?:переключи|смени|поменяй) {_TITLE})"
+                   rf"|{_BARE.pattern}(?:что|чего) нибудь друго(?:е|го)")
 FIRST = re.compile(
     rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй) )?"
     r"(?:(?:эту песню|этот трек|ее|его|песню|трек) )?"
@@ -84,14 +85,21 @@ ALL = re.compile(
 KIND = re.compile(r"(?:(?P<title>песню|трек|композицию|мелодию)|(?P<album>альбом)"
                   r"|(?P<artist>группу|исполнителя|певца|певицу|песни|музыку|треки)) ")
 _MUSIC = r"\b(?:музы(?:к|чк)\w|музон\w?|пес(?:н\w|ен|енк\w|енок)|мелоди\w|трек\w?)\b"
+# What asks for it, too, if music is all that is left. «Сделай музыку тихой» is about the volume.
+_WANTED = re.compile(r"\b(?:нужн[ао]|надо|сделай(?!.*\b(?:тих|негромк|фон))|(?:за|по)?играй"
+                     r"|поставить|включим|поставим)\b")
 _SOME_OF_IT = r"\b(?:что|чего|как(?:ую|ие|ое|ой)) ?нибудь\b"
 # Words that say no more about it than that somebody wants some.
-_ANY = re.compile(rf"{_MUSIC}|{_SOME_OF_IT}|\b(?:(?:хорош|приятн|красив|классн|нормальн)\w+"
-                  r"|люб(?:ую|ые)|всякую|немного|в стиле|годов|послушать|пожалуйста)\b")
+_ANY = re.compile(
+    rf"{_MUSIC}|{_SOME_OF_IT}|\b(?:(?:хорош|приятн|красив|классн|нормальн|крут|клев|отличн)\w+"
+    r"|люб(?:ую|ые)|всякую|немного|в стиле|годов|послушать|пожалуйста|музыкальное|под настроение"
+    r"|для души|уже|еще|опять|снова|здесь|тут|дома|на (?:этой )?колонке)\b")
 # Of the kinds only these are music without such a word: «включи детскую» may well be a lamp.
-_STYLE = re.compile(r"\b(?:джаз\w?|шансон\w?|классик\w|дискотек\w|электроник\w|техно|хаус|транс"
-                    r"|ретро|рэп\w?|реп\w?|хип хоп|метал|блюз\w?|рок\w?|поп|попс\w|хиты|релакс"
-                    r"|лаунд?ж|чил\w*|фолк|кантри|регги|звуки природы)\b")
+_STYLE = re.compile(
+    r"\b(?:джаз\w{0,2}|jazz|шансон\w?|классик\w|диско(?:тек\w)?|электроник\w|техно|хаус|house"
+    r"|транс|дабстеп|фонк|drum and bass|lo fi|лоу ?фай|инди|indie|панк|punk|соул|soul|rnb|фанк|funk"
+    r"|ретро|рэп\w?|реп\w?|rap|хип хоп|метал|блюз\w?|рок\w?|rock|поп|pop|попс\w|хиты|новинки"
+    r"|баллады|клубняк|релакс|лаунд?ж|чил\w*|эмбиент|фолк|кантри|регги|звуки природы)\b")
 LASTS = re.compile(r" на (?:\w+ ){0,4}(?:час|минут|полчас)\w*$")
 # What this is, is known elsewhere.
 KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напомн|разбуди)")
@@ -124,21 +132,22 @@ def asked(said: str) -> tuple[str, str]:
     rest = said[ordered.end():] if ordered else re.sub(f"^{_POLITE}", "", said)
     if _NAMED.search(rest) and (ordered or re.match(r"(?:радио|radio)\b", rest)):
         return "radio", " ".join(re.sub(rf"\b(?:{_RADIO}|{_SOME}|пожалуйста)\b", " ", rest).split())
-    kind = _kind(rest)
-    if kind is not None and (ordered and (kind or re.search(_MUSIC, rest)) or _BARE.match(said)
-                             or rest in {"музыку", "музыка"}):
-        return "any", kind
+    if ordered or _WANTED.search(rest) or rest in {"музыку", "музыка"}:
+        kind = _kind(_WANTED.sub("", rest), bool(_BARE.match(said)))
+        if kind is not None:
+            return "any", kind
     if ordered and (ALL.fullmatch(rest) or KIND.match(rest)):
         return "music", "" if ALL.fullmatch(rest) else rest
     return "", ""
 
 
-def _kind(said: str) -> str | None:
-    """Which kind of music these words mean, "" if any will do, None if they may mean more."""
+def _kind(said: str, plays: bool) -> str | None:
+    """Which kind of music these words mean, "" if any will do, None if they may mean more. If it is
+    said that something shall `plays`, «что-нибудь» is music, too."""
     left = kind = " ".join(_ANY.sub(" ", said).split())
     for each, _ in radio.MUSIC:
         left = each.sub("", left)
-    told = re.search(f"{_MUSIC}|{_SOME_OF_IT}", said) or _STYLE.search(kind)
+    told = re.search(_MUSIC, said) or _STYLE.search(kind) or plays and re.search(_SOME_OF_IT, said)
     return kind if told and not left.strip() else None
 
 

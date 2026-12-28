@@ -572,10 +572,11 @@ libraries of ffmpeg.
   or «radio energy». Nobody but the station itself learns that somebody listens. One that is not
   in the list is Alice's as before.
 - **Music of a kind** is played from the home's files if one has that word in its tags, and else by
-  the station that is called so or tagged with it. The words for some thirty kinds, moods and
+  the station that is called so or tagged with it. The words for some fifty kinds, moods and
   occasions are in `KINDS` in `radio.py`; of two, as in «русский рок», a station needs both. What is
-  more than that stays Alice's, so that no word is lost: «мою волну», «грустную музыку», a
-  playlist, a song. A word that may mean a lamp, as in «включи детскую», needs a word about music.
+  more than that stays Alice's, so that no word is lost: «мою волну», a playlist, a band, a song.
+  A word that may mean a lamp, as in «включи детскую», needs a word about music. «Нужна музыка» and
+  «сделай музыку повеселее» are such wishes, too; «сделай музыку тише» is about the volume.
 - **Files are found by their tags**, or by their own name and that of the folder, in whatever
   letters and case: «включи Металлику». New ones are noticed when somebody asks for music and once
   an hour. They are only read. «Включи Кино» without a word about music is asked here only after

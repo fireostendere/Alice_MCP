@@ -1,5 +1,6 @@
 """Timers: several at once, by number, name and length, and what is answered."""
 
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,18 @@ def kept(tmp_path: Path) -> Kept:
 def test_a_duration_is_understood_and_said(said: str, seconds: int, spoken: str) -> None:
     assert moments.duration(f"поставь таймер на {said}") == (seconds, "поставь таймер")
     assert moments.length(seconds) == spoken
+
+
+@pytest.mark.parametrize(("said", "seconds"), [
+    ("минут на пятнадцать", 900), ("минут десять", 600), ("минуты на две", 120),
+    ("часа на полтора", 5400), ("часов пять", 18000), ("на минуту двадцать", 80),
+    ("на семь минут десять", 430)])
+def test_about_so_long_is_said_the_other_way_round(said: str, seconds: int) -> None:
+    assert moments.duration(f"поставь таймер {said}") == (seconds, "поставь таймер")
+    now = datetime(2026, 12, 28, 21)
+    assert moments.understood("чай через минут десять", now)[:2] == (
+        "чай", now + timedelta(minutes=10))
+    assert moments.understood("чай часа через два", now)[:2] == ("чай", now + timedelta(hours=2))
 
 
 def test_no_duration_is_heard_where_there_is_none() -> None:

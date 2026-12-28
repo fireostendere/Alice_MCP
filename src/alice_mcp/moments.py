@@ -125,7 +125,7 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
             phrase = f"{phrase[:match.start()].rstrip()} {phrase[match.end():].lstrip()}".strip()
         return match
 
-    every, part = "", ""
+    phrase, every, part = _straight(phrase), "", ""
     # At night «завтра» is still this morning.
     today = (now - timedelta(hours=4)).replace(hour=0, minute=0, second=0, microsecond=0)
     day: datetime | None = None
@@ -246,11 +246,20 @@ COUNT = rf"{_any(NUMBERS)}|\d+"
 _PART = (rf"(?:({COUNT}) )?(с половиной )?(?:(час)(?:а|ов|ик|ок|очек)?"
          r"|(минут|секунд)(?:а|у|ы|ку|ки|ок|очку|очки|очек)?)(?!\w)")
 _UNIT = {"час": 3600, "минут": 60, "секунд": 1}
+_ABOUT = re.compile(rf"\b(?:({COUNT}|без \w+|половиной) )?(минуты?|часа|часов|секунды?) "
+                    rf"((?:на|через) )?({COUNT})(?!\w)")
+
+
+def _straight(phrase: str) -> str:
+    """«Минут через десять» is «через десять минут»."""
+    return _ABOUT.sub(lambda told: told[0] if told[1] else (
+        f"{told[3] or ''}{told[4]} {told[2]}"), phrase)
 
 
 def duration(phrase: str) -> tuple[int, str] | None:
     """The seconds in «час двадцать», «две с половиной минуты» or «полчаса», and the phrase
     without them. None if there is no such thing in it."""
+    phrase = _straight(phrase)
     for said, plain in (("пол ?часа|полчасика", "30 минут"), ("пол ?минут[уыа]?", "30 секунд"),
                         ("четверть часа", "15 минут"), ("(?:один )?час с половиной", "90 минут"),
                         ("(?:одну )?минуту с половиной", "90 секунд")):

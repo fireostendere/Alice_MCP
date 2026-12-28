@@ -141,7 +141,7 @@ def source_allowed(path: str) -> bool:
             ("packages", ".yaml"), ("packages", ".py"), ("custom_sentences", "ru", ".yaml"),
             ("custom_templates", ".jinja")}
     if parts[0] in {"tests", "scripts"}:
-        return suffix == ".py"
+        return suffix == ".py" or path == "scripts/router.txt"  # Phrases that nobody has said.
     if parts[0] in {"docs", "skills"}:
         return suffix == ".md"
     if parts[:2] == [".github", "workflows"]:

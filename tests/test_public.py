@@ -141,6 +141,7 @@ def test_placeholder_prefix_does_not_exempt_arbitrary_credential() -> None:
         "skills/read-only/SKILL.md",
         "docs/SOURCES.md",
         "scripts/check_public.py",
+        "scripts/router.txt",
         "tests/test_public.py",
         ".github/workflows/ci.yml",
     ],

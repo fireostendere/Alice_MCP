@@ -601,13 +601,49 @@ libraries of ffmpeg.
   without a name while only this sounds. Not there: the same on several stations at once, an alarm
   with music, likes, swipes on the station.
 
+### In other words
+
+This program and Home Assistant know fixed sentences, and «в зале темновато» is none of them. What
+neither has understood may still be one of their commands. The first that knows says so in the
+home's own words, «включи свет в зале», and the home does it as if somebody had said that.
+
+- **`--router FOLDER`** is a small Russian model on the same computer, taught with some 9,000 phrases
+  to know 55 commands. It needs `python -m pip install -e '.[voices]'`, 160 MB and, on the mini PC,
+  2 ms. Of 73 phrases for them that were written apart from its own it was sure of 52, and right with
+  each; of 379 commands that it was sure of among those kept back from its teaching, with 94 %.
+  - Lines of films, which nobody says to her, it takes for a command 13 times in 1,000 and for a
+    question 78 times. Before it was taught with a thousand scraps of talk at home, twice as often.
+  - It leaves to others whatever it is less sure of, whatever has an «и», «если» or «не» in it, and
+    whatever cannot be undone with a word: the heater, switching off the computer, deleting timers,
+    alarms and the shopping list. «Выключи всё» is Alice's, in the very words that were said, and is
+    never made of others: a language model had made it of «спокойной ночи».
+  - `scripts/router.py` makes it in a few minutes from a small BERT; its first lines say how. The
+    phrases are in `scripts/router.txt`. A language model wrote them, and what it did not sort in
+    the same way when it was asked again was left out. Add your own there.
+  - A larger one, [Laya](https://huggingface.co/convaiinnovations/laya-multilingual), taught with the
+    same phrases, was right as often, in 41–44 ms and with 650 MB, or less often in 15 ms with 8 bits.
+- **`--google`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. Its live model gets
+  the words and the list of commands, such as «включи свет в КОМНАТА», but no names of rooms or
+  devices, and may answer with commands of that list alone, up to four: for 50 of 54 phrases with the
+  right ones, after 0.3–0.45 s.
+- **Whether it was said to her at all** another model of Google's is asked at the same time, for a
+  detector may take a television for her name. If hardly, «Вега» goes dark without a word. It takes
+  0.2–0.3 s, and knew 13 of 14 scraps of other talk; of 128 requests it took none for one, and of 60
+  more questions one.
+- **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
+  known at home, such as the time, the weather, timers and alarms. What the small model knows for a
+  question is then not even sent.
+- Phrases and numbers are of a list made up for this, not of anybody's home, and none of it has been
+  tried on a station yet.
+
 ### What nobody at home can answer
 
 This program is asked first, then Home Assistant, then an encyclopedia at home, if there is one.
 With `--google` a question that none of them can answer, like «почему небо голубое» or «что
-посмотреть вечером», goes as text to Google's Gemini. With `--ask-alice` the rest, like «включи
-джаз» or «закажи такси», goes as text to the station's own Alice, whom nobody hears. The voice is
-always that of «Вега».
+посмотреть вечером», goes as text to Google's Gemini, and with `--claude` one that needs some
+thought, like «что выгоднее, кредит или вклад», to Anthropic's Claude. With `--ask-alice` the rest,
+like «включи джаз» or «закажи такси», goes as text to the station's own Alice, whom nobody hears.
+The voice is always that of «Вега».
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
@@ -625,22 +661,29 @@ always that of «Вега».
 - **`--google http://localhost:8888/search`** needs `python -m pip install -e '.[realtime]'`, a
   [key](https://aistudio.google.com/apikey) in `GEMINI_API_KEY` and a
   [SearXNG](https://docs.searxng.org) that answers in JSON, whose address this is.
-  - **Only words leave the home**: those of the question, as the recognizer wrote them, with the
-    questions and answers that this station had from Google in the last three minutes, at most three.
-    No sound, no names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her
-    name a connection is opened, so Google can tell when she is called. What is searched for goes to
-    the engines behind the SearXNG. Without billing Google may use the words to improve its products
-    and let people read them; with billing it does not ([terms](https://ai.google.dev/gemini-api/terms)).
+  - **Only words leave the home**: those that nobody there has understood, as the recognizer wrote
+    them, with the questions and answers that this station had in the last three minutes, at most
+    three. After a false call that may be a scrap of what people say to each other. No sound, no
+    names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her name a
+    connection is opened, so Google can tell when she is called. What is searched for goes to the
+    engines behind the SearXNG. Without billing Google may use the words to improve its products and
+    let people read them; with billing it does not ([terms](https://ai.google.dev/gemini-api/terms)).
   - **The model is `gemini-4-live`**, whose free tier had no limit a day in December 2026. It is made
     to speak, but gives its answer as text if it is to call a function with it: all of it is there
     after 0.3–0.6 s, while its own voice would take as long as the speech. For what may have changed
     since it was trained it asks for a search; the eight best results go into a second talk with it,
     1.0–2.5 s in all. It named the acting president of Serbia and the world champion of football of
     that day, which a text model without a search did not.
-  - **An order stays at home or is Alice's**: whatever begins with «включи», «позвони», «закажи» and
-    the like, tales, poems, songs, jokes and riddles, and a single word such as «другую», unless it
-    goes on from an answer. What the model takes for one it gives back after 0.3 s: «какие пробки»,
-    «где мой телефон».
+  - **An order is done at home or is Alice's**: whatever begins with «включи», «позвони», «закажи»
+    and the like, recorded tales, poems and songs, jokes and riddles, and a single word such as
+    «другую», unless it goes on from an answer. What the model takes for one it gives back after
+    0.3 s: «какие пробки», «где мой телефон».
+  - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from
+    `gemini-3.1-flash-lite`, and is told sentence by sentence while it is being written: the first
+    was there after 0.7–3.9 s. That is free 500 times a day; then Claude writes, or Alice is
+    asked.
+  - **An answer is begun in the pause that may end the question**, if the small model of `--router`
+    knows it for one, and is dropped if somebody goes on.
   - If it asks something itself, the reply needs no name.
   - Without an answer within four seconds for a step, without the internet or with the quota used
     up, Alice is asked as before, or «Вега» says that she did not understand.
@@ -651,6 +694,21 @@ always that of «Вега».
   - The address may name engines: `…/search?engines=google+cse,yahoo,bing+news`. One of them alone
     refused after some seventy searches in twenty minutes, and for three minutes each time; one
     that hangs makes every answer wait for the SearXNG's own three seconds.
+- **`--claude`** needs `--google`, `python -m pip install -e '.[claude]'` and a key of the
+  [Claude API](https://platform.claude.com/docs/en/api/overview) in `ANTHROPIC_API_KEY`. **Every
+  answer is paid for.**
+  - Sums in several steps, choices, advice, plans and whatever begins with «подумай» go to
+    `claude-opus-5-6`, known for such by the small model at home or by Google's. Half of 16 questions
+    made up for this had their first sentence after 1.2 s and all of it after 2.7 s, for 0.7 US cents
+    each; all eight puzzles among them were solved. If that model declines, another one of
+    Anthropic's may answer in its place (`fallbacks`).
+  - `claude-haiku-5-5` answers if Google does not: the first sentence after 0.8 s, for a hundredth of
+    a cent. Tales and poems come from the larger one then: the small one does not rhyme.
+  - For fresh facts it searches with the same SearXNG, for up to four things at once; then the first
+    sentence is there after 2.5–4 s.
+  - It gets the words that Google would get. Anthropic does not train its models with them
+    ([terms](https://www.anthropic.com/legal/commercial-terms)), but keeps what is asked of Opus 5.6
+    for [30 days](https://platform.claude.com/docs/en/models/opus-5-6/overview).
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station

@@ -17,6 +17,7 @@ import wave
 from array import array
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
+from datetime import datetime
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import groupby
@@ -1621,17 +1622,17 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-6:]) or SimpleNamespace(
+    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-8:]) or SimpleNamespace(
         start=lambda: None, stop=lambda: None, join=lambda: None))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
               "--ring", "/x", "kitchen=10701", "study=10702"]
-    assert sat.main(common) == 0 and made == [(None, None, None, {}, None, None)] * 2
+    assert sat.main(common) == 0 and made == [(None, None, None, {}, *[None] * 4)] * 2
     assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", "--signs", "/on",
                      "/off", *common]) == 0
-    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, None, None)
+    assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, *[None] * 4)
     assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
     monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: None)
@@ -1639,20 +1640,34 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     for wrong in (sounds, ["--radio", "Russia"]):
         with pytest.raises(SystemExit):
             sat.main([*wrong, *common])
-    monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: name in {"av", "websockets"})
+    there = {"av", "websockets"}
+    monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: name in there)
     ran: list[threading.Event] = []
     monkeypatch.setattr(sat.music.Library, "run", lambda library, closing: ran.append(closing))
     assert sat.main([*sounds, *common]) == 0
-    library = made[-1][-2]
-    assert library is made[-2][-2] and library.stations.countries == ["RU", "RS"]
+    library = made[-1][-4]
+    assert library is made[-2][-4] and library.stations.countries == ["RU", "RS"]
     assert library.files.folders == [Path("/m"), Path("/n")] and ran[0].is_set()
     google = ["--google", "http://x/search", *common]
     with pytest.raises(SystemExit):
         sat.main(google)
     monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
-    assert sat.main(google) == 0 and made[-1][-1] is made[-2][-1]
-    assert (made[-1][-1].key, made[-1][-1].search) == ("synthetic", "http://x/search")
-    assert "GEMINI_API_KEY" not in sat.os.environ
+    assert sat.main(google) == 0 and made[-1][-3] is made[-2][-3]
+    assert (made[-1][-3].key, made[-1][-3].search) == ("synthetic", "http://x/search")
+    assert "GEMINI_API_KEY" not in sat.os.environ and made[-1][-3].thinker is None
+    monkeypatch.setattr(sat.claude, "Claude", lambda key, log: key)
+    monkeypatch.setattr(sat.router, "Router", lambda folder: SimpleNamespace(
+        folder=folder, meant=lambda said: None))
+    for wrong in (["--claude"], ["--night", "23"], ["--night", "9-9"], ["--night", "9-24"]):
+        monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+        with pytest.raises(SystemExit):
+            sat.main([*wrong, *google])
+    there.add("anthropic")
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "another")
+    assert sat.main(["--claude", "--night", "23-9", "--router", "/r", *google]) == 0
+    assert made[-1][-3].thinker == "another" and "ANTHROPIC_API_KEY" not in sat.os.environ
+    assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
@@ -2317,6 +2332,8 @@ def passed_on(device: sat.Satellite, hub: Hub, words: str, answer: str) -> None:
      ["включи джаз и закажи такси и расскажи сказку"]),
     ("запусти пылесос и сколько время", [("запусти пылесос", "Уборка"), ("сколько время", "Час")],
      []),
+    ("запусти пылесос и сколько будет сто долларов в динарах",
+     [("запусти пылесос", "Уборка"), ("сколько будет 100 долларов в динарах", "Много")], []),
     # She does all of that, or it is kept here.
     ("включи ночник на полчаса", [("включи ночник", "Отсутствует объект ночник")],
      ["включи ночник на полчаса"]),
@@ -2630,13 +2647,25 @@ def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(
 class Google:
     """gemini.Gemini's surface."""
 
-    def __init__(self, answers: dict[str, str]) -> None:
+    def __init__(self, answers: dict[str, Any],
+                 orders: dict[str, list[str]] | None = None) -> None:
         self.answers, self.asked, self.prepared = answers, list[str](), 0
+        self.orders, self.begun = orders or {}, list[str]()
+        self.hard, self.judged = list[str](), list[tuple[str, bool]]()
 
-    def prepare(self) -> None:
+    def prepare(self, *roles: str) -> None:
         self.prepared += 1
 
-    def answer(self, station: str, said: str, hush: Any) -> str | None:
+    def begin(self, station: str, said: str, hard: bool) -> None:
+        self.begun.append(said)
+        self.hard += [said] * hard
+
+    def meant(self, station: str, said: str, hush: Any, question: bool) -> list[str] | None:
+        assert station == "kitchen" and hush is not None
+        self.judged.append((said, question))
+        return self.orders.get(said)
+
+    def answer(self, station: str, said: str, hush: Any) -> Any:
         assert station == "kitchen" and hush is not None
         self.asked.append(said)
         return self.answers.get(said)
@@ -2677,10 +2706,130 @@ def test_google_is_asked_before_alice_and_goes_on_with_a_question_of_its_own(
         assert room.orders.pop()[1] == "какие у меня будильники"
     assert google.asked == ["почему небо голубое", "загадай загадку", "лампочка",
                             "загадай загадку", "какие пробки"]
+    assert google.begun == ["почему небо голубое", "загадай загадку", "загадай загадку",
+                            "какие пробки"]
     device.refers = False
-    device.refer("почему", "Не знаю.", device.hush, device.google)
+    device.refer("почему", "Не знаю.", device.hush, True)
     room.speaks(6)
     assert len(room.played[-1][1]) == len("Не знаю.") * 320
+    google.answers["придумай сказку"] = iter(["Жил ёж.", "И спал."])  # As it is written.
+    device.refer("придумай сказку", "Не знаю.", device.hush, True)
+    room.speaks(7)
+    assert len(room.played[-1][1]) == len("Жил ёж.И спал.") * 320
+    assert device.script == {"жил", "ёж", "и", "спал"}
+
+
+def test_what_is_said_in_other_words_is_done_by_the_home(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    knows = {"в зале темновато": ("light_on", 0.95), "вызови такси": ("alice", 0.9),
+             "почему темно": ("think", 0.9), "темно": ("light_on", 0.5)}
+    device.router = SimpleNamespace(  # type: ignore[assignment]
+        meant=lambda said: knows.get(said, ("nobody", 0.99)))
+    device.refers, room.answers = True, {"вызови такси": "Едет.", "включи торшер": "Нет такого."}
+    device.google = google = Google({"почему темно": "Ночь."}, {  # type: ignore[assignment]
+        "темно": ["включи свет", "тише"], "ой да ладно": [], "включи торшер": ["включи торшер"]})
+    listening(room, hub)
+
+    def says(request: str) -> None:
+        device.taken = False  # Another phrase,
+        device.free.clear()  # and the hub is at work on it.
+        hub.send("transcript", {"text": request})
+        hub.send("synthesize", {"text": UNKNOWN})
+        reply(hub, tone(300, 8000, 22050))
+
+    says("в зале темновато")
+    passed_on(device, hub, "включи свет в зале", "Включён свет")
+    room.speaks(1)
+    assert google.judged == google.begun == [] and room.orders == []  # Nobody else was asked.
+    says("вызови такси")
+    room.speaks(2)
+    room.obeys(("kitchen", "вызови такси", "http://hub/webhook"))
+    assert not google.judged
+    says("темно")
+    passed_on(device, hub, "включи свет", "Включён свет")
+    room.speaks(3)
+    room.obeys(("kitchen", "quieter"))
+    says("включи торшер")  # The hub has just said that it knows no such thing.
+    room.speaks(4)
+    room.obeys(("kitchen", "включи торшер", "http://hub/webhook"))
+    says("почему темно")
+    room.speaks(5)
+    device.mind.put("on")
+    says("ой да ладно")
+    deadline = time.monotonic() + 5
+    while len(google.judged) < 4 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert google.judged == [("темно", False), ("включи торшер", False), ("почему темно", True),
+                             ("ой да ладно", False)]
+    time.sleep(0.2)
+    assert len(room.played) == 5 and room.orders == [] and room.mind[-1] != "on"
+    assert google.asked == google.hard == ["почему темно"]
+    told = capfd.readouterr().err
+    assert '"event": "understood", "sure": 0.95' in told and "темно" not in told
+
+
+def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.google = google = Google({})  # type: ignore[assignment]
+    device.router = SimpleNamespace(meant=lambda said: {  # type: ignore[assignment]
+        "почему темно": ("facts", 0.9), "почему темно и сыро": ("think", 0.9)}.get(
+            said, ("light_on", 0.99)))
+    room.fires = [1000]
+    room.sounds = {1000: "вега", 800: "почему темно", 900: "и сыро"}
+    device.recognized = lambda pcm: device.quick(pcm)[0]
+
+    def begun(*phrases: str) -> None:
+        deadline = time.monotonic() + 5
+        while len(google.begun) < len(phrases) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert device.asking and google.begun == list(phrases)
+
+    heard = called(room, hub, (300, 100), (700, 800), (400, 100))
+    begun("почему темно")
+    aloud(heard, (400, 900), (400, 100))
+    begun("почему темно", "почему темно и сыро")
+    assert google.hard == ["почему темно и сыро"]
+    device.night = (0, 23) if datetime.now().hour < 23 else (23, 9)
+    aloud(heard, (400, 800), (400, 100))
+    assert len(google.begun) == 2
+
+
+@pytest.mark.parametrize("hour, night", [(22, False), (23, True), (3, True), (9, False)])
+def test_at_night_only_orders_are_worth_a_word(
+    room: Room, device: sat.Satellite, monkeypatch: Any, hour: int, night: bool,
+) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime(2026, 12, 28, hour, 30)
+
+    monkeypatch.setattr(sat, "datetime", Clock)
+    device.night, device.refers = (23, 9), True
+    room.answers = {"включи торшер": "Нет такого.", "вызови такси": "Куда едем?"}
+    device.google = google = Google({"почему темно": "Ночь."},  # type: ignore[assignment]
+                                    {"ля ля ля": []})
+    device.router = SimpleNamespace(  # type: ignore[assignment]
+        meant=lambda said: ("alice", 0.9) if "такси" in said else ("chat", 0.9))
+    device.mind.put("on")
+    device.refer("почему темно", UNKNOWN, device.hush, True)
+    if not night:
+        room.speaks(1)
+    time.sleep(0.2)
+    assert room.mind[-1] != "on" and len(room.played) == (not night)
+    assert google.asked == google.begun == ["почему темно"] * (not night)
+    assert len(google.judged) == (not night)
+    device.router = None
+    device.refer("ля ля ля", UNKNOWN, device.hush, True)  # Judged by Google at any hour.
+    device.refer("мне скучно", UNKNOWN, device.hush, True)
+    assert room.orders == [] if night else [
+        order for _, order, _ in room.orders] == ["мне скучно"]
+    room.orders.clear()
+    device.refer("включи торшер", UNKNOWN, device.hush, True)
+    device.refer("какие у меня будильники", "Их нет.", device.hush)  # The home knew that kind.
+    assert [order for _, order, _ in room.orders] == ["включи торшер", "какие у меня будильники"]
+    assert device.further
 
 
 def test_a_connection_to_google_is_there_as_soon_as_she_is_called(

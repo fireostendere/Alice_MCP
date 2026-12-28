@@ -53,6 +53,7 @@ from alice_mcp import (
     air,
     alarms,
     answers,
+    claude,
     encyclopedia,
     gemini,
     later,
@@ -62,6 +63,7 @@ from alice_mcp import (
     owners,
     radio,
     reminders,
+    router,
     signs,
     songs,
     station_commands,
@@ -414,7 +416,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                  judge: Callable[[bytes], float] | None = None, book: Path | None = None,
                  signs: dict[str, tuple[int, bytes]] | None = None,
                  library: music.Library | None = None,
-                 google: gemini.Gemini | None = None) -> None:
+                 google: gemini.Gemini | None = None, router: router.Router | None = None,
+                 night: tuple[int, int] | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -423,9 +426,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.chime = chime  # The rate and sound of a ring,
         self.signs = signs or {}  # and those that confirm an order, if there are any.
         self.relay = relay  # The hub's webhook for what station_commands says to Alice.
-        self.book = book  # The encyclopedia, where what the hub does not know is looked up;
-        self.google = google  # then this is asked;
-        # and whether she is asked the rest: this, for which the hub's regret is dropped.
+        self.book = book  # The encyclopedia, where what the hub does not know is looked up.
+        # Then these are asked which command it may mean, and Google for an answer, but not at
+        # `night`: from the one hour to the other.
+        self.router, self.google, self.night = router, google, night
+        # And whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
         self.verdict: queue.SimpleQueue[bool | None] | None = None
@@ -627,7 +632,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.verdict.put(not unable)
             elif self.further and request and unable:
                 self.dropped = True
-                threading.Thread(target=self.refer, args=(request, answer, self.hush, self.google),
+                threading.Thread(target=self.refer, args=(request, answer, self.hush, True),
                                  daemon=True).start()
             if sign and not self.dropped:
                 self.dropped = True
@@ -1043,6 +1048,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def through(self, words: str, *, quiet: bool = False) -> bool | None:
         """These to the hub as if somebody had said them here. Whether it knew what to do, None if
         that is not known. It gives its answer aloud, unless this is to be `quiet`."""
+        words = _written(words)
         with self.passing:
             hub, hush, late = self.hub, self.hush, time.monotonic() + KNOWN_S
             if hub is None:
@@ -1131,13 +1137,45 @@ class Satellite(socketserver.ThreadingTCPServer):
     @property
     def further(self) -> bool:
         """Whether anybody is asked what the hub cannot answer."""
-        return self.refers or self.book is not None or self.google is not None
+        return self.refers or any(each is not None for each in (
+            self.book, self.router, self.google, self.night))
+
+    @property
+    def asleep(self) -> bool:
+        """At night whatever is no order is met with silence."""
+        if self.night is None:
+            return False
+        start, end = self.night
+        return (datetime.now().hour - start) % 24 < (end - start) % 24
+
+    def meant(self, request: str, hush: threading.Event) -> list[str] | None:
+        """The home's own commands for what somebody wants who says it in other words: these very
+        words if it is Alice's, none at all if nobody needs an answer, None if it is no command."""
+        words, name, night = " ".join(_spoken(request)), "", self.asleep
+        if self.router is not None:
+            name, sure = self.router.meant(words)
+            if sure < router.SURE:
+                name = ""
+            order = (words if name == "alice" and not night
+                     else router.phrase(name, words, datetime.now()))
+            if order:
+                self.log("understood", sure=round(sure, 2))
+                return [order]
+        orders, question = None, name in router.QUESTIONS
+        if self.google is not None and not (night and question):
+            if not night:
+                self.google.begin(self.station_id, request, name == "think")
+            orders = self.google.meant(self.station_id, request, hush, question)
+        if night and orders is None:  # Not a word, unless it is an order for Alice.
+            return [words] if words.partition(" ")[0] in gemini.HERS else []
+        return orders
 
     def refer(self, request: str, regret: str, hush: threading.Event,
-              google: gemini.Gemini | None = None) -> None:
-        """What is not in the encyclopedia here is asked of `google`, and what that has no answer
-        to of the station's own Alice, whom nobody hears: the words of either are said here. If
-        they are a question, the reply is asked in the same way."""
+              unknown: bool = False) -> None:
+        """What the encyclopedia here does not know may be a command in other words, or a question
+        for Google, if the hub did not know it (`unknown`). What is left is asked of the station's
+        own Alice, whom nobody hears: the words of either are said here. If they are a question,
+        the reply is asked in the same way."""
         if self.music is not None and (work := self.music.bare(" ".join(_spoken(request)))):
             self.attune(work, hush)
             return
@@ -1147,6 +1185,17 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.book, " ".join(_spoken(request)), datetime.now())
         except sqlite3.Error as error:
             self.log("fault", error=type(error).__name__)
+        orders = self.meant(request, hush) if unknown and not known else None
+        # Commands, or nothing to do. The hub has just refused these very words, if it is they.
+        if orders is not None and orders != [" ".join(_spoken(request))]:
+            if not orders:
+                self.mind.put("off")
+                return
+            self.free.wait(1)  # The sound of its regret has to end first: it would mix with
+            if not hush.is_set():  # the answer to these.
+                self.both(" и ".join(orders), orders, hush)
+            return
+        google = self.google if unknown and orders is None else None
         if known or not (self.refers or google):
             self.log("looked up", known=bool(known))
             self.say(known or regret, hush)
@@ -1161,22 +1210,20 @@ class Satellite(socketserver.ThreadingTCPServer):
                 asking = threading.Thread(
                     target=self.consult, args=(request, regret, hush, words), daemon=True)
                 told = google.answer(self.station_id, request, hush) if google else None
-                if told is not None:
-                    words.put(told)
-                elif self.refers:
+                if told is None:
                     google = None  # She may ask something, too.
-                    asking.start()
-                else:
-                    words.put(regret)
-                text, reply = words.get(), None
+                    if self.refers:
+                        asking.start()
+                    told = words.get() if self.refers else regret
+                text, reply = told if isinstance(told, str) else "", None
                 if more and text.endswith("?"):
                     if google is not None:
-                        google.prepare()
+                        google.prepare("answer")
                     reply = None if hush.is_set() else self.ask(text)
                 elif sign := self.signs.get(signs.sign(request, text)):
                     self.confirm(sign, hush)
                 elif not hush.is_set():
-                    self.say(text, hush, vl.weather(text))
+                    self.say(told, hush, vl.weather(text))
                 if asking.ident is not None:
                     asking.join()
                 if reply is None:
@@ -1292,6 +1339,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if last > self.asked - SECOND // 10 and _spoken(said or "")[-1:] != [word]:
             self.asked = self.fed
             self.command = self.asker.submit(self.recognized, bytes(self.whole))
+            self.command.add_done_callback(self.foresee)
             return
         if said == "":
             return  # It was noise after all.
@@ -1305,6 +1353,17 @@ class Satellite(socketserver.ThreadingTCPServer):
                 and not self.loud(2, self.fed - PAUSE, self.fed)):
             self.asked = self.fed  # Nothing was said since.
             self.end_phrase()
+
+    def foresee(self, command: Future[str]) -> None:
+        """An answer from Google takes longer than what is left of this pause. If this is a question
+        for sure, it is begun now, and in vain if somebody goes on."""
+        if None in (self.google, self.router) or self.asleep or command.exception():
+            return
+        assert self.google and self.router
+        if said := _written(self.asks(command)):
+            name, sure = self.router.meant(said)
+            if sure >= router.SURE and name in router.QUESTIONS:
+                self.google.begin(self.station_id, said, name == "think")
 
     def asks(self, command: Future[str]) -> str:
         """What was said after her name. The rest of that alone, like «да», asks for nothing. What
@@ -1339,7 +1398,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.log("fault", error=type(error).__name__)
             self.taken = False
         with contextlib.suppress(InvalidStateError):
-            text.set_result(sums.money(" ".join(_spoken(said))) or said)
+            text.set_result(_written(said))
 
     def obey(self, order: str, level: int | None) -> None:
         """A command to the station, which carries it out as if it had heard it itself."""
@@ -1410,8 +1469,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.hub is None:
                 self.idle.set()
 
-    def say(self, text: str, hush: threading.Event, picture: vl.Picture | None = None) -> None:
-        """An answer of this program's own."""
+    def say(self, text: str | Iterator[str], hush: threading.Event,
+            picture: vl.Picture | None = None) -> None:
+        """An answer of this program's own, or its sentences as they are being written."""
         if self.lights is not None:
             picture = self.lights.news() or picture
         try:
@@ -1428,18 +1488,22 @@ class Satellite(socketserver.ThreadingTCPServer):
         answer = self.utter(text, hush or self.hush, loud)
         return False if answer is None else answer.over.result()
 
-    def utter(self, text: str, hush: threading.Event,
+    def utter(self, text: str | Iterator[str], hush: threading.Event,
               loud: Callable[[str, int], int] | None = None,
               picture: vl.Picture | None = None) -> Answer | None:
         """In turn with everything else that is said here."""
-        answer = None
+        answer, script = None, set[str]()
         try:
-            for rate, pcm in self.synthesized(text):
-                if answer is None:
-                    self.script = _words(text)
-                    answer = Answer(rate, hush, loud, picture)
-                    self.speech.put(answer)
-                answer.add(pcm)
+            for part in (text,) if isinstance(text, str) else text:
+                script = script | _words(part)
+                for rate, pcm in self.synthesized(part):
+                    if answer is None:
+                        answer = Answer(rate, hush, loud, picture)
+                        self.speech.put(answer)
+                    self.script = script
+                    answer.add(pcm)
+                if hush.is_set():
+                    break
         finally:
             if answer is not None:
                 answer.end()
@@ -1893,6 +1957,11 @@ def _spoken(text: str) -> list[str]:
     return re.findall(r"\w+", text.lower().replace("ё", "е"))
 
 
+def _written(said: str) -> str:
+    """As the hub gets it: it knows amounts of money only in digits."""
+    return sums.money(" ".join(_spoken(said))) or said
+
+
 def _words(text: str) -> set[str]:
     """What she says; 150 begins with «сто»."""
     return set(re.findall(r"\w+", re.sub(r"1(?=\d\d\b)", " сто ", text.casefold())))
@@ -1934,6 +2003,13 @@ def _pair(text: str) -> tuple[str, int]:
     if not alias or not 1024 <= int(port) <= 65535:
         raise ValueError
     return alias, int(port)
+
+
+def _hours(text: str) -> tuple[int, int]:
+    start, end = map(int, text.split("-"))
+    if start == end or not {start, end} <= {*range(24)}:
+        raise ValueError
+    return start, end
 
 
 def _countries(text: str) -> list[str]:
@@ -1993,12 +2069,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--music", type=Path, action="append", metavar="FOLDER",
                         help="The home's own music, asked for by its tags; may be given more than "
                              "once; needs alice-mcp[music]")
+    parser.add_argument("--router", type=Path, metavar="FOLDER",
+                        help="Made by scripts/router.py: a small model that knows the commands of "
+                             "the home in other words, too, without the internet; needs "
+                             "alice-mcp[voices]")
     parser.add_argument("--google", metavar="URL",
-                        help="What nobody at home knows is asked of Google's Gemini: the words of "
-                             "such a question go to Google. Fresh facts it gets from the SearXNG "
-                             "at this address, such as http://localhost:8888/search or, with "
-                             "engines of your choice, …/search?engines=yahoo,bing+news; needs "
+                        help="What nobody at home understands is asked of Google's Gemini: the "
+                             "words of such a request go to Google. Fresh facts it gets from the "
+                             "SearXNG at this address, such as http://localhost:8888/search or, "
+                             "with engines of your choice, …/search?engines=yahoo,bing+news; needs "
                              "GEMINI_API_KEY and alice-mcp[realtime]")
+    parser.add_argument("--claude", action="store_true",
+                        help="Questions that need some thought are passed on by Google to "
+                             "Anthropic's Claude, which is paid for by use; needs --google, "
+                             "ANTHROPIC_API_KEY and alice-mcp[claude]")
+    parser.add_argument("--night", type=_hours, metavar="FROM-TO",
+                        help="The hours, such as 23-9, when whatever is neither an order nor "
+                             "known at home is met with silence")
     parser.add_argument("--ask-alice", action="store_true",
                         help="What nobody at home understands is asked of the station's own Alice: "
                              "the words of such a request go to Yandex")
@@ -2013,6 +2100,9 @@ def main(argv: list[str] | None = None) -> int:
     key = os.environ.pop("GEMINI_API_KEY", "")  # No process that this one starts needs it.
     if args.google and not (key and importlib.util.find_spec("websockets")):
         parser.error("Google needs GEMINI_API_KEY and alice-mcp[realtime]")
+    thinks = os.environ.pop("ANTHROPIC_API_KEY", "")
+    if args.claude and not (args.google and thinks and importlib.util.find_spec("anthropic")):
+        parser.error("Claude needs --google, ANTHROPIC_API_KEY and alice-mcp[claude]")
     shared = tempfile.TemporaryDirectory()
     controller = Controller(Path(inventory), writes=True,
                             runner=partial(run_ssh, shared=shared.name))
@@ -2034,19 +2124,24 @@ def main(argv: list[str] | None = None) -> int:
             judge(b"")
         people = None if args.owners is None else owners.Owners(
             args.state / "owners.json", *owners.model(args.owners), _log)
+        knows = args.router and router.Router(args.router)
+        if knows:
+            knows.meant("свет")
     except Exception:
         parser.error("A speech model cannot be used; all need alice-mcp[voices]")
     library = None if not (args.radio or args.music) else music.Library(
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log))
-    google = gemini.Gemini(key, args.google, _log) if args.google else None
+    google = gemini.Gemini(key, args.google, _log, claude.Claude(thinks, _log)
+                           if args.claude else None) if args.google else None
     devices = [Satellite((args.listen, port), controller, alias, client,
                          voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
-                         shows.get(alias), judge, args.encyclopedia, confirm, library, google)
+                         shows.get(alias), judge, args.encyclopedia, confirm, library, google,
+                         knows, args.night)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

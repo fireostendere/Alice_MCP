@@ -16,7 +16,29 @@ NOW = datetime(2026, 12, 28, 15, 0)  # A Monday.
 
 @pytest.mark.parametrize("name, said, order", [
     ("light_on", "в зале темновато", "включи свет в зале"),
-    ("light_off", "Гаси всюду", "выключи свет"),
+    ("light_off", "Гаси всюду", "выключи свет везде"),
+    ("light_off", "свет дома не нужен больше", None),  # A «не» again.
+    ("light_off", "гаси весь дом", "выключи свет везде"),
+    ("light_on", "дома темнотища", "включи свет"),
+    ("light_on", "зажги весь дом", "включи свет везде"),
+    ("light_off", "погаси все лампы", "выключи свет везде"),
+    ("light_on", "вруби красненький", "включи красный свет"),
+    ("light_on", "в зале хочу синим светом", "включи синий свет в зале"),
+    ("light_on", "теплым посвети", "включи теплый свет"),
+    ("light_on", "залей комнату красным", "включи красный свет"),
+    ("light_on", "а перекрась-ка лампу в зеленый", "включи зеленый свет"),
+    ("light_on", "хочу чтобы было красно", "включи красный свет"),
+    ("light_on", "смени цвет на синий", "включи синий свет"),
+    ("light_on", "слишком темно тут", "включи свет"),
+    ("light_on", "зажги верхний свет", "включи свет"),
+    ("light_on", "сделай в детской свет", "включи свет в детской"),
+    ("light_on", "вруби клубный свет", None), ("light_on", "свет сделай праздничный", None),
+    ("heat_on", "включи батарею", "включи обогреватель"),  # As plain as an order can be.
+    # Another colour than these, one that is too much, two of them.
+    ("light_on", "свет цвета морской волны", None), ("light_on", "слишком белый свет", None),
+    ("light_on", "красным или синим посвети", None), ("light_on", "красным потом синим", None),
+    ("light_on", "красным синим посвети", None),
+    ("brighter", "поярче процентов на двадцать", None), ("dimmer", "свет на минимум", None),
     ("temp_in", "дома тепло", "какая температура дома"),
     ("temp_in", "в детской не холодно", None),  # A «не» may turn all of it round.
     ("light_on", "темно на кухне и в зале", None), ("light_on", "темно на кухне в зале", None),
@@ -29,24 +51,84 @@ NOW = datetime(2026, 12, 28, 15, 0)  # A Monday.
     ("rain", "завтра польет", "будет ли дождь завтра"), ("rain", "зонт брать", None),
     ("weather_day", "что там в среду с погодой", "какая погода в среду"),
     ("rate", "почем нынче евро", "курс евро"), ("rate", "евро или доллар", None),
+    ("rate", "сколько стоил евро год назад", None),
     ("sleep", "выруби радио через полчаса", "выключи музыку через тридцать минут"),
     ("buy_add", "кончилось молоко", None),  # Nothing here tells what it is that is missing.
-    ("pc_off", "компьютер больше не нужен", None),  # That would be a loss if it was wrong.
+    ("pc_off", "компьютер надоел", None),  # That would be a loss if it was wrong.
+    ("pc_off", "выключи компьютер", "выключи компьютер"),  # But this can mean nothing else.
+    # Whoever has such a thing knows what more is wanted of it.
+    ("cool_on", "кондей на двадцать два градуса", "кондей на двадцать два градуса"),
+    ("heat_on", "включи обогреватель на минимум", "включи обогреватель на минимум"),
+    ("dry_on", "Включи увлажнитель на сорок пять процентов", "осушитель на сорок пять процентов"),
+    ("dry_on", "включи осушитель на два часа", "включи осушитель на два часа"),
+    # The hub has refused these words, so there is none at home, and the other one is meant.
+    ("dry_on", "запусти увлажнитель", "включи осушитель"),
+    ("dry_on", "увлажнитель на сорок процентов", "осушитель на сорок процентов"),
     ("dimmer", "приглуши подсветку", None), ("light_off", "гаси ночник", None),
     ("night_on", "зажги ночник", "включи ночник"),
     ("facts", "почему небо голубое", None), ("nobody", "да ладно тебе", None)])
 def test_a_command_is_said_as_the_home_knows_it(name: str, said: str, order: str | None) -> None:
     assert router.phrase(name, said, NOW) == order
-    assert order is None or router.known(order) == order
+    assert order is None or name in router.DEVICES or router.known(order) == order
+
+
+def test_a_device_in_some_room_is_left_to_who_knows_where_it_is() -> None:
+    seen = {"увлажн": ["dry_on", "dry_off"], "конде": ["cool_on"], "в комн": ["dry_on"]}
+    for name, said, order in (
+            ("cool_on", "включи-ка кондей в спальне", "включи ка кондей в спальне"),
+            ("dry_off", "увлажнитель в зале выключи", "осушитель в зале выключи"),
+            ("dry_on", "а запусти увлажнитель в комнате", "включи осушитель"),
+            ("dry_on", "увлажнитель через час", None)):  # Somebody has to put that in order.
+        assert router.phrase(name, said, NOW, seen) == order
+
+
+def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> None:
+    seen = {"в комн": ["light_on"], "на улиц": ["temp_out"], "комп": ["pc_on"],
+            "свет": ["light_on", "light_off"]}
+    for name, said, order in (
+            ("light_on", "темно в комнате", "включи свет"), ("light_on", "темно в шкафу", None),
+            ("light_on", "перекрась в синий", "включи синий свет"),
+            ("light_on", "темно на улице", None), ("light_on", "темно на кухне",
+                                                   "включи свет на кухне"),
+            ("sleep", "погаси комп через час", None),
+            ("sleep", "хватит через час", "выключи музыку через час"),
+            ("brighter", "сделай экран ярче", None), ("brighter", "свет ярче", None),
+            ("brighter", "ярче", "сделай свет ярче"),
+            ("pc_on", "комп в игровой режим", "комп в игровой режим"),
+            ("timer", "засеки на семь минут", "поставь таймер на семь минут")):
+        assert router.phrase(name, said, NOW, seen) == order
+
+
+def test_what_somebody_else_has_understood_has_the_same_details() -> None:
+    for said, orders, lost in (
+            ("сделай красным", ["включи красный свет"], False),
+            ("сделай красненьким", ["включи свет"], True),
+            ("свет какой то холодный", ["сделай свет теплее"], False),
+            ("свет на сорок процентов", ["яркость света сорок процентов"], False),
+            ("свет на сорок процентов", ["включи свет"], True),
+            ("погаси везде", ["выключи свет везде"], False),
+            ("погаси везде", ["выключи свет"], True), ("темно", ["включи свет"], False),
+            ("свет на максимум", ["яркость света сто процентов везде"], True),  # Only here.
+            ("погаси все лампы дома", ["выключи свет везде"], False),
+            ("свет в режиме для игр", ["включи свет"], True),
+            ("свет в режиме для игр", ["включи режим игра"], False),
+            ("увлажнитель на сорок", ["включи осушитель"], True),
+            ("мне холодно и темно", ["включи свет", "включи обогреватель"], False),
+            ("тут тридцать градусов дышать нечем", ["включи кондиционер"], False),
+            ("тепло ли в красной комнате", ["какая температура дома"], False)):
+        assert router.garbles(said, orders) is lost
 
 
 def test_nothing_but_what_was_offered_is_a_command() -> None:
     offers = router.offers()
-    assert "включи свет в КОМНАТА" in offers and "{" not in "".join(offers)
+    assert {"включи свет в КОМНАТА", "включи КАКОЙ свет в КОМНАТА",
+            "включи режим КАКОЙ"} < {*offers}
+    assert "{" not in "".join(offers) and "везде" not in "".join(offers)  # Google adds it.
     for command in ("Включи свет.", "через час выключи свет", "громкость пять", "новости США"):
         assert router.known(command) == command.lower().rstrip(".")
     assert router.known("Сколько будет сто долларов в динарах?")
-    assert router.known("включи свет в комнате") == "включи свет"
+    for room in ("в комнате", "в", "в везде"):  # A blank that Google has filled with nothing.
+        assert router.known("включи свет " + room) == "включи свет"
     for command in ("", "позвони маме", "сотри все файлы", "не включи свет", "напомни КОГДА ЧТО",
                     "сколько будет сто тысяч под восемнадцать процентов через два года"):
         assert router.known(command) == ""
@@ -82,7 +164,9 @@ def test_the_words_are_cut_into_the_pieces_that_the_model_knows(
     monkeypatch.setitem(sys.modules, "onnxruntime",
                         SimpleNamespace(SessionOptions=Options, InferenceSession=Net))
     pieces = ["[UNK]", "[CLS]", "[SEP]", "темн", "##о", "##овато", "еж", "е", "##ж"]
-    (tmp_path / "router.json").write_text(json.dumps({"pieces": pieces, "names": ["a", "b"]}))
+    (tmp_path / "router.json").write_text(json.dumps(
+        {"pieces": pieces, "names": ["a", "b"], "seen": {"комп": ["b"]}}))
     model = router.Router(tmp_path)
+    assert model.seen == {"комп": ["b"]}
     assert model.meant("Темновато, ёж! Ого") == ("b", pytest.approx(0.9))
     assert asked == [[1, 3, 5, 6, 0, 2]]

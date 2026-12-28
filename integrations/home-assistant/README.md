@@ -21,7 +21,9 @@ among them. No account, no key.
 | «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта» | nine RSS feeds, named in the file | `vega_news.yaml` |
 | «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
+| «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
+| «включи режим сушки белья», «поставь осушитель в автоматический режим» | a dehumidifier that has such a mode | the same |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
 | «привет», «как тебя зовут», «что ты умеешь», «спасибо», «брось монетку», «число от одного до десяти» | the answers in `vega_talk.jinja` | `vega_talk.yaml` |
 
@@ -56,6 +58,12 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
 
 - **City.** Belgrade is in two addresses of `vega_services.yaml`: `city=3239` for Gismeteo (the
   comment there shows how to find another number) and the coordinates for Open-Meteo.
+- **Light.** Give the device of each station an area: «включи свет» means the lamps there. The
+  modes of a lamp are its effects in Home Assistant; `MODES` in `vega_light.jinja` has the Russian
+  words for those with an English name. What Home Assistant has no lamp for, and always after
+  «везде», a station's program asks Alice, too. An automation asks the lamps of the room how they are
+  as soon as somebody calls the station there: one that is reached through a cloud then hears its
+  order some 0.2 s sooner.
 - **Rooms.** A sensor counts if its class is temperature or humidity and it, or its device, is in
   an area; areas whose names begin like «Улица», «Двор» or «Балкон» are not rooms.
 - **News.** A topic is one `feed_url` in `vega_news.yaml`. A new topic also needs its name in the

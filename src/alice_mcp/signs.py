@@ -33,13 +33,15 @@ _BARE = re.compile(
     r"|(?:(?:в|вы|от|пере)ключ|(?:от|за)кры|запус[кт]|(?:по|у|вы)?став|останов|остана|(?:с|по)?дел"
     r"|(?:из|с)мен|установ|устан|(?:при|у)бав|увелич|уменьш|выполн)\w*(?:ю|ла))(?: |$))+"
     r"(?:\w+ ?){0,4}")
+_ONLY = {"выполнено", "готово"}  # Nobody answers a question like that.
+DONE = "Готово"  # What Alice means who only makes such a sound herself.
 _NOT = re.compile(r"\b(?:не|нет|но|ни\w+|ошибк\w*|позже|извини\w*|увы|жаль|нельзя)\b|\d")
 
 
 def sign(request: str, answer: str) -> str:
     """Which sound tells as much as this answer to this request; none if it tells more."""
     words, said = set(_plain(request).split()), _plain(answer)
-    if words.isdisjoint(ORDERS) or "?" in answer or not (
+    if words.isdisjoint(ORDERS) and said not in _ONLY or "?" in answer or not (
             _DONE.fullmatch(said) or _BARE.fullmatch(said) and not _NOT.search(said)):
         return ""
     return ON if words.isdisjoint(_OFF) else OFF

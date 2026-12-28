@@ -2,6 +2,19 @@
 # «Выключи» sends it home and «останови» pauses it, as stock Alice does. VegaKnows is never said by
 # a person: before a station keeps «выключи свет через час», it asks whether that can be done here.
 language: ru
+lists:
+  vega_drying:
+    values:
+      - {in: "суш(ка|ки|ку|ке|ить) (белья|белье|бельё|одежды|одежду|вещей|вещи)", out: "clothes_dry"}
+      - {in: "суш(ка|ки|ку|ке|ить) (обуви|обувь|ботинок|ботинки)", out: "shoes_dry"}
+  vega_dry_mode:
+    values:
+      - {in: "(авто|автомат|автоматический|автоматическом|автоматического)", out: "auto"}
+      - {in: "(ручной|ручном|ручного|обычный|обычном|обычного)", out: "manual"}
+      - {in: "(постоянный|постоянном|постоянного|непрерывный|непрерывном|непрерывного)", out: "continuous"}
+expansion_rules:
+  vega_set: "(включи|запусти|поставь|переключи|переведи|установи|сделай)"
+  vega_dryer: "(осушитель|осушителя|осушителе|увлажнитель|увлажнителя|увлажнителе)"  # Few people mind which.
 intents:
   HassVacuumStart:
     data:
@@ -14,6 +27,13 @@ intents:
   VegaVacuumPause:
     data:
       - sentences: ["(останови|приостанови) (пылесос|уборку)", "(поставь|ставь) (пылесос|уборку) на паузу"]
+  # Home Assistant itself has no Russian words for the mode of a dehumidifier.
+  VegaDryMode:
+    data:
+      - sentences:
+          - "<vega_set> <vega_dryer> [в|на] [режим|режиме] ({vega_drying:mode}|{vega_dry_mode:mode}) [режим|режиме]"
+          - "<vega_set> [режим] ({vega_drying:mode}|{vega_dry_mode:mode}) [режим] (на|у) <vega_dryer>"
+          - "<vega_set> [режим] {vega_drying:mode}"
   VegaKnows:
     data:
-      - sentences: ["знаком ли тебе {name}", "знаком ли тебе [весь ]свет[ [(в|во|на) ]{area}]"]
+      - sentences: ["знаком ли тебе {name}"]  # And about the light in vega_light.yaml.

@@ -9,9 +9,28 @@ intent_script:
     speech:
       text: "Пылесос на паузе"
 
+  VegaDryMode:
+    async_action: true
+    action:
+      - variables:
+          dryers: &dryers >-
+            {{ states.humidifier | selectattr('attributes.available_modes', 'defined')
+               | selectattr('attributes.available_modes', 'contains', mode) | rejectattr('state', 'eq', 'unavailable')
+               | map(attribute='entity_id') | list }}
+      - action: humidifier.turn_on
+        target: {entity_id: "{{ dryers }}"}
+      - action: humidifier.set_mode
+        target: {entity_id: "{{ dryers }}"}
+        data: {mode: "{{ mode }}"}
+    speech:
+      text: >-
+        {{ 'Выполнено' if states.humidifier | selectattr('attributes.available_modes', 'defined')
+           | selectattr('attributes.available_modes', 'contains', mode) | rejectattr('state', 'eq', 'unavailable')
+           | list else 'Отсутствует осушитель' }}
+
   VegaKnows:
     speech:
       text: >-
-        {% set lights = states.light | rejectattr('state', 'eq', 'unavailable') | map(attribute='entity_id') | list %}
-        {% if area is defined %}{% set lights = lights | select('in', area_entities(area)) | list %}{% endif %}
-        {{ 'Да' if name is defined or lights else 'Отсутствует объект' }}
+        {% from 'vega_light.jinja' import lamps %}
+        {% set lights = lamps(place | default(''), preferred_area_id | default('')) | from_json | reject('is_state', 'unavailable') | list %}
+        {{ 'Да' if name is defined or lights and place | default('') != 'everywhere' else 'Отсутствует объект' }}

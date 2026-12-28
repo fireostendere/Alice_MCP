@@ -1445,7 +1445,8 @@ def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_not
     room: Room, device: sat.Satellite, hub: Hub, monkeypatch: pytest.MonkeyPatch, capfd: Any,
 ) -> None:
     device.refers, device.signs = True, SIGNS
-    room.answers = {"выключи обогреватель": "Окей", "включи ночник": "Ночник не отвечает"}
+    room.answers = {"выключи обогреватель": "Окей", "включи ночник": "Ночник не отвечает",
+                    "включи лампу": " "}
     listening(room, hub)
     low = False
     monkeypatch.setattr(whispers, "whispered", lambda pcm: low)
@@ -1466,10 +1467,12 @@ def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_not
     room.speaks(2)
     order("выключи обогреватель", "Отсутствует объект обогреватель")  # Only Alice knows it.
     room.speaks(3)
-    assert room.played == [SIGNS[way] for way in ("on", "off", "off")]  # As loud as they are.
+    order("включи лампу", "Отсутствует лампа")  # To that Alice only makes a sound.
+    room.speaks(4)
+    assert room.played == [SIGNS[way] for way in ("on", "off", "off", "on")]  # As loud as they are.
     assert device.free.wait(1)  # What was to be done later need not wait for the next phrase.
     order("включи ночник", "Отсутствует объект ночник")
-    room.speaks(4)
+    room.speaks(5)
     assert len(room.played.pop()[1]) == len("Ночник не отвечает") * 320
     room.mind.clear()
     low = True
@@ -1479,14 +1482,14 @@ def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_not
     while not device.mind.empty() or room.mind[-1:] != ["again"]:  # It thinks no longer.
         assert time.monotonic() < deadline
         time.sleep(0.01)
-    assert len(room.played) == 3
+    assert len(room.played) == 4
     order("сколько времени", "Семь")  # That is whispered.
-    room.speaks(4)
+    room.speaks(5)
     low = False
     monkeypatch.setattr(device, "low", lambda: False)
     device.known = True  # Somebody calls her again before the hub has answered.
     order("включи торшер", "Торшер включен")
-    assert len(room.played) == 4
+    assert len(room.played) == 5
     assert "торшер" not in capfd.readouterr().err
 
 
@@ -2723,12 +2726,15 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
     room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
 ) -> None:
     knows = {"в зале темновато": ("light_on", 0.95), "вызови такси": ("alice", 0.9),
-             "почему темно": ("think", 0.9), "темно": ("light_on", 0.5)}
+             "почему темно": ("think", 0.9), "темно": ("light_on", 0.5),
+             "темно в шкафу": ("light_on", 0.95), "сделай синеньким": ("light_on", 0.5)}
     device.router = SimpleNamespace(  # type: ignore[assignment]
-        meant=lambda said: knows.get(said, ("nobody", 0.99)))
-    device.refers, room.answers = True, {"вызови такси": "Едет.", "включи торшер": "Нет такого."}
+        meant=lambda said: knows.get(said, ("nobody", 0.99)), seen={"в комн": ["light_on"]})
+    device.refers, room.answers = True, {"вызови такси": "Едет.", "включи торшер": "Нет такого.",
+                                         "сделай синеньким": "Синий так синий."}
     device.google = google = Google({"почему темно": "Ночь."}, {  # type: ignore[assignment]
-        "темно": ["включи свет", "тише"], "ой да ладно": [], "включи торшер": ["включи торшер"]})
+        "темно": ["включи свет", "тише"], "ой да ладно": [], "включи торшер": ["включи торшер"],
+        "сделай синеньким": ["включи свет"], "темно в шкафу": ["включи торшер"]})
     listening(room, hub)
 
     def says(request: str) -> None:
@@ -2765,6 +2771,12 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
     time.sleep(0.2)
     assert len(room.played) == 5 and room.orders == [] and room.mind[-1] != "on"
     assert google.asked == google.hard == ["почему темно"]
+    says("темно в шкафу")  # The small model has never heard of such a light.
+    passed_on(device, hub, "включи торшер", "Включён торшер")
+    room.speaks(6)
+    says("сделай синеньким")  # Google has lost what it was about, and Alice may know it.
+    room.speaks(7)
+    room.obeys(("kitchen", "сделай синеньким", "http://hub/webhook"))
     told = capfd.readouterr().err
     assert '"event": "understood", "sure": 0.95' in told and "темно" not in told
 
@@ -2811,7 +2823,7 @@ def test_at_night_only_orders_are_worth_a_word(
     device.google = google = Google({"почему темно": "Ночь."},  # type: ignore[assignment]
                                     {"ля ля ля": []})
     device.router = SimpleNamespace(  # type: ignore[assignment]
-        meant=lambda said: ("alice", 0.9) if "такси" in said else ("chat", 0.9))
+        meant=lambda said: ("alice", 0.9) if "такси" in said else ("chat", 0.9), seen={})
     device.mind.put("on")
     device.refer("почему темно", UNKNOWN, device.hush, True)
     if not night:

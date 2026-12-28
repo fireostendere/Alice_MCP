@@ -1157,7 +1157,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             if sure < router.SURE:
                 name = ""
             order = (words if name == "alice" and not night
-                     else router.phrase(name, words, datetime.now()))
+                     else router.phrase(name, words, datetime.now(), self.router.seen))
             if order:
                 self.log("understood", sure=round(sure, 2))
                 return [order]
@@ -1166,6 +1166,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if not night:
                 self.google.begin(self.station_id, request, name == "think")
             orders = self.google.meant(self.station_id, request, hush, question)
+            if orders and router.garbles(words, orders):
+                return [words]
         if night and orders is None:  # Not a word, unless it is an order for Alice.
             return [words] if words.partition(" ")[0] in gemini.HERS else []
         return orders
@@ -1287,7 +1289,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                     answer = asked(REPEAT, REPEATS_S)  # That is in the log as a whole.
                     text = answer.text or regret
                 elif answer.told():
-                    text = "" if answer.plays else answer.text
+                    text = "" if answer.plays else answer.text or (
+                        signs.DONE if answer.whole and answers.WORDS in answer.names else "")
                 if not answer.plays:
                     words.put(text)
                 # Elsewhere she ends with «стоп», and so would the music. But that is what she was

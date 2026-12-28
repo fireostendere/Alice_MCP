@@ -424,9 +424,9 @@ Home Assistant's.
   that it does not understand. As with her, music and the like cannot wait. If Home Assistant is
   away at that time, it is asked again for an hour.
 - **An order to the home that is carried out is confirmed by a sound** (`--signs`), whether Home
-  Assistant did it or stock Alice was asked: hers, instead of «есть» and «окей». Whatever tells
-  more is said, above all why something was not done. An order that was whispered is carried out
-  without any sound.
+  Assistant did it or stock Alice was asked, who often confirms it without a word herself: hers,
+  instead of «есть», «выполнено» and «окей». Whatever tells more is said, above all why something
+  was not done. An order that was whispered is carried out without any sound.
 - **A whisper is answered in a whisper**, some 8 dB softer, as by stock Alice. She whispers if no
   pitch is found even in the loud moments of a phrase: so with 120 of 120 whispers in a quiet
   room, made from synthetic voices, and with 2 of 9842 recordings of ordinary speech. Beside a
@@ -610,13 +610,22 @@ home's own words, «включи свет в зале», and the home does it as
 - **`--router FOLDER`** is a small Russian model on the same computer, taught with some 9,000 phrases
   to know 55 commands. It needs `python -m pip install -e '.[voices]'`, 160 MB and, on the mini PC,
   2 ms. Of 73 phrases for them that were written apart from its own it was sure of 52, and right with
-  each; of 379 commands that it was sure of among those kept back from its teaching, with 94 %.
-  - Lines of films, which nobody says to her, it takes for a command 13 times in 1,000 and for a
-    question 78 times. Before it was taught with a thousand scraps of talk at home, twice as often.
+  each; of 428 commands that it was sure of among those kept back from its teaching, with 97 %.
+  - Lines of films, which nobody says to her, it takes for a command 16 times in 1,000, of which 9
+    would be carried out, and for a question 61 times. Before it was taught with a thousand scraps of
+    talk at home, twice as often.
   - It leaves to others whatever it is less sure of, whatever has an «и», «если» or «не» in it, and
-    whatever cannot be undone with a word: the heater, switching off the computer, deleting timers,
-    alarms and the shopping list. «Выключи всё» is Alice's, in the very words that were said, and is
-    never made of others: a language model had made it of «спокойной ночи».
+    whatever cannot be undone with a word: the heater, unless «включи батарею» is all that was said,
+    switching off the computer, deleting timers, alarms and the shopping list. «Выключи всё» is
+    Alice's, in the very words that were said, and is never made of others: a language model had
+    made it of «спокойной ночи».
+  - **No detail is lost.** The colour, the room and «везде» go along with an order about the light.
+    What a command has no place for makes the phrase somebody else's: «на двадцать процентов», «через
+    час», «клубный свет», or a thing or place that the phrases of this command do not name, as in
+    «сделай экран ярче» or «темно на улице». A device then gets the very words that were said.
+  - **A thing that is not at home means the nearest one that is.** Home Assistant has been asked for
+    the words themselves before. So «включи торшер» is the light, «помой полы» the vacuum, «включи
+    увлажнитель» the dehumidifier; as soon as there is a real one of that name, it is that one.
   - `scripts/router.py` makes it in a few minutes from a small BERT; its first lines say how. The
     phrases are in `scripts/router.txt`. A language model wrote them, and what it did not sort in
     the same way when it was asked again was left out. Add your own there.
@@ -625,7 +634,8 @@ home's own words, «включи свет в зале», and the home does it as
 - **`--google`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. Its live model gets
   the words and the list of commands, such as «включи свет в КОМНАТА», but no names of rooms or
   devices, and may answer with commands of that list alone, up to four: for 50 of 54 phrases with the
-  right ones, after 0.3–0.45 s.
+  right ones, after 0.3–0.45 s. If a number is lost there, or a colour or «везде» of the light, or if
+  «везде» was made up, the station's own Alice gets the words that were said.
 - **Whether it was said to her at all** another model of Google's is asked at the same time, for a
   detector may take a television for her name. If hardly, «Вега» goes dark without a word. It takes
   0.2–0.3 s, and knew 13 of 14 scraps of other talk; of 128 requests it took none for one, and of 60

@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
+from alice_mcp.satellite import UNABLE
+
 HOME = Path(__file__).parents[1] / "integrations/home-assistant"
 
 
@@ -25,6 +27,13 @@ def test_every_understood_question_has_an_answer() -> None:
     used = {name for some in names("packages", r"from 'vega\w*\.jinja' import ([\w, ]+?) ?%")
             for name in some.split(", ")}
     assert used and used <= names("custom_templates", r"^\{%- (?:macro|set) (\w+)")
+
+
+def test_no_two_files_give_a_list_or_a_rule_the_same_name() -> None:
+    """Home Assistant puts all of them together, and the last one would win in every file."""
+    named = [name for path in (HOME / "custom_sentences/ru").iterdir()
+             for name in re.findall(r"^  (vega_\w+):", path.read_text(encoding="utf-8"), re.M)]
+    assert len(named) == len({*named})
 
 
 def test_every_topic_of_the_news_is_loaded_kept_and_named() -> None:
@@ -196,6 +205,99 @@ def test_an_amount_of_money_is_exchanged_by_a_table_that_has_both(
 
 def test_a_currency_without_a_rate_is_not_exchanged(services: Any) -> None:
     assert services.exchanged(1, "JPY", "RUB") == ""
+
+
+LAMPS = {"light.yandex": ("off", {"effect_list": ["Красный", "Теплый белый", "Вечерний", "Игра",
+                                                  "Свеча", "Северное сияние", "Чтение"]}),
+         "light.other": ("on", {"brightness": 128, "color_temp_kelvin": 3000}),
+         "light.far": ("unavailable", {}),
+         "light.bed": ("on", {"brightness": 255, "effect_list": ["rainbow", "chase"]})}
+
+
+@pytest.fixture(scope="module")
+def light() -> Any:
+    """custom_templates/vega_light.jinja, the same way."""
+    env = Environment(loader=FileSystemLoader(HOME / "custom_templates"),
+                      extensions=["jinja2.ext.loopcontrols"])
+    called = {"study": "Кабинет", "bedroom": "Спальня", "hall": "Коридор"}
+    env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
+                    "from_json": json.loads,
+                    "regex_findall": lambda text, pattern: re.findall(pattern, text),
+                    **dict.fromkeys(("difference", "intersect", "states", "as_datetime"), str)}
+    env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
+                  "search": lambda text, pattern: bool(re.search(pattern, text)),
+                  "is_state": lambda name, state: LAMPS[name][0] == state,
+                  **dict.fromkeys(("is_number", "is_state_attr"), bool)}
+    env.globals |= {"areas": lambda: list(called), "area_name": called.get,
+                    "area_entities": lambda area: {
+                        "study": ["sensor.warm", "light.yandex", "light.other", "light.far"],
+                        "bedroom": ["light.bed"]}.get(area, []),
+                    "states": {"light": [{"entity_id": name} for name in LAMPS]},
+                    "is_state": env.tests["is_state"],
+                    "state_attr": lambda name, attribute: LAMPS[name][1].get(attribute)}
+    return env.get_template("vega_light.jinja").module
+
+
+def test_the_lamps_of_the_room_are_meant_that_is_named_or_that_heard_it(light: Any) -> None:
+    study = ["light.yandex", "light.other", "light.far"]
+    for said, here, meant in (("", "study", study), ("спальне", "study", ["light.bed"]),
+                              ("коридоре", "study", []), ("ванной", "study", []), ("", "", []),
+                              ("everywhere", "", list(LAMPS))):
+        assert json.loads(light.lamps(said, here)) == meant
+
+
+@pytest.mark.parametrize(("order", "dark", "told"), [
+    (("on",), [], [(["yandex", "other"], {})]), (("off",), [], [(["yandex", "other"], {})]),
+    (("colour", "Красный"), ["yandex"], [(["yandex"], {"effect": "Красный"}),
+                                         (["other"], {"rgb_color": [255, 0, 0]})]),
+    (("colour", "Теплый белый"), ["yandex"], [(["yandex"], {"effect": "Теплый белый"}),
+                                              (["other"], {"color_temp_kelvin": 3400})]),
+    (("colour", "Лиловый"), ["yandex"], [(["yandex", "other"], {"rgb_color": [200, 110, 255]})]),
+    (("mode", "игровой"), ["yandex"], [(["yandex"], {"effect": "Игра"})]),
+    (("mode", "на полную"), [], []),  # No lamp has that, and somebody else is asked.
+    (("warmer",), ["yandex"], [(["yandex"], {"color_temp_kelvin": 3500}),
+                               (["other"], {"color_temp_kelvin": 2700})]),
+    (("brightness", "", 50), [], [(["yandex", "other"], {"brightness_pct": 50})]),
+    (("brighter",), [], [(["yandex"], {"brightness_pct": 25}),
+                         (["other"], {"brightness_pct": 75})]),
+    (("brighter", "", 60), [], [(["yandex"], {"brightness_pct": 60}),
+                                (["other"], {"brightness_pct": 100})]),
+    (("dimmer",), [], [(["other"], {"brightness_pct": 25})]),  # The dark one stays dark.
+    (("dimmer", "", 90), [], [(["other"], {"brightness_pct": 5})])])
+def test_each_lamp_is_told_what_it_understands(
+    light: Any, order: tuple[Any, ...], dark: list[str], told: list[tuple[list[str], Any]],
+) -> None:
+    lamps = json.loads(light.lamps("", "study"))
+    assert json.loads(light.orders(lamps, *order)) == {
+        "dark": [f"light.{name}" for name in dark],
+        "orders": [{"lamps": [f"light.{name}" for name in some], "data": data}
+                   for some, data in told]}
+
+
+@pytest.mark.parametrize(("lamp", "said", "effect"), [
+    ("yandex", "северного сияния", "Северное сияние"), ("yandex", "для чтения", "Чтение"),
+    ("yandex", "свечи", "Свеча"), ("yandex", "как свеча", "Свеча"), ("yandex", "вечеринка", ""),
+    ("yandex", "вечером", ""), ("yandex", "теплый белый", "Теплый белый"), ("yandex", "свет", ""),
+    ("yandex", "сериал красный", ""),
+    ("bed", "радужный", "rainbow"), ("bed", "бегущих огней", "chase"), ("other", "свеча", "")])
+def test_a_mode_is_found_in_whatever_form_it_is_said(
+    light: Any, lamp: str, said: str, effect: str,
+) -> None:
+    assert light.mode(f"light.{lamp}", said) == effect
+
+
+def test_every_colour_that_is_understood_is_known(light: Any) -> None:
+    said = (HOME / "custom_sentences/ru/vega_light.yaml").read_text(encoding="utf-8")
+    assert {*re.findall(r'out: "([А-Я].*?)"', said)} == {*light.COLOURS, *light.WHITES}
+
+
+def test_who_has_no_such_lamp_says_it_as_home_assistant_does(light: Any) -> None:
+    for lamps, said, told in ((["light.bed"], "", "Выполнено"), ([], "", "Отсутствует лампа"),
+                              (["light.far"], "", "Лампа не отвечает"),
+                              (list(LAMPS), "everywhere", "Отсутствует лампа")):
+        assert light.told(lamps, said) == told
+        assert bool(UNABLE.match(told)) == told.startswith("Отсутствует")
+    assert light.told(["light.bed"], "", []) == "Отсутствует лампа"  # With such a mode.
 
 
 def test_small_talk_has_an_answer_to_everything_it_understands() -> None:

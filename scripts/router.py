@@ -13,6 +13,7 @@ some minutes of four cores.
 
 from __future__ import annotations
 
+import collections
 import json
 import re
 import sys
@@ -57,6 +58,15 @@ def read(path: Path) -> list[tuple[str, str]]:
         elif line:
             found.append((" ".join(router._words(line)), name))
     return found
+
+
+def seen(phrases: list[tuple[str, str]]) -> dict[str, list[str]]:
+    """With which commands each thing or place is named here."""
+    found = collections.defaultdict[str, set[str]](set)
+    for said, name in phrases:
+        for each in router.named(said) if name in router.COMMANDS else ():
+            found[each].add(name)
+    return {each: sorted(found[each]) for each in sorted(found)}
 
 
 def teach(net: Net, rows: list[list[int]], kinds: list[int]) -> None:
@@ -112,7 +122,7 @@ def main() -> None:
                       input_names=["ids"], output_names=["odds"], opset_version=17, dynamo=False,
                       dynamic_axes={"ids": {0: "phrases", 1: "pieces"}, "odds": {0: "phrases"}})
     (folder / "router.json").write_text(json.dumps(
-        {"pieces": sorted(pieces, key=pieces.__getitem__), "names": names},
+        {"pieces": sorted(pieces, key=pieces.__getitem__), "names": names, "seen": seen(phrases)},
         ensure_ascii=False), "utf-8")
     made = router.Router(folder)  # It has to do the same without torch.
     for (said, _), row in list(zip(phrases, rows, strict=True))[::20]:

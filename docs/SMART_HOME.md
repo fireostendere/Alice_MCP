@@ -640,7 +640,8 @@ home's own words, «включи свет в зале», and the home does it as
 - **Whether it was said to her at all** another model of Google's is asked at the same time, for a
   detector may take a television for her name. If hardly, «Вега» goes dark without a word. It takes
   0.2–0.3 s, and knew 13 of 14 scraps of other talk; of 128 requests it took none for one, and of 60
-  more questions one.
+  more questions one, but 7 of some 40 remarks like «утюг выключили», which ask whether something is
+  on. So it has no say by day where the small model at home is sure of such a question.
 - **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
   known at home, such as the time, the weather, timers and alarms. What the small model knows for a
   question is then not even sent.

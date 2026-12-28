@@ -1,0 +1,62 @@
+# For custom_sentences/ru/. Questions about what is on: «включен ли обогреватель», «свет в спальне горит», «что сейчас включено»,
+# «мы ничего не забыли выключить». What she says to them is in packages/vega_state.yaml, and the lists of rooms are in
+# vega_light.yaml. The recognizer writes «е» for «ё» and no question mark, so «включен свет» without a «ли» may be an order
+# that it has misheard, and is left to who can think about that.
+language: ru
+lists:
+  vega_thing:
+    values:
+      - {in: "([весь] (свет|света|освещение)|ламп(а|у|очка|очку)|люстр(а|у)|торшер|светильник|гирлянд(а|у)|[все [ли]] (лампы|лампочки|светильники|гирлянды))", out: "light"}
+      - {in: "(кондиционер|кондей|сплит [систем(а|у)]|[все [ли]] кондиционеры)", out: "air"}
+      - {in: "(обогреватель|радиатор|конвектор|[все [ли]] (обогреватели|радиаторы|конвекторы))", out: "heater"}
+      - {in: "(осушител|увлажнител)(ь|и)", out: "humidifier"}  # Few people mind which.
+      - {in: "[робот] пылесос", out: "vacuum"}
+      - {in: "[3d|3д|[3|три] (d|д|дэ|де)] принтер", out: "printer"}  # In Home Assistant it may well be a «printer».
+  vega_here:
+    values:
+      - {in: "(здесь|тут|в [этой] комнате)", out: "here"}
+expansion_rules:
+  vega_where: "((в|во|на) {vega_room:place}|{vega_all:place}|{vega_here:place})"
+  vega_ask: "(а|ну|скажи|подскажи|узнай|проверь|посмотри|погляди|глянь) [мне]"
+  vega_still: "(сейчас|еще|ещё|все еще|всё ещё|до сих пор|уже|точно|вообще|там|у нас|у меня)"
+  vega_is: "(включен[а|о|ы]|включён|выключен[а|о|ы]|погашен[а|о|ы]|потушен[а|о|ы])"
+  vega_runs: "(работа(ет|ют)|гор(ит|ят)|светится|гре(ет|ют)|ду(ет|ют)|убира(ет|ется)|остал(ся|ась|ись) (включенн(ым|ой|ыми)|гореть|работать))"
+  vega_switched: "(выключ|отключ|погас|потуш|выруб|включ)(ил|ила|или)"
+  vega_forgot: "[не] (забыл|забыла|забыли)"
+  vega_to_switch: "(выключить|отключить|погасить|потушить|вырубить)"
+  vega_did: "((я|мы|ты) [<vega_still>] (<vega_switched>|<vega_forgot> <vega_to_switch>)|<vega_switched> ли (я|мы|ты)|<vega_forgot> ли (я|мы) <vega_to_switch>)"
+  vega_anything: "(ничего|что нибудь|чего нибудь)"
+intents:
+  VegaIsOn:
+    data:
+      - sentences:
+          - "[<vega_ask>] [<vega_still>] [<vega_where>] {vega_thing:thing} [<vega_where>] [<vega_still>] (<vega_is>|<vega_runs>) [<vega_still>] [<vega_where>] [или нет]"
+          - "[<vega_ask>] [<vega_still>] [<vega_where>] (<vega_is>|<vega_runs>) ли [<vega_still>] [<vega_where>] {vega_thing:thing} [<vega_where>] [<vega_still>] [или нет]"
+          - "[<vega_ask>] [<vega_where>] [<vega_still>] <vega_runs> [<vega_still>] [<vega_where>] {vega_thing:thing} [<vega_where>] [<vega_still>]"
+          - "[<vega_ask>] (где|как(ой|ие)|в как(ой комнате|их комнатах)) [<vega_still>] (<vega_is>|<vega_runs>) {vega_thing:thing}"
+          - "[<vega_ask>] (где|как(ой|ие)|в как(ой комнате|их комнатах)) [<vega_still>] {vega_thing:thing} [<vega_still>] (<vega_is>|<vega_runs>)"
+          - "[<vega_ask>] <vega_did> [<vega_where>] {vega_thing:thing} [<vega_where>]"
+          - "[<vega_ask>] [<vega_where>] {vega_thing:thing} [<vega_where>] (я|мы|ты) [<vega_still>] <vega_switched>"
+          - "(проверь|посмотри|погляди|глянь) [<vega_where>] {vega_thing:thing} [<vega_where>]"
+      # By its name in Home Assistant.
+      - sentences:
+          - "[<vega_ask>] [<vega_still>] [<vega_where>] {name} [<vega_where>] [<vega_still>] (<vega_is>|<vega_runs>) [<vega_still>] [<vega_where>] [или нет]"
+          - "[<vega_ask>] [<vega_where>] [<vega_still>] (<vega_is>|<vega_runs>) [ли] [<vega_still>] [<vega_where>] {name} [<vega_where>] [<vega_still>]"
+          - "[<vega_ask>] <vega_did> [<vega_where>] {name} [<vega_where>]"
+          - "[<vega_ask>] [<vega_where>] {name} [<vega_where>] (я|мы|ты) [<vega_still>] <vega_switched>"
+          - "(проверь|посмотри|погляди|глянь) [<vega_where>] {name} [<vega_where>]"
+        requires_context: {domain: ["light", "switch", "humidifier", "fan", "vacuum"]}
+  VegaWhatIsOn:
+    data:
+      - sentences:
+          - "[<vega_ask>] [<vega_where>] что [<vega_still>] [<vega_where>] (включено|работает|горит|светится|не выключено|осталось включенным) [<vega_still>] [<vega_where>]"
+          - "[<vega_ask>] [<vega_still>] [<vega_where>] (что нибудь|что то|хоть что то) [<vega_still>] [<vega_where>] (включено|работает|горит) [<vega_where>]"
+          - "[<vega_ask>] как(ие|ая) [<vega_still>] ([электро](приборы|устройства)|розетки|техника) [<vega_still>] [<vega_where>] (включен(ы|а)|работа(ют|ет)) [<vega_still>] [<vega_where>]"
+          - "[<vega_ask>] [<vega_where>] [<vega_still>] все [ли] [приборы|устройства] [<vega_where>] [<vega_still>] (выключен(о|ы)|отключен(о|ы)|выключили|погашено) [<vega_where>]"
+          - "[<vega_ask>] [<vega_where>] (выключено|отключено) ли [<vega_where>] все [<vega_where>]"
+          - "[<vega_ask>] (все (я|мы|ты)|(я|мы|ты) [<vega_still>] все) [<vega_still>] [<vega_where>] <vega_switched> [<vega_where>]"
+          - "[<vega_ask>] <vega_switched> ли (я|мы|ты) все [<vega_where>]"
+          - "[<vega_ask>] (что|<vega_anything>) [я|мы] [<vega_still>] <vega_forgot> [<vega_where>] <vega_to_switch> [<vega_where>]"
+          - "[<vega_ask>] (я|мы) [<vega_still>] (<vega_anything> <vega_forgot>|<vega_forgot> <vega_anything>) <vega_to_switch> [<vega_where>]"
+          - "[<vega_ask>] <vega_forgot> ли (я|мы) <vega_anything> <vega_to_switch> [<vega_where>]"
+        slots: {domain: ["light", "switch", "humidifier", "fan", "vacuum"]}

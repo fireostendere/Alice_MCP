@@ -173,9 +173,9 @@ class Gemini:
         return begun
 
     def meant(self, station: str, said: str, hush: threading.Event,
-              question: bool = False) -> list[str] | None:
-        """The home's own commands that mean this: none if it was hardly said to her, None if it is
-        no such request, or known to be a `question`."""
+              question: bool = False, hers: bool = False) -> list[str] | None:
+        """The home's own commands that mean this: none if it was hardly said to her, unless it is
+        known to be `hers`, None if it is no such request, or known to be a `question`."""
         began, name, given = time.monotonic(), "", dict[str, Any]()
         begun = self.begun.get(station)
         aside = (begun.aside if begun and begun.said == said
@@ -185,7 +185,7 @@ class Gemini:
         orders = [router.known(str(each)) for each in given.get("commands", [])][:MOST]
         if not all(orders):
             orders = []  # Nothing that nobody has offered.
-        hers = not aside.result()
+        hers = hers or not aside.result()
         if (orders or not hers) and (begun := self.begun.pop(station, None)):
             begun.drop.set()
         self.log("asked for the meaning", station=station, does=name, orders=len(orders), hers=hers,

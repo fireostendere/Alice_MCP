@@ -1165,7 +1165,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.google is not None and not (night and question):
             if not night:
                 self.google.begin(self.station_id, request, name == "think")
-            orders = self.google.meant(self.station_id, request, hush, question)
+            # «Утюг выключили» sounds as if people talked to each other, but the router knows it.
+            orders = self.google.meant(self.station_id, request, hush, question,
+                                       not night and name in {"is_on", "what_on"})
             if orders and router.garbles(words, orders):
                 return [words]
         if night and orders is None:  # Not a word, unless it is an order for Alice.

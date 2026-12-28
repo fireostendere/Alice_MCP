@@ -260,6 +260,22 @@
 {%- endfor -%}
 {%- endmacro -%}
 
+{%- macro at(said) -%}
+{{- ('на ' if said in ['кухне', 'балконе', 'лоджии', 'веранде', 'улице'] else 'в ') ~ said -}}
+{%- endmacro -%}
+
+{#- «В спальне» for a thing that stands there, '' for one without a room. -#}
+{%- macro where(id) -%}
+{%- set area = area_id(id) -%}
+{%- set ns = namespace(said='') -%}
+{%- for said in ['спальне', 'кухне', 'зале', 'гостиной', 'детской', 'кабинете', 'ванной', 'коридоре', 'прихожей', 'туалете', 'столовой', 'гардеробной',
+                 'кладовке', 'мастерской', 'гараже', 'холле', 'балконе', 'лоджии', 'веранде', 'улице'] if area and room(said) == area -%}
+{%- set ns.said = at(said) -%}
+{%- break -%}
+{%- endfor -%}
+{{- ns.said or ('в комнате «' ~ area_name(area) ~ '»' if area else '') -}}
+{%- endmacro -%}
+
 {#- Which of `all`, a list of ids, are in the room that is `said`, «спальне», or else `here`; as a JSON list. -#}
 {%- macro near(all, said, here) -%}
 {%- set id = room(said) if said else here -%}

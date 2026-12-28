@@ -3,7 +3,7 @@
 
 {#- What one air conditioner is told, as a JSON list of actions; none if it cannot do that. It goes on in the mode in which it was
     last, as with its own remote: Home Assistant's «turn on» would always heat. `degrees` are how warm it is to be, or how
-    much warmer or colder. -#}
+    much warmer or colder; what is to cool gets 23 of its own if so many are left from heating that it could not. -#}
 {%- macro air(id, do, mode, degrees, speed) -%}
 {%- set ns = namespace(orders=[]) -%}
 {%- set off = is_state(id, 'off') or is_state(id, 'unknown') -%}
@@ -13,6 +13,7 @@
 {%- set ns.orders = [['set_hvac_mode', {'hvac_mode': 'off'}]] -%}
 {%- elif do == 'set' -%}
 {%- set on = mode or ((state_attr('sensor.vega_climate', 'last') or {}).get(id) if off else states(id)) -%}
+{%- set degrees = degrees or (23 if mode == 'cool' and (state_attr(id, 'temperature') or 0) > 26 else 0) -%}
 {%- if on in (state_attr(id, 'hvac_modes') or []) and (not speed or speed in (state_attr(id, 'fan_modes') or [])) -%}
 {%- set ns.orders = ([['set_hvac_mode', {'hvac_mode': on}]] if off or mode or not (degrees or speed) else [])
       + ([['set_temperature', {'temperature': [[degrees, coldest] | max, warmest] | min}]] if degrees else [])

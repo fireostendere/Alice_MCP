@@ -32,7 +32,7 @@ COMMANDS = {
     "heat_on": "включи обогреватель {room}", "heat_off": "выключи обогреватель {room}",
     "cool_on": "включи кондиционер {room}", "cool_off": "выключи кондиционер {room}",
     "pc_on": "включи компьютер", "pc_off": "выключи компьютер", "all_off": "выключи всё",
-    "is_on": "включен ли {what}", "what_on": "что сейчас включено",
+    "is_on": "включен ли {what}", "what_on": "что сейчас включено {room}",
     "temp_in": "какая температура {room}", "hum_in": "какая влажность {room}",
     "time": "который час", "date": "какое сегодня число", "timer": "поставь таймер на {length}",
     "timer_left": "сколько осталось до таймера", "timer_off": "отмени таймер",
@@ -81,7 +81,7 @@ ROOMS = {"спальн": "в спальне", "кухн": "на кухне", "з
          "коридор": "в коридоре", "прихож": "в прихожей", "туалет": "в туалете",
          "балкон": "на балконе"}
 _ROOM = re.compile(rf"\b(?!зал(?!(?:[аеу]|ом)?\b))({'|'.join(ROOMS)})\w{{0,3}}\b")  # Not «залей».
-_IN_ROOM = re.compile(r"^((?:включи|выключи|сделай|открой|закрой|какая) .+) (?:в|на) "
+_IN_ROOM = re.compile(r"^((?:включи|выключи|сделай|открой|закрой|какая|включен|что) .+) (?:в|на) "
                       rf"{_ROOM.pattern}$")
 DAYS = {"послезавтра": "послезавтра", "завтра": "завтра", "выходн": "на выходных",
         **{day[:-1]: ("во " if day == "вторник" else "в ") + day for day in moments.DAYS}}
@@ -180,6 +180,7 @@ def offers() -> list[str]:
 def known(command: str) -> str:
     """This command as the home hears it, nothing if it is none of them or lacks something."""
     said = re.sub(r" в(?: комнате| везде)?$", "", " ".join(_words(command)))
+    said = re.sub(r"^включен[аоы]? (?!ли )", "включен ли ", said)
     said = _IN_ROOM.sub(lambda room: f"{room[1]} {ROOMS[room[2]]}", said)
     return said if _KNOWN.fullmatch(said) and "выключи все" not in said and (
         not _BLANK.search(command)) else ""

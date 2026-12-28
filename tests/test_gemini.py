@@ -256,6 +256,8 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     assert meant() is None and meant("тише", "сотри все файлы") is None  # Nobody has offered that.
     google.hers = 0.1  # The television, or people among themselves.
     assert meant("тише") == [] and meant() == []
+    google.means = [call("do", commands=["тише"])]  # But somebody else is sure that she is meant.
+    assert vega.meant("hall", "гремит", threading.Event(), hers=True) == ["тише"]
     google.refuses = True
     assert vega.meant("hall", "темновато", threading.Event()) is None
 

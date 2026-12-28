@@ -487,7 +487,9 @@ def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
         station.shows(output, cyan(1, leds))  # So it has begun.
     for level in 0x40, 0xf0, 0x05, 0x00:
         for output, leds in (RING, 16), (BUTTON, 6):
-            station.draws(output, bytes([level, level // 16, level // 5]) * leds)
+            for _ in range(2):  # If one is seen half drawn, the next one comes soon.
+                station.draws(output, bytes([level, level // 16, level // 5]) * leds)
+                time.sleep(0.02)
             station.shows(output, cyan(level, leds))
         station.stays(RING, cyan(level, 16).__eq__, 0.15)
     sun = b"\x08\x60\x80" * 6 + bytes(30)  # A picture has its own colours.
@@ -540,7 +542,7 @@ def test_a_sun_or_the_light_of_music_is_no_new_volume(station: Station, picture:
         station.shows(RING, cyan(0x80, 16))
         time.sleep(0.02)
     for after in picture, b"\xdf\x0d\x30" * 16:  # Some frames of a picture are even, too.
-        for _ in range(2):  # As Quasar does: while Alice draws one alone may be seen half drawn.
+        for _ in range(4):  # As Quasar does: while Alice draws one alone may be seen half drawn.
             station.draws(RING, b"\x00\x1f\x26" * 16)
             time.sleep(0.02)
         station.stays(RING, (b"\x00\x1f\x26" * 16).__eq__, 0.1)

@@ -242,7 +242,7 @@ def home(file: str, things: dict[str, tuple[str, dict[str, Any]]], **rooms: list
     states = States({kind: [{"entity_id": name, "state": state, "attributes": known,
                              "name": known.get("friendly_name", name)}
                             for name, (state, known) in things.items() if name.startswith(kind)]
-                     for kind in ("light", "switch", "climate", "sensor")})
+                     for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum")})
     env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
                     "from_json": json.loads,
                     "regex_findall": lambda text, pattern: re.findall(pattern, text),
@@ -254,6 +254,12 @@ def home(file: str, things: dict[str, tuple[str, dict[str, Any]]], **rooms: list
                   **dict.fromkeys(("is_number", "is_state_attr"), bool)}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get,
                     "area_entities": lambda area: rooms.get(area, []), "states": states,
+                    "area_id": lambda name: next((area for area, some in rooms.items()
+                                                  if name in some), None),
+                    # What has the same `device` is one.
+                    "device_id": lambda name: things[name][1].get("device"),
+                    "device_entities": lambda device: [
+                        name for name, thing in things.items() if thing[1].get("device") == device],
                     "is_state": env.tests["is_state"],
                     "state_attr": lambda name, attribute: things[name][1].get(attribute)}
     return env.get_template(file).module
@@ -339,10 +345,11 @@ def test_who_has_no_such_lamp_says_it_as_home_assistant_does(light: Any) -> None
 
 
 ON, COOL = ({"hvac_mode": mode} for mode in ("dry", "cool"))
+COOLER = {"temperature": 23}  # Nobody is cooled by the 29 degrees that were good for heating.
 
 
 @pytest.mark.parametrize(("state", "order", "told"), [
-    ("off", {}, [ON]), ("off", {"mode": "cool"}, [COOL]),
+    ("off", {}, [ON]), ("off", {"mode": "cool"}, [COOL, COOLER]),
     ("off", {"degrees": 22}, [ON, {"temperature": 22}]),
     ("off", {"mode": "cool", "degrees": 10, "speed": "low"},
      [COOL, {"temperature": 16}, {"fan_mode": "low"}]),
@@ -350,7 +357,9 @@ ON, COOL = ({"hvac_mode": mode} for mode in ("dry", "cool"))
     ("off", {"do": "warmer"}, []), ("off", {"do": "stronger"}, []),
     ("off", {"do": "off"}, [{"hvac_mode": "off"}]),  # Its own remote may have turned it on.
     ("heat", {}, [{"hvac_mode": "heat"}]), ("heat", {"degrees": 22}, [{"temperature": 22}]),
-    ("heat", {"speed": "high"}, [{"fan_mode": "high"}]), ("heat", {"mode": "cool"}, [COOL]),
+    ("heat", {"speed": "high"}, [{"fan_mode": "high"}]),
+    ("heat", {"mode": "cool", "speed": "high"}, [COOL, COOLER, {"fan_mode": "high"}]),
+    ("heat", {"mode": "cool", "degrees": 28}, [COOL, {"temperature": 28}]),  # As was said.
     ("heat", {"do": "warmer"}, [{"temperature": 30}]),
     ("heat", {"do": "colder", "degrees": 3}, [{"temperature": 26}]),
     ("heat", {"do": "stronger"}, [{"fan_mode": "high"}]),
@@ -402,6 +411,99 @@ def test_what_heats_instead_of_a_heater_is_switched_off_as_one() -> None:
             "climate.hall": (state, WARM["climate.hall"][1])}, **WHERE)
         [order] = json.loads(climate.climate("heater", "off", "", "hall"))["orders"]
         assert order["thing"] == thing
+
+
+def test_cooling_keeps_the_degrees_that_can_cool() -> None:
+    for degrees, told in ((26, [COOL]), (27, [COOL, COOLER]), (None, [COOL])):
+        climate = home("vega_climate.jinja", WARM | {"climate.hall": (
+            "off", WARM["climate.hall"][1] | {"temperature": degrees})}, **WHERE)
+        got = json.loads(climate.climate("air", "set", "", "hall", "cool"))
+        assert [one["data"] for one in got["orders"]] == told
+
+
+HEATER, LAMP = ({"friendly_name": name} for name in ("Обогреватель", "Лампочка"))
+STATE = {"light.study": ("on", LAMP), "light.bed": ("unavailable", LAMP),
+         "light.night": ("unavailable", {"friendly_name": "Ночник"}),
+         "light.strip": ("unknown", {"friendly_name": "Подсветка"}),
+         "switch.study": ("unavailable", HEATER), "switch.bed": ("on", HEATER),
+         "switch.pc": ("on", {"friendly_name": "Компьютер"}),
+         "switch.print": ("off", {"friendly_name": "3d printer"}),
+         "humidifier.dry": ("off", {"friendly_name": "Осушитель", "device": "dryer"}),
+         "switch.ion": ("on", {"friendly_name": "Ионизатор", "device": "dryer"}),
+         "vacuum.robot": ("docked", {"friendly_name": "Пылесос"}),
+         "climate.hall": ("heat", AIR | {"friendly_name": "Кондиционер", "temperature": 30}),
+         "climate.bed": ("unavailable", AIR | {"friendly_name": "Кондиционер"})}
+STANDS = {"study": ["light.study", "switch.study", "switch.print"], "hall": ["climate.hall"],
+          "bedroom": ["light.bed", "light.night", "switch.bed", "climate.bed"],
+          "corridor": ["vacuum.robot"]}
+# The same home with all of that switched off, with nothing on or away, and with nothing there.
+OFF = {name: ("off" if state in {"on", "heat"} else state, known)
+       for name, (state, known) in STATE.items()}
+IDLE, GONE = ({name: (state, known) for name, (_, known) in STATE.items()}
+              for state in ("off", "unavailable"))
+WARMS = "Кондиционер в зале включён: обогрев, 30 градусов"
+
+
+@pytest.mark.parametrize(("things", "thing", "name", "said", "here", "told"), [
+    (STATE, "", "обогреватель", "", "study",
+     "Обогреватель в спальне включён. В кабинете не отвечает"),
+    (STATE, "heater", "", "спальне", "", "Обогреватель в спальне включён"),
+    # There it is the air conditioner that heats.
+    (STATE, "", "Обогреватель", "", "hall",
+     f"Обогреватель в спальне включён. {WARMS}. Обогреватель в кабинете не отвечает"),
+    (STATE, "heater", "", "зале", "study", WARMS), (STATE, "heater", "", "here", "hall", WARMS),
+    (OFF, "heater", "", "зале", "study", "Кондиционер в зале выключен"),
+    (OFF, "heater", "", "", "hall", "Обогреватель в спальне выключен. В кабинете не отвечает"),
+    (STATE, "air", "", "", "study", f"{WARMS}. В спальне не отвечает"),
+    (STATE, "light", "", "", "hall", "Свет в кабинете включён"),
+    (OFF, "light", "", "", "", "Свет выключен, но лампы в спальне не отвечают"),
+    (OFF, "light", "", "here", "study", "Свет здесь выключен"),
+    (STATE, "light", "", "спальне", "hall", "Лампы в спальне не отвечают"),
+    (STATE, "light", "", "зале", "", "В зале ламп я не вижу"),
+    (STATE, "", "лампочка", "", "", "Лампочка в кабинете включена. В спальне не отвечает"),
+    (STATE, "", "ночник", "", "", "Ночник в спальне не отвечает"),
+    (STATE, "", "компьютер", "everywhere", "", "Компьютер включён"),
+    (STATE, "printer", "", "", "", "3d printer в кабинете выключен"),
+    (STATE, "printer", "", "спальне", "", "В спальне такого прибора я не вижу"),
+    (STATE, "humidifier", "", "", "", "Осушитель выключен"),
+    (STATE, "", "ионизатор", "", "", "Ионизатор выключен"),  # As is all that it is a part of.
+    (STATE, "vacuum", "", "", "", "Пылесос стоит на базе"),
+    (STATE, "", "подсветку", "", "", "Подсветка не сообщает, включена ли она"),
+    ({}, "printer", "", "", "", "Отсутствует такой прибор")])  # Somebody else may know one.
+def test_a_question_about_one_thing_is_answered_for_every_room_that_has_it(
+    things: Any, thing: str, name: str, said: str, here: str, told: str,
+) -> None:
+    found = ["light.strip"] if name == "подсветку" else []  # By an alias.
+    state = home("vega_state.jinja", things, **STANDS)
+    assert state.told(thing, name, said, here, found) == told
+    assert bool(UNABLE.match(told)) == (not things)
+
+
+@pytest.mark.parametrize(("things", "said", "here", "told"), [
+    # What has no room comes last: it is not «компьютер и обогреватель в спальне».
+    *((STATE, said, "", "Включено: лампочка в кабинете, обогреватель в спальне, кондиционер в "
+                        "зале и компьютер") for said in ("", "everywhere")),
+    (STATE, "спальне", "", "В спальне включён обогреватель"),
+    (STATE, "here", "study", "Здесь включена лампочка"),
+    (OFF, "", "", "Всё выключено, но не отвечают обогреватель в кабинете и кондиционер в спальне"),
+    (OFF, "спальне", "", "В спальне всё выключено, но не отвечает кондиционер"),
+    (OFF, "зале", "", "В зале всё выключено"), (IDLE, "", "", "Всё выключено"),
+    (GONE, "спальне", "", "В спальне ничего не отвечает"),
+    (STATE, "ванной", "", "В ванной приборов я не вижу"),
+    (IDLE | {"vacuum.robot": ("cleaning", {"friendly_name": "Пылесос"})}, "", "",
+     "Включён пылесос")])
+def test_what_is_on_is_told_with_its_room(things: Any, said: str, here: str, told: str) -> None:
+    heard = [name for name in STATE if not name.startswith("climate")]
+    assert home("vega_state.jinja", things, **STANDS).on(heard, said, here) == told
+
+
+def test_what_is_on_has_the_gender_of_its_name() -> None:
+    state = home("vega_state.jinja", STATE)
+    for on, names in (("включён", ("обогреватель", "верхний свет", "3d printer")),
+                      ("включена", ("печь", "настольная лампа")),
+                      ("включено", ("отопление", "реле насоса")),
+                      ("включены", ("гирлянды", "нижние лампы"))):
+        assert {state.lit(name) for name in names} == {on}
 
 
 def test_an_air_conditioner_that_was_never_seen_on_is_left_to_somebody_else() -> None:

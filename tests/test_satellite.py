@@ -2655,6 +2655,7 @@ class Google:
         self.answers, self.asked, self.prepared = answers, list[str](), 0
         self.orders, self.begun = orders or {}, list[str]()
         self.hard, self.judged = list[str](), list[tuple[str, bool]]()
+        self.hers = list[str]()
 
     def prepare(self, *roles: str) -> None:
         self.prepared += 1
@@ -2663,9 +2664,11 @@ class Google:
         self.begun.append(said)
         self.hard += [said] * hard
 
-    def meant(self, station: str, said: str, hush: Any, question: bool) -> list[str] | None:
+    def meant(self, station: str, said: str, hush: Any, question: bool,
+              hers: bool) -> list[str] | None:
         assert station == "kitchen" and hush is not None
         self.judged.append((said, question))
+        self.hers += [said] * hers
         return self.orders.get(said)
 
     def answer(self, station: str, said: str, hush: Any) -> Any:
@@ -2821,9 +2824,10 @@ def test_at_night_only_orders_are_worth_a_word(
     device.night, device.refers = (23, 9), True
     room.answers = {"включи торшер": "Нет такого.", "вызови такси": "Куда едем?"}
     device.google = google = Google({"почему темно": "Ночь."},  # type: ignore[assignment]
-                                    {"ля ля ля": []})
+                                    {"ля ля ля": [], "утюг выключили": [], "таймер не нужен": []})
+    names = {"вызови такси": "alice", "утюг выключили": "is_on", "таймер не нужен": "timer_off"}
     device.router = SimpleNamespace(  # type: ignore[assignment]
-        meant=lambda said: ("alice", 0.9) if "такси" in said else ("chat", 0.9), seen={})
+        meant=lambda said: (names.get(said, "chat"), 0.9), seen={})
     device.mind.put("on")
     device.refer("почему темно", UNKNOWN, device.hush, True)
     if not night:
@@ -2832,6 +2836,10 @@ def test_at_night_only_orders_are_worth_a_word(
     assert room.mind[-1] != "on" and len(room.played) == (not night)
     assert google.asked == google.begun == ["почему темно"] * (not night)
     assert len(google.judged) == (not night)
+    device.refer("утюг выключили", UNKNOWN, device.hush, True)
+    device.refer("таймер не нужен", UNKNOWN, device.hush, True)
+    # By day the router alone may be sure that she is asked, but an order may be the television's.
+    assert google.hers == ["утюг выключили"] * (not night)
     device.router = None
     device.refer("ля ля ля", UNKNOWN, device.hush, True)  # Judged by Google at any hour.
     device.refer("мне скучно", UNKNOWN, device.hush, True)

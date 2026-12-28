@@ -638,16 +638,19 @@ always that of «Вега».
     1.0–2.5 s in all. It named the acting president of Serbia and the world champion of football of
     that day, which a text model without a search did not.
   - **An order stays at home or is Alice's**: whatever begins with «включи», «позвони», «закажи» and
-    the like, and tales, poems, songs and jokes, of which she has recordings. What the model takes
-    for one it gives back after 0.3 s: «какие пробки», «где мой телефон».
-  - If it asks something itself, as after «загадай загадку», the reply needs no name.
+    the like, tales, poems, songs, jokes and riddles, and a single word such as «другую», unless it
+    goes on from an answer. What the model takes for one it gives back after 0.3 s: «какие пробки»,
+    «где мой телефон».
+  - If it asks something itself, the reply needs no name.
   - Without an answer within four seconds for a step, without the internet or with the quota used
     up, Alice is asked as before, or «Вега» says that she did not understand.
   - One time in four it begins to talk all the same. Then it is asked once more beside that, and the
     first text counts. Tried on the mini PC with questions made up for it, without a station: all 47
     plain ones but one were answered, half of them within 0.53 s and nine of ten within 1.3 s, and
-    19 of 20 that needed a search, within 0.9–2.5 s. After some seventy searches in twenty minutes
-    the engine behind the SearXNG refused more. What is not found is asked of Alice.
+    19 of 20 that needed a search, within 0.9–2.5 s. What is not found is asked of Alice.
+  - The address may name engines: `…/search?engines=google+cse,yahoo,bing+news`. One of them alone
+    refused after some seventy searches in twenty minutes, and for three minutes each time; one
+    that hangs makes every answer wait for the SearXNG's own three seconds.
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station

@@ -1996,7 +1996,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--google", metavar="URL",
                         help="What nobody at home knows is asked of Google's Gemini: the words of "
                              "such a question go to Google. Fresh facts it gets from the SearXNG "
-                             "at this address, such as http://localhost:8888/search; needs "
+                             "at this address, such as http://localhost:8888/search or, with "
+                             "engines of your choice, …/search?engines=yahoo,bing+news; needs "
                              "GEMINI_API_KEY and alice-mcp[realtime]")
     parser.add_argument("--ask-alice", action="store_true",
                         help="What nobody at home understands is asked of the station's own Alice: "

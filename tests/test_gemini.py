@@ -36,7 +36,7 @@ class Google:
         self.does: list[dict[str, Any] | None] = []  # None: nothing at all.
         self.searched: list[dict[str, list[str]]] = []
         self.results: list[dict[str, Any]] = []
-        self.refuses = False
+        self.refuses, self.search = False, ""
         self.notes: list[dict[str, Any]] = []
 
     def talk(self, link: Any) -> None:
@@ -74,7 +74,7 @@ def google(monkeypatch: Any) -> Iterator[Google]:
         def log_message(self, *args: Any) -> None: ...
 
     site = HTTPServer(("localhost", 0), Search)
-    imitated.search = f"http://localhost:{site.server_port}/search"  # type: ignore[attr-defined]
+    imitated.search = f"http://localhost:{site.server_port}/search"
     with serve(imitated.talk, "localhost", 0) as server:
         monkeypatch.setattr(gemini, "URL", f"ws://localhost:{server.socket.getsockname()[1]}")
         threads = [threading.Thread(target=each.serve_forever, daemon=True)
@@ -89,7 +89,7 @@ def google(monkeypatch: Any) -> Iterator[Google]:
 
 @pytest.fixture
 def ask(google: Google) -> Callable[..., str | None]:
-    vega = gemini.Gemini("synthetic", google.search, google.note)  # type: ignore[attr-defined]
+    vega = gemini.Gemini("synthetic", google.search, google.note)
     return lambda said, station="hall", hush=None: vega.answer(
         station, said, hush or threading.Event())
 
@@ -122,7 +122,10 @@ def test_what_may_have_changed_is_searched_for_and_answered_in_a_talk_of_its_own
     google.does = [call("search", query="снова")] * gemini.STEPS
     assert ask("кто президент") is None  # It never ends that by itself.
     google.does, google.results = [call("search", query="снова")], []
-    assert ask("кто президент") is None and google.notes[-1]["does"] == ["search"]
+    vega = gemini.Gemini("synthetic", google.search + "?engines=a,b", google.note)
+    assert vega.answer("hall", "кто президент", threading.Event()) is None
+    assert google.notes[-1]["does"] == ["search"]
+    assert google.searched[-1] == google.searched[-2] | {"engines": ["a,b"]}
 
 
 def test_the_next_question_may_go_on_from_the_last_answers_on_that_station_alone(
@@ -141,8 +144,9 @@ def test_the_next_question_may_go_on_from_the_last_answers_on_that_station_alone
 
 @pytest.mark.parametrize("said, leaves", [
     ("включи джаз", False), ("Вега, а выключи свет", False), ("вызови такси", False),
-    ("расскажи сказку", False), ("что за песня", False), ("прочитай стих пушкина", False),
-    ("", False), ("придумай сказку про ежа", True), ("как включить блютуз на телефоне", True),
+    ("расскажи сказку", False), ("загадай загадку", False), ("что за песня", False),
+    ("прочитай стих пушкина", False), ("", False), ("ну другую", False),
+    ("придумай сказку про ежа", True), ("как включить блютуз на телефоне", True),
     ("что такое стихия", True), ("сколько стоит нефть", True)])
 def test_an_order_does_not_leave_the_home(
     google: Google, ask: Callable[..., str | None], said: str, leaves: bool,
@@ -157,18 +161,18 @@ def test_whatever_goes_wrong_somebody_else_may_be_asked(
 ) -> None:
     monkeypatch.setattr(gemini, "LATE_S", 0.2)
     google.does = [None, call("say", text="Потому.")]
-    assert ask("почему") == "Потому."  # It is asked again beside one that does not answer.
+    assert ask("почему так") == "Потому."  # It is asked again beside one that does not answer.
     monkeypatch.setattr(gemini, "ANSWERS_S", 0.8)
     google.does = [TALKS] * gemini.TRIES
-    assert ask("почему") is None and google.notes[-1]["does"] == ["nothing"]
+    assert ask("почему так") is None and google.notes[-1]["does"] == ["nothing"]
     hush = threading.Event()
     hush.set()
-    assert ask("почему", hush=hush) == ""  # Somebody has called her again: nobody is asked.
+    assert ask("почему так", hush=hush) == ""  # Somebody has called her again: nobody is asked.
     monkeypatch.setattr(gemini, "ANSWERS_S", 4.0)
     google.refuses = True
-    assert ask("почему") is None and "ConnectionClosed" in google.notes[-1]["does"][0]
+    assert ask("почему так") is None and "ConnectionClosed" in google.notes[-1]["does"][0]
     monkeypatch.setattr(gemini, "URL", "ws://localhost:9")
-    assert ask("почему") is None and google.notes[-1]["does"][0].endswith("Error")
+    assert ask("почему так") is None and google.notes[-1]["does"][0].endswith("Error")
 
 
 def test_the_connection_is_there_before_the_question(google: Google, monkeypatch: Any) -> None:
@@ -186,7 +190,7 @@ def test_the_connection_is_there_before_the_question(google: Google, monkeypatch
         vega.prepare()  # Three stations have heard the same call.
     assert vega.ready is not None and vega.ready.result(5) and len(opened) == 1
     google.does = [call("say", text="Да.")] * 2
-    assert vega.answer("hall", "почему", threading.Event()) == "Да."
+    assert vega.answer("hall", "почему так", threading.Event()) == "Да."
     closed(opened[0])
     assert vega.ready.result(5) is opened[1]  # The next one waits already, but not for long.
     monkeypatch.setattr(gemini, "FRESH_S", 0.0)

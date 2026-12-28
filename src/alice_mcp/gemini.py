@@ -54,12 +54,12 @@ FUNCTIONS: list[dict[str, Any]] = [
         "Передать другой помощнице, если просят не рассказать, а сделать: включить или выключить"
         " прибор, музыку, фильм, позвонить, вызвать такси, заказать, спеть, поиграть; или"
         " спрашивают о том, чего ты не можешь знать: что сейчас играет, где телефон или посылка,"
-        " что рядом с домом, какие пробки, что в календаре."}]
+        " что рядом с домом, какие пробки, что в календаре; или непонятно, о чём речь."}]
 # What needs no such question: an order, and what Alice has recorded.
 HERS = {*signs.ORDERS, *"""вызови закажи купи найди позвони набери сыграй играй поиграй давай спой
     покажи повтори почитай прочитай прочти""".split()}
 RECORDED = re.compile(r"\b(?:сказк|стих(?:а|и|ов|отвор\w+)?\b|пес(?:н|ен)|подкаст|аудиокниг"
-                      r"|анекдот|шутк)")
+                      r"|анекдот|шутк|загад)")
 POLITE = {"а", "и", "ну", "вега", "пожалуйста", "можешь", "ты"}
 
 
@@ -87,12 +87,13 @@ class Gemini:
     def answer(self, station: str, said: str, hush: threading.Event) -> str | None:
         """What she says to that: nothing if `hush` is set meanwhile, None if this is not for
         Google or no answer came."""
-        words = [word for word in re.findall(r"\w+", said.lower()) if word not in POLITE]
-        if not words or words[0] in HERS or (
-                words[0] not in {"придумай", "сочини"} and RECORDED.search(said.lower())):
-            return None
         began, does = time.monotonic(), list[str]()
         past = [turn for turn in self.past.get(station, []) if began - turn[0] < RECALLS_S]
+        words = [word for word in re.findall(r"\w+", said.lower()) if word not in POLITE]
+        # One word, such as «другую», means what Alice does now, if it goes on from nothing here.
+        if len(words) < 1 + (not past) or words[0] in HERS or (
+                words[0] not in {"придумай", "сочини"} and RECORDED.search(said.lower())):
+            return None
         # As turns of a talk these would tempt the model to talk, too, instead of calling `say`.
         before = "".join(f"Человек раньше: {asked}\nТы ответила: {told}\n"
                          for _, asked, told in past[-RECALLS:])
@@ -185,7 +186,8 @@ class Gemini:
 
     def _found(self, query: str) -> list[str]:
         about = urlencode({"q": query[:PART], "format": "json", "language": "ru"})
-        with urllib.request.urlopen(f"{self.search}?{about}", timeout=SEARCHES_S) as answer:
+        address = f"{self.search}{'&' if '?' in self.search else '?'}{about}"
+        with urllib.request.urlopen(address, timeout=SEARCHES_S) as answer:
             results = json.load(answer)["results"][:FOUND]
         return [" ".join(filter(None, (
             result.get("publishedDate"), result["title"], result.get("content"))))[:PART]

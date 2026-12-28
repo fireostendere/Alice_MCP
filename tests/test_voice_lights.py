@@ -910,6 +910,15 @@ def test_a_pattern_is_read_as_the_stations_own_player_does() -> None:
             vl.rendered(wrong, 2, False)
 
 
+def test_the_light_of_music_has_six_lamps_on_a_mini_1() -> None:
+    _, frames = vl.wandering(6, 0.58)
+    assert len(frames) == 1000 and {len(levels) for _, levels in frames} == {18}
+    for (_, before), (_, levels) in zip(frames, frames[1:] + frames[:1], strict=True):
+        assert max(abs(new - old) for new, old in zip(levels, before, strict=True)) < 60
+        assert max(levels[2::3]) > 150 and all(
+            max(lamp) == lamp[2] for lamp in zip(*[iter(levels)] * 3, strict=True))
+
+
 def test_the_light_of_music_wanders_without_a_jump() -> None:
     again, frames = vl.wandering()
     assert (again, {ms for ms, _ in frames}, sum(ms for ms, _ in frames)) == (0, {40}, 40_000)

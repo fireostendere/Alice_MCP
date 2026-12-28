@@ -15,7 +15,10 @@
  *     S secs   nobody is heard, but on a Mini 1 she is, until S 0 or for so long at most
  *     G dB     this player alone is so much softer from now on: it plays music behind a voice
  *     W 1      everything is heard, but what S tells of LOG comes, too, until W 0
- *     L 1      this player alone tells the station's lights how loud the music is, until L 0
+ *     L 1      this player alone tells the station's lights how loud the music is, until L 0. A
+ *              Mini 1 has no such program: there it lights the ring itself, in the colours of C
+ *     C bytes  so many bytes: what its six lamps show at their brightest, blue, green and red of
+ *              each, every 40 ms another 18, over and over
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
  * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
@@ -31,6 +34,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/i2c-dev.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -56,6 +60,7 @@ enum {
     LEAD = (TAPS / 2 - 1) * 2, /* Bytes of silence, so that the first sample is heard whole. */
     PHASES = 320, /* 48000 / 150: what 22050 Hz needs. */
     PART = 480,
+    LAMPS = 18,
     ANY = 0xffff
 };
 
@@ -101,6 +106,12 @@ static float aim = 1, gain = 1; /* As G says, and on the way there. */
 static bool shines; /* As L says: voice_lights.c listens, if it runs there. */
 static uint64_t shone; /* Samples whose light has been told. */
 static int lamp;
+static unsigned char colours[1000 * LAMPS]; /* As C says. */
+static size_t coloured; /* Bytes of them. */
+static int bus = -1; /* The ring's chip. */
+static bool lit; /* By this program. */
+static double foreign; /* Until then the ring is Quasar's. */
+static long shown; /* The volume at the last look. */
 
 static int mixer = -1;
 static struct snd_ctl_elem_value volume; /* By its name. */
@@ -274,6 +285,17 @@ static void loud(void) {
     wish = -1;
 }
 
+/* The ring of a Mini 1. Nobody can read what it shows: Quasar has drawn there, too, after a new
+ * volume, and this program lets it for 2 s.
+ * shortcut: music hides the red light of switched off microphones. Give way to that, too, once it
+ * is known which input of the station tells of them. */
+static void paint(const unsigned char *colour, int light) {
+    unsigned char frame[1 + LAMPS] = {1};
+    for (int i = 0; i < LAMPS; i++) frame[1 + i] = (unsigned char)(colour[i] * light / 255);
+    lit = write(bus, frame, sizeof frame) == sizeof frame &&
+          write(bus, "\x25\xaa", 2) == 2 && light;
+}
+
 /* One utterance has one end. */
 static void finish(const char *word) {
     if (pcm) {
@@ -284,6 +306,7 @@ static void finish(const char *word) {
     if (!own && mine >= 0 && level() == mine) set(before);
     mine = wish = -1;
     follow(&ear, false);
+    if (lit) paint(colours, 0);
     speaks = ends = flows = heard = false;
     say(word);
 }
@@ -325,7 +348,23 @@ static bool begin(uint32_t wanted) {
     enough = rate / 5;
     gain = aim;
     speaks = true;
+    shown = level();
     return true;
+}
+
+static void glow(int wanted) {
+    static int light;
+    static size_t at;
+    const long value = level();
+    if (value != shown) foreign = now() + 2;
+    shown = value;
+    at = (at + LAMPS) % coloured;
+    if (now() < foreign) {
+        light = lit = 0; /* It stays as it is: Quasar may have drawn already. */
+        return;
+    }
+    light += wanted > light + 32 ? 32 : wanted < light - 16 ? -16 : wanted - light;
+    if (light || lit) paint(colours + at, light);
 }
 
 /* What is heard now, every 40 ms: how loud four bands of it are and, for a ring, all of it. Fitted
@@ -355,7 +394,9 @@ static void shine(void) {
             sum[k] = 0;
         }
         count = 0;
-        sendto(lamp, levels, sizeof levels, MSG_DONTWAIT, (const struct sockaddr *)&lights,
+        if (own) {
+            if (coloured) glow(levels[4]);
+        } else sendto(lamp, levels, sizeof levels, MSG_DONTWAIT, (const struct sockaddr *)&lights,
                sizeof lights);
     }
 }
@@ -370,10 +411,14 @@ static bool take(const unsigned char *data, size_t size) {
     static unsigned char head[5];
     static size_t have;
     static uint32_t left;
+    static bool paints;
     while (size) {
         if (left) {
             size_t part = left < size ? left : size;
-            if (speaks && !ends && !add(data, part)) return false;
+            if (paints) {
+                memcpy(colours + coloured, data, part);
+                coloured += part;
+            } else if (speaks && !ends && !add(data, part)) return false;
             left -= (uint32_t)part;
             data += part;
             size -= part;
@@ -385,8 +430,14 @@ static bool take(const unsigned char *data, size_t size) {
         have = 0;
         uint32_t number = (uint32_t)head[1] | (uint32_t)head[2] << 8 | (uint32_t)head[3] << 16 |
                           (uint32_t)head[4] << 24;
-        if (head[0] == 'A' && number <= 1u << 20 && number % 2 == 0) left = number;
-        else if (head[0] == 'E') {
+        if (head[0] == 'A' && number <= 1u << 20 && number % 2 == 0) {
+            left = number;
+            paints = false;
+        } else if (head[0] == 'C' && number <= sizeof colours && number % LAMPS == 0) {
+            left = number;
+            paints = true;
+            coloured = 0;
+        } else if (head[0] == 'E') {
             if (speaks && in == LEAD) finish("done"); /* She had nothing to say. */
             if (speaks && !ends && !add(NULL, TAPS * 2)) return false;
             ends = speaks;
@@ -403,6 +454,7 @@ static bool take(const unsigned char *data, size_t size) {
         else if (head[0] == 'L') {
             shines = number;
             shone = out;
+            if (lit && !shines) paint(colours, 0);
         }
         else if (head[0] == 'B' || head[0] == 'F' || head[0] == 'K') {
             if (speaks && head[0] != 'K') finish("cut");
@@ -545,6 +597,13 @@ int main(int argc, char **argv) {
     find_volume();
     look();
     lamp = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (own) {
+        bus = open("/dev/i2c-0", O_RDWR | O_CLOEXEC);
+        if (ioctl(bus, I2C_SLAVE, 0x3c)) {
+            close(bus);
+            bus = -1; /* It stays dark, then. */
+        }
+    }
     say("ready");
     for (double seen = now(); !over;) {
         struct pollfd input[2] = {{STDIN_FILENO, POLLIN, 0}, {mixer, POLLIN, 0}};

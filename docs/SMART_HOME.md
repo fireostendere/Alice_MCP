@@ -587,6 +587,11 @@ libraries of ffmpeg.
 - **What breaks off begins anew**, at another address of that station if the list has one: at
   once, then after 1, 3 and 10 seconds. After that it ends without a word, for it may be night. If
   nothing was heard within ten seconds she says that it did not work.
+- **On a Mini 1 its light is on the ring**, whose six lamps show what a Mini 3 Pro shows with
+  sixteen ([above](#what-a-mini-3-and-a-mini-3-pro-show)): soft lights that wander, orange and red by
+  turns, as bright as the music is loud. The player draws them itself, a frame every 40 ms, and not
+  while «Вега» or Alice listens, thinks or speaks, nor for 2 s after a new volume. Tested with an
+  imitated ring only. It may hide the red light of switched off microphones while music plays.
 - Seen on one unit of each model whose volume was held at 0, so nobody has listened yet: it began
   0.5–2.4 s after the words were understood, paused within 0.2 s and went on within 0.3 s; the
   player took 5–7 % of one of the station's four cores. Three presses of the button of a Mini 3 and

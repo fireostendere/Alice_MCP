@@ -324,13 +324,14 @@ class Player:
 
     def __init__(self) -> None:
         self.softer = self.kept = 0
+        self.dark = False
         self.journal: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         self.turn = threading.Lock()
         self.told: Callable[[str], None] = lambda note: None
         self.closed = False
 
-    def soften(self, decibels: int) -> None:
-        self.softer = decibels
+    def soften(self, decibels: int, dark: bool) -> None:
+        self.softer, self.dark = decibels, dark
 
     def keep(self) -> None:
         self.kept += 1
@@ -500,12 +501,15 @@ def test_alice_makes_it_softer_ends_it_or_takes_its_place(station: Station) -> N
     station.sounds(1)
     station.notes("onAliceStateChanged: LISTENING")
     until(lambda: station.player.softer == music.SOFTER)
+    assert station.player.dark
     station.music.soften(True)
     station.notes("onAliceStateChanged: IDLE")
     time.sleep(0.05)
     assert station.player.softer == music.SOFTER  # «Вега» speaks, too.
+    station.music.soften(True, by=0)  # On a Mini 1 all but her voice is softer already.
+    assert (station.player.softer, station.player.dark) == (0, True)
     station.music.soften(False)
-    assert station.player.softer == 0
+    assert (station.player.softer, station.player.dark) == (0, False)
     stops = "Parsed frames=[personal_assistant.scenarios.player.pause]"
     station.notes(stops)  # This program has typed that itself.
     time.sleep(0.05)

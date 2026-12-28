@@ -34,6 +34,7 @@ CARD = r'''
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/i2c-dev.h>
 #include <sound/asound.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -95,8 +96,9 @@ long snd_pcm_writei(void *pcm, const void *data, unsigned long frames) {
 int snd_pcm_prepare(void *pcm) { (void)pcm; note("late"); written = 0; began = 0; return 0; }
 int snd_pcm_drop(void *pcm) { (void)pcm; return 0; }
 int snd_pcm_close(void *pcm) { (void)pcm; note("closed"); return 0; }
-/* Preloaded, it is a mixer, too: its volume is a file, which the test may change as Quasar does. */
-static int mixer = -1;
+/* Preloaded, it is a mixer, too: its volume is a file, which the test may change as Quasar does.
+ * So is the ring of a Mini 1, which keeps all that is written to it. */
+static int mixer = -1, ring = -1;
 int open(const char *path, int flags, ...) {
     va_list rest;
     va_start(rest, flags);
@@ -104,6 +106,8 @@ int open(const char *path, int flags, ...) {
     va_end(rest);
     if (!strcmp(path, "/dev/snd/controlC0"))
         return mixer = (int)syscall(SYS_openat, AT_FDCWD, getenv("CARD_VOLUME"), flags, mode);
+    if (!strcmp(path, "/dev/i2c-0"))
+        return ring = (int)syscall(SYS_openat, AT_FDCWD, getenv("CARD_RING"), flags | O_APPEND);
     if (!strcmp(path, "/proc/asound/card0/pcm0p/sub0/status")) path = getenv("CARD_STATUS");
     return (int)syscall(SYS_openat, AT_FDCWD, path, flags, mode);
 }
@@ -112,6 +116,7 @@ int ioctl(int file, unsigned long order, ...) {
     va_start(rest, order);
     void *data = va_arg(rest, void *);
     va_end(rest);
+    if (file >= 0 && file == ring) return order == I2C_SLAVE && (long)data == 0x3c ? 0 : -1;
     if (file < 0 || file != mixer) return (int)syscall(SYS_ioctl, file, order, data);
     char text[16] = "", told[32];
     struct snd_ctl_elem_info *about = data;
@@ -148,6 +153,7 @@ class Card:
         self.environment = {**os.environ, "CARD_BUSY": str(folder / "busy"),
                             "CARD_NOTES": str(folder / "notes"),
                             "CARD_SOUND": str(folder / "sound"),
+                            "CARD_RING": str(folder / "ring"),
                             "CARD_STATUS": str(folder / "status"),
                             "CARD_VOLUME": str(folder / "volume")}
 
@@ -568,6 +574,96 @@ def test_the_lights_are_told_how_loud_the_music_is_that_is_heard(player: Player)
     assert told[-1][0] == bytes(5)
 
 
+def shown(card: Card) -> list[bytes]:
+    """What the ring of a Mini 1 got, frame by frame, each of them made visible at once."""
+    got = (card.folder / "ring").read_bytes()
+    frames = [got[at:at + 21] for at in range(0, len(got), 21)]
+    assert all(frame[:1] == b"\1" and frame[19:] == b"\x25\xaa" for frame in frames)
+    return [frame[1:19] for frame in frames]
+
+
+@pytest.fixture
+def mini(card: Card) -> Iterator[Player]:
+    """A Mini 1 whose music has a blue frame and a red one by turns."""
+    (card.folder / "volume").write_text("20  ")
+    (card.folder / "ring").touch()
+    card.environment["LD_PRELOAD"] = str(card.library)
+    player = Player(card, "own", first="level 20")
+    assert player.says() == "ready"
+    colours = bytes([255, 0, 0] * 6 + [0, 0, 255] * 6)
+    player.hears("C", len(colours), colours)
+    player.hears("L", 1)
+    yield player
+    player.process.kill()
+    player.process.wait()
+
+
+def test_a_mini_1_has_no_such_program_and_its_ring_moves_with_the_music(
+    card: Card, mini: Player,
+) -> None:
+    mini.hears("B", 48000)
+    mini.sound(tone(0.6, 48000, 16000) + bytes(96000) + tone(0.4, 48000, 16000))
+    mini.hears("E")
+    assert [mini.says(), mini.says()] == ["playing", "done"]
+    frames = shown(card)
+    assert {(any(frame[1::3]), frame[::3] == frame[:1] * 6) for frame in frames} == {(False, True)}
+    assert all(not (frame[0] and frame[2]) for frame in frames)
+    light = [max(frame) for frame in frames]
+    assert light[:4] == [32, 64, 96, 128] and max(light) > 130  # It rises in steps,
+    fall = light[light.index(max(light)):]
+    assert all(a - b <= 16 for a, b in zip(fall, fall[1:], strict=False) if a > b and b)
+    assert 0 in fall[:-5] and light[-1] == 0  # goes out in the pause and at the end.
+    last = [frame[:3] for frame in frames[:4]]
+    assert [bool(colour[0]) for colour in last] in ([True, False] * 2, [False, True] * 2)
+
+
+def test_that_ring_makes_way_for_a_voice_and_for_a_new_volume(card: Card, mini: Player) -> None:
+    def news(seconds: float = 0.4) -> list[bytes]:
+        before = len(shown(card))
+        time.sleep(seconds)
+        return shown(card)[before:]
+
+    mini.hears("B", 48000)
+    mini.sound(tone(6, 48000))
+    assert mini.says() == "playing" and len(news()) > 5
+    mini.hears("L", 0)  # Somebody speaks: her light belongs there now.
+    time.sleep(0.1)
+    assert shown(card)[-1] == bytes(18) and not news()
+    mini.hears("L", 1)
+    assert len(news()) > 5
+    (card.folder / "volume").write_text("22  ")  # Quasar shows that, and nothing puts it out.
+    time.sleep(0.1)
+    assert shown(card)[-1] != bytes(18) and not news(1.5)
+    time.sleep(0.6)
+    assert len(news()) > 5
+
+
+def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
+    voice: voice_player.Voice, card: Card, monkeypatch: Any,
+) -> None:
+    (card.folder / "volume").write_text("20  ")
+    (card.folder / "ring").touch()
+    monkeypatch.setenv("LD_PRELOAD", str(card.library))
+    monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library), "own")})
+    music = voice_player.Background(voice.controller, "desk", voice.player, bytes([0, 9, 255] * 6))
+    hush, sounds = threading.Event(), threading.Event()
+    playing = threading.Thread(target=music.play, args=(
+        48000, pieces(tone(20, 48000)), hush, lambda note: sounds.set()))
+    playing.start()
+    try:
+        assert sounds.wait(5)
+        for dark in (False, True, False):
+            music.soften(0, dark)
+            time.sleep(0.3)
+            assert (shown(card)[-1] == bytes(18)) is dark
+        assert shown(card)[-1][:3][0] == 0 and shown(card)[-1][2] > 100
+    finally:
+        hush.set()
+        music.cut(hush)
+        playing.join(5)
+        music.close()
+
+
 def test_whatever_ends_the_program_it_closes_the_card_itself(card: Card) -> None:
     for how in ("asked", "unheard"):
         player = Player(card)
@@ -846,7 +942,7 @@ def test_music_has_a_player_of_its_own_that_takes_no_turns(
 ) -> None:
     music = voice_player.Background(voice.controller, "desk", voice.player)
     hush, sounds = threading.Event(), threading.Event()
-    music.soften(20)  # Nothing plays yet, but she speaks already.
+    music.soften(20, True)  # Nothing plays yet, but she speaks already.
     playing = threading.Thread(target=music.play, args=(
         48000, pieces(tone(20, 48000)), hush, lambda note: sounds.set()))
     playing.start()

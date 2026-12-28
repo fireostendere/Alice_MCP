@@ -2831,7 +2831,7 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
         return work
 
     ours = SimpleNamespace(
-        items=[], soften=lambda on: did.append("softer" if on else "as before"),
+        items=[], soften=lambda on, by: did.append("softer" if on else "as before"),
         wish=lambda said: does(said) if said in wishes else None,
         bare=lambda said: does(said) if said == "включи кино" else None,
         means=lambda order: bool(ours.items) and order in {"pause", "next"},

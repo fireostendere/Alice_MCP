@@ -208,7 +208,7 @@ class Music:
         self.began: float | None = None  # When it was first heard.
         self.wanted, self.heard = 0.0, False  # Since when, and whether it has ever been heard.
         self.source: _Sound | None = None
-        self.behind: set[str] = set()  # Who speaks now.
+        self.behind: dict[str, int] = {}  # Who speaks now, and how much softer this is then.
         self.pressed = self.called = -math.inf
         self.until: float | None = None  # «Выключи музыку через час».
 
@@ -334,11 +334,15 @@ class Music:
             self._stop()
             self.until, self.items = None, []
 
-    def soften(self, on: bool, who: str = "vega") -> None:
+    def soften(self, on: bool, who: str = "vega", by: int = SOFTER) -> None:
+        """Behind a voice, `by` nothing where the station makes all but that softer."""
         with self.lock:
-            (self.behind.add if on else self.behind.discard)(who)
-            if (softer := SOFTER * bool(self.behind)) != self.voice.softer:
-                self.voice.soften(softer)
+            self.behind.pop(who, None)
+            if on:
+                self.behind[who] = by
+            now = max(self.behind.values(), default=0), bool(self.behind)
+            if now != (self.voice.softer, self.voice.dark):
+                self.voice.soften(*now)
 
     def run(self) -> None:
         """What the station notes, and what is to be done in time."""

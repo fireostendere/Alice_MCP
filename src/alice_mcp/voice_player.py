@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "e1988d6666d113bec781d318e689737d723aee2f47186e6247436fd73755dacb"
+PLAYER_SHA256 = "6d86b779ae07bd385599e909cfe10cc73636ad0fc08869d34e2af289c29f8ab4"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -370,13 +370,15 @@ class Voice:
 class Background(Voice):
     """A second player, for music. It takes no turns: it sounds beside everything else, softer
     behind a voice, and tells what the station's program writes into its log meanwhile, and the
-    station's lights (voice_lights.py), if they run, how loud the music is."""
+    station's lights (voice_lights.py), if they run, how loud the music is. A Mini 1 has none of
+    these: there it lights the `ring` itself, in these colours, but not while somebody speaks."""
 
     name = "music"
 
-    def __init__(self, controller: Controller, station_id: str, player: bytes) -> None:
+    def __init__(self, controller: Controller, station_id: str, player: bytes,
+                 ring: bytes = b"") -> None:
         super().__init__(controller, station_id, player)
-        self.busy, self.softer = threading.Lock(), 0
+        self.busy, self.softer, self.dark, self.ring = threading.Lock(), 0, False, ring
 
     @property
     def turn(self) -> threading.Lock:
@@ -389,13 +391,18 @@ class Background(Voice):
             finally:
                 self.turn.release()
 
-    def soften(self, decibels: int) -> None:
-        self.softer = decibels
+    def soften(self, decibels: int, dark: bool) -> None:
+        self.softer, self.dark = decibels, dark
         with contextlib.suppress(OSError):  # Then the next one begins so.
-            self._send(b"G", decibels)
+            self._tell()
+
+    def _tell(self) -> None:
+        self._send(b"G", self.softer)
+        self._send(b"L", not (self.ring and self.dark))
 
     def _open(self) -> None:
         super()._open()
-        self._send(b"L", 1)
+        if self.ring:
+            self._send(b"C", len(self.ring), self.ring)
         self._send(b"W", 1)
-        self._send(b"G", self.softer)
+        self._tell()

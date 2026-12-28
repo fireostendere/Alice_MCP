@@ -503,10 +503,13 @@ class Satellite(socketserver.ThreadingTCPServer):
             state / f"{station_id}.later.json", self.carry, lambda: (
                 self.known or self.asking or self.talking.is_set() or not self.free.is_set()),
             self.log, self.closing)
-        # Radio and the home's own music, if there is any.
+        # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
+        # that station's own patterns.
+        ring = b"" if self.model != station_commands.MINI1 else b"".join(
+            colours for _, colours in vl.wandering(6, 0.58)[1])
         self.music = None if library is None else music.Music(
-            voice_player.Background(controller, station_id, voice.player), library, self.end_hers,
-            self.unplayed, self.sign, self.log, self.closing)
+            voice_player.Background(controller, station_id, voice.player, ring), library,
+            self.end_hers, self.unplayed, self.sign, self.log, self.closing)
         self.tuner = threading.Thread(target=self.music.run if self.music else str, daemon=True)
         self.lights = lights and lights(
             self.alarms, lambda error: self.log("no light", error=_reason(error)))
@@ -710,8 +713,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.held = time.monotonic() if on else None
             try:
                 ducked = self.voice.duck(on)
-                if self.music is not None and not ducked:
-                    self.music.soften(on)
+                if self.music is not None:
+                    self.music.soften(on, by=0 if ducked else music.SOFTER)
                 # What is paused of hers stays so if this program's own has taken its place.
                 if not (ducked or ends or self.music is not None and self.music.items):
                     station_commands.music(

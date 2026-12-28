@@ -207,9 +207,9 @@ def drawing(what: str, pro: bool) -> Animation:
     return drawn(moves if degrees or room else moves + BLINKS, waits=pro and degrees and not room)
 
 
-def wandering() -> Animation:
-    """The light of music on a big ring, at its brightest: three soft ones, orange and red by
-    turns. After 40 s it begins anew."""
+def wandering(leds: int = 16, orange: float = 0.75) -> Animation:
+    """The light of music on a big ring, or on one of fewer `leds`, at its brightest: three soft
+    ones, `orange` with so much green in it and red by turns. After 40 s it begins anew."""
     def smooth(part: float) -> float:
         return (1 - math.cos(math.pi * min(part, 1))) / 2
 
@@ -219,17 +219,17 @@ def wandering() -> Animation:
     for ms in range(0, len(places) * STAYS, 2 * STEP):
         stop, second = ms // STAYS, ms // 1000
         way, grown = smooth(ms % STAYS / WANDERS), smooth(ms % 1000 / 1000)
-        middles = [old + (new - old) * way
+        middles = [(old + (new - old) * way) * leds / 16
                    for old, new in zip(places[stop - 1], places[stop], strict=True)]
         shares = [side[second - 1] + (side[second] - side[second - 1]) * grown for side in sides]
         red = smooth(ms % COLOURED / 400)
         red = red if ms // COLOURED % 2 else 1 - red
         levels = bytearray()
-        for led in range(16):
-            away = [(led - middle + 8) % 16 - 8 for middle in middles]
+        for led in range(leds):
+            away = [(led - middle + leds / 2) % leds - leds / 2 for middle in middles]
             lit = max(shares[2 * at + (far > 0)] ** far ** 2 for at, far in enumerate(away))
             edge = 1 - math.sqrt(lit)
-            for part in red * edge / 10, (1 - red) * (0.75 - edge / 2) + red / 50, 1:
+            for part in red * edge / 10, (1 - red) * (orange - edge / 2) + red / 50, 1:
                 levels.append(round(255 * lit * part))
         frames.append((2 * STEP, bytes(levels)))
     return 0, frames

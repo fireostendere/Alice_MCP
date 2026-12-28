@@ -64,19 +64,42 @@ _WAVE = re.compile(r"\b24/7\b|\b101\.ru\b|\b\d{2,3}[.,]\d\b|\b\d{2,3}(?= ?(?:fm|
 _MARKS = re.compile(
     rf"(?:{_WAVE.pattern})|\b(?:\d+ ?(?:kbps|kbs|k|кбит\S*|aac)|aac\+?|mp3|flac|hq|hdr|stream"
     r"|online|мгц|mhz)(?!\w)|[^\w\s.,&'+-]", re.IGNORECASE)
-# What people call a kind of station, and what the list does.
-GENRES = tuple((re.compile(rf"\b(?:{said})"), re.compile(rf"\b(?:{tags})\b")) for said, tags in (
-    (r"джаз", "jazz|джаз"), (r"класси[чк]", r"classical|классическ\w+|классика"),
-    (r"шансон", "chanson|shanson|шансон"), (r"танцев|дискотек", "dance|disco|дискотека"),
-    (r"электрон|техно", "electronic|techno|house"), (r"новост", r"news|новост\w+|вести"),
-    (r"разговор", "talk"), (r"детск|детей|малыш", r"kids|children|детск\w+"),
-    (r"ретро|стар(?:ы|о)|восьмидесят|девяност", "retro|oldies|80s|90s|ретро"),
-    (r"рэп|реп|хип", "hip-hop|hip hop|rap|рэп"), (r"метал", "metal|метал"),
-    (r"блюз", "blues|блюз"),
-    (r"спокойн|расслаб|релакс|лаунж|чил|тих|сна|медитац", "relax|chillout|lounge|ambient|релакс"),
-    (r"новогодн|рождеств", r"christmas|новый год|новогод\w+"),
-    (r"юмор", "humor|humour|comedy|юмор"), (r"рок", "rock|рок"), (r"поп", "pop|поп"),
-    (r"народн|фолк", r"folk|народн\w+"), (r"кантри", "country|кантри")))
+
+
+def _kinds(*rows: tuple[str, str]) -> tuple[tuple[re.Pattern[str], re.Pattern[str]], ...]:
+    """What people call a kind of station, and what the list does."""
+    return tuple((re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?<!\b[ckj]-)(?:{tags})\b"))
+                 for said, tags in rows)
+
+
+MUSIC = _kinds(
+    (r"джаз\w{0,5}", "jazz|джаз"), (r"шансон\w{0,3}", "chanson|shanson|шансон"),
+    (r"классическ\w+ рок\w?", "classic rock"),
+    (r"классик\w{1,2}|классическ\w+(?! рок)", r"classical|классическ\w+|классика"),
+    (r"(?:танцевальн|(?:по)?весел|бодр|энергичн|ритмичн|зажигательн)\w+|для (?:танцев|вечеринки)",
+     "dance|party"), (r"дискотек\w", "disco|дискотека"), (r"транс", "trance"),
+    (r"электронн\w+|электроник\w|техно|хаус", "electronic|techno|house"),
+    (r"детск\w+|для (?:детей|детишек|ребенка|малыш\w*)", r"kids|children|детск\w+"),
+    (r"ретро|стар(?:ы[ейх]|ую|о[ейм]|инн\w+)", "retro|oldies|ретро"),
+    (r"семидесят\w+", "70s|1970s|70e"), (r"восьмидесят\w+", "80s|1980s|80e|80-х"),
+    (r"девяност\w+", "90s|1990s|90e|90-х"),
+    (r"рэп\w?|реп\w?|хип|хоп", "hip-hop|hip hop|rap|рэп"), (r"метал|металла?", "metal|метал"),
+    (r"блюз\w{0,4}", "blues|блюз"), (r"рок\w?|роков\w+", "rock|рок"),
+    (r"поп|попс\w{1,4}", "pop|поп"), (r"хит(?:ы|ов|ами)?|популярн\w+", "hits|хит|top 40"),
+    (r"(?:(?:по)?спокойн|тих|негромк|легк|расслабляющ|фонов|медитативн)\w+|фоном|на фон\w?|чил\w*"
+     r"|релакс\w?|лаунд?ж|для (?:сна|медитации|йоги|отдыха)|перед сном|на ночь",
+     "relax|chillout|lounge|ambient|релакс"),
+    (r"инструментальн\w+|без слов", "instrumental"),
+    (r"для (?:тренировки|спорта|фитнеса|бега)", "fitness|workout"),
+    (r"новогодн\w+|рождественск\w+", r"christmas|новый год|новогод\w+"),
+    (r"народн\w+|фолк\w?", r"folk|народн\w+|narodna"), (r"кантри", "country|кантри"),
+    (r"сербск\w+", r"serbian|srps\w+|narodna"), (r"русск\w+", r"russian|русск\w+"),
+    (r"советск\w+|ссср", r"советск\w+|ссср"), (r"звуки природы", "природы"),
+    (r"романтич\w+", r"love|romantic|романтич\w+"), (r"регги", "reggae|регги"),
+    (r"латин\w+", r"latin\w*"))
+KINDS = (*MUSIC, *_kinds(
+    (r"новост\w+", r"news|новост\w+|вести"), (r"разговорн\w+", "talk"),
+    (r"юмор\w*", "humor|humour|comedy|юмор")))
 _NOW = re.compile(rb"StreamTitle='(.*?)';(?:\w|\0|$)", re.DOTALL)
 
 
@@ -179,14 +202,17 @@ def find(known: list[Station], said: str) -> int | None:
 
 
 def genre(known: list[Station], said: str) -> list[int]:
-    """All of a kind: first those that are called so, last those that claim to be of any."""
-    for asked, tags in GENRES:
-        if asked.search(said):
-            return [place for *_, place in sorted(
-                (not tags.search(station.name.lower()), station.tags.count(",") > 3, place)
-                for place, station in enumerate(known)
-                if tags.search(f"{station.tags} {station.name.lower()}"))]
-    return []
+    """All that are of every kind that is named: the most heard first, but rather those that are
+    called so. Whoever claims to be of any kind comes last, and is not believed to be of two."""
+    wanted, places = [tags for asked, tags in KINDS if asked.search(said)], list[tuple[int, int]]()
+    for place, station in enumerate(known):
+        name, claims = station.name.lower(), station.tags.count(",") > 3
+        if not wanted or claims and wanted[1:]:
+            continue
+        if all(tags.search(f"{station.tags} {name}") for tags in wanted):
+            unlikely = claims + sum(not tags.search(name) for tags in wanted)
+            places.append(((place + 1) * 10 ** unlikely, place))
+    return [place for _, place in sorted(places)]
 
 
 def now(source: str) -> str:

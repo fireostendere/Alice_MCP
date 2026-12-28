@@ -50,7 +50,7 @@ TELL = """Ты «Вега», голосовая помощница в домаш
 произнесено вслух: никакой разметки, списков, ссылок и смайликов. Числа, даты и единицы пиши
 словами, иностранные слова — русскими буквами, как они звучат. Не здоровайся, не повторяй вопрос и
 ничего не предлагай: ты умеешь только рассказывать. Вопрос записан на слух и может быть с ошибками.
-Не знаешь — так и скажи. Отвечай только вызовом функции. Сейчас {now}."""
+Не знаешь — так и скажи. Отвечай только вызовом функции. {about} Сейчас {now}."""
 FUNCTIONS: list[dict[str, Any]] = [
     {"name": "say", "description": "Произнести ответ вслух.", "parameters": {
         "type": "OBJECT", "required": ["text"], "properties": {
@@ -134,8 +134,9 @@ class Gemini:
     """One for all stations."""
 
     def __init__(self, key: str, search: str, log: Callable[..., None],
-                 thinker: claude.Claude | None = None) -> None:
+                 thinker: claude.Claude | None = None, about: str = "") -> None:
         self.key, self.search, self.log, self.thinker = key, search, log, thinker
+        self.about = about  # What either is told of her, or it would make something up.
         self.pool = ThreadPoolExecutor(16)
         self.lock = threading.RLock()
         # A connection for the next question in each role, and when it was opened.
@@ -254,8 +255,8 @@ class Gemini:
 
         def thought(model: dict[str, Any], tell: str = claude.TELL) -> Iterator[str] | None:
             return self.thinker and written(model["model"], self.thinker.answer(
-                turns, tell.format(now=_now()), None if tell == WRITE else self._found, hush,
-                model)) or None
+                turns, tell.format(now=_now(), about=self.about),
+                None if tell == WRITE else self._found, hush, model)) or None
 
         if (hard or THINKS.search(low)) and (answer := thought(claude.HARD)):
             return answer
@@ -263,8 +264,10 @@ class Gemini:
                                    or thought(claude.HARD, WRITE)):  # It can rhyme.
             return answer
         words = [word for word in low.split() if word not in POLITE]
-        # One word, such as «другую», means what Alice does now, if it goes on from nothing here.
-        if len(words) < 1 + (not past) or words[0] in HERS or (
+        # One word, such as «другую», means what Alice does now, if it goes on from nothing here,
+        # but «ты гугл» is a question to «Вега».
+        alone = len(words) == 1 and not past and "ты" not in low.split()
+        if not words or alone or words[0] in HERS or (
                 words[0] not in {"придумай", "сочини"} and RECORDED.search(low)):
             return None
         # As turns of a talk these would tempt the model to talk, too, instead of calling `say`.
@@ -374,7 +377,7 @@ class Gemini:
         link.send(json.dumps({"setup": {
             "model": MODEL, "generationConfig": {"responseModalities": ["AUDIO"]},
             "systemInstruction": {"parts": [{"text": tell.format(
-                now=_now(), commands="; ".join(router.offers()))}]},
+                now=_now(), about=self.about, commands="; ".join(router.offers()))}]},
             "tools": [{"functionDeclarations": [
                 *functions, *([THINK] if self.thinker and role == "answer" else [])]}]}}))
         if "setupComplete" not in json.loads(link.recv(timeout=OPENS_S)):

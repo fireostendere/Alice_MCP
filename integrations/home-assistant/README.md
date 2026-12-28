@@ -23,7 +23,7 @@ among them. No account, no key.
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
 | «включи кондиционер», «кондиционер на двадцать два градуса», «включи кондиционер на охлаждение», «сделай кондиционер теплее», «тихий режим кондиционера», «выключи обогреватель в спальне» | the air conditioners and heaters in that area, or the only one that answers | `vega_climate.yaml` |
-| «включён ли обогреватель», «горит ли свет в спальне», «что сейчас включено», «мы ничего не забыли выключить» | how the lamps, switches, air conditioners, dehumidifiers, fans and vacuums are in Home Assistant | `vega_state.yaml` |
+| «включён ли обогреватель», «горит ли свет в спальне», «что сейчас включено», «мы ничего не забыли выключить», «на сколько градусов стоит кондиционер», «в каком он режиме» | how the lamps, switches, air conditioners, dehumidifiers, fans and vacuums are in Home Assistant | `vega_state.yaml` |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
 | «включи режим сушки белья», «поставь осушитель в автоматический режим» | a dehumidifier that has such a mode | the same |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
@@ -79,7 +79,8 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
   exposed to the voice, and about air conditioners; not about players. What a switch only sets, as the
   ioniser of a dehumidifier, is off if its device is. She does not call off what does not answer:
   «Всё выключено, но не отвечает обогреватель в кабинете»; only a lamp like that is left out there,
-  for it has no power.
+  for it has no power. Asked for its degrees or its mode, an air conditioner that is off tells what
+  it would go on with: «Кондиционер в зале выключен, в настройках обогрев, 30 градусов».
 - **Rooms.** A sensor counts if its class is temperature or humidity and it, or its device, is in
   an area; areas whose names begin like «Улица», «Двор» or «Балкон» are not rooms.
 - **News.** A topic is one `feed_url` in `vega_news.yaml`. A new topic also needs its name in the

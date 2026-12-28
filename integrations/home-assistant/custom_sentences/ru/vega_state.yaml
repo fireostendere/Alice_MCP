@@ -1,6 +1,6 @@
 # For custom_sentences/ru/. Questions about what is on: «включен ли обогреватель», «свет в спальне горит», «что сейчас включено»,
-# «мы ничего не забыли выключить». What she says to them is in packages/vega_state.yaml, and the lists of rooms are in
-# vega_light.yaml. The recognizer writes «е» for «ё» and no question mark, so «включен свет» without a «ли» may be an order
+# «мы ничего не забыли выключить», «на сколько градусов стоит кондиционер». What she says to them is in packages/vega_state.yaml,
+# and the lists of rooms are in vega_light.yaml. The recognizer writes «е» for «ё» and no question mark, so «включен свет» without a «ли» may be an order
 # that it has misheard, and is left to who can think about that.
 language: ru
 lists:
@@ -20,12 +20,15 @@ expansion_rules:
   vega_ask: "(а|ну|скажи|подскажи|узнай|проверь|посмотри|погляди|глянь) [мне]"
   vega_still: "(сейчас|еще|ещё|все еще|всё ещё|до сих пор|уже|точно|вообще|там|у нас|у меня)"
   vega_is: "(включен[а|о|ы]|включён|выключен[а|о|ы]|погашен[а|о|ы]|потушен[а|о|ы])"
-  vega_runs: "(работа(ет|ют)|гор(ит|ят)|светится|гре(ет|ют)|ду(ет|ют)|убира(ет|ется)|остал(ся|ась|ись) (включенн(ым|ой|ыми)|гореть|работать))"
+  vega_runs: "(работа(ет|ют)|гор(ит|ят)|светится|гре(ет|ют)|охлажда(ет|ют)|суш(ит|ат)|ду(ет|ют)|убира(ет|ется)|остал(ся|ась|ись) (включенн(ым|ой|ыми)|гореть|работать))"
   vega_switched: "(выключ|отключ|погас|потуш|выруб|включ)(ил|ила|или)"
   vega_forgot: "[не] (забыл|забыла|забыли)"
   vega_to_switch: "(выключить|отключить|погасить|потушить|вырубить)"
   vega_did: "((я|мы|ты) [<vega_still>] (<vega_switched>|<vega_forgot> <vega_to_switch>)|<vega_switched> ли (я|мы|ты)|<vega_forgot> ли (я|мы) <vega_to_switch>)"
   vega_anything: "(ничего|что нибудь|чего нибудь)"
+  vega_stands: "(сто(ит|ят)|установлен[а|о]|выставлен[а|о]|настроен[а|о]|поставлен[а|о]|включен[а|о]|работает|греет|охлаждает)"
+  vega_setting: "([на] сколько [<vega_still>] градусов|на сколько|на какую [<vega_still>] температуру|(на|при) какой температуре|какая [<vega_still>] температура|(в|на) каком [<vega_still>] режиме|какой [<vega_still>] режим)"
+  vega_this_air: "(<vega_air>|он|него|нем)"
 intents:
   VegaIsOn:
     data:
@@ -38,6 +41,14 @@ intents:
           - "[<vega_ask>] <vega_did> [<vega_where>] {vega_thing:thing} [<vega_where>]"
           - "[<vega_ask>] [<vega_where>] {vega_thing:thing} [<vega_where>] (я|мы|ты) [<vega_still>] <vega_switched>"
           - "(проверь|посмотри|погляди|глянь) [<vega_where>] {vega_thing:thing} [<vega_where>]"
+      # What an air conditioner is set to, also while it is off. «Кондиционер на обогрев» without a verb is an order.
+      - sentences:
+          - "[<vega_ask>] [<vega_where>] <vega_setting> [<vega_still>] [<vega_where>] [<vega_stands>] [<vega_still>] [на|у] <vega_this_air> [<vega_where>] [<vega_still>] [<vega_stands>]"
+          - "[<vega_ask>] [<vega_where>] (<vega_air>|он) [<vega_where>] [<vega_still>] [<vega_stands>] <vega_setting> [<vega_stands>] [<vega_where>]"
+          - "[<vega_ask>] [<vega_where>] (как(ой|ая) (у|на)|(в|на) каком) <vega_this_air> [<vega_where>] [<vega_still>] [<vega_stands>] (режим|режиме|температура)"
+          - "[<vega_ask>] [<vega_where>] <vega_air> [<vega_where>] [<vega_still>] <vega_stands> [<vega_still>] [в|на] [режим|режиме] {vega_air_mode:mode} [<vega_where>]"
+          - "[<vega_ask>] [<vega_where>] (как настроен <vega_air>|какие настройки (у|на) <vega_air>) [<vega_where>]"
+        slots: {thing: "air", settings: true}
       # By its name in Home Assistant.
       - sentences:
           - "[<vega_ask>] [<vega_still>] [<vega_where>] {name} [<vega_where>] [<vega_still>] (<vega_is>|<vega_runs>) [<vega_still>] [<vega_where>] [или нет]"

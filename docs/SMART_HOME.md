@@ -560,9 +560,9 @@ libraries of ffmpeg.
 | Say | What happens |
 |---|---|
 | «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
-| «включи джазовое радио», «включи спокойное радио» | the most heard of that kind; «дальше» leads to the next of them |
+| «включи джазовое радио», «включи джаз», «поставь что-нибудь спокойное», «включи музыку для сна» | the most heard of that kind; «дальше» leads to the next of them |
 | «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
-| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning |
+| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning. Without files «включи музыку» is the radio, and a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
 | «выключи радио через час», «включи радио на полчаса», «отмени таймер сна» | it ends by itself |
 
@@ -570,7 +570,12 @@ libraries of ffmpeg.
   anybody may use and add to: up to 1000 of each country, the most heard first, fetched once a
   week. Names are looked up here, by their sound, for the recognizer writes «монте карло», «d fm»
   or «radio energy». Nobody but the station itself learns that somebody listens. One that is not
-  in the list, and «включи джаз» or «мою волну» without the word radio, is Alice's as before.
+  in the list is Alice's as before.
+- **Music of a kind** is played from the home's files if one has that word in its tags, and else by
+  the station that is called so or tagged with it. The words for some thirty kinds, moods and
+  occasions are in `KINDS` in `radio.py`; of two, as in «русский рок», a station needs both. What is
+  more than that stays Alice's, so that no word is lost: «мою волну», «грустную музыку», a
+  playlist, a song. A word that may mean a lamp, as in «включи детскую», needs a word about music.
 - **Files are found by their tags**, or by their own name and that of the folder, in whatever
   letters and case: «включи Металлику». New ones are noticed when somebody asks for music and once
   an hour. They are only read. «Включи Кино» without a word about music is asked here only after
@@ -596,7 +601,7 @@ libraries of ffmpeg.
   0.5–2.4 s after the words were understood, paused within 0.2 s and went on within 0.3 s; the
   player took 5–7 % of one of the station's four cores. Three presses of the button of a Mini 3 and
   a Mini 3 Pro paused it, let it go on and paused it, and Alice began nothing of hers. On a Mini 3
-  «включи музыку» put her music in its place, and «включи радио» this again.
+  her music took its place, and «включи радио» put this back.
 - Not known: how well «Вега» hears her name over it, and whether Quasar obeys «хватит» or «громче»
   without a name while only this sounds. Not there: the same on several stations at once, an alarm
   with music, likes, swipes on the station.
@@ -654,8 +659,14 @@ This program is asked first, then Home Assistant, then an encyclopedia at home, 
 With `--google` a question that none of them can answer, like «почему небо голубое» or «что
 посмотреть вечером», goes as text to Google's Gemini, and with `--claude` one that needs some
 thought, like «что выгоднее, кредит или вклад», to Anthropic's Claude. With `--ask-alice` the rest,
-like «включи джаз» or «закажи такси», goes as text to the station's own Alice, whom nobody hears.
-The voice is always that of «Вега».
+like «включи мою волну» or «закажи такси», goes as text to the station's own Alice, whom nobody
+hears. The voice is always that of «Вега».
+
+- **Asked about herself**, «на чём ты работаешь», «ты Яндекс» or «ты нас подслушиваешь», she has
+  three answers of her own (`herself.py`). They name Google, Anthropic and Yandex only as far as this
+  program was started with them. The models are told the same: before that one of them had
+  invented «a language model of its own, made for our stations», and told what is in the text, it
+  still got the part about Yandex wrong in a third of its answers.
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет

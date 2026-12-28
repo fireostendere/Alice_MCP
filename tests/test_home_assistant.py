@@ -497,6 +497,21 @@ def test_what_is_on_is_told_with_its_room(things: Any, said: str, here: str, tol
     assert home("vega_state.jinja", things, **STANDS).on(heard, said, here) == told
 
 
+@pytest.mark.parametrize(("state", "last", "known", "told"), [
+    ("off", "heat", {"temperature": 30}, "выключен, в настройках обогрев, 30 градусов"),
+    ("off", "dry", {"temperature": 21}, "выключен, в настройках осушение"),
+    ("off", None, {"temperature": 21}, "выключен, в настройках 21 градус"),
+    ("off", None, {}, "выключен"), ("unavailable", "heat", {"temperature": 30}, "не отвечает"),
+    ("cool", "heat", {"temperature": 22}, "включён: охлаждение, 22 градуса")])
+def test_an_air_conditioner_tells_what_it_is_set_to(
+    state: str, last: str | None, known: dict[str, Any], told: str,
+) -> None:
+    things = {"climate.hall": (state, AIR | {"friendly_name": "Кондиционер"} | known),
+              "sensor.vega_climate": ("0", {"last": {"climate.hall": last} if last else {}})}
+    said = home("vega_state.jinja", things, hall=["climate.hall"])
+    assert said.told("air", "", "", "", [], True) == f"Кондиционер в зале {told}"
+
+
 def test_what_is_on_has_the_gender_of_its_name() -> None:
     state = home("vega_state.jinja", STATE)
     for on, names in (("включён", ("обогреватель", "верхний свет", "3d printer")),

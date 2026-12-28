@@ -33,7 +33,8 @@ ROWS = [row("Европа плюс"), row("Русское Радио"), row("Р�
         row("Радио JAZZ 89.1 256kbps", "jazz"), row("Smooth Jazz Lounge", "jazz,lounge"),
         row("STUDIO 21"), row("Radio Beograd 202"), row("Радио 7 на семи холмах"),
         row("ДИСКОТЕКА 90-Х", "90s"), row("Radio Sloboda Kraljevo"), row("Classic FM", "classical"),
-        row("Радио Маяк", url="http://radio.test/another"), row("Radio X", url="rtsp://no.test")]
+        row("Радио Маяк", url="http://radio.test/another"), row("Radio X", url="rtsp://no.test"),
+        row("Russian Rock", "rock,russian"), row("Хит", "pop"), row("Europa Plus K-Pop", "pop")]
 KNOWN = radio.stations(ROWS)
 
 
@@ -62,13 +63,35 @@ KNOWN = radio.stations(ROWS)
     ("какие радиостанции ты знаешь", ("names", "")),
     ("выключи радио", ("off", "")),
     ("включи эту песню еще раз", ("first", "")),
-    ("включи музыку", ("music", "")),
+    ("включи музыку", ("any", "")),
+    ("музыку", ("any", "")),
+    ("хочу послушать какую нибудь хорошую музыку", ("any", "")),
+    ("включи что нибудь", ("any", "")),
+    ("включи джаз", ("any", "джаз")),
+    ("поставь спокойную музыку для сна", ("any", "спокойную для сна")),
+    ("давай русский рок", ("any", "русский рок")),
+    ("музыку включи", ("any", "")),
+    ("поставь что нибудь для сна", ("any", "для сна")),
+    ("джаз давай", ("any", "джаз")),
+    ("включи нам что нибудь послушать", ("any", "")),
+    ("включи звуки природы", ("any", "звуки природы")),
+    ("включи другую музыку", ("next", "")),
+    ("смени песню", ("next", "")),
     ("поставь музыку с сервера", ("music", "")),
+    ("включи мою музыку", ("music", "")),
+    ("включи музыку в спальне", ("music", "музыку в спальне")),
     ("включи песню группа крови", ("music", "песню группа крови")),
     ("включи группу кино", ("music", "группу кино")),
     # Not for this, or not yet.
     *((said, ("", "")) for said in (
-        "включи свет", "включи джаз", "включи мою волну", "что такое радио", "кто изобрел радио",
+        "включи свет", "включи мою волну", "что такое радио", "кто изобрел радио",
+        # More than a kind of music: a band, a film, a lamp, or a wish that no station fulfils.
+        "включи металлику", "включи спокойной ночи малыши", "включи новогоднюю гирлянду",
+        "включи детскую", "включи грустную музыку", "включи новости",
+        "включи классный фильм", "включи плейлист дня", "давай поиграем", "хочу джинсы",
+        "включи романтический", "включи вечеринку", "переключись на русский", "хорошая музыка",
+        "давай что нибудь", "включи когда нибудь", "включи пожалуйста", "включи для детей",
+        "хочу расслабиться", "хочу веселья", "включи девяностые", "давай тихо",
         "сделай радио громче", "повтори", "хочу спать", "кто играет главную роль",
         "какая станция метро ближайшая", "что поет группа кино", "включи звук", "громче",
         "что сейчас включено")),  # That may be the heater.
@@ -102,6 +125,27 @@ def test_the_list_is_one_name_with_its_addresses_and_only_for_the_web() -> None:
     assert [station.said for station in radio.stations([
         row("РАДИО ВАНЯ"), row("ХИТ FM 🎵 HQ"), row("Эхо online"), row("DFM 128k")])] == [
         "Радио ВАНЯ", "ХИТ FM", "радио Эхо", "радио DFM"]
+
+
+@pytest.mark.parametrize("wish, plays", [
+    ("", "радио Европа плюс"), ("джаз", "Радио JAZZ"), ("классику", "Classic FM"),
+    ("спокойный джаз", "радио Smooth Jazz Lounge"), ("русский рок", "радио Russian Rock"),
+    ("девяностых", "радио Дискотека 90-Х"), ("поп", "радио Хит"),
+    ("детский джаз", None), ("блюз", None),  # That would be something else than was asked for.
+])
+def test_a_kind_of_music_is_on_the_radio_if_the_home_has_none(
+    tmp_path: Path, wish: str, plays: str | None,
+) -> None:
+    stations = radio.Radio(tmp_path / "radio.json", ["RU"], print)
+    stations.known = KNOWN
+    choice = music.Library(stations, None).any(wish)
+    assert (choice and choice[0]) == (plays and f"Включаю {plays}.")
+    files = SimpleNamespace(
+        stirred=threading.Event(), names=[],
+        all=[SimpleNamespace(said="Своя песня", path="/music/1.mp3")])
+    own = music.Library(stations, files).any(wish)  # type: ignore[arg-type]
+    assert own == choice if wish else own and own[1][0].said == "Своя песня"
+    assert music.Library(None, None).any(wish) is None
 
 
 def test_the_list_is_fetched_once_a_week_and_outlives_a_restart(

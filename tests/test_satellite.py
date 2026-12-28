@@ -1624,9 +1624,10 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat, "trained_judge", lambda model: str)
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
-    made: list[Any] = []
-    monkeypatch.setattr(sat, "Satellite", lambda *args: made.append(args[-8:]) or SimpleNamespace(
-        start=lambda: None, stop=lambda: None, join=lambda: None))
+    made, about = list[Any](), list[dict[str, str]]()
+    monkeypatch.setattr(sat, "Satellite", lambda *args: (
+        made.append(args[-9:-1]) or about.append(args[-1]) or SimpleNamespace(
+            start=lambda: None, stop=lambda: None, join=lambda: None)))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
@@ -1658,6 +1659,8 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     assert sat.main(google) == 0 and made[-1][-3] is made[-2][-3]
     assert (made[-1][-3].key, made[-1][-3].search) == ("synthetic", "http://x/search")
     assert "GEMINI_API_KEY" not in sat.os.environ and made[-1][-3].thinker is None
+    assert "Гугл" not in about[0]["works"] and "Гугл" in about[-1]["works"]
+    assert "Клод" not in about[-1]["works"] and about[-1]["works"] in made[-1][-3].about
     monkeypatch.setattr(sat.claude, "Claude", lambda key, log: key)
     monkeypatch.setattr(sat.router, "Router", lambda folder: SimpleNamespace(
         folder=folder, meant=lambda said: None))
@@ -1670,6 +1673,7 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setenv("ANTHROPIC_API_KEY", "another")
     assert sat.main(["--claude", "--night", "23-9", "--router", "/r", *google]) == 0
     assert made[-1][-3].thinker == "another" and "ANTHROPIC_API_KEY" not in sat.os.environ
+    assert "Клод" in about[-1]["works"]
     assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
 
 
@@ -3276,8 +3280,11 @@ def test_an_alarm_is_set_answered_here_and_rings_without_the_hub(
 
 @pytest.mark.parametrize("said, told", [
     ("Сколько будет семью восемь?", "56"), ("сложи пять и семь", "12"),
-    ("Сколько сантиметров в дюйме?", "В дюйме 2,54 сантиметра")])
-def test_a_sum_is_worked_out_here(room: Room, hub: Hub, said: str, told: str) -> None:
+    ("Сколько сантиметров в дюйме?", "В дюйме 2,54 сантиметра"), ("А ты Яндекс?", "Я Вега.")])
+def test_a_sum_and_what_she_is_are_told_here(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, told: str,
+) -> None:
+    device.about = {"yandex": "Я Вега."}
     listening(room, hub)
     hub.send("transcript", {"text": said})
     assert hub.read()[:2] == ("run-pipeline", sat.NOTHING)

@@ -47,12 +47,14 @@
 {{- 'выключен' ~ end if not on else 'включен' ~ end if end else 'включён' -}}
 {%- endmacro -%}
 
-{#- What is told of one thing after its name. -#}
-{%- macro how(id, on) -%}
+{#- What is told of one thing after its name; if its `settings` were asked for, also what one that is off will do. -#}
+{%- macro how(id, on, settings=false) -%}
 {%- set modes = {'cool': 'охлаждение', 'heat': 'обогрев', 'dry': 'осушение', 'fan_only': 'вентиляция', 'auto': 'автоматический режим',
                  'heat_cool': 'автоматический режим'} -%}
 {%- set state = states(id) -%}
-{%- set degrees = 0 if state in ['dry', 'fan_only'] else (state_attr(id, 'temperature') or 0) | round | int -%}
+{%- set mode = state if on else (state_attr('sensor.vega_climate', 'last') or {}).get(id) if settings else '' -%}
+{%- set degrees = 0 if mode in ['dry', 'fan_only'] else (state_attr(id, 'temperature') or 0) | round | int -%}
+{%- set does = [modes.get(mode), degrees ~ ' ' ~ plural(degrees, 'градус', 'градуса', 'градусов') if degrees else ''] | select | join(', ') -%}
 {%- if state == 'unavailable' -%}
 не отвечает
 {%- elif state == 'unknown' -%}
@@ -60,7 +62,7 @@
 {%- elif id is match('vacuum\\.') -%}
 {{- {'cleaning': 'убирает', 'returning': 'возвращается на базу', 'docked': 'стоит на базе', 'paused': 'стоит на паузе'}.get(state, 'не убирает') -}}
 {%- else -%}
-{{- lit(called(id), on) ~ (': ' ~ modes[state] ~ (', ' ~ degrees ~ ' ' ~ plural(degrees, 'градус', 'градуса', 'градусов') if degrees else '') if state in modes else '') -}}
+{{- lit(called(id), on) ~ (': ' ~ does if mode in modes and on else ', в настройках ' ~ does if settings and does and not on else '') -}}
 {%- endif -%}
 {%- endmacro -%}
 
@@ -75,7 +77,7 @@
 
 {#- Whether something is on: a `thing`, "light", "air", "heater", "humidifier", "vacuum" or "printer", or what has this `name`;
     `found` is what Home Assistant has for it if that is an alias. Where there is no heater an air conditioner does its work. -#}
-{%- macro told(thing, name, said, here, found=[]) -%}
+{%- macro told(thing, name, said, here, found=[], settings=false) -%}
 {%- set words = {'heater': '(обогреват|радиатор|конвектор)', 'printer': '.*(принтер|printer)'} -%}
 {%- set kind = 'heater' if name | lower is match(words.heater) else thing -%}
 {%- set airs = states.climate | selectattr('attributes.hvac_modes', 'defined') | selectattr('attributes.hvac_modes', 'contains', 'cool')
@@ -109,7 +111,7 @@
 {%- for state in ['on', 'off', 'mute'] -%}
 {%- for id in now[state] -%}
 {%- set name, place = called(id), '' if id is match('vacuum\\.') else where(id) -%}
-{%- set ns.said = ns.said + [sentence([name if name != ns.last or not place else '', place, how(id, state == 'on')] | select | join(' '))] -%}
+{%- set ns.said = ns.said + [sentence([name if name != ns.last or not place else '', place, how(id, state == 'on', settings)] | select | join(' '))] -%}
 {%- set ns.last = name -%}
 {%- endfor -%}
 {%- endfor -%}

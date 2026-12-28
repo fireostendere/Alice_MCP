@@ -68,8 +68,9 @@ NAMES = re.compile(
     r"|(?:список )?радиостанци[йи])")
 OFF = re.compile(rf"{_POLITE}(?:выключи|останови|выруби|отключи|заглуши|убери) "
                  r"(?:эт[оу] )?(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
-OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_RADIO}"
-                   rf"|переключи {_RADIO})")
+_TITLE = rf"(?:{_RADIO}|музыку|песню|песенку|трек|мелодию)"
+OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
+                   rf"|(?:переключи|смени|поменяй) {_TITLE})")
 FIRST = re.compile(
     rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй) )?"
     r"(?:(?:эту песню|этот трек|ее|его|песню|трек) )?"
@@ -82,6 +83,15 @@ ALL = re.compile(
     r"|библиотеки))?")
 KIND = re.compile(r"(?:(?P<title>песню|трек|композицию|мелодию)|(?P<album>альбом)"
                   r"|(?P<artist>группу|исполнителя|певца|певицу|песни|музыку|треки)) ")
+_MUSIC = r"\b(?:музы(?:к|чк)\w|музон\w?|пес(?:н\w|ен|енк\w|енок)|мелоди\w|трек\w?)\b"
+_SOME_OF_IT = r"\b(?:что|чего|как(?:ую|ие|ое|ой)) ?нибудь\b"
+# Words that say no more about it than that somebody wants some.
+_ANY = re.compile(rf"{_MUSIC}|{_SOME_OF_IT}|\b(?:(?:хорош|приятн|красив|классн|нормальн)\w+"
+                  r"|люб(?:ую|ые)|всякую|немного|в стиле|годов|послушать|пожалуйста)\b")
+# Of the kinds only these are music without such a word: «включи детскую» may well be a lamp.
+_STYLE = re.compile(r"\b(?:джаз\w?|шансон\w?|классик\w|дискотек\w|электроник\w|техно|хаус|транс"
+                    r"|ретро|рэп\w?|реп\w?|хип хоп|метал|блюз\w?|рок\w?|поп|попс\w|хиты|релакс"
+                    r"|лаунд?ж|чил\w*|фолк|кантри|регги|звуки природы)\b")
 LASTS = re.compile(r" на (?:\w+ ){0,4}(?:час|минут|полчас)\w*$")
 # What this is, is known elsewhere.
 KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напомн|разбуди)")
@@ -101,7 +111,10 @@ Choice = tuple[str, list[Item], int]  # What she says, all of it, and with which
 
 def asked(said: str) -> tuple[str, str]:
     """What is wanted of the player in these plain words in small letters: `now`, `names`, `off`,
-    `next`, `previous`, `first`, `radio` with its name, `music` with what of it, or nothing."""
+    `next`, `previous`, `first`, `radio` with its name, `music` with what of it, `any` with its
+    kind, or nothing."""
+    if not _PLAY.match(said):  # «Музыку включи».
+        said = re.sub(rf"^(.+) ({_ORDER}|давай)$", r"\2 \1", said)
     for what, way in (("now", NOW), ("names", NAMES), ("off", OFF), ("first", FIRST)):
         if way.fullmatch(said):
             return what, ""
@@ -111,9 +124,22 @@ def asked(said: str) -> tuple[str, str]:
     rest = said[ordered.end():] if ordered else re.sub(f"^{_POLITE}", "", said)
     if _NAMED.search(rest) and (ordered or re.match(r"(?:радио|radio)\b", rest)):
         return "radio", " ".join(re.sub(rf"\b(?:{_RADIO}|{_SOME}|пожалуйста)\b", " ", rest).split())
+    kind = _kind(rest)
+    if kind is not None and (ordered and (kind or re.search(_MUSIC, rest)) or _BARE.match(said)
+                             or rest in {"музыку", "музыка"}):
+        return "any", kind
     if ordered and (ALL.fullmatch(rest) or KIND.match(rest)):
         return "music", "" if ALL.fullmatch(rest) else rest
     return "", ""
+
+
+def _kind(said: str) -> str | None:
+    """Which kind of music these words mean, "" if any will do, None if they may mean more."""
+    left = kind = " ".join(_ANY.sub(" ", said).split())
+    for each, _ in radio.MUSIC:
+        left = each.sub("", left)
+    told = re.search(f"{_MUSIC}|{_SOME_OF_IT}", said) or _STYLE.search(kind)
+    return kind if told and not left.strip() else None
 
 
 class Library:
@@ -127,8 +153,12 @@ class Library:
             if each is not None:
                 threading.Thread(target=each.run, args=(closing,), daemon=True).start()
 
-    def tuned(self, name: str) -> Choice | None:
-        """A radio station by its name or its kind, and where «дальше» leads from there. Without
+    def any(self, kind: str) -> Choice | None:
+        """Music of this kind or, without one, just music: the home's own, or else a station's."""
+        return self.found(kind) or self.tuned(kind, kind=True)
+
+    def tuned(self, name: str, kind: bool = False) -> Choice | None:
+        """A radio station by its name or its `kind`, and where «дальше» leads from there. Without
         any it is the last one."""
         known = self.stations.known if self.stations is not None else []
         places = list(range(len(known)))
@@ -136,7 +166,8 @@ class Library:
             last = self.stations.last
             place = next((at for at in places if known[at].said == last), None)
             place = radio.find(known, radio.FIRST) if place is None else place
-        elif (place := radio.find(known, name)) is None and (some := radio.genre(known, name)):
+        elif (place := None if kind else radio.find(known, name)) is None and (
+                some := radio.genre(known, name)):
             places, place = some, some[0]
         if place is None:
             return None
@@ -218,8 +249,9 @@ class Music:
         for this, or nothing here has such a name."""
         lasts = moments.duration(said) if LASTS.search(said) else None
         what, name = ("", "") if KEPT.search(said) else asked(lasts[1] if lasts else said)
-        if what in {"radio", "music"}:
-            choice = self.library.tuned(name) if what == "radio" else self.library.found(name)
+        if what in {"radio", "music", "any"}:
+            choice = (self.library.tuned(name) if what == "radio" else self.library.found(name)
+                      if what == "music" else self.library.any(name))
             return choice and partial(self.begin, choice, lasts[0] if lasts else 0)
         if what == "names":
             return self.library.names if self.library.names() else None

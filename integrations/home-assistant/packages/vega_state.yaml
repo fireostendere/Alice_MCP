@@ -6,7 +6,7 @@ intent_script:
       text: >-
         {% from 'vega_state.jinja' import told %}
         {{ told(thing | default(''), name | default(''), place | default(''), preferred_area_id | default(''),
-                (targets | default({})).get('entities', [])) }}
+                (targets | default({})).get('entities', []), settings | default(false)) }}
   VegaWhatIsOn:
     speech:
       text: >-

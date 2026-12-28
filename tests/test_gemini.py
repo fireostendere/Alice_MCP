@@ -238,6 +238,16 @@ def test_the_connection_is_there_before_the_question(
     assert vega.ready["answer"][1].result(5) is opened[2]
 
 
+def test_she_knows_what_she_is_and_answers_for_herself(
+    google: Google, vega: gemini.Gemini, ask: Callable[..., str | None],
+) -> None:
+    vega.about = "Ты программа."
+    google.does = [call("say", text="Ещё какая!")]
+    assert ask("ты умная") == "Ещё какая!" and ask("другую", "kitchen") is None
+    assert "Ты программа." in json.dumps(google.setups[0], ensure_ascii=False)
+    assert "Ты программа." in gemini.claude.TELL.format(now="", about=vega.about)
+
+
 def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     google: Google, vega: gemini.Gemini,
 ) -> None:

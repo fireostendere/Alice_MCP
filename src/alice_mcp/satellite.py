@@ -56,6 +56,7 @@ from alice_mcp import (
     claude,
     encyclopedia,
     gemini,
+    herself,
     later,
     local_tts,
     loudness,
@@ -417,7 +418,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                  signs: dict[str, tuple[int, bytes]] | None = None,
                  library: music.Library | None = None,
                  google: gemini.Gemini | None = None, router: router.Router | None = None,
-                 night: tuple[int, int] | None = None) -> None:
+                 night: tuple[int, int] | None = None,
+                 about: dict[str, str] | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -430,6 +432,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         # Then these are asked which command it may mean, and Google for an answer, but not at
         # `night`: from the one hour to the other.
         self.router, self.google, self.night = router, google, night
+        self.about = about or {}  # What she says about herself, see herself.py.
         # And whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
@@ -951,7 +954,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.attune, work, self.hush)
         if self.refers and SLEEPS.search(words):
             return hers
-        if (told := sums.answer(words, datetime.now())) is not None:
+        told = self.about.get(herself.asked(words)) or sums.answer(words, datetime.now())
+        if told is not None:
             return partial(self.say, told, self.hush)
         if self.model == loudness.PRO and (kind := air.asked(words)) is not None:
             return partial(self.breathe, said, kind, self.hush)
@@ -2137,8 +2141,9 @@ def main(argv: list[str] | None = None) -> int:
     library = None if not (args.radio or args.music) else music.Library(
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log))
+    about = herself.facts(bool(args.google), args.claude, args.ask_alice)
     google = gemini.Gemini(key, args.google, _log, claude.Claude(thinks, _log)
-                           if args.claude else None) if args.google else None
+                           if args.claude else None, herself.told(about)) if args.google else None
     devices = [Satellite((args.listen, port), controller, alias, client,
                          voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
@@ -2146,7 +2151,7 @@ def main(argv: list[str] | None = None) -> int:
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
                          shows.get(alias), judge, args.encyclopedia, confirm, library, google,
-                         knows, args.night)
+                         knows, args.night, about)
                for alias, port in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

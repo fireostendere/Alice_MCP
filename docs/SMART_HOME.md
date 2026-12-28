@@ -645,8 +645,8 @@ home's own words, «включи свет в зале», and the home does it as
   for this, and after 0.96 s for nine in ten.
   - Only commands of that list are carried out, up to four. The model has to name the words that got
     into none of them, too: «по москве», «в сбербанке», «только коридор». If there are any, or if a
-    number, a colour or «везде» is lost, or a room was made up, the station's own Alice gets the
-    words that were said.
+    number, a colour or «везде» is lost, or a room was made up, or an alarm or a reminder has another
+    time than was said, the station's own Alice gets the words that were said.
   - Which way a dehumidifier helps it mixed up: of 70 answers about air that was too dry 15 switched
     it on. So it only tells what the air is like, «слишком сухо» or «слишком сыро», and this program
     knows what to do. Then all of 148 answers were right.

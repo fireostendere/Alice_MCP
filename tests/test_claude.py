@@ -173,7 +173,8 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     # But it names what nobody has said, too, what is there in another form and what is no loss.
     for order, lost, said in (("включи свет", "комната не названа", "темно"),
                               ("новости спорта", "Спорта", "что там у спорта"),
-                              ("включи обогреватель в зале", "зал", "согрей зал"),
+                              ("включи обогреватель в зале", "согрей, зал", "Согрей зал"),
+                              ("включи обогреватель в зале", "вруби тепло", "вруби тепло в зале"),
                               ("выключи осушитель", "в комнате", "в комнате слишком сухо"),
                               ("выключи свет", "верхний", "выключи верхний свет"),
                               ("включи свет", "настольную лампу", "включи настольную лампу"),
@@ -193,6 +194,8 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
         assert meant(air, lost=lost, said=said) == [order]
     assert meant("включи свет", lost="темновато", said="темновато") == ["включи свет"]
     assert meant("включи свет", lost="радио", said="темно и радио") is None
+    assert meant("включи пылесос", lost="коридор", said="пропылесось только коридор") is None
+    assert meant("громче", lost="на пять", said="звук на пять делений громче") is None
     for given in ({}, {"commands": "тише"}, {"commands": None, "lost": None}):
         anthropic.does = [("do", given)]
         assert ask("темно") is None and not anthropic.does

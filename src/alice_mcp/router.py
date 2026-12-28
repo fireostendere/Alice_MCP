@@ -251,6 +251,12 @@ def garbles(said: str, orders: list[str]) -> bool:
     if _SETS.search(said) and not _LEVEL.search(does) or (
             {*_ROOM.findall(does)} - {*_ROOM.findall(said)}):
         return True
+    timed = [each for each in orders if each.startswith(("напомни", "поставь будильник"))]
+    if len(timed) == 1:  # «В девять вечера» has become «на девять ноль ноль».
+        now, alarm = datetime.now(), "будильник" in timed[0]
+        if moments.understood(said, now, alarm=alarm)[1:] != moments.understood(
+                timed[0], now, alarm=alarm)[1:]:
+            return True
     asked, told = (bool(_ALL.search(each)) for each in (said, does))
     return "свет" in does and (
         {*_COLOUR.findall(said)} > {*_COLOUR.findall(does)} and "ее" not in does  # «Теплее».

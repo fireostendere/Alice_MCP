@@ -663,11 +663,11 @@ thought, like «что выгоднее, кредит или вклад», to An
 like «включи мою волну» or «закажи такси», goes as text to the station's own Alice, whom nobody
 hears. The voice is always that of «Вега».
 
-- **Asked about herself**, «на чём ты работаешь», «ты Яндекс» or «ты нас подслушиваешь», she has
-  three answers of her own (`herself.py`). They name Google, Anthropic and Yandex only as far as this
-  program was started with them. The models are told the same: before that one of them had
-  invented «a language model of its own, made for our stations», and told what is in the text, it
-  still got the part about Yandex wrong in a third of its answers.
+- **Asked about herself**, «на чём ты работаешь», «кто тебя сделал», «ты Яндекс» or «ты нас
+  подслушиваешь», she has four answers of her own (`herself.py`), of 7 to 12 s. They name Google,
+  Anthropic and Yandex only as far as this program was started with them. The models are told the
+  same: before that one of them had invented «a language model of its own, made for our stations»,
+  and told what is in the text, it still got the part about Yandex wrong in a third of its answers.
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет

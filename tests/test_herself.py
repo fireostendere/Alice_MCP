@@ -9,10 +9,11 @@ from alice_mcp import herself
 
 @pytest.mark.parametrize("topic, phrases", [
     ("works", """на чем ты работаешь; а на чем ты вообще работаешь; из чего ты сделана
-        как ты устроена; что у тебя внутри; кто тебя сделал; кто тебя вообще создал
-        кто твой создатель; ты гугл; ты чат гпт; ты это джемини; ты нейросеть; какая ты модель
+        как ты устроена; что у тебя внутри; ты гугл; ты чат гпт; ты это джемини; ты нейросеть
+        какая ты модель
         какая у тебя нейросеть; какую нейросеть ты используешь; какие технологии ты используешь
         откуда ты все знаешь; кто отвечает на мои вопросы; ты используешь гугл"""),
+    ("made", "кто тебя сделал; кто тебя вообще создал; а кто твой создатель"),
     ("yandex", """ты яндекс; ты что яндекс; ты от яндекса; ты используешь яндекс; тебя сделал яндекс
         ты до сих пор используешь яндекс; ты работаешь через яндекс; ты связана с алисой
         чем ты отличаешься от алисы; ты лучше алисы; почему ты отвечаешь голосом алисы"""),
@@ -33,11 +34,11 @@ def test_a_question_about_herself_is_known_from_any_other(topic: str, phrases: s
 
 def test_she_names_whoever_has_a_part_in_her_answers_and_nobody_else() -> None:
     alone, all_of_them = (herself.facts(*[has] * 3) for has in (False, True))
-    for who, topics in {"Гугл": ("works", "hears"), "Антропик": ("works", "hears"),
-                        "помощниц": ("works", "yandex", "hears")}.items():
+    for who, topics in {"Гугл": ("made", "works", "hears"), "Клод": ("made", "works"),
+                        "Антропик": ("hears",), "Яндекс": ("works", "yandex", "hears")}.items():
         assert all(who in all_of_them[topic] for topic in topics)
     assert "Гуглу, Антропику или Яндексу." in all_of_them["hears"]
-    assert not any(who in " ".join(alone.values()) for who in ("Гугл", "Антропик", "прошу"))
+    assert not any(who in " ".join(alone.values()) for who in ("Гугл", "Клод", "прошу", "уходят"))
     for said in (*alone.values(), *all_of_them.values()):
         assert "Алис" not in said  # The station would think that somebody calls its own one.
         assert said.endswith(".") and ".." not in said and "  " not in said

@@ -1,8 +1,8 @@
 """What «Вега» is, told to whoever asks her.
 
-Left to itself Google's quick model made up a language model of her own. With these facts before it
-one answer in three about Yandex was still wrong, so the usual questions are answered here, at once
-and always in the same words. Only the others are left to the models, who are told the same.
+Left to themselves models make up a language model of her own. With these facts before it one still
+got every third answer about Yandex wrong, so the usual questions are answered here, at once and
+always in the same words. Only the others are left to Claude (claude.py), who is told the same.
 """
 
 from __future__ import annotations
@@ -41,22 +41,20 @@ def asked(words: str) -> str:
     return next((topic for topic, way in _ASKED.items() if way.fullmatch(words)), "")
 
 
-def facts(google: bool, thinks: bool, asks: bool) -> dict[str, str]:
-    """What she says to each, in some ten seconds: whether `google` answers her questions, whether
-    Claude `thinks` about the harder ones, and whether she `asks` the station's own Alice."""
-    answers = "на вопросы отвечает Гугл Джемини" + ", а на сложные — Клод" * thinks
-    leaves = [who for who, there in (("Гуглу", google), ("Антропику", thinks), ("Яндексу", asks))
-              if there]
-    either = " или ".join(leaves).replace(" или ", ", ", max(0, len(leaves) - 2))
+def facts(claude: bool, asks: bool) -> dict[str, str]:
+    """What she says to each, in some ten seconds: whether `claude` answers her questions, and
+    whether she `asks` the station's own Alice."""
+    either = " или ".join(["Антропику"] * claude + ["Яндексу"] * asks)
     return {
         "made": "Меня собрали для этого дома из открытых программ"
-                + f". Сейчас {answers}" * google + ".",
+                + ". Сейчас на вопросы отвечает Клод" * claude + ".",
         "works": "Я программа на домашнем компьютере. Дом, погоду и таймеры знаю сама"
-                 + f", {answers}" * google + "." + " Остальное прошу у Яндекса." * asks,
+                 + ", на вопросы отвечает Клод" * claude + "."
+                 + " Остальное прошу у Яндекса." * asks,
         "yandex": "Я Вега, программа на домашнем компьютере, а не Яндекс. Но колонка его"
                   + ", и песню по названию или такси я прошу у его помощницы" * asks + ".",
         "hears": "Слова я разбираю дома и звук не храню."
-                 + f" Если ответа дома нет, слова уходят {either}." * bool(leaves)
+                 + f" Если ответа дома нет, слова уходят {either}." * bool(either)
                  + " А помощница Яндекса слушает в колонке сама по себе."}
 
 

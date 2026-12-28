@@ -5,7 +5,7 @@ model at home, taught with many ways to ask for each command (`scripts/router.py
 command within some 2 ms, and how sure it is. What it is sure of is said here in the words that
 they do know, with the room, the time, the colour or the length from the phrase. Nothing that was
 said gets lost: a phrase that tells more than its command could is for somebody who knows more
-(gemini.py), and so is whatever cannot be undone with a word. But who names a thing that is not at
+(claude.py), and so is whatever cannot be undone with a word. But who names a thing that is not at
 home means the nearest one that is: the hub has been asked for the words themselves before.
 """
 
@@ -56,11 +56,11 @@ MORE_COMMANDS = ("включи свет {room}", "включи режим {mode}
                  "сделай свет теплее {room}", "сделай свет холоднее {room}",
                  "включи {what} {room}", "выключи {what} {room}", "включи подсветку",
                  "осушитель на {number} процентов", "выключи подсветку", "открой шторы {room}",
-                 "закрой шторы {room}", "установи {what} на {number} градусов",
+                 "закрой шторы {room}", "установи {what} на {number} градусов {room}",
                  "погода на неделю", "громкость {number}", "через {length} {command}")
-NAMES = {"room": "в КОМНАТА", "length": "СКОЛЬКО ВРЕМЕНИ", "moment": "КОГДА", "day": "КОГДА",
+NAMES = {"room": "[в КОМНАТА]", "length": "СКОЛЬКО ВРЕМЕНИ", "moment": "КОГДА", "day": "КОГДА",
          "coin": "ВАЛЮТА", "money": "СКОЛЬКО ДЕНЕГ в ДРУГОЙ ВАЛЮТЕ", "what": "ЧТО",
-         "number": "ЧИСЛО", "command": "КОМАНДА", "colour": "КАКОЙ", "mode": "КАКОЙ"}
+         "number": "ЧИСЛО", "command": "КОМАНДА", "colour": "[КАКОЙ]", "mode": "КАКОЙ"}
 # Whoever is misunderstood here oversleeps, loses a list or warms an empty room.
 GRAVE = {"heat_on", "pc_off", "timer_off", "alarm_off", "buy_clear"}
 _WARMS = re.compile(r"(?:включи|вруби|запусти) \w+")  # Whatever may be meant with that.
@@ -168,7 +168,8 @@ def cut(said: str, pieces: dict[str, int]) -> list[int]:
 OFFERS = *(form for name, form in COMMANDS.items() if name not in {"all_off", "date"}
            ), *MORE_COMMANDS
 _KNOWN = re.compile(re.sub(r"\{\w+\}", ".+", "|".join(OFFERS).replace(
-    " {room}", "(?: .+)?").replace("{money}", rf".+ {sums._MONEY} в \w+").replace("ё", "е")))
+    " {room}", "(?: .+)?").replace("{money}", rf".+ {sums._MONEY} в \w+").replace("ё", "е").replace(
+    "градусов", "градус(?:а|ов)?").replace("процентов", "процент(?:а|ов)?")))
 _BLANK = re.compile(rf"\b(?:{'|'.join(re.findall(r'[А-Я]{2,}', ' '.join(NAMES.values())))})\b")
 
 
@@ -181,7 +182,11 @@ def known(command: str) -> str:
     """This command as the home hears it, nothing if it is none of them or lacks something."""
     said = re.sub(r" в(?: комнате| везде)?$", "", " ".join(_words(command)))
     said = re.sub(r"^включен[аоы]? (?!ли )", "включен ли ", said)
+    said = re.sub(r"^(какие у меня \w+) .+", r"\1", said)  # All of them are told, whenever due.
     said = _IN_ROOM.sub(lambda room: f"{room[1]} {ROOMS[room[2]]}", said)
+    if said.startswith("через "):  # «Через сколько полночь» is none.
+        later = moments.duration(said)
+        return said if later and known(later[1]) else ""
     return said if _KNOWN.fullmatch(said) and "выключи все" not in said and (
         not _BLANK.search(command)) else ""
 
@@ -240,7 +245,8 @@ def named(said: str) -> set[str]:
 def garbles(said: str, orders: list[str]) -> bool:
     """Whether whoever has understood this as these commands has lost a detail or made one up."""
     said, does = " ".join(_words(said)), " ".join(orders)
-    if _SETS.search(said) and not _LEVEL.search(does):
+    if _SETS.search(said) and not _LEVEL.search(does) or (
+            {*_ROOM.findall(does)} - {*_ROOM.findall(said)}):
         return True
     asked, told = (bool(_ALL.search(each)) for each in (said, does))
     return "свет" in does and (

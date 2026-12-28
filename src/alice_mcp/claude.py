@@ -1,74 +1,361 @@
-"""Harder questions: Anthropic's Claude thinks before it answers, and «Вега» says it.
+"""What nobody at home understands, Anthropic's Claude is asked, and «Вега» says what it answers.
 
-Google's quick model (gemini.py) hands over what needs more than knowledge, like a sum in several
-steps, a choice or a plan, and so does whoever begins with «подумай». A small one of theirs answers
-when Google does not. Only the words of the question leave the home, with the last answers that she
-had from outside. For what is new there is the home's own SearXNG.
+Only the words of such a phrase leave the home, with the last answers that she had from there: no
+sound, no names, nothing that the home knows. A small model is asked once what is to be done. It
+names the home's own commands that the phrase may mean, keeps silent if that was hardly said to her,
+leaves it to Alice if it is hers, looks for what is new with the home's own SearXNG, or answers, and
+the first sentence is said while the others are still being written. Whatever needs some thought is
+left to the large one, and so are the tales and the poems.
 """
 
 from __future__ import annotations
 
 import importlib
+import json
+import re
 import threading
+import time
+import urllib.request
 from collections.abc import Callable, Generator, Iterator
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from datetime import datetime
+from itertools import chain
 from typing import Any
+from urllib.parse import urlencode
 
-# Half of 16 questions had their first sentence after 1.2 s and their last after 2.7 s, for less
-# than a cent each. Of 8 puzzles none was solved better with more thinking.
+from alice_mcp import router, signs
+
+# The small one costs a twentieth of a cent. Of 16 questions to the large one half had their first
+# sentence after 1.2 s and their last after 2.7 s, for less than a cent each. Of 8 puzzles none was
+# solved better with more thinking.
+EASY: dict[str, Any] = {"model": "claude-haiku-5-5", "thinking": {"type": "disabled"}}
 HARD: dict[str, Any] = {"model": "claude-opus-5-6",  # What that declines, another may answer.
                         "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
-EASY: dict[str, Any] = {"model": "claude-haiku-5-5", "thinking": {"type": "disabled"}}
-WAITS_S = 8.0  # For the next sign of it: the slowest first word of 60 came after 3.9 s.
-SEARCHES = 4  # At once.
+HEARS_S, WAITS_S = 2.5, 8.0  # For the next sign of either: the slowest took 2.0 and 3.9 s.
+TRIES = 2  # The library would wait for as long as a busy server tells it to.
+FRESH_S = 60.0  # For so long a connection is kept: a new one takes 0.12 s.
+SEARCHES, SEARCHES_S = 4, 4.0  # At once.
+RECALLS_S, RECALLS = 180.0, 3  # A question may go on from so many answers of hers.
+KEEPS_S = 10.0  # An answer that was begun so long ago is for another time.
+# Results, and signs of one and of an answer. With 8 results it did not find out who had won.
+FOUND, PART, LONGEST = 20, 400, 2000
+MOST = 4  # Commands in one phrase.
+DAYS = "понедельник вторник среда четверг пятница суббота воскресенье".split()
+MEANS = """Ты «Вега», голосовая помощница в домашней колонке. Тебе передают слова, которые
+прозвучали рядом с колонкой и которых она сама не поняла: записано на слух, без знаков препинания,
+порой с ошибками. Всегда вызывай ровно одну функцию, ту, что подходит первой в этом порядке: do,
+ignore, hand_over, think, search, say.
+
+do — дом может это выполнить или ответить сам. Вот всё, что он умеет (в квадратных скобках
+необязательное, слова ЗАГЛАВНЫМИ замени нужным):
+{commands}
+Подбирай команду по смыслу, как бы ни сказали:
+- Просьба другими словами, намёк или жалоба на неудобство — команда, которая помогает. «Ничего не
+видно» — «включи свет»; душно или жарко — «включи кондиционер на охлаждение»; зябко — «включи
+обогреватель»; грязно — «включи пылесос»; «пылесос больше не нужен» — «останови пылесос», и так
+любой прибор, который не нужен или мешает; «сажусь играть» — «включи режим игра»; кофе кончился —
+«добавь кофе в список покупок»; музыка мешает — «тише»; «говори громче», «тебя не слышно» —
+«громче»; «хватит болтать» — «пауза».
+- Осушитель только сушит. Сыро, влажность высокая — «включи осушитель»; сухо, влажность низкая,
+прибавить влаги — «выключи осушитель».
+- Вопрос о доме часто звучит как утверждение: знаков вопроса в записи нет. Любые слова о том, что
+прибор или свет работает, спит, горит, погас, выключен, закончил, — это «включен ли ЧТО»: «чайник
+выключен», «чайник закипел», «на кухне горит лампа» — «включен ли чайник», «включен ли свет на
+кухне». «Ничего не осталось включённым» — «что сейчас включено»; «в детской не душно» — «какая
+температура в детской»; «воздух не слишком влажный» — «какая влажность». Ничего при этом не включай
+и не выключай.
+- Погода, время, число, новости, курсы — это тоже do: «зонт нужен» — «будет ли дождь»; «какой будет
+четверг» — «какая погода в четверг»; «на улице морозно» — «какая температура на улице»; «скоро
+похолодает» — «погода на неделю»; «в Праге сейчас жарко» — «какая погода в праге»; «фунт подорожал»
+— «курс фунта»; «сто евро это сколько динаров» — «сколько будет сто евро в динарах». Новости о чём
+угодно и курсы валют дом знает сам, для них не нужен search: «что нового за границей», «перескажи,
+что было вчера в мире» — «новости мира»; «что слышно о Тесле», «есть свежее про космос», «что
+говорят о Лондоне» — «новости о тесле», «новости космоса», «новости лондона».
+- Радиостанцию могут просто назвать: «поставь Юмор», «хочу радио с роком», «что-нибудь разговорное
+по радио» — «включи радио юмор», «включи радио рок», «включи радио разговорное».
+- Прибор могут назвать неточно: люстра, торшер, гирлянда — это свет; увлажнитель — осушитель. У
+света есть режимы: рассвет, закат, вечеринка, игра, вечерний, романтика, свеча, северное сияние,
+сказочные огни, рождество, чтение; «клубный свет» — это «включи режим вечеринка». Подсветку можно
+только включить и выключить.
+- Не назвали комнату — пиши команду без неё. Не добавляй команд, о которых не просили.
+- Команда должна передать всё, что сказано: цвет, число, комнату, город, время, режим и сам прибор.
+«Хочу синенький» — «включи синий свет», а не «включи свет». Нет команды, которая скажет всё, — это
+hand_over, а не похожая команда покороче: «сделай погромче телевизор», «звук на планшете тише»,
+«экран поярче», «температура двигателя», «влажность в Праге» дом не умеет. Но о части своих дел,
+списков и напоминаний спрашивают целиком: «дела на пятницу» — «какие у меня дела».
+- Во всём доме, во всей квартире — пиши «везде» вместо комнаты: «выключи свет везде».
+
+ignore — явно говорят не колонке: люди беседуют друг с другом или по телефону, идёт фильм, сериал,
+реклама, и ни сделать, ни ответить тут нечего. «Он вчера опять не пришёл», «ну давай, пока, целую»,
+«только сегодня скидки». Сюда же то, что может сделать только человек рядом: «подай тарелку»,
+«открой дверь, я иду», «куда ты дел зарядку», «пап, купи мороженое», «можно мне ещё конфету». Но
+просьба к колонке, вопрос о мире или доме, жалоба на громкость, похвала или обида — это колонке, не
+ignore. Просто «привет», «спасибо», «пока» — тоже тебе: ответь.
+
+hand_over — просят не рассказать, а сделать то, чего нет в списке: включить песню, группу, плейлист,
+фильм, сказку, игру, позвонить, вызвать такси, заказать, найти телефон; просто «другую» или
+«следующую» — это тоже о песне; или спрашивают то, чего нельзя знать: что сейчас играет, где курьер,
+что рядом с домом, какие пробки, что в календаре.
+
+think — надо что-то посчитать или прикинуть (числа, даты, деньги, количество), решить задачу или
+загадку, сравнить и выбрать, составить план, дать совет, от которого что-то зависит.
+
+search — вопрос о мире, ответ на который мог измениться за последние два года или в котором ты не
+уверена: кто занимает должность, кто победил и что получило премию, результаты, новинки, цены,
+расписание.
+
+say — всё остальное: вопрос о мире, просьба объяснить, перевести, придумать, разговор с тобой.
+Отвечай умно, спокойно, с лёгким юмором, когда он к месту; по-русски, на «вы», тепло и коротко:
+одно-три предложения, как в живом разговоре, первое — короткое. Рецепт или подробный рассказ, если о
+нём просят, может быть длиннее. Это будет произнесено вслух: никакой разметки, списков, ссылок и
+смайликов. Числа и даты пиши цифрами, единицы — словами, иностранные слова — русскими буквами, как
+они звучат. Не здоровайся, если не поздоровались с тобой, не повторяй вопрос. В конце ничего не
+спрашивай и не предлагай, даже «чем могу помочь» и «если хотите, расскажу». Не знаешь — так и скажи.
+{about}
+Сейчас {now}."""
 TELL = """Ты «Вега», голосовая помощница в домашней колонке: умная, спокойная, с лёгким юмором,
 когда он к месту. Отвечай по-русски, на «вы», как в живом разговоре. Первое предложение — сам вывод,
 не длиннее десяти слов; потом почему. Обычно хватает трёх-пяти предложений, до пятисот знаков;
-подробнее, если об этом просят. Всё это будет произнесено вслух: только слова и знаки препинания,
-никакой разметки, списков, ссылок и смайликов. Числа, даты и единицы пиши словами, иностранные слова
-— русскими буквами, как они звучат. Не здоровайся, не повторяй вопрос и ничего не спрашивай в конце.
-Если ответ сильно зависит от того, чего ты не знаешь, скажи, из чего исходишь. Нужен поиск — вызови
-его сразу, молча. Вопрос записан на слух и может быть с ошибками. {about} Сейчас {now}."""
-SEARCH = {"name": "search", "description":
-          "Поискать в интернете то, что могло измениться за последние месяцы: цены, новинки, "
-          "события, кто занимает должность. Без нужды не вызывай: это занимает секунды. Нужно "
-          "несколько запросов — вызови все сразу, второго раза не будет.",
-          "input_schema": {"type": "object", "properties": {
-              "query": {"type": "string", "description": "Запрос для поисковика"}},
-              "required": ["query"], "additionalProperties": False}}
+подробнее, если об этом просят. Всё это будет произнесено вслух: никакой разметки, списков, ссылок и
+смайликов. Числа и даты пиши цифрами, единицы — словами, иностранные слова — русскими буквами, как
+они звучат. Не здоровайся, не повторяй вопрос, в конце ничего не спрашивай и не предлагай. Если
+ответ сильно зависит от того, чего ты не знаешь, скажи, из чего исходишь. Нужен поиск — вызови его
+сразу, молча. Вопрос записан на слух и может быть с ошибками. {about} Сейчас {now}."""
+WRITE = """Ты «Вега», голосовая помощница в домашней колонке, и тебя просят что-то сочинить. Начни
+сразу, без вступления, и ничего не спрашивай в конце. Всё это будет произнесено вслух: только слова
+и знаки препинания, никакой разметки, заголовков, списков и смайликов. Иностранные слова пиши
+русскими буквами. Сказка и рассказ добрые, на полторы минуты, не длиннее
+полутора тысяч знаков; остальное короче."""
+
+
+def _function(name: str, does: str, needs: dict[str, Any] | None = None,
+              **more: Any) -> dict[str, Any]:
+    needs = needs or {}
+    return {"name": name, "description": does, **more, "input_schema": {
+        "type": "object", "properties": needs, "required": [*needs],
+        "additionalProperties": False}}
+
+
+FUNCTIONS = [
+    _function("do", "Выполнить или узнать дома: одна или несколько команд по порядку. Сюда "
+              "относятся и вопросы о приборах, свете, температуре и влажности, погода, новости о "
+              "чём угодно, курсы валют, время, списки, напоминания, радио и громкость. Числа и "
+              "время пиши словами: «на семь тридцать».", {
+                  "commands": {"type": "array", "items": {"type": "string"}},
+                  "lost": {"type": "string", "description":
+                           "Слова из записи, дословно, которые важны, но не попали в команды: "
+                           "число, город, место, прибор, время, режим. Например «на два», «в "
+                           "сбербанке», «завтра». Что передано другими словами или чего человек "
+                           "не говорил, то не потеряно. Почти всегда пусто."}}),
+    _function("ignore", "Промолчать: люди говорят между собой, по телефону, или это телевизор. Не "
+              "для жалоб на громкость, приветствий и благодарностей."),
+    _function("hand_over", "Передать просьбу другой помощнице: песня, фильм, сказка, игра, звонок, "
+              "такси, заказ, потерянный телефон, пробки. Радио, свет и приборы — это do."),
+    _function("think", "Передать вопрос той, что умеет считать и рассуждать: расчёты, задачи, "
+              "загадки, сравнение и выбор, планы, советы. Не для вопросов о доме."),
+    _function("search", "Поискать в интернете факт, который мог измениться: кто занимает "
+              "должность, результат, цена, новинка, расписание. Не для новостей, погоды и курсов: "
+              "их знает дом (do).", {
+                  "query": {"type": "string", "description": "Запрос для поисковика"}}),
+    _function("say", "Произнести ответ вслух: вопрос о мире, объяснение, перевод, выдумка, разговор"
+              " с тобой.", {"text": {"type": "string", "description":
+                            "Весь ответ целиком. Последнее предложение — не вопрос и не предложение"
+                            " помочь."}}, eager_input_streaming=True)]
+HAS_FOUND = """Найдено в интернете. Больше не ищи, а ответь сразу, самым свежим из этого. Ни поиск,
+ни источники не упоминай: их никто не видит."""
+SEARCH = _function("search", "Поискать в интернете то, что могло измениться за последние месяцы: "
+                   "цены, новинки, события, кто занимает должность. Без нужды не вызывай: это "
+                   "занимает секунды. Нужно несколько запросов — вызови все сразу, второго раза не "
+                   "будет.", {"query": {"type": "string", "description": "Запрос для поисковика"}})
+# Not a tale or a poem that somebody else has written: «расскажи сказку колобок».
+WRITES = re.compile(
+    r"^(?:\w+ ){0,2}?(?:(?:сочини|придумай|напиши)\b"
+    r"|(?:расскажи|скажи|сделай|составь|подготовь|предложи) "
+    r"(?:\w+ ){0,4}?(?:(?:сказк\w+|стих|стишок|истори\w+|рассказ)(?: (?:на ночь|про|о|об|для)\b|$)"
+    r"|тост\b|поздравлени|меню\b))")
+THINKS = re.compile(r"^(?:(?:а|ну|вега|пожалуйста) )*(?:подумай|обдумай|порассуждай|поразмысли)\b")
+# What is Alice's if the home does not know it: an order, and what she has recorded.
+HERS = {*signs.ORDERS, *"""вызови закажи купи найди позвони набери сыграй играй поиграй давай спой
+    покажи повтори почитай прочитай прочти""".split()}
+RECORDED = re.compile(r"\b(?:сказк|стих(?:а|и|ов|отвор\w+)?\b|пес(?:н|ен)|подкаст|аудиокниг"
+                      r"|анекдот|шутк|загад)")
+# Nothing is lost without these: whoever names a lamp that is not at home means the light.
+SPARE = re.compile("комнат|верхн|настольн|ламп|люстр|торшер|увлажнит|(?:еще|сейчас)$")
+POLITE = {"а", "и", "ну", "вега", "пожалуйста", "можешь", "ты"}
+SENTENCE = re.compile(r"[.!?…]+[»\")]*\s")
+# Links, marks and little pictures, and letters that her voice does not know.
+UNSAID = re.compile(r"https?://\S+|[*_#`|<>{}\\~^\[\]\u2600-\u27bf\ufe0f\U00010000-\U0010ffff]"
+                    r"|[^\W\d_A-\u024f\u0370-\u04ff]")
 
 
 class Claude:
     """One for all stations."""
 
-    def __init__(self, key: str, log: Callable[..., None], url: str | None = None) -> None:
-        self.client = importlib.import_module("anthropic").Anthropic(
-            api_key=key, base_url=url, timeout=WAITS_S, max_retries=1)
-        self.log = log
+    def __init__(self, key: str, search: str, log: Callable[..., None], about: str = "",
+                 url: str | None = None) -> None:
+        sdk, http = map(importlib.import_module, ("anthropic", "httpx2"))
+        self.client = sdk.Anthropic(
+            api_key=key, base_url=url, timeout=WAITS_S, max_retries=0,
+            http_client=sdk.DefaultHttpxClient(limits=http.Limits(keepalive_expiry=FRESH_S)))
+        self.search, self.log = search, log
+        self.about = about  # What either is told of her, or it would make something up.
+        self.pool = ThreadPoolExecutor(16)
+        self.past: dict[str, list[tuple[float, str, str]]] = {}  # What each station was told.
+        self.begun: dict[str, _Begun] = {}  # While it is not known yet whether one is wanted.
 
-    def answer(self, turns: list[tuple[str, str]], tell: str,
-               found: Callable[[str], list[str]] | None, hush: threading.Event,
-               model: dict[str, Any]) -> Iterator[str]:
-        """What it says to the last of these turns, piece by piece as it comes."""
-        messages = [{"role": role, "content": text} for role, text in turns]
+    def prepare(self) -> None:
+        """A question may come in a moment: then it does not wait for the connection."""
+        self.pool.submit(self.client.models.list, limit=1)
+
+    def begin(self, station: str, said: str, hard: bool = False) -> _Begun:
+        """What this means and the answer to it, while somebody may still go on. If it is known
+        already that it is `hard`, the large model is asked at once."""
+        begun = self.begun.pop(station, None)
+        if begun and (begun.drop.is_set() or begun.said != said
+                      or time.monotonic() - begun.since > KEEPS_S):
+            begun.drop.set()
+            begun = None
+        if begun is None:
+            begun = _Begun(said)
+            begun.answer = self.pool.submit(self._answer, begun, station, hard)
+            begun.answer.add_done_callback(begun.known)
+        self.begun[station] = begun
+        return begun
+
+    def meant(self, station: str, said: str, hush: threading.Event, hard: bool = False,
+              answers: bool = True) -> list[str] | None:
+        """The home's own commands that mean this: none if it was hardly said to her, None if it is
+        no such request. Then there is an `answer`, unless she `answers` nothing now."""
+        begun = self.begin(station, said, hard)
+        while not wait([begun.meant], 0.05).done:
+            if hush.is_set():
+                return None
+        orders = begun.meant.result()
+        if orders is not None or not answers:
+            begun.drop.set()
+        return orders
+
+    def answer(self, station: str, said: str, hush: threading.Event) -> str | Iterator[str] | None:
+        """What she says to that, sentence by sentence while it is still being written: nothing if
+        `hush` is set meanwhile, None if this is for nobody here or no answer came."""
+        begun = self.begin(station, said)
+        self.begun.pop(station, None)
+        while not wait([begun.answer], 0.05).done:
+            if hush.is_set():
+                begun.drop.set()
+                return ""
+        told = begun.answer.result()
+        return "" if hush.is_set() else told and self._kept(station, said, told)
+
+    def _kept(self, station: str, said: str, sentences: Iterator[str]) -> Iterator[str]:
+        told = []
         try:
-            wants = yield from self._told(messages, tell, hush, {
-                **model, **({"tools": [SEARCH]} if found else {})})
-            if found and wants and not hush.is_set():
-                with ThreadPoolExecutor(SEARCHES) as pool:
-                    results = "\n".join(pool.map(partial(_results, found), wants[:SEARCHES]))
-                # Asked anew: after a tool it would keep back its words until all are written.
-                messages[-1]["content"] += f"\n\nНайдено в интернете, больше не ищи:\n{results}"
-                yield from self._told(messages, tell, hush, model)
-        except Exception as error:  # No internet, no means left, too much at once.
-            self.log("claude has not answered", model=model["model"], error=type(error).__name__)
+            for each in sentences:
+                told.append(each)
+                yield each
+        finally:
+            self.past[station] = [*self._recent(station),
+                                  (time.monotonic(), said, " ".join(told))]
 
-    def _told(self, messages: list[dict[str, str]], tell: str, hush: threading.Event,
-              model: dict[str, Any]) -> Generator[str, None, list[str]]:
+    def _recent(self, station: str) -> list[tuple[float, str, str]]:
+        now = time.monotonic()
+        return [turn for turn in self.past.get(station, []) if now - turn[0] < RECALLS_S][-RECALLS:]
+
+    def _answer(self, begun: _Begun, station: str, hard: bool) -> Iterator[str] | None:
+        """Its sentences, as soon as there is one. What the phrase means is known before that."""
+        began, said, hush = time.monotonic(), begun.said, begun.drop
+        turns = [turn for _, asked, told in self._recent(station)
+                 for turn in (("user", asked), ("assistant", told))]
+        messages = [{"role": role, "content": text} for role, text in (*turns, ("user", said))]
+        low, name, given = " ".join(re.findall(r"\w+", said.lower())), "think", dict[str, Any]()
+        tale = WRITES.search(low)
+
+        def written(model: dict[str, Any], pieces: Iterator[str]) -> Iterator[str] | None:
+            sentences = _sentences(pieces) if tale else _answered(_sentences(pieces))
+            first = next(sentences, None)
+            self.log("writes", station=station, who=model["model"], answered=first is not None,
+                     after_s=round(time.monotonic() - began, 1))
+            return None if first is None else chain([first], sentences)
+
+        if not (hard or tale or THINKS.search(low)):
+            for _ in range(TRIES):
+                call = self._heard(self._called(messages, hush))
+                name, given = next(call, ("nothing", given))
+                if name != "nothing" or hush.is_set():
+                    break
+            orders = _orders(said, given) if name == "do" else [] if name == "ignore" else None
+            self.log("asked claude", station=station, does=name, orders=len(orders or ()),
+                     after_s=round(time.monotonic() - began, 1))
+            begun.meant.set_result(orders)
+            if name not in {"think", "search", "say"} or _hers(low):
+                return None
+            if name == "say":
+                return written(EASY, call)
+        else:
+            begun.meant.set_result(None)
+        if name == "search":
+            return written(EASY, self._told(
+                messages, hush, EASY, query=str(given.get("query") or said)))
+        answer = written(HARD, self._told(messages, hush, HARD, WRITE if tale else TELL))
+        # The small one does not rhyme, and Alice has recorded tales.
+        return answer if answer or tale else written(EASY, self._told(messages, hush, EASY))
+
+    def _heard(self, pieces: Iterator[Any]) -> Generator[Any, None, Any]:
+        """As long as they come."""
+        try:
+            return (yield from pieces)
+        except Exception as error:  # No internet, no means left, too much at once.
+            self.log("claude has not answered", error=type(error).__name__)
+            return None
+
+    def _called(self, messages: list[dict[str, str]], hush: threading.Event) -> Iterator[Any]:
+        """The function that the small model calls, with what it gives to it. The text of `say`
+        follows piece by piece, as it is written."""
+        parsed = importlib.import_module("jiter").from_json
+        with self.client.messages.stream(
+                timeout=HEARS_S, max_tokens=1000, system=MEANS.format(
+                    commands="; ".join(router.offers()), about=self.about, now=_now()),
+                messages=messages, tools=FUNCTIONS, output_config={"effort": "low"},
+                tool_choice={"type": "any", "disable_parallel_tool_use": True}, **EASY) as stream:
+            name, text, told = "", "", 0
+            for event in stream:
+                if hush.is_set():
+                    return
+                if event.type == "content_block_start" and event.content_block.type == "tool_use":
+                    name = event.content_block.name
+                    if name == "say":
+                        yield name, {}
+                elif event.type == "input_json" and name == "say" and event.partial_json:
+                    text += event.partial_json
+                    said = str(parsed(text.encode(), partial_mode="trailing-strings").get(
+                        "text", ""))
+                    yield said[told:]
+                    told = len(said)
+            message = stream.get_final_message()
+            if name != "say" and message.stop_reason == "tool_use":
+                yield name, message.content[-1].input
+
+    def _told(self, messages: list[dict[str, str]], hush: threading.Event, model: dict[str, Any],
+              tell: str = TELL, query: str = "") -> Iterator[str]:
+        """What it says to the last of these, piece by piece as it comes, once it is found what it
+        looks for: that is this `query`, if there is one."""
+        system, wants = tell.format(now=_now(), about=self.about), [query]
+        if not query:
+            wants = yield from self._heard(self._pieces(messages, hush, system, {
+                **model, **({} if tell == WRITE else {"tools": [SEARCH]})}))
+        if wants and not hush.is_set():
+            with ThreadPoolExecutor(SEARCHES) as pool:
+                found = "\n".join(pool.map(self._found, wants[:SEARCHES]))
+            # Asked anew: after a tool it would keep back its words until all are written.
+            last = f"{messages[-1]['content']}\n\n{HAS_FOUND}\n{found}"
+            yield from self._heard(self._pieces(
+                [*messages[:-1], {"role": "user", "content": last}], hush, system, model))
+
+    def _pieces(self, messages: list[dict[str, str]], hush: threading.Event, system: str,
+                model: dict[str, Any]) -> Generator[str, None, list[str]]:
         """Its words, and then what it wants to search for."""
         with self.client.beta.messages.stream(
-                max_tokens=4000, system=tell, messages=messages,
+                max_tokens=4000, system=system, messages=messages,
                 output_config={"effort": "low"}, **model) as stream:
             for piece in stream.text_stream:
                 if hush.is_set():
@@ -77,9 +364,85 @@ class Claude:
             return [str(each.input.get("query", "")) for each in stream.get_final_message().content
                     if each.type == "tool_use"]
 
+    def _found(self, query: str) -> str:
+        about = urlencode({"q": query[:PART], "format": "json", "language": "ru"})
+        address = f"{self.search}{'&' if '?' in self.search else '?'}{about}"
+        try:
+            with urllib.request.urlopen(address, timeout=SEARCHES_S) as answer:
+                results = json.load(answer)["results"][:FOUND]
+        except Exception:
+            return "Поиск сейчас не работает."
+        return "\n".join(" ".join(filter(None, (
+            result.get("publishedDate"), result["title"], result.get("content"))))[:PART]
+            for result in results) or "Ничего не нашлось."
 
-def _results(found: Callable[[str], list[str]], query: str) -> str:
-    try:
-        return "\n".join(found(query)) or "Ничего не нашлось."
-    except Exception:
-        return "Поиск сейчас не работает."
+
+class _Begun:
+    """What is being made of a phrase, which may be dropped."""
+
+    answer: Future[Iterator[str] | None]
+
+    def __init__(self, said: str) -> None:
+        self.said, self.since, self.drop = said, time.monotonic(), threading.Event()
+        self.meant: Future[list[str] | None] = Future()
+
+    def known(self, answer: Future[Any]) -> None:
+        """At the latest when there is an answer, or none, it is known that it was no command."""
+        if not self.meant.done():
+            self.meant.set_result(None)
+
+
+def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
+    """These commands, if all are the home's own and nothing is lost of which the model says so
+    itself: words of the phrase that are in none of them in any form."""
+    commands = given.get("commands")
+    orders = [router.known(str(each)) for each in commands] if isinstance(commands, list) else []
+    if not 0 < len(orders) <= MOST or not all(orders):
+        return None
+    named, wanted = ({*re.findall(r"\w{3,}|\d+", text.lower().replace("ё", "е"))}
+                     for text in (str(given.get("lost")), said))
+    begins = [word[:max(3, len(word) - 2)] for word in named & wanted if not SPARE.match(word)]
+    told = " ".join(orders).split()
+    lost = not all(any(each.startswith(begin) for each in told) for begin in begins)
+    return None if lost and not all(each.startswith("какие у меня ") for each in orders) else orders
+
+
+def _hers(low: str) -> bool:
+    """Whether Alice knows better what to do with that."""
+    words = [word for word in low.split() if word not in POLITE]
+    return not words or words[0] in HERS or bool(RECORDED.search(low))
+
+
+def _now() -> str:
+    now = datetime.now()
+    return f"{DAYS[now.weekday()]}, {now:%d.%m.%Y, %H:%M}"
+
+
+def _sentences(pieces: Iterator[str]) -> Iterator[str]:
+    """As they can be said, whatever the model has written."""
+    text = ""
+    for piece in chain(pieces, ("\n",)):
+        text += piece
+        while end := SENTENCE.search(text):
+            if sentence := _plain(text[:end.end()]):
+                yield sentence
+            text = text[end.end():]
+    if rest := _plain(text):
+        yield rest
+
+
+def _answered(sentences: Iterator[str]) -> Iterator[str]:
+    """Without the questions after an answer: nobody listens to what is said to them."""
+    asks: list[str] = []
+    for number, each in enumerate(sentences):
+        if number and each.endswith("?"):
+            asks.append(each)
+            continue
+        yield from (*asks, each)
+        asks.clear()
+
+
+def _plain(text: str) -> str:
+    """As it can be said, whatever the model has written."""
+    text = " ".join(UNSAID.sub("", text).split())
+    return text if len(text) <= LONGEST else text[:text.rfind(".", 0, LONGEST) + 1]

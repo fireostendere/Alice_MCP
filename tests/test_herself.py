@@ -33,12 +33,11 @@ def test_a_question_about_herself_is_known_from_any_other(topic: str, phrases: s
 
 
 def test_she_names_whoever_has_a_part_in_her_answers_and_nobody_else() -> None:
-    alone, all_of_them = (herself.facts(*[has] * 3) for has in (False, True))
-    for who, topics in {"Гугл": ("made", "works", "hears"), "Клод": ("made", "works"),
-                        "Антропик": ("hears",), "Яндекс": ("works", "yandex", "hears")}.items():
+    alone, all_of_them = (herself.facts(*[has] * 2) for has in (False, True))
+    for who, topics in {"Клод": ("made", "works"), "Яндекс": ("works", "yandex")}.items():
         assert all(who in all_of_them[topic] for topic in topics)
-    assert "Гуглу, Антропику или Яндексу." in all_of_them["hears"]
-    assert not any(who in " ".join(alone.values()) for who in ("Гугл", "Клод", "прошу", "уходят"))
+    assert "Антропику или Яндексу." in all_of_them["hears"]
+    assert not any(who in " ".join(alone.values()) for who in ("Клод", "прошу", "уходят"))
     for said in (*alone.values(), *all_of_them.values()):
         assert "Алис" not in said  # The station would think that somebody calls its own one.
         assert said.endswith(".") and ".." not in said and "  " not in said

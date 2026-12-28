@@ -116,7 +116,7 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --state /PRIVATE/satellite kitchen=10701 bedroom=10702
 ```
 
-`--ask-alice` and `--google` are choices of their own ([below](#what-nobody-at-home-can-answer)),
+`--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
 and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
@@ -638,16 +638,18 @@ home's own words, «включи свет в зале», and the home does it as
     the same way when it was asked again was left out. Add your own there.
   - A larger one, [Laya](https://huggingface.co/convaiinnovations/laya-multilingual), taught with the
     same phrases, was right as often, in 41–44 ms and with 650 MB, or less often in 15 ms with 8 bits.
-- **`--google`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. Its live model gets
-  the words and the list of commands, such as «включи свет в КОМНАТА», but no names of rooms or
-  devices, and may answer with commands of that list alone, up to four: for 50 of 54 phrases with the
-  right ones, after 0.3–0.45 s. If a number is lost there, or a colour or «везде» of the light, or if
-  «везде» was made up, the station's own Alice gets the words that were said.
-- **Whether it was said to her at all** another model of Google's is asked at the same time, for a
-  detector may take a television for her name. If hardly, «Вега» goes dark without a word. It takes
-  0.2–0.3 s, and knew 13 of 14 scraps of other talk; of 128 requests it took none for one, and of 60
-  more questions one, but 7 of some 40 remarks like «утюг выключили», which ask whether something is
-  on. So it has no say by day where the small model at home is sure of such a question.
+- **`--claude`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. Its small model
+  gets the words and the list of commands, such as «включи свет [в КОМНАТА]», but no names of rooms
+  or devices, and decides everything in one call: it names commands, keeps silent, answers, or leaves
+  the phrase to somebody else. What was meant was known after 0.82 s for half of 231 phrases made up
+  for this, and after 0.93 s for nine in ten.
+  - Only commands of that list are carried out, up to four. The model has to name the words that got
+    into none of them, too: «по москве», «в сбербанке», «только коридор». If there are any, or if a
+    number, a colour or «везде» is lost, or a room was made up, the station's own Alice gets the
+    words that were said.
+  - **Whether it was said to her at all** is a part of that, for a detector may take a television for
+    her name. If hardly, «Вега» goes dark without a word: so it did with 27 of 30 scraps of other
+    talk, but also with some remarks that ask whether something is on, like «принтер допечатал».
 - **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
   known at home, such as the time, the weather, timers and alarms. What the small model knows for a
   question is then not even sent.
@@ -657,17 +659,16 @@ home's own words, «включи свет в зале», and the home does it as
 ### What nobody at home can answer
 
 This program is asked first, then Home Assistant, then an encyclopedia at home, if there is one.
-With `--google` a question that none of them can answer, like «почему небо голубое» or «что
-посмотреть вечером», goes as text to Google's Gemini, and with `--claude` one that needs some
-thought, like «что выгоднее, кредит или вклад», to Anthropic's Claude. With `--ask-alice` the rest,
-like «включи мою волну» or «закажи такси», goes as text to the station's own Alice, whom nobody
-hears. The voice is always that of «Вега».
+With `--claude` a question that none of them can answer, like «почему небо голубое» or «что
+выгоднее, кредит или вклад», goes as text to Anthropic's Claude. With `--ask-alice` the rest, like
+«включи мою волну» or «закажи такси», goes as text to the station's own Alice, whom nobody hears.
+The voice is always that of «Вега».
 
 - **Asked about herself**, «на чём ты работаешь», «кто тебя сделал», «ты Яндекс» or «ты нас
-  подслушиваешь», she has four answers of her own (`herself.py`), of 7 to 12 s. They name Google,
+  подслушиваешь», she has four answers of her own (`herself.py`), of 7 to 12 s. They name
   Anthropic and Yandex only as far as this program was started with them. The models are told the
-  same: before that one of them had invented «a language model of its own, made for our stations»,
-  and told what is in the text, it still got the part about Yandex wrong in a third of its answers.
+  same: left to itself one had invented «a language model of its own, made for our stations», and
+  told what is in the text, it still got the part about Yandex wrong in a third of its answers.
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
@@ -682,57 +683,50 @@ hears. The voice is always that of «Вега».
   was said, and needs no account. If it cannot be reached, «Вега» names the one in the copy, with
   its month: «По данным октября 2026 года …». Of the holidays those of the world, of Russia and of
   Serbia are told (`HERE` in `today.py`).
-- **`--google http://localhost:8888/search`** needs `python -m pip install -e '.[realtime]'`, a
-  [key](https://aistudio.google.com/apikey) in `GEMINI_API_KEY` and a
-  [SearXNG](https://docs.searxng.org) that answers in JSON, whose address this is.
+- **`--claude http://localhost:8888/search`** needs `python -m pip install -e '.[claude]'`, a key of
+  the [Claude API](https://platform.claude.com/docs/en/api/overview) in `ANTHROPIC_API_KEY` and a
+  [SearXNG](https://docs.searxng.org) that answers in JSON, whose address this is. **Every phrase
+  that goes there is paid for.**
   - **Only words leave the home**: those that nobody there has understood, as the recognizer wrote
     them, with the questions and answers that this station had in the last three minutes, at most
     three. After a false call that may be a scrap of what people say to each other. No sound, no
     names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her name a
-    connection is opened, so Google can tell when she is called. What is searched for goes to the
-    engines behind the SearXNG. Without billing Google may use the words to improve its products and
-    let people read them; with billing it does not ([terms](https://ai.google.dev/gemini-api/terms)).
-  - **The model is `gemini-4-live`**, whose free tier had no limit a day in December 2026. It is made
-    to speak, but gives its answer as text if it is to call a function with it: all of it is there
-    after 0.3–0.6 s, while its own voice would take as long as the speech. For what may have changed
-    since it was trained it asks for a search; the eight best results go into a second talk with it,
-    1.0–2.5 s in all. It named the acting president of Serbia and the world champion of football of
-    that day, which a text model without a search did not.
+    connection is opened, so Anthropic can tell when she is called; without it an answer would come
+    0.12 s later. What is searched for goes to the engines behind the SearXNG. Anthropic does not
+    train its models with the words ([terms](https://www.anthropic.com/legal/commercial-terms)), but
+    keeps what is asked of Opus 5.6 for
+    [30 days](https://platform.claude.com/docs/en/models/opus-5-6/overview).
+  - **`claude-haiku-5-5` is asked once, and always has to call a function**: do, ignore, leave it to
+    Alice, think, search or say. Free to write a text, it thought aloud before a quarter of its
+    calls. The text of «say» is spoken sentence by sentence while it is being written: the first was
+    there after 0.86 s in half of 32 answers, after 1.04 s in nine of ten. Such a phrase costs a
+    twentieth of a US cent.
+  - **Sums in several steps, choices, advice, plans** and whatever begins with «подумай» go to
+    `claude-opus-5-6`, known for such by the small model at home or by that one. Half of 16 questions
+    made up for this had their first sentence after 1.2 s and all of it after 2.7 s, for 0.7 cents
+    each; all eight puzzles among them were solved. If that model declines, another one of
+    Anthropic's may answer in its place (`fallbacks`), and if nothing comes, the small one does.
+  - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from the
+    larger one, too, for 1.5 to 2 cents: the small one does not rhyme.
+  - **What may have changed** since they were trained is searched for: the first sentence is there
+    after 2.1–2.6 s. The small one gets twenty results at once. With eight it did not find out who
+    had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up
+    for this 16 were answered right; the price of oil or of a share, and what is on in the cinemas,
+    it said it did not know for sure.
+  - **Numbers it writes as digits**, if the voice can read them, as that of GigaEdge can: «в 1876
+    году», «2:1», «Людовик XIV». In words it had written «тысяча sixty четыре».
   - **An order is done at home or is Alice's**: whatever begins with «включи», «позвони», «закажи»
-    and the like, recorded tales, poems and songs, jokes and riddles, and a single word such as
-    «другую», unless it goes on from an answer. What the model takes for one it gives back after
-    0.3 s: «какие пробки», «где мой телефон».
-  - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from
-    `gemini-3.1-flash-lite`, and is told sentence by sentence while it is being written: the first
-    was there after 0.7–3.9 s. That is free 500 times a day; then Claude writes, or Alice is
-    asked.
+    and the like and is no command of the home, recorded tales, poems and songs, jokes and riddles.
+    What the model takes for one it gives back: «какие пробки», «где мой телефон», «другую».
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
-  - If it asks something itself, the reply needs no name.
-  - Without an answer within four seconds for a step, without the internet or with the quota used
-    up, Alice is asked as before, or «Вега» says that she did not understand.
-  - One time in four it begins to talk all the same. Then it is asked once more beside that, and the
-    first text counts. Tried on the mini PC with questions made up for it, without a station: all 47
-    plain ones but one were answered, half of them within 0.53 s and nine of ten within 1.3 s, and
-    19 of 20 that needed a search, within 0.9–2.5 s. What is not found is asked of Alice.
-  - The address may name engines: `…/search?engines=google+cse,yahoo,bing+news`. One of them alone
-    refused after some seventy searches in twenty minutes, and for three minutes each time; one
-    that hangs makes every answer wait for the SearXNG's own three seconds.
-- **`--claude`** needs `--google`, `python -m pip install -e '.[claude]'` and a key of the
-  [Claude API](https://platform.claude.com/docs/en/api/overview) in `ANTHROPIC_API_KEY`. **Every
-  answer is paid for.**
-  - Sums in several steps, choices, advice, plans and whatever begins with «подумай» go to
-    `claude-opus-5-6`, known for such by the small model at home or by Google's. Half of 16 questions
-    made up for this had their first sentence after 1.2 s and all of it after 2.7 s, for 0.7 US cents
-    each; all eight puzzles among them were solved. If that model declines, another one of
-    Anthropic's may answer in its place (`fallbacks`).
-  - `claude-haiku-5-5` answers if Google does not: the first sentence after 0.8 s, for a hundredth of
-    a cent. Tales and poems come from the larger one then: the small one does not rhyme.
-  - For fresh facts it searches with the same SearXNG, for up to four things at once; then the first
-    sentence is there after 2.5–4 s.
-  - It gets the words that Google would get. Anthropic does not train its models with them
-    ([terms](https://www.anthropic.com/legal/commercial-terms)), but keeps what is asked of Opus 5.6
-    for [30 days](https://platform.claude.com/docs/en/models/opus-5-6/overview).
+  - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
+    reply. A question that goes on from the answer needs her name.
+  - If there is no sign of an answer for 2.5 s, it is asked once more. Then, and without the
+    internet or means, Alice is asked, or «Вега» says that she did not understand. In some 1,600
+    calls made for these numbers, on the mini PC and without a station, that never happened.
+  - The address may name engines: `…/search?engines=yahoo,bing+news`. One that hangs makes every
+    answer wait for the SearXNG's own three seconds.
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
   somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
   on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station

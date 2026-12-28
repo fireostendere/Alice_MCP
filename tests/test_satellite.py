@@ -1644,7 +1644,7 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     for wrong in (sounds, ["--radio", "Russia"]):
         with pytest.raises(SystemExit):
             sat.main([*wrong, *common])
-    there = {"av", "websockets"}
+    there = {"av"}
     monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: name in there)
     ran: list[threading.Event] = []
     monkeypatch.setattr(sat.music.Library, "run", lambda library, closing: ran.append(closing))
@@ -1652,28 +1652,24 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     library = made[-1][-4]
     assert library is made[-2][-4] and library.stations.countries == ["RU", "RS"]
     assert library.files.folders == [Path("/m"), Path("/n")] and ran[0].is_set()
-    google = ["--google", "http://x/search", *common]
-    with pytest.raises(SystemExit):
-        sat.main(google)
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
-    assert sat.main(google) == 0 and made[-1][-3] is made[-2][-3]
-    assert (made[-1][-3].key, made[-1][-3].search) == ("synthetic", "http://x/search")
-    assert "GEMINI_API_KEY" not in sat.os.environ and made[-1][-3].thinker is None
-    assert "Гугл" not in about[0]["works"] and "Гугл" in about[-1]["works"]
-    assert "Клод" not in about[-1]["works"] and about[-1]["works"] in made[-1][-3].about
-    monkeypatch.setattr(sat.claude, "Claude", lambda key, log: key)
+    monkeypatch.setattr(sat.claude, "Claude", lambda *given: given)
     monkeypatch.setattr(sat.router, "Router", lambda folder: SimpleNamespace(
         folder=folder, meant=lambda said: None))
-    for wrong in (["--claude"], ["--night", "23"], ["--night", "9-9"], ["--night", "9-24"]):
-        monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+    asks = ["--claude", "http://x/search", *common]
+    for has in ((), ("anthropic",)):  # The library alone is not enough.
+        there.update(has)
         with pytest.raises(SystemExit):
-            sat.main([*wrong, *google])
-    there.add("anthropic")
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "another")
-    assert sat.main(["--claude", "--night", "23-9", "--router", "/r", *google]) == 0
-    assert made[-1][-3].thinker == "another" and "ANTHROPIC_API_KEY" not in sat.os.environ
-    assert "Клод" in about[-1]["works"]
+            sat.main(asks)
+    for wrong in ("23", "9-9", "9-24"):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic")
+        with pytest.raises(SystemExit):
+            sat.main(["--night", wrong, *asks])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic")
+    assert sat.main(["--night", "23-9", "--router", "/r", *asks]) == 0
+    key, search, _, told = made[-1][-3]
+    assert (key, search) == ("synthetic", "http://x/search") and made[-1][-3] is made[-2][-3]
+    assert "ANTHROPIC_API_KEY" not in sat.os.environ and about[-1]["works"] in told
+    assert "Клод" not in about[0]["works"] and "Клод" in about[-1]["works"]
     assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
 
 
@@ -2432,7 +2428,8 @@ def test_a_mini_3_pro_tells_what_its_climate_module_measures(
     age, device.taken = 4000, False  # The module was taken off: perhaps the hub knows.
     hub.send("transcript", {"text": "Какая температура в комнате?"})
     passed_on(device, hub, "Какая температура в комнате?", "В комнате 20 градусов")
-    assert len(room.played) == 1 and len(shown) == 1
+    room.speaks(2)  # The hub's own answer.
+    assert len(shown) == 1
     device.model = "station-mini3"  # That one has no such module.
     assert device.own("Какая температура в комнате?") is None
 
@@ -2651,82 +2648,55 @@ def test_a_question_of_alices_is_asked_here_and_she_gets_the_reply(
     assert room.mind[-1] == "again"
 
 
-class Google:
-    """gemini.Gemini's surface."""
+class Claude:
+    """claude.Claude's surface."""
 
-    def __init__(self, answers: dict[str, Any],
+    def __init__(self, answers: dict[str, list[str]],
                  orders: dict[str, list[str]] | None = None) -> None:
-        self.answers, self.asked, self.prepared = answers, list[str](), 0
-        self.orders, self.begun = orders or {}, list[str]()
-        self.hard, self.judged = list[str](), list[tuple[str, bool]]()
-        self.hers = list[str]()
+        self.answers, self.orders, self.prepared = answers, orders or {}, 0
+        self.begun, self.asked, self.hard = list[str](), list[str](), list[str]()
+        self.judged: list[tuple[str, bool]] = []
 
-    def prepare(self, *roles: str) -> None:
+    def prepare(self) -> None:
         self.prepared += 1
 
     def begin(self, station: str, said: str, hard: bool) -> None:
         self.begun.append(said)
         self.hard += [said] * hard
 
-    def meant(self, station: str, said: str, hush: Any, question: bool,
-              hers: bool) -> list[str] | None:
+    def meant(self, station: str, said: str, hush: Any, hard: bool,
+              answers: bool) -> list[str] | None:
         assert station == "kitchen" and hush is not None
-        self.judged.append((said, question))
-        self.hers += [said] * hers
+        self.judged.append((said, answers))
+        self.hard += [said] * hard
         return self.orders.get(said)
 
     def answer(self, station: str, said: str, hush: Any) -> Any:
         assert station == "kitchen" and hush is not None
         self.asked.append(said)
-        return self.answers.get(said)
+        return iter(self.answers[said]) if said in self.answers else None
 
 
-def test_google_is_asked_before_alice_and_goes_on_with_a_question_of_its_own(
-    room: Room, device: sat.Satellite, hub: Hub,
-) -> None:
-    device.google = google = Google({  # type: ignore[assignment]
-        "почему небо голубое": "Свет.", "загадай загадку": "Что это?", "лампочка": "Груша!"})
+def test_claude_is_asked_before_alice(room: Room, device: sat.Satellite, hub: Hub) -> None:
+    device.claude = claude = Claude({  # type: ignore[assignment]
+        "почему небо голубое": ["Свет.", "Он синий."]})
     device.refers, room.answers = True, {"какие пробки": "Их нет."}
-    heard, _ = listening(room, hub)
-
-    def is_over() -> None:
-        deadline = time.monotonic() + 5
-        while device.referring.locked() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert not device.referring.locked()
-        device.replying = False
-
-    with sounding(heard):
-        unknown(hub, "почему небо голубое")
-        room.speaks(1)
-        unknown(hub, "загадай загадку")
-        replies(hub, "лампочка")
-        room.speaks(3)
-        is_over()
-        assert len(room.played[-1][1]) == len("Груша!") * 320 and google.prepared == 1
-        unknown(hub, "загадай загадку")
-        replies(hub, "хватит")
-        is_over()
-        assert room.orders == []  # Alice has not been asked, and need not be told.
-        unknown(hub, "какие пробки")
-        room.speaks(5)
-        room.obeys(("kitchen", "какие пробки", "http://hub/webhook"))
-        is_over()
-        device.refer("какие у меня будильники", "Их нет.", device.hush)  # Only she may know.
-        assert room.orders.pop()[1] == "какие у меня будильники"
-    assert google.asked == ["почему небо голубое", "загадай загадку", "лампочка",
-                            "загадай загадку", "какие пробки"]
-    assert google.begun == ["почему небо голубое", "загадай загадку", "загадай загадку",
-                            "какие пробки"]
+    listening(room, hub)
+    unknown(hub, "почему небо голубое")
+    room.speaks(1)  # As it is written.
+    assert len(room.played[-1][1]) == len("Свет.Он синий.") * 320
+    assert device.script == {"свет", "он", "синий"} and room.orders == []
+    unknown(hub, "какие пробки")
+    room.speaks(2)
+    room.obeys(("kitchen", "какие пробки", "http://hub/webhook"))
+    device.refer("какие у меня будильники", "Их нет.", device.hush)  # Only she may know.
+    assert room.orders.pop()[1] == "какие у меня будильники"
+    assert claude.asked == ["почему небо голубое", "какие пробки"]
+    assert claude.judged == [(said, True) for said in claude.asked]
     device.refers = False
     device.refer("почему", "Не знаю.", device.hush, True)
-    room.speaks(6)
+    room.speaks(3)
     assert len(room.played[-1][1]) == len("Не знаю.") * 320
-    google.answers["придумай сказку"] = iter(["Жил ёж.", "И спал."])  # As it is written.
-    device.refer("придумай сказку", "Не знаю.", device.hush, True)
-    room.speaks(7)
-    assert len(room.played[-1][1]) == len("Жил ёж.И спал.") * 320
-    assert device.script == {"жил", "ёж", "и", "спал"}
 
 
 def test_what_is_said_in_other_words_is_done_by_the_home(
@@ -2739,7 +2709,7 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
         meant=lambda said: knows.get(said, ("nobody", 0.99)), seen={"в комн": ["light_on"]})
     device.refers, room.answers = True, {"вызови такси": "Едет.", "включи торшер": "Нет такого.",
                                          "сделай синеньким": "Синий так синий."}
-    device.google = google = Google({"почему темно": "Ночь."}, {  # type: ignore[assignment]
+    device.claude = claude = Claude({"почему темно": ["Ночь."]}, {  # type: ignore[assignment]
         "темно": ["включи свет", "тише"], "ой да ладно": [], "включи торшер": ["включи торшер"],
         "сделай синеньким": ["включи свет"], "темно в шкафу": ["включи торшер"]})
     listening(room, hub)
@@ -2754,11 +2724,11 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
     says("в зале темновато")
     passed_on(device, hub, "включи свет в зале", "Включён свет")
     room.speaks(1)
-    assert google.judged == google.begun == [] and room.orders == []  # Nobody else was asked.
+    assert not claude.judged and room.orders == []  # Nobody else was asked.
     says("вызови такси")
     room.speaks(2)
     room.obeys(("kitchen", "вызови такси", "http://hub/webhook"))
-    assert not google.judged
+    assert not claude.judged
     says("темно")
     passed_on(device, hub, "включи свет", "Включён свет")
     room.speaks(3)
@@ -2771,17 +2741,17 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
     device.mind.put("on")
     says("ой да ладно")
     deadline = time.monotonic() + 5
-    while len(google.judged) < 4 and time.monotonic() < deadline:
+    while len(claude.judged) < 4 and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert google.judged == [("темно", False), ("включи торшер", False), ("почему темно", True),
-                             ("ой да ладно", False)]
+    assert claude.judged == [
+        (said, True) for said in ("темно", "включи торшер", "почему темно", "ой да ладно")]
     time.sleep(0.2)
     assert len(room.played) == 5 and room.orders == [] and room.mind[-1] != "on"
-    assert google.asked == google.hard == ["почему темно"]
+    assert claude.asked == claude.hard == ["почему темно"]
     says("темно в шкафу")  # The small model has never heard of such a light.
     passed_on(device, hub, "включи торшер", "Включён торшер")
     room.speaks(6)
-    says("сделай синеньким")  # Google has lost what it was about, and Alice may know it.
+    says("сделай синеньким")  # Claude has lost what it was about, and Alice may know it.
     room.speaks(7)
     room.obeys(("kitchen", "сделай синеньким", "http://hub/webhook"))
     told = capfd.readouterr().err
@@ -2791,7 +2761,7 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
 def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
-    device.google = google = Google({})  # type: ignore[assignment]
+    device.claude = claude = Claude({})  # type: ignore[assignment]
     device.router = SimpleNamespace(meant=lambda said: {  # type: ignore[assignment]
         "почему темно": ("facts", 0.9), "почему темно и сыро": ("think", 0.9)}.get(
             said, ("light_on", 0.99)))
@@ -2801,18 +2771,18 @@ def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
 
     def begun(*phrases: str) -> None:
         deadline = time.monotonic() + 5
-        while len(google.begun) < len(phrases) and time.monotonic() < deadline:
+        while len(claude.begun) < len(phrases) and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert device.asking and google.begun == list(phrases)
+        assert device.asking and claude.begun == list(phrases)
 
     heard = called(room, hub, (300, 100), (700, 800), (400, 100))
     begun("почему темно")
     aloud(heard, (400, 900), (400, 100))
     begun("почему темно", "почему темно и сыро")
-    assert google.hard == ["почему темно и сыро"]
+    assert claude.hard == ["почему темно и сыро"]
     device.night = (0, 23) if datetime.now().hour < 23 else (23, 9)
     aloud(heard, (400, 800), (400, 100))
-    assert len(google.begun) == 2
+    assert len(claude.begun) == 2
 
 
 @pytest.mark.parametrize("hour, night", [(22, False), (23, True), (3, True), (9, False)])
@@ -2827,26 +2797,22 @@ def test_at_night_only_orders_are_worth_a_word(
     monkeypatch.setattr(sat, "datetime", Clock)
     device.night, device.refers = (23, 9), True
     room.answers = {"включи торшер": "Нет такого.", "вызови такси": "Куда едем?"}
-    device.google = google = Google({"почему темно": "Ночь."},  # type: ignore[assignment]
-                                    {"ля ля ля": [], "утюг выключили": [], "таймер не нужен": []})
-    names = {"вызови такси": "alice", "утюг выключили": "is_on", "таймер не нужен": "timer_off"}
+    device.claude = claude = Claude(  # type: ignore[assignment]
+        {"почему темно": ["Ночь."]}, {"ля ля ля": []})
     device.router = SimpleNamespace(  # type: ignore[assignment]
-        meant=lambda said: (names.get(said, "chat"), 0.9), seen={})
+        meant=lambda said: ("alice" if said == "вызови такси" else "chat", 0.9), seen={})
     device.mind.put("on")
     device.refer("почему темно", UNKNOWN, device.hush, True)
     if not night:
         room.speaks(1)
     time.sleep(0.2)
     assert room.mind[-1] != "on" and len(room.played) == (not night)
-    assert google.asked == google.begun == ["почему темно"] * (not night)
-    assert len(google.judged) == (not night)
-    device.refer("утюг выключили", UNKNOWN, device.hush, True)
-    device.refer("таймер не нужен", UNKNOWN, device.hush, True)
-    # By day the router alone may be sure that she is asked, but an order may be the television's.
-    assert google.hers == ["утюг выключили"] * (not night)
+    assert claude.asked == [said for said, _ in claude.judged] == ["почему темно"] * (not night)
     device.router = None
-    device.refer("ля ля ля", UNKNOWN, device.hush, True)  # Judged by Google at any hour.
-    device.refer("мне скучно", UNKNOWN, device.hush, True)
+    claude.judged.clear()
+    device.refer("ля ля ля", UNKNOWN, device.hush, True)  # Judged by Claude at any hour,
+    device.refer("мне скучно", UNKNOWN, device.hush, True)  # who need not write an answer then.
+    assert claude.judged == [("ля ля ля", not night), ("мне скучно", not night)]
     assert room.orders == [] if night else [
         order for _, order, _ in room.orders] == ["мне скучно"]
     room.orders.clear()
@@ -2856,15 +2822,15 @@ def test_at_night_only_orders_are_worth_a_word(
     assert device.further
 
 
-def test_a_connection_to_google_is_there_as_soon_as_she_is_called(
+def test_a_connection_to_claude_is_there_as_soon_as_she_is_called(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
-    device.google = google = Google({})  # type: ignore[assignment]
+    device.claude = claude = Claude({})  # type: ignore[assignment]
     room.fires, room.sounds = [1000], {1000: "вега"}
     heard, _ = listening(room, hub)
-    assert google.prepared == 0
+    assert claude.prepared == 0
     said(heard, (600, 100))
-    assert hub.read()[0] == "detection" and google.prepared == 1 and not google.asked
+    assert hub.read()[0] == "detection" and claude.prepared == 1 and not claude.asked
 
 
 def test_what_alice_answers_to_a_command_is_said_here_too(

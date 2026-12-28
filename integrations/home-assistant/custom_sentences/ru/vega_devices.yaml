@@ -27,6 +27,10 @@ intents:
   VegaVacuumPause:
     data:
       - sentences: ["(останови|приостанови) (пылесос|уборку)", "(поставь|ставь) (пылесос|уборку) на паузу"]
+  HassTurnOn:
+    data:
+      - sentences: ["<vega_set> (осушение|режим осушения)"]
+        slots: {name: "осушитель"}
   # Home Assistant itself has no Russian words for the mode of a dehumidifier.
   VegaDryMode:
     data:
@@ -36,4 +40,4 @@ intents:
           - "<vega_set> [режим] {vega_drying:mode}"
   VegaKnows:
     data:
-      - sentences: ["знаком ли тебе {name}"]  # And about the light in vega_light.yaml.
+      - sentences: ["знаком ли тебе {name}[ <vega_in>]"]  # And about the light in vega_light.yaml.

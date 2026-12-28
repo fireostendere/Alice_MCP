@@ -1,5 +1,5 @@
 {#- What an order about the light means for each lamp (packages/vega_light.yaml). -#}
-{%- from 'vega.jinja' import room -%}
+{%- from 'vega.jinja' import near, meant -%}
 
 {#- Yandex's lamps have these colours under their names among the effects, any other lamp gets this red, green and blue. -#}
 {%- set COLOURS = {'Красный': [255, 0, 0], 'Коралловый': [255, 100, 70], 'Оранжевый': [255, 120, 0], 'Желтый': [255, 200, 0],
@@ -27,14 +27,14 @@
 {%- endfor -%}
 {%- endmacro -%}
 
-{#- The lamps that are meant, as a JSON list: those of the room that is `said`, «спальне», or else those `here`. -#}
-{%- macro lamps(said, here) -%}
-{%- if said == 'everywhere' -%}
-{{- states.light | map(attribute='entity_id') | list | to_json -}}
-{%- else -%}
-{%- set id = room(said) if said else here -%}
-{{- (area_entities(id) | select('match', 'light\\.') | list if id else []) | to_json -}}
-{%- endif -%}
+{#- The lamps that are meant, as a JSON list: those of the room that is `said`, «спальне», or else those `here`. Of lamps with
+    the `name` also the only one in another room; `found` is what Home Assistant has for it if that is an alias. -#}
+{%- macro lamps(said, here, name='', found=[]) -%}
+{%- set ns = namespace(named=[]) -%}
+{%- for lamp in states.light if not name or lamp.name | lower == name | lower -%}
+{%- set ns.named = ns.named + [lamp.entity_id] -%}
+{%- endfor -%}
+{{- meant(ns.named or found, said, here) if name else near(ns.named, said, here) -}}
 {%- endmacro -%}
 
 {#- What they are told, as JSON: `orders` is [{"lamps": […], "data": {…}}, …], and `dark` are those to be lit meanwhile, for a

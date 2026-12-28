@@ -1,0 +1,58 @@
+{#- Air conditioners and heaters: which are meant, and what each of them is told (packages/vega_climate.yaml). -#}
+{%- from 'vega.jinja' import near, meant -%}
+
+{#- What one air conditioner is told, as a JSON list of actions; none if it cannot do that. It goes on in the mode in which it was
+    last, as with its own remote: Home Assistant's «turn on» would always heat. `degrees` are how warm it is to be, or how
+    much warmer or colder. -#}
+{%- macro air(id, do, mode, degrees, speed) -%}
+{%- set ns = namespace(orders=[]) -%}
+{%- set off = is_state(id, 'off') or is_state(id, 'unknown') -%}
+{%- set speeds = ['low', 'medium', 'high'] | select('in', state_attr(id, 'fan_modes') or []) | list -%}
+{%- set warmest, coldest = state_attr(id, 'max_temp') or 30, state_attr(id, 'min_temp') or 16 -%}
+{%- if do == 'off' -%}
+{%- set ns.orders = [['set_hvac_mode', {'hvac_mode': 'off'}]] -%}
+{%- elif do == 'set' -%}
+{%- set on = mode or ((state_attr('sensor.vega_climate', 'last') or {}).get(id) if off else states(id)) -%}
+{%- if on in (state_attr(id, 'hvac_modes') or []) and (not speed or speed in (state_attr(id, 'fan_modes') or [])) -%}
+{%- set ns.orders = ([['set_hvac_mode', {'hvac_mode': on}]] if off or mode or not (degrees or speed) else [])
+      + ([['set_temperature', {'temperature': [[degrees, coldest] | max, warmest] | min}]] if degrees else [])
+      + ([['set_fan_mode', {'fan_mode': speed}]] if speed else []) -%}
+{%- endif -%}
+{%- elif do in ('warmer', 'colder') and not off -%}
+{%- set degrees = (state_attr(id, 'temperature') or 23) + (degrees or 1) * (1 if do == 'warmer' else -1) -%}
+{%- set ns.orders = [['set_temperature', {'temperature': [[degrees, coldest] | max, warmest] | min}]] -%}
+{%- elif speeds and not off -%}
+{%- set now = state_attr(id, 'fan_mode') -%}
+{%- set at = (speeds.index(now) if now in speeds else 1) + (1 if do == 'stronger' else -1) -%}
+{%- set ns.orders = [['set_fan_mode', {'fan_mode': speeds[[[at, 0] | max, speeds | count - 1] | min]}]] -%}
+{%- endif -%}
+{%- set told = namespace(orders=[]) -%}
+{%- for action, data in ns.orders -%}
+{%- set told.orders = told.orders + [{'action': 'climate.' ~ action, 'thing': id, 'data': data}] -%}
+{%- endfor -%}
+{{- told.orders | to_json -}}
+{%- endmacro -%}
+
+{#- An order to the `thing` as JSON: `orders` are to be given one after the other, and `told` is the answer. «Отсутствует …» is
+    Home Assistant's own way to say that it has no such thing, so somebody else is asked. "air" is an air conditioner, "room"
+    whichever stands in this very room, for «двадцать два градуса» names none; "heater" is whatever is called so, and in a
+    room without one an air conditioner that heats. -#}
+{%- macro climate(thing, do, said, here, mode='', degrees=0, speed='') -%}
+{%- set ns = namespace(orders=[], heaters=[]) -%}
+{%- for one in states.switch | list + states.climate | list if one.name | lower is match('обогреват|радиатор|конвектор') -%}
+{%- set ns.heaters = ns.heaters + [one.entity_id] -%}
+{%- endfor -%}
+{%- set airs = states.climate | selectattr('attributes.hvac_modes', 'contains', 'cool') | map(attribute='entity_id') | list -%}
+{%- set warm = near(airs, said, here) | from_json -%}
+{%- set warm = warm | select('is_state', 'heat') | list if do == 'off' else warm -%}
+{%- set heats = thing == 'heater' and warm and not near(ns.heaters, said, here) | from_json -%}
+{%- set all = warm if heats or thing == 'room' else meant(airs if thing == 'air' else ns.heaters, said, here, do == 'off') | from_json -%}
+{%- set alive = all | reject('is_state', 'unavailable') | list -%}
+{%- for one in alive -%}
+{%- set ns.orders = ns.orders + (air(one, do, 'heat' if heats else mode, degrees, speed) | from_json if one in airs else
+      [{'action': 'homeassistant.turn_' ~ ('off' if do == 'off' else 'on'), 'thing': one, 'data': {}}]) -%}
+{%- endfor -%}
+{%- set called = 'обогреватель' if thing == 'heater' and not heats else 'кондиционер' -%}
+{{- {'orders': ns.orders, 'told': 'Отсутствует ' ~ called if not all else called | capitalize ~ ' не отвечает' if not alive else
+     'Выполнено' if ns.orders else 'Отсутствует такой режим'} | to_json -}}
+{%- endmacro -%}

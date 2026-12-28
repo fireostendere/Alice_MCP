@@ -626,6 +626,7 @@ home's own words, «включи свет в зале», and the home does it as
   - **A thing that is not at home means the nearest one that is.** Home Assistant has been asked for
     the words themselves before. So «включи торшер» is the light, «помой полы» the vacuum, «включи
     увлажнитель» the dehumidifier; as soon as there is a real one of that name, it is that one.
+    «Жарко» lets an air conditioner cool, even if it was heating when it was last on.
   - `scripts/router.py` makes it in a few minutes from a small BERT; its first lines say how. The
     phrases are in `scripts/router.txt`. A language model wrote them, and what it did not sort in
     the same way when it was asked again was left out. Add your own there.

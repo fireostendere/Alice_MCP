@@ -8,8 +8,8 @@ intent_script:
       - variables:
           told: >-
             {% from 'vega_light.jinja' import lamps, orders %}
-            {% set meant = targets.entities if name is defined else
-                 lamps(place | default(''), preferred_area_id | default('')) | from_json %}
+            {% set meant = lamps(place | default(''), preferred_area_id | default(''), name | default(''),
+                                 (targets | default({})).get('entities', [])) | from_json %}
             {{ orders(meant, do, colour | default(''), percent | default(0)) | from_json }}
       - parallel:
           - if: "{{ told.dark | count > 0 }}"
@@ -27,8 +27,8 @@ intent_script:
     speech:
       text: >-
         {% from 'vega_light.jinja' import lamps, orders, told %}
-        {% set meant = targets.entities if name is defined else
-             lamps(place | default(''), preferred_area_id | default('')) | from_json %}
+        {% set meant = lamps(place | default(''), preferred_area_id | default(''), name | default(''),
+                             (targets | default({})).get('entities', [])) | from_json %}
         {{ told(meant, place | default(''), do != 'mode' or (orders(meant, do, colour) | from_json).orders) }}
 
 # An order to a lamp in a cloud gets there some 0.2 s sooner if a connection is open already. So the lamps of a room are asked how

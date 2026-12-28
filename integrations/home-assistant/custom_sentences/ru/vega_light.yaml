@@ -101,7 +101,13 @@ intents:
           - "(<vega_on>|<vega_make>) [<vega_in>] {vega_mode:colour} (режим|свет|освещение) [<vega_in>]"
           - "<vega_on> {vega_scene:colour}"
         slots: {do: "mode"}
-      # A lamp by its name in Home Assistant, which itself knows «включи», «выключи» and «яркость … процентов» with it.
+      # A lamp by its name in Home Assistant, which itself knows «яркость … процентов» with it.
+      - sentences: ["<vega_on> [<vega_in>] {name} [<vega_in>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "on"}
+      - sentences: ["<vega_off> [<vega_in>] {name} [<vega_in>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "off"}
       - sentences: ["(<vega_on>|<vega_make>|хочу) {vega_colour:colour} {name}", "(<vega_on>|<vega_make>) [цвет] {name} [на] {vega_colour:colour} [цвет|цвета|цветом]"]
         requires_context: {domain: "light"}
         slots: {do: "colour"}

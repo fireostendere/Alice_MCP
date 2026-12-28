@@ -1,0 +1,123 @@
+# For custom_sentences/ru/. Air conditioners: on, off, how warm, in which mode and how strong; heaters: on and off. As with the light
+# it is the room that is named, or else the one where the device stands that has heard it. What is done is in
+# packages/vega_climate.yaml, and the rules that are not here are in vega_light.yaml and vega_devices.yaml.
+language: ru
+lists:
+  vega_air_mode:
+    values:
+      - {in: "(охлаждение|охлаждения|охлаждении|охлаждать|холод|прохладу)", out: "cool"}
+      - {in: "(обогрев|обогрева|обогреве|обогревать|нагрев|нагрева|нагреве|отопление|отопления|отоплении|тепло)", out: "heat"}
+      - {in: "(осушение|осушения|осушении|осушать|сушку|сушка|сушки|сушке)", out: "dry"}
+      - {in: "(вентиляция|вентиляции|вентиляцию|вентилятор|вентилятора|проветривание|проветривания|проветривании)", out: "fan_only"}
+      - {in: "(авто|автомат|автоматический|автоматическом|автоматического)", out: "auto"}
+  vega_air_speed:
+    values:
+      - {in: "(тих|бесшумн|ночн|минимальн|низк|слаб|перв)(ый|ий|ой|ом|ого|ую|ая)", out: "low"}
+      - {in: "минимум", out: "low"}
+      - {in: "(средн(ий|ем|его|юю|яя|ей)|втор(ой|ую|ая))", out: "medium"}
+      - {in: "(максимальн|высок|сильн|мощн|быстр)(ый|ий|ой|ом|ого|ую|ая)", out: "high"}
+      - {in: "(турбо|максимум|полную|трет(ий|ью|ья|ьей))", out: "high"}
+      - {in: "автоматическ(ую|ая|ой)", out: "auto"}
+expansion_rules:
+  vega_air: "(кондиционер|кондиционера|кондиционере|кондиционеру|кондей|кондея|сплит [систем(а|у|ы|е)])"
+  vega_airs: "[все] кондиционеры"
+  vega_heater: "(обогреватель|обогревателя|радиатор|конвектор)"
+  vega_heaters: "[все] (обогреватели|радиаторы|конвекторы)"
+  vega_start: "(<vega_on>|запусти)"
+  vega_adjust: "(<vega_set>|выстави|смени|поменяй|измени)"
+  vega_degrees: "{temperature:degrees} [градус|градуса|градусов|°]"
+  vega_more: "(прибавь|добавь|увеличь|подними|повысь)"
+  vega_less: "(убавь|уменьши|снизь|понизь|опусти)"
+  vega_warmer: "(теплее|потеплее|жарче|пожарче)"
+  vega_colder: "(холоднее|похолоднее|прохладнее|попрохладнее)"
+  vega_stronger: "(сильнее|посильнее|мощнее|помощнее|быстрее|побыстрее)"
+  vega_weaker: "(слабее|послабее|тише|потише|медленнее|помедленнее)"
+intents:
+  VegaClimate:
+    data:
+      - sentences: ["<vega_start> [<vega_in>] <vega_air> [<vega_in>]", "<vega_in> <vega_start> <vega_air>", "<vega_air> [<vega_in>] <vega_start>"]
+        slots: {do: "set", thing: "air"}
+      - sentences: ["<vega_start> <vega_airs>"]
+        slots: {do: "set", thing: "air", place: "everywhere"}
+      - sentences: ["(<vega_off>|останови) [<vega_in>] <vega_air> [<vega_in>]", "<vega_in> <vega_off> <vega_air>", "<vega_air> [<vega_in>] <vega_off>"]
+        slots: {do: "off", thing: "air"}
+      - sentences: ["(<vega_off>|останови) <vega_airs>"]
+        slots: {do: "off", thing: "air", place: "everywhere"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] <vega_air> [<vega_in>] [в|на] [режим|режиме] {vega_air_mode:mode} [режим|режиме] [<vega_in>] [[на|до] <vega_degrees>]"
+          - "[<vega_adjust>] [<vega_in>] <vega_air> [<vega_in>] [на] <vega_degrees> [в|на] [режим|режиме] {vega_air_mode:mode}"
+          - "[<vega_adjust>] [<vega_in>] [режим] {vega_air_mode:mode} [режим] [<vega_in>] (на|у) <vega_air> [<vega_in>] [[на|до] <vega_degrees>]"
+          - "[<vega_adjust>] [<vega_in>] <vega_air> [<vega_in>] [на|до] <vega_degrees> [<vega_in>]"
+          - "<vega_adjust> [<vega_in>] [температуру] [на|у] <vega_air> [<vega_in>] [температуру] [на|до] <vega_degrees> [<vega_in>]"
+          - "(<vega_more>|<vega_less>) [<vega_in>] температуру [на|у] <vega_air> [<vega_in>] до <vega_degrees> [<vega_in>]"
+          - "[<vega_adjust>] [<vega_in>] <vega_air> [<vega_in>] [в|на] {vega_air_speed:speed} [режим|режиме|скорость|скорости|обдув|мощность] [<vega_in>]"
+          - "[<vega_adjust>] [<vega_in>] {vega_air_speed:speed} (режим|скорость|обдув|мощность) [на|у] <vega_air> [<vega_in>]"
+          - "[<vega_adjust>] [<vega_in>] (скорость|мощность|обдув) [вентилятора|обдува] [на|у] <vega_air> [<vega_in>] [в|на] {vega_air_speed:speed} [скорость|мощность] [<vega_in>]"
+        slots: {do: "set", thing: "air"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] <vega_air> [<vega_in>] [<vega_bit>] [на <vega_degrees>] <vega_warmer> [на <vega_degrees>] [<vega_in>]"
+          - "<vega_more> [<vega_in>] [<vega_bit>] температуру [на|у] <vega_air> [<vega_in>] [на <vega_degrees>] [<vega_in>]"
+          - "<vega_adjust> [<vega_in>] температуру [на|у] <vega_air> [<vega_in>] [<vega_bit>] [на <vega_degrees>] (выше|повыше) [на <vega_degrees>] [<vega_in>]"
+        slots: {do: "warmer", thing: "air"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] <vega_air> [<vega_in>] [<vega_bit>] [на <vega_degrees>] <vega_colder> [на <vega_degrees>] [<vega_in>]"
+          - "<vega_less> [<vega_in>] [<vega_bit>] температуру [на|у] <vega_air> [<vega_in>] [на <vega_degrees>] [<vega_in>]"
+          - "<vega_adjust> [<vega_in>] температуру [на|у] <vega_air> [<vega_in>] [<vega_bit>] [на <vega_degrees>] (ниже|пониже) [на <vega_degrees>] [<vega_in>]"
+        slots: {do: "colder", thing: "air"}
+      - sentences:
+          - "[<vega_adjust>|пусть] [<vega_in>] [обдув|вентилятор] <vega_air> [<vega_in>] [[пусть] (дует|работает)] [<vega_bit>] <vega_stronger> [<vega_in>]"
+          - "<vega_more> [<vega_in>] (скорость [вентилятора|обдува]|мощность|обдув) [на|у] <vega_air> [<vega_in>]"
+        slots: {do: "stronger", thing: "air"}
+      - sentences:
+          - "[<vega_adjust>|пусть] [<vega_in>] [обдув|вентилятор] <vega_air> [<vega_in>] [[пусть] (дует|работает)] [<vega_bit>] <vega_weaker> [<vega_in>]"
+          - "<vega_less> [<vega_in>] (скорость [вентилятора|обдува]|мощность|обдув) [на|у] <vega_air> [<vega_in>]"
+          - "<vega_air> [<vega_in>] (дует [слишком|очень|так] сильно|[слишком|очень|так] сильно дует)"
+        slots: {do: "weaker", thing: "air"}
+      # Without its name only the one in this very room is meant.
+      - sentences:
+          - "<vega_adjust> [<vega_in>] [режим] {vega_air_mode:mode} [<vega_in>] (на|до) <vega_degrees> [<vega_in>]"
+          - "[<vega_adjust>] температур(а|у) [<vega_in>] [на|до] <vega_degrees> [<vega_in>]"
+          - "(<vega_more>|<vega_less>) [<vega_in>] температуру [<vega_in>] до <vega_degrees> [<vega_in>]"
+          - "(<vega_adjust> [чтобы было]|пусть будет) [<vega_in>] [на] {temperature:degrees} (градус|градуса|градусов) [<vega_in>]"
+          - "[<vega_adjust>] [<vega_in>] (скорость|мощность|обдув) [вентилятора|обдува] [<vega_in>] [в|на] {vega_air_speed:speed} [скорость|мощность] [<vega_in>]"
+          - "[<vega_adjust>] [<vega_in>] {vega_air_speed:speed} (скорость вентилятора|обдув) [<vega_in>]"
+        slots: {do: "set", thing: "room"}
+      - sentences: ["<vega_adjust> [<vega_in>] охлаждение [<vega_in>]", "[<vega_adjust>] [<vega_in>] режим охлаждения [<vega_in>]"]
+        slots: {do: "set", thing: "room", mode: "cool"}
+      - sentences: ["[<vega_adjust>] [<vega_in>] режим (обогрева|нагрева|отопления) [<vega_in>]"]
+        slots: {do: "set", thing: "room", mode: "heat"}
+      - sentences: ["<vega_adjust> [<vega_in>] вентиляцию [<vega_in>]", "[<vega_adjust>] [<vega_in>] режим (вентиляции|проветривания) [<vega_in>]"]
+        slots: {do: "set", thing: "room", mode: "fan_only"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] [воздух] [<vega_in>] [<vega_bit>] [на <vega_degrees>] <vega_warmer> [на <vega_degrees>] [<vega_in>]"
+          - "<vega_more> [<vega_in>] [<vega_bit>] (температуру|тепла) [<vega_in>] [на <vega_degrees>] [<vega_in>]"
+          - "<vega_adjust> [<vega_in>] температуру [<vega_in>] [<vega_bit>] [на <vega_degrees>] (выше|повыше) [на <vega_degrees>] [<vega_in>]"
+        slots: {do: "warmer", thing: "room"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] [воздух] [<vega_in>] [<vega_bit>] [на <vega_degrees>] <vega_colder> [на <vega_degrees>] [<vega_in>]"
+          - "<vega_less> [<vega_in>] [<vega_bit>] температуру [<vega_in>] [на <vega_degrees>] [<vega_in>]"
+          - "<vega_adjust> [<vega_in>] температуру [<vega_in>] [<vega_bit>] [на <vega_degrees>] (ниже|пониже) [на <vega_degrees>] [<vega_in>]"
+        slots: {do: "colder", thing: "room"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] (обдув|вентилятор) [<vega_in>] [<vega_bit>] <vega_stronger> [<vega_in>]"
+          - "<vega_more> [<vega_in>] (скорость вентилятора|обдув) [<vega_in>]"
+        slots: {do: "stronger", thing: "room"}
+      - sentences:
+          - "[<vega_adjust>] [<vega_in>] (обдув|вентилятор) [<vega_in>] [<vega_bit>] <vega_weaker> [<vega_in>]"
+          - "<vega_less> [<vega_in>] (скорость вентилятора|обдув) [<vega_in>]"
+          - "[<vega_in>] (дует [слишком|очень|так] сильно|[слишком|очень|так] сильно дует)"
+        slots: {do: "weaker", thing: "room"}
+      - sentences: ["<vega_start> [<vega_in>] <vega_heater> [<vega_in>]", "<vega_in> <vega_start> <vega_heater>", "<vega_heater> [<vega_in>] <vega_start>"]
+        slots: {do: "set", thing: "heater"}
+      - sentences: ["<vega_start> <vega_heaters>"]
+        slots: {do: "set", thing: "heater", place: "everywhere"}
+      - sentences: ["(<vega_off>|останови) [<vega_in>] <vega_heater> [<vega_in>]", "<vega_in> <vega_off> <vega_heater>", "<vega_heater> [<vega_in>] <vega_off>"]
+        slots: {do: "off", thing: "heater"}
+      - sentences: ["(<vega_off>|останови) <vega_heaters>"]
+        slots: {do: "off", thing: "heater", place: "everywhere"}
+  VegaKnows:  # Its answer is in packages/vega_devices.yaml.
+    data:
+      - sentences: ["знаком ли тебе <vega_air>[ <vega_in>][ [в|на] [режим|режиме] {vega_air_mode:mode}][ на <vega_degrees>]"]
+        slots: {thing: "air"}
+      - sentences: ["знаком ли тебе <vega_heater>[ <vega_in>]"]
+        slots: {thing: "heater"}

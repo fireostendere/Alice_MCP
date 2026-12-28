@@ -56,6 +56,13 @@ NOW = datetime(2026, 12, 28, 15, 0)  # A Monday.
     ("buy_add", "кончилось молоко", None),  # Nothing here tells what it is that is missing.
     ("pc_off", "компьютер надоел", None),  # That would be a loss if it was wrong.
     ("pc_off", "выключи компьютер", "выключи компьютер"),  # But this can mean nothing else.
+    # It may have been heating when it was last on.
+    ("cool_on", "что-то жарко стало", "включи кондиционер на охлаждение"),
+    ("cool_on", "в спальне душно", "включи кондиционер на охлаждение в спальне"),
+    ("cool_on", "вруби кондей", "включи кондиционер"),
+    ("cool_on", "жарко в зале и в спальне", None),
+    ("cool_off", "выруби кондей в зале", "выключи кондиционер в зале"),
+    ("heat_off", "глуши батарею в спальне", "выключи обогреватель в спальне"),
     # Whoever has such a thing knows what more is wanted of it.
     ("cool_on", "кондей на двадцать два градуса", "кондей на двадцать два градуса"),
     ("heat_on", "включи обогреватель на минимум", "включи обогреватель на минимум"),
@@ -75,7 +82,7 @@ def test_a_command_is_said_as_the_home_knows_it(name: str, said: str, order: str
 def test_a_device_in_some_room_is_left_to_who_knows_where_it_is() -> None:
     seen = {"увлажн": ["dry_on", "dry_off"], "конде": ["cool_on"], "в комн": ["dry_on"]}
     for name, said, order in (
-            ("cool_on", "включи-ка кондей в спальне", "включи ка кондей в спальне"),
+            ("cool_on", "включи-ка кондей в спальне", "включи кондиционер в спальне"),
             ("dry_off", "увлажнитель в зале выключи", "осушитель в зале выключи"),
             ("dry_on", "а запусти увлажнитель в комнате", "включи осушитель"),
             ("dry_on", "увлажнитель через час", None)):  # Somebody has to put that in order.
@@ -122,13 +129,20 @@ def test_what_somebody_else_has_understood_has_the_same_details() -> None:
 def test_nothing_but_what_was_offered_is_a_command() -> None:
     offers = router.offers()
     assert {"включи свет в КОМНАТА", "включи КАКОЙ свет в КОМНАТА",
-            "включи режим КАКОЙ"} < {*offers}
+            "включи режим КАКОЙ", "включи кондиционер на охлаждение в КОМНАТА"} < {*offers}
     assert "{" not in "".join(offers) and "везде" not in "".join(offers)  # Google adds it.
     for command in ("Включи свет.", "через час выключи свет", "громкость пять", "новости США"):
         assert router.known(command) == command.lower().rstrip(".")
     assert router.known("Сколько будет сто долларов в динарах?")
     for room in ("в комнате", "в", "в везде"):  # A blank that Google has filled with nothing.
         assert router.known("включи свет " + room) == "включи свет"
+    # The room in whatever form it was written, but the text of a reminder as it is.
+    for command, heard in (("включи обогреватель в зал", "включи обогреватель в зале"),
+                           ("какая температура в кухня", "какая температура на кухне"),
+                           ("включи красный свет в кабинете", "включи красный свет в кабинете"),
+                           ("напомни завтра купить шторы в детскую",
+                            "напомни завтра купить шторы в детскую")):
+        assert router.known(command) == heard
     for command in ("", "позвони маме", "сотри все файлы", "не включи свет", "напомни КОГДА ЧТО",
                     "сколько будет сто тысяч под восемнадцать процентов через два года"):
         assert router.known(command) == ""

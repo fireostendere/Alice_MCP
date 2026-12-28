@@ -36,6 +36,9 @@ START = re.compile(
     r"|когда)\b", re.IGNORECASE)
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
+# How something is to work, which does not matter to who switches it off: «на охлаждение».
+_HOW = (rf" на (?:(?:{moments.COUNT}) (?:градус|процент)\w*|\w+ режим\w*|(?:охлажд|обогрев|нагрев"
+        r"|тепл|холод|осушен|сушк|вентил|проветр|макс|мин|полную)\w*)")
 LONGEST = 4  # Words of a second thing without a verb of its own: «и телевизор на кухне».
 
 
@@ -63,7 +66,7 @@ def parts(phrase: str) -> list[str]:
     if (verb in DO and re.search(r"\bна\b", said) and not re.search(r"\bчерез\b", said)
             and not OTHER.search(said) and (length := moments.duration(said)) is not None):
         seconds, now = length
-        thing = re.sub(rf" на (?:{moments.COUNT}) (?:градус|процент)\w*", "", now.partition(" ")[2])
+        thing = re.sub(_HOW, "", now.partition(" ")[2])
         if thing and _moment(now, datetime.now())[1] is None:
             return [now, f"{DO[verb][1]} {thing} через {moments.length(seconds)}"]
     return []

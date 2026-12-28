@@ -22,6 +22,7 @@ among them. No account, no key.
 | «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
+| «включи кондиционер», «кондиционер на двадцать два градуса», «включи кондиционер на охлаждение», «сделай кондиционер теплее», «тихий режим кондиционера», «выключи обогреватель в спальне» | the air conditioners and heaters in that area, or the only one that answers | `vega_climate.yaml` |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
 | «включи режим сушки белья», «поставь осушитель в автоматический режим» | a dehumidifier that has such a mode | the same |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
@@ -64,6 +65,13 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
   «везде», a station's program asks Alice, too. An automation asks the lamps of the room how they are
   as soon as somebody calls the station there: one that is reached through a cloud then hears its
   order some 0.2 s sooner.
+- **Air conditioners and heaters.** «Включи кондиционер» lets it go on in the mode in which it was
+  last; `sensor.vega_climate` has seen that. Home Assistant's own «turn on» would always heat, so do
+  not expose `climate` entities to the voice: these sentences do without. A heater is a switch or a
+  `climate` entity whose name begins with «Обогреватель», «Радиатор» or «Конвектор»; in a room without
+  one an air conditioner heats. What names no device, as «двадцать два градуса» or «сделай потеплее»,
+  means the air conditioner in this very room. Which is off the network is said to be: «Кондиционер не
+  отвечает».
 - **Rooms.** A sensor counts if its class is temperature or humidity and it, or its device, is in
   an area; areas whose names begin like «Улица», «Двор» or «Балкон» are not rooms.
 - **News.** A topic is one `feed_url` in `vega_news.yaml`. A new topic also needs its name in the
@@ -91,4 +99,6 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
 **Status 2026-12-24, Home Assistant 2026.12.3:** about a hundred phrases given as text are
 understood; answers with live data came within 0.07 s, the first news within 0.4 s, and stayed the
 same while five sources were marked unavailable. Synthetic recordings of nine questions woke the
-stations' program and were answered. Nobody has asked for them aloud on a station yet.
+stations' program and were answered. Nobody has asked for them aloud on a station yet. What is
+told to air conditioners and heaters has only been rendered (2026-12-28): no such device has been
+given an order yet.

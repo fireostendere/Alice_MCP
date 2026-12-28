@@ -48,8 +48,11 @@ COMMANDS = {
     "rate": "курс {coin}", "convert": "сколько будет {money}", "louder": "громче",
     "quieter": "тише", "pause": "пауза", "resume": "продолжи", "radio": "включи радио {what}",
     "radio_other": "другое радио", "sleep": "выключи музыку через {length}"}
+# «Жарко» wants it to cool, whatever it did when it was last on.
+COOLS, _AIR = "включи кондиционер на охлаждение {room}", re.compile(r"\b(?:кондиц|конде|сплит)")
 # And what is asked for only by those who know more.
-MORE_COMMANDS = ("включи свет {room}", "включи режим {mode}",
+MORE_COMMANDS = ("включи свет {room}", "включи режим {mode}", COOLS,
+                 "включи кондиционер на обогрев {room}",
                  "сделай свет теплее {room}", "сделай свет холоднее {room}",
                  "включи {what} {room}", "выключи {what} {room}", "включи подсветку",
                  "осушитель на {number} процентов", "выключи подсветку", "открой шторы {room}",
@@ -78,6 +81,8 @@ ROOMS = {"спальн": "в спальне", "кухн": "на кухне", "з
          "коридор": "в коридоре", "прихож": "в прихожей", "туалет": "в туалете",
          "балкон": "на балконе"}
 _ROOM = re.compile(rf"\b(?!зал(?!(?:[аеу]|ом)?\b))({'|'.join(ROOMS)})\w{{0,3}}\b")  # Not «залей».
+_IN_ROOM = re.compile(r"^((?:включи|выключи|сделай|открой|закрой|какая) .+) (?:в|на) "
+                      rf"{_ROOM.pattern}$")
 DAYS = {"послезавтра": "послезавтра", "завтра": "завтра", "выходн": "на выходных",
         **{day[:-1]: ("во " if day == "вторник" else "в ") + day for day in moments.DAYS}}
 _DAY = re.compile(rf"\b({'|'.join(DAYS)})\w{{0,3}}\b")
@@ -175,6 +180,7 @@ def offers() -> list[str]:
 def known(command: str) -> str:
     """This command as the home hears it, nothing if it is none of them or lacks something."""
     said = re.sub(r" в(?: комнате| везде)?$", "", " ".join(_words(command)))
+    said = _IN_ROOM.sub(lambda room: f"{room[1]} {ROOMS[room[2]]}", said)
     return said if _KNOWN.fullmatch(said) and "выключи все" not in said and (
         not _BLANK.search(command)) else ""
 
@@ -186,13 +192,13 @@ def phrase(name: str, said: str, now: datetime,
     said = _LEADS.sub("", " ".join(_words(said)))
     if name == "all_off":
         return said  # In the very words: it is Alice's, and may be meant for the lamps alone.
-    form = COMMANDS.get(name)
+    form = COOLS if name == "cool_on" and not _AIR.search(said) else COMMANDS.get(name)
     if form is None or MORE.search(said) or name != "night_on" and NAMED.search(said):
         return None
     wanted = set(re.findall(r"\{(\w+)\}", form))
     if (_LEVEL.search(said) and not wanted & {"length", "moment", "money"}
             or seen is not None and any(name not in seen.get(each, ()) for each in named(said))
-            or name in DEVICES and _ROOM.search(said)):
+            or name in DEVICES and "room" not in wanted and _ROOM.search(said)):
         # There is no such thing at home, or the hub would have known it: the other one is meant.
         said = said.replace("увлажнител", "осушител")
         return (_DRIES.sub("", said) if name == "dry_on" else said) if name in DEVICES else None

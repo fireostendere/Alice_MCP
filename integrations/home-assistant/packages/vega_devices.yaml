@@ -32,5 +32,8 @@ intent_script:
     speech:
       text: >-
         {% from 'vega_light.jinja' import lamps %}
-        {% set lights = lamps(place | default(''), preferred_area_id | default('')) | from_json | reject('is_state', 'unavailable') | list %}
-        {{ 'Да' if name is defined or lights and place | default('') != 'everywhere' else 'Отсутствует объект' }}
+        {% from 'vega_climate.jinja' import climate %}
+        {% set said, here = place | default(''), preferred_area_id | default('') %}
+        {% set known = (climate(thing, 'set' if mode is defined else 'off', said, here, mode | default('')) | from_json).orders if thing is defined else
+             lamps(said, here) | from_json | reject('is_state', 'unavailable') | list if said != 'everywhere' else [] %}
+        {{ 'Да' if name is defined or known else 'Отсутствует объект' }}

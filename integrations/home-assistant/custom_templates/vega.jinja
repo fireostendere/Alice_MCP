@@ -260,6 +260,21 @@
 {%- endfor -%}
 {%- endmacro -%}
 
+{#- Which of `all`, a list of ids, are in the room that is `said`, «спальне», or else `here`; as a JSON list. -#}
+{%- macro near(all, said, here) -%}
+{%- set id = room(said) if said else here -%}
+{{- (all if said == 'everywhere' else all | select('in', area_entities(id)) | list if id else []) | to_json -}}
+{%- endmacro -%}
+
+{#- The same, but if no room is said and there is none here, the only one at home that answers; for `off` the only one that
+    is on. -#}
+{%- macro meant(all, said, here, off=false) -%}
+{%- set some = near(all, said, here) | from_json -%}
+{%- set alive = all | reject('is_state', 'unavailable') | list -%}
+{%- set on = alive | reject('is_state', 'off') | list if off else [] -%}
+{{- (some if some or said else on if on | count == 1 else alive if alive | count == 1 else [] if alive else all) | to_json -}}
+{%- endmacro -%}
+
 {#- What the sensors in the rooms measure. kind: temperature or humidity; at and said: the room in
     the words of whoever asks, «в» and «спальне»; without them it is every room. -#}
 {%- macro inside(kind, at='', said='') -%}

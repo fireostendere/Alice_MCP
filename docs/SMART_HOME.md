@@ -13,6 +13,7 @@ A terminal works in two directions, and both go through MCP:
 |---|---|---|
 | Home → room | Home Assistant's MCP **client** calls this server over HTTP | Assist or an automation speaks, plays a registered sound, shows an LED effect, changes volume on any configured station |
 | Room → home | The voice answer agent calls Home Assistant's MCP **server** | «Компьютер, включи свет / какая погода / включи музыку» runs Home Assistant's Assist tools; the answer is spoken on the station that heard it |
+| Both | Each station is a voice satellite of its own ([below](#every-station-as-a-home-assistant-device)) | «Вега, …» goes to Home Assistant's own Assist pipeline; answers, announcements and timers sound on that station. Volume, playback words and alarms [work without the internet](#what-vega-does-without-the-internet) |
 | Room → home | The wake listener POSTs its events to a Home Assistant webhook | Automations triggered by the stock offline phrases, a finished exchange or the listener state |
 
 ## Home → room: the HTTP transport
@@ -89,6 +90,760 @@ scenarios on the Mini 1. Only the send is confirmed. It needs the current
 `quasar_client` build ([CONTROLS.md](CONTROLS.md#quasar-client-build)) and is not
 live-accepted. Room speech cannot request it: by voice, say «Алиса, …» to the stock
 assistant, which this project keeps enabled.
+
+## Every station as a Home Assistant device
+
+**Status 2026-12-24: runs beside the owner's Home Assistant 2026.12.3, where a Mini 1, a
+Mini 3 and a Mini 3 Pro are three devices; the name has woken all three in their rooms, and all
+three have answered.** An earlier Home Assistant 2026.10.4 with synthetic stations recognized
+three spoken phrases word for word, the answer, an announcement and a finished timer reached the
+right station, and of two stations hearing one phrase only one answered.
+
+`satellite.py` gives every station one [Wyoming](https://github.com/OHF-Voice/wyoming)
+port. It runs beside the MCP server, on the host where Home Assistant runs:
+
+```sh
+# The private file exports ALICE_HUB_COMMANDS, the webhook described below.
+. /PRIVATE/hub.env
+ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
+  python -m alice_mcp.satellite --client /PRIVATE/io-channel-levels-armhf \
+  --player /PRIVATE/voice-player-armhf --lights /PRIVATE/voice-lights-armhf \
+  --mww /PRIVATE/mww-detect-vega \
+  --recognizer http://localhost:10306/v1/audio/transcriptions \
+  --judge /PRIVATE/vega.onnx \
+  --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
+  --ring /PRIVATE/timer.wav --signs /PRIVATE/turn-on.wav /PRIVATE/turn-off.wav \
+  --state /PRIVATE/satellite kitchen=10701 bedroom=10702
+```
+
+`--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
+and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
+
+`--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
+loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
+
+```sh
+zig cc -target arm-linux-gnueabihf.2.23 -std=c11 -O2 -Wall -Wextra -Werror -Wconversion \
+  -Wshadow -Wstrict-prototypes -s src/alice_mcp/native/voice_player.c -ldl -lm \
+  -o /PRIVATE/voice-player-armhf
+```
+
+`--lights` is for a Mini 3 and a Mini 3 Pro, which show with it
+[all that stock Alice shows](#what-a-mini-3-and-a-mini-3-pro-show). It is built in the same way
+from `voice_lights.c`, without `-ldl -lm`, and pinned as `LIGHTS_SHA256` in `voice_lights.py`. The
+animations of the display are packed so that only Python 3.14 can read them; an older one leaves
+the time there.
+
+`--ring` is what an alarm or a timer sounds like: stock Alice's own, the same file on all three
+models. It is an MP3 there, whatever its name says, and must be a mono S16 WAV here:
+
+```sh
+ssh -p 2222 root@STATION cat /system/vendor/quasar/sounds/common/timer.wav |
+  ffmpeg -i - -ac 1 -c:a pcm_s16le /PRIVATE/timer.wav
+```
+
+`--signs` is what she says instead of «торшер включен» or «окей»: the two sounds with which stock
+Alice confirms an order to the home, for on and for off. On a Mini 3 Pro they lie beside the one
+above, on the other two in `/data/quasar/data/sounds/common`. Without them she says it in words.
+
+```sh
+for way in on off; do
+  ssh -p 2222 root@STATION cat /system/vendor/quasar/sounds/common/alice-iot-sounds-turn-$way.opus |
+    ffmpeg -i - -ac 1 -c:a pcm_s16le /PRIVATE/turn-$way.wav
+done
+```
+
+`--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
+`--state` is a private folder where they and timers outlive a restart. `--ear` is a small
+recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:
+[vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in
+five files) in [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The SHA-256 of its encoder is
+`75653125bf3621d86a2b140ffd84a1c3b7610fc8cd49f2b6d70cf5786be0d085`.
+
+```sh
+python -m pip install -e '.[voices]'
+from=https://huggingface.co/alphacep/vosk-model-small-ru/resolve/4d68c4017bcfa44e2a79581f7933339e916a35da
+for file in am/encoder.int8.onnx am/decoder.onnx am/joiner.int8.onnx lang/tokens.txt \
+    lang/unigram_500.vocab; do
+  curl -fL --create-dirs -o "/PRIVATE/vosk-model-small-ru/$file" "$from/$file"
+done
+```
+
+`--judge` may be left out. It is a larger model that was trained for her name alone, with the
+encoder of GigaAM-v4 inside
+([how it is made](MICRO_WAKE_WORD.md#the-judge-2026-12-26)). The process then needs 0.6 GB of
+memory instead of 0.1 GB.
+
+In Home Assistant add *Wyoming Protocol* once per port (host `localhost`), then give each
+device its area: «включи свет» means the area of the station that heard it. Every device
+has its own microphone switch, Assist pipeline choice and microphone gain.
+
+The port of `--scribe` is a speech-to-text service: add it in the same way, choose it as
+*Speech-to-text* of the pipeline and set *Finished speaking detection* of each device to *Relaxed*.
+The satellite itself finds the end of a phrase and has its words by then, so Home Assistant gets
+them without asking for them again. What another device sends there, like a phone, goes to
+`--recognizer`.
+
+- Stock Alice and her name are untouched. «Вега» is recognized on this host, and only the
+  phrase after it goes to Home Assistant. The microphone is open only while Home Assistant is
+  connected and the device is not muted there, and without Home Assistant while an alarm or
+  timer rings.
+- **Two steps hear the name.** A short word cannot be both rarely missed and rarely
+  mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
+  detector only proposes, in other people's talk 150 to 560 times an hour. Then `--judge` hears
+  the last 1.6 s, at once and 0.1, 0.3 and 0.5 s later, and once its answers add up to a yes the
+  ring lights. It was never wrong in 52 h of other people's speech as it was recorded, in 1.8 h of
+  music and household sounds and in 0.6 h of her own voice, and 13 times in 30 h of speech that
+  came through an invented room, as from a television, where the way without it was wrong 27
+  times. Nothing is lost meanwhile: the command is sent from the end of the name on, and of 480
+  synthetic phrases with and without a pause after the name, in noise, too, 464 were written down
+  word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal),
+  and of a proposal that was refused how near it came to a yes (`not confirmed`, `proof`, 1 being
+  enough).
+- **In silence nobody is asked.** The detector also proposes the noise of a microphone that hears
+  nothing, 12 and 26 times a minute in two silent rooms, and is then deaf for 0.7 s. Such a
+  proposal waits: what begins to sound within that time is looked at as if it had been proposed
+  itself, and if nothing does, there is not even a line in the log. A sound is 0.1 s that is 5 dB
+  over the quietest moments of the last 6 s (`RISE` in `loudness.py`), or as loud as no microphone
+  is by itself. Names whose loudest 0.1 s was 5 dB over that noise were not lost by this, 42
+  synthetic ones for each of two microphones; at 2 dB most were.
+- **Without `--judge`** `--ear`, told to expect the name, is asked about the last second, at once
+  and every 0.1 s after that: its first yes lights the ring. But such a hint makes it take
+  «телега» for the name, too, so something else must confirm it before anything is sent: a
+  detector that is fifteen times as sure as it must be to propose, but not while she speaks
+  herself; `--ear` without the hint; its yes to four of the seven questions with the hint; or
+  `--recognizer`, any OpenAI-compatible `/v1/audio/transcriptions`, which is asked after 0.15 s,
+  0.3 s and 0.9 s, the last time about the 2.2 s and the 1.4 s around that moment. If none does,
+  the ring goes dark again and the music has not stopped (`light_ms` in the log is when it was
+  lit). So 270 synthetic phrases woke her in 99 % close by and in 79 % with noise 5 dB below the
+  voice, the judge in 97 % and 90 %; words like «телега» and «полвека» did in 12–18 % and 0–3 %.
+  While `--recognizer` is down, the other three decide, and the log says so.
+- **Called from another room she is missed more often.** On 2026-12-26 two stations said 47
+  phrases each with the name aloud, by many synthetic voices, and the microphones of the other two,
+  in two other rooms, were recorded: 17 dB softer than their owner at a usual distance, and
+  without the lows. This program, on the home's own mini PC, took 71 of the 94 calls at one
+  station at least; with the first detector and no judge it was 45. The same question asked of
+  stock Alice and of «Вега» by 15 voices each, twice, had been answered by at least one station 22
+  and 16 times of 30, before all this. How often a real voice is missed has not been measured.
+- **Of several stations that hear one call only the nearest answers, as stock Alice's do.** Each
+  notes how loud it was called (`loud` in the log), and one that was called softer than another
+  within the same second goes dark as soon as both know the name. Home Assistant hears
+  nothing of it, for a phrase begins only 0.9 s after the detector's proposal. Without this the
+  first to propose answered, by some 20 ms, wherever it stood. How much softer each model hears
+  the same voice (`CALLED` in `loudness.py`) comes from recordings of stations that spoke to each
+  other; it is good to some 5 dB, which is enough between rooms but may choose either of two
+  stations in one room. One that speaks or rings itself counts as 20 dB louder: it hears a voice
+  worse meanwhile, and it is most likely the one to be silenced. None of the recorded calls of the
+  last point was answered by two stations; if one were, Home Assistant refuses a second name
+  within 2 s.
+- **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
+  nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
+  is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did
+  sound, there is one more second to notice speech; a word too short for it is then sent as it is.
+  «Да» or «га» alone, which a recognizer may write for the end of the name, is no request, and
+  before one «да», «так», «ну» and «а» are left out: «да новость» asks for the news.
+- **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that must
+  go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
+  In every pause of 0.25 s `--recognizer` writes down what was said so far, so the words are mostly
+  known by then. Of 313 recordings of requests by nine synthetic voices, half of them with noise
+  10 dB below the voice, 3 were cut too early, two of those at half a second of silence inside, and
+  in 5 only Home Assistant's own detector found the end. In a rehearsal with the real Home
+  Assistant and recognizer on a busy six-core mini PC seven requests were over 0.74–0.94 s after
+  their last sound.
+- **Her answer begins while the rest of it is still being made.** A small player (1 MB) waits in
+  the memory of each station, and the sound goes to it as it comes: with digital silence the first
+  of it was in the card 0.02–0.07 s after the satellite had it, on all three. In a rehearsal with
+  the real Home Assistant, recognizer and voice seven answers began 0.46–1.17 s after the last
+  word of the question. A voice that is slower than speech makes gaps: give it no more threads
+  than the host has free cores. On a busy six-core one, 8 s of speech took 10 s with four threads
+  and 1.3 s with two.
+- **After a question of her own she listens again without the name**, for the same 5.2 s, at most
+  ten times in a row.
+- **The name may be said again while Home Assistant still thinks about the last phrase.**
+  Home Assistant 2026.12.3 loses the sound of a run that begins during another, so the
+  satellite first ends the old one with a run that has no input. Home Assistant then notes
+  one `validation-error`; without this the station waited for an answer for good.
+- **Microphone: Mini 1, Mini 3 and Mini 3 Pro**; any other station is only a speaker. The
+  newer two are quieter: silence is −91 and −96 dBFS there, −76 on the Mini 1, and the same
+  talk came at −51 dBFS from the Mini 1, −78 from the Mini 3 and hardly at all from the
+  Mini 3 Pro (their distances were not measured). With recordings, the name woke 20 times
+  of 20 down to −60 dBFS, 19 at −70 and 17 at −78, and Home Assistant found the end of
+  every phrase, so no gain is added.
+- **While it hears a phrase, the station shows stock Alice's listening effect in cyan**
+  instead of purple, from the name to the end of the phrase; there is no sound. What follows here
+  about its light, speaking and thinking was measured without `--lights`, as a Mini 1 has it
+  always: then a Mini 3 Pro lights only its ring. The player for the next phrase already waits on
+  the station, on both Mini 3 models frozen in a dark frame, so the light came 13–29 ms after
+  the request there; on Mini 1 the player confirmed after 11–26 ms. One session serves one
+  phrase after another: told to end the light, the station was dark after 0.41–0.46 s
+  (Mini 3) and 0.22–0.25 s (Mini 3 Pro), and the next light could come at once again after
+  1.25–1.5 s on all three; a name said sooner is heard but lights late. The light takes
+  `led.show` and the standing permission. One that fails is logged and never holds up the
+  voice; one whose connection to its station broke while it waited is replaced within 2 s.
+- **While she speaks, it shows stock Alice's speaking effect in cyan**, from the first sound to
+  the last. This light waits on the station beside the other one: with digital silence it came
+  22–33 ms after the player began on both Mini 3 models (on Mini 1 the player confirmed after
+  11–13 ms), and her name took the ring at once.
+- **In between it shows stock Alice's thinking effect in cyan**, from the end of the phrase to the
+  first sound of the answer. On all three stations it took the ring from the light of listening
+  0.06–0.21 s after the order, and that of speaking took it over; the third waiting player costs
+  about 3 MB of memory. A command that needs no answer, like «громче», shows none.
+- One reader gets a station's audio: do not run the `voice` listener on the same station.
+- **«Вега» interrupts her own speech.** The confirmed name ends the answer or announcement
+  that plays, drops those that wait, and holds a ring back while somebody talks. With digital
+  silence the player had closed the card 10–39 ms after the order on all three stations. Whether
+  a station's microphone hears the name over her voice was not tried.
+- **While she speaks or rings, «стоп», «хватит», «замолчи» and «пауза» need no name**, and while
+  she speaks «тише» and «громче» need none either, as with stock Alice. Two listen: Quasar's own
+  quick words, which the player reads from Quasar's log, and `--ear`, which is asked
+  eight times a second about the last 1.2 s of sound. Quasar changes the volume by itself, and
+  then it is not changed again; its «хватит» would end only its own sound, so the player ends
+  hers. If she speaks at a level of her own, that one moves at once, and the station is told it
+  0.5 s later: on the Mini 3 Pro its own step came 0.18 s after the word, and a level told before
+  that was one step off in the end. Quasar was seen to hear such words over her voice on the
+  Mini 1 and the Mini 3 Pro, on the Mini 3 not yet.
+- **She falls silent when the word ends.** In a rehearsal on a six-core mini PC that other work
+  kept fully busy, one look of `--ear` took 44–54 ms, 90 % of them at most 75 ms. Of 60 «стоп»
+  and «хватит» of real people, from recordings of Golos and SOVA, this program heard 59, half of
+  them 0.1 s and 0.3 s before their end; with noise 10 dB below the voice 55; over her own voice
+  in a room 43, 35 and 15, when it was 10, 5 and 0 dB below; over the sound of an alarm, which
+  pauses four times in nine seconds, 59, 60, 60 and 59, when that was 10, 5, 0 and −5 dB below.
+  The home's recognizer, which listened for them before, took 1.2–1.8 s. The words of her own
+  answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
+  be heard for 0.2 s. So of 34 minutes of her voice, full of such words, one answer ended itself
+  («сто подарков»), and 13 minutes of the alarm never did; in 44 minutes of other people's speech it
+  heard 14 such words, and 12 of them had been said. Nobody has tried this version aloud yet, and how
+  much of her voice a station's microphone still hears is not measured.
+- **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
+  20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
+  station. That was compared in files, not by ear. On a Mini 1 the volume is not a part of the
+  card: every program turns itself down, and so does the player, by the same rule. The station's
+  own sound library made a sound at level 3 28 dB softer than full. `speech.say` does not, so
+  there every sound of it is as loud as Alice at level 10, and there is none while Quasar has the
+  card, for minutes after Alice spoke.
+- **She answers louder in a loud room and softer in a quiet one, as stock Alice does** with her
+  «адаптивная громкость». `loudness.py` has the rules from the stations' own settings, and they
+  give what the logs of a Mini 3 and a Mini 3 Pro show for Alice: a Mini 1 at level 10 in a quiet
+  room answers at 7, a Mini 3 at level 3 with a loud television at 5. The noise is what the
+  microphone hears in the quietest moments of the last 6 s. Only the mixer changes, from her first
+  sound to her last, without a click or a number, and what somebody else has set meanwhile stays;
+  on a Mini 1 only her own voice does.
+  For five minutes after somebody set the volume she keeps to it. «Тише» and «громче» while she
+  speaks count from what is heard, and that is then the station's level. Seen with digital silence
+  on all three: the mixer had the wanted value while she sounded and the old one after that. Its
+  limit between «quiet» and «loud» on the Mini 3 Pro is taken from the Mini 3, for its settings do
+  not name one.
+- **Music makes way for her**, from her name until 0.6 s after her answer or a ring. On a Mini 1
+  everything else becomes 20 dB softer. On a Mini 3 and a Mini 3 Pro the volume is that of the
+  amplifier, so she would be softer, too: there Home Assistant pauses what plays, through the
+  webhook below, and lets it go on only if it has paused for her. After «пауза» or «стоп» it stays
+  paused, and when Alice has been asked for other music it does not come back. Seen on a Mini 3
+  whose volume was held at 0 meanwhile: the music paused 9–13 ms after the order and began again 0.6
+  s after the other one; neither did anything when nothing had played. On a Mini 1 the volume was
+  back at once when the program had ended or its connection was cut. How far stock Alice turns her
+  own music down was not measured, and nobody has listened to this yet.
+- **Never kill a program that plays on a station.** All programs share one channel there (dmix),
+  so she can speak while something else sounds, and what a killed one leaves behind mutes the next
+  sound, stock Alice's too: seen on a real Mini 3 Pro for half an hour, and repeated with digital
+  silence on both Mini 3 models. This player always closes the card itself, and starts a channel
+  that somebody else has left like that.
+- In Home Assistant it is a voice device and no media player: Wyoming has no music playback.
+  [Radio and music](#radio-and-the-homes-own-music) are only asked for by voice.
+- Wyoming has no password. Whoever reaches a port can listen to that microphone after the
+  name is said and play sound, so the default address is `localhost`.
+
+### What «Вега» does without the internet
+
+A stock station changes its volume, controls playback and rings its alarms offline. After
+«Вега» the satellite does the same by itself and cancels Home Assistant's run before that has
+heard the words. Only a whole phrase counts: «сделай телевизор погромче» and everything else stays
+Home Assistant's.
+
+| Say | Mini 1 | Mini 3 and Mini 3 Pro |
+|---|---|---|
+| «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
+| «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
+| «поставь таймер на пиццу на десять минут», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
+| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
+| «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
+| two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор» | one after the other | the same |
+| «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «какая температура в комнате», «какая здесь влажность», «сколько углекислого газа», «душно ли в комнате» | Home Assistant's thermometers | on a Mini 3 Pro its [climate module](#climate-module-and-ring-on-the-mini-3-pro), read in the station's own log; without one as on a Mini 1 |
+
+- **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
+  the same order that Alice gives it. Seen on one unit of each model, asked from this program and
+  not by voice: the level changed 5–10 ms after the order on both Mini 3 models, and the order
+  left Home Assistant 3–31 ms after it was asked. On the Mini 1 «громче» and «тише» need no
+  internet, and a jump of more than one level took 0.5 s through Alice's cloud, as when she is
+  asked herself; without the cloud it goes there level by level.
+- A level is 0–10 and never above the station's `max_volume`, which is 30 (level 3) if the private
+  inventory does not say otherwise. Alice does not know that ceiling, so a Mini 3 with one below
+  100 gets presses of its keys instead of her orders.
+- **A command of the station is carried out when `--ear` has heard nothing else for 0.45 s**, like
+  «громкость пять» or «дальше»; it does not wait for `--recognizer`, which takes up to 3 s on a
+  busy host. Of 405 recordings of 27 such commands by fifteen synthetic voices close by, 325 were
+  carried out that way, half of them within 0.38 s of their end, and with noise 10 dB below the
+  voice 198; one was taken for another («играй дальше» for «дальше»). Of 570 recordings of 19
+  other requests, like «громкость телевизора пять», 2 were taken for one. `--ear` mixes up
+  «включи» and «выключи», so commands with these, and those that it has not understood, wait for
+  `--recognizer`, which is asked 0.25 s after the last word: 0.5 s after the last sound in a
+  rehearsal. Anything else waits for the end of the phrase.
+- **An order reaches a station over a connection that stays open** for 15 minutes after the last
+  one: 0.04–0.08 s instead of the 0.3 s that a new one takes, on all three. Her name opens it.
+- **«Вега, стоп», «хватит», «замолчи» and «пауза» do not wait for `--recognizer`**, not even to
+  confirm the name: they are carried out when `--ear` has heard nothing but the name and such a
+  word for 0.3 s. Of 180 recordings by fifteen synthetic voices, half of them close by and half
+  with noise 10 dB below the voice, 147 were obeyed that way, half of them within 0.05–0.3 s of
+  their end; the others wait as before. Of 360 recordings of twelve other commands, among them
+  «стоп таймер» and «таймер на сто пятьдесят секунд», 15 were taken for one: eight «хватит ли на
+  сегодня молока», five «пауза пять минут» and two others.
+- **So are «громче», «потише» and «сделай погромче», after 0.5 s without another word**, however
+  long the pause after the name was: of 180 such recordings 159, half of them within 0.4 s of
+  their end. None of 150 others, like «тише телевизор» and «сделай свет потише», was taken for one.
+- **An alarm rings as stock Alice's does**: her sound, her green light, from level 1 up by half a
+  level every ten seconds to 7 after two minutes, whatever level is set. A timer rings at level 7,
+  or at the station's own if that is higher. Neither changes that level, so nothing has to be put
+  back. The light and the ear for «стоп» are ready 15 s before; the ring begins at once. It ends
+  after ten minutes. «Стоп» or «хватит» ends it in the middle of its sound, without the name and
+  while Home Assistant is away too; on a device that is muted in Home Assistant nobody hears that.
+  What came due while the program was down still rings if it is less than an hour late. An alarm
+  comes once, every day or on chosen days of the week. «Дай поспать» is ten more minutes. Not heard
+  by a person yet.
+- **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
+  напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing.
+- An alarm that plays music and, unless
+  [this program's own](#radio-and-the-homes-own-music) plays, the timer that ends it, «выключи
+  музыку через час», are the station's own Alice's: with [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these
+  words, and the question about timers, alarms or reminders if none stands here.
+- **What is to be switched later waits here like a reminder**, and goes to Home Assistant at that
+  time as if it had been said then, but nothing is spoken. First Home Assistant is asked whether it
+  has such a thing ([`vega_devices.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_devices.yaml));
+  if not, the station's own Alice gets the whole phrase, as anything else with «через … минут» that
+  is no timer: Home Assistant says yes to any words before «через десять минут» and forgets those
+  that it does not understand. As with her, music and the like cannot wait. If Home Assistant is
+  away at that time, it is asked again for an hour.
+- **An order to the home that is carried out is confirmed by a sound** (`--signs`), whether Home
+  Assistant did it or stock Alice was asked, who often confirms it without a word herself: hers,
+  instead of «есть», «выполнено» and «окей». Whatever tells more is said, above all why something
+  was not done. An order that was whispered is carried out without any sound.
+- **A whisper is answered in a whisper**, some 8 dB softer, as by stock Alice. She whispers if no
+  pitch is found even in the loud moments of a phrase: so with 120 of 120 whispers in a quiet
+  room, made from synthetic voices, and with 2 of 9842 recordings of ordinary speech. Beside a
+  humming fan she mostly answers aloud. The recognizer read her whisper without a mistake; no
+  person has heard it yet. Reminders, rings and announcements are never whispered.
+- **Two requests in one phrase** are cut at «и», «потом» or «затем» if both halves begin like
+  requests, or if one verb is for two things or places. They are done in turn, but what only Alice
+  can do comes last, for that takes longest; if that is both, she gets the phrase as it was said.
+  Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
+- **A reminder is spoken on the station where it was asked for.** The words about the time may
+  stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
+  месяц пятого числа». Without a part of the day it is the next such hour, on another day one
+  between seven in the morning and six in the evening, and only a day means nine o'clock; the
+  answer says which time was understood. A station that is off at that moment is tried again
+  until it has spoken, so a reminder comes late rather than never; one that sounds without a
+  confirmed end is repeated twice. It is spoken at level 7 or at the station's own if that is
+  higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
+  was set, listed and spoken in its minute; none has been heard on a loudspeaker yet.
+- Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
+  Assistant restarts, until its Yandex integration has fetched the station's token once.
+- Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and
+  voice, but stubs instead of the stations: a level, a step, mute and unmute, an alarm set,
+  asked for and cancelled, and a 20-second timer that rang and ended on «хватит» without the
+  name. Not tried: any of these words by a person in the room, during music or Bluetooth
+  playback, or with the internet cut off.
+
+Both newer stations take the volume and the playback words through the
+[Yandex Station](https://github.com/AlexxIT/YandexStation) integration of Home Assistant, over
+the home network. `ALICE_HUB_COMMANDS` is the address of this automation's webhook,
+`http://localhost:8123/api/webhook/<id>`. Keep that id private, for whoever knows it can give
+these stations any command.
+
+```yaml
+automation:
+  - mode: parallel
+    triggers:
+      - trigger: webhook
+        webhook_id: !secret alice_commands
+        allowed_methods: [POST]
+        local_only: true
+    variables:
+      player: "{{ {'bedroom': 'media_player.example'}[trigger.json.station] }}"  # Every station.
+    conditions:
+      - >-
+        {{ trigger.json.action in ['yandex_station.send_command', 'media_player.play_media',
+                                   'media_player.media_pause', 'media_player.media_play'] }}
+      # Music pauses only if it plays, and goes on only if it has paused for her.
+      - >-
+        {{ trigger.json.state is not defined or is_state(player, trigger.json.state)
+           and now().timestamp() - states[player].last_changed.timestamp()
+               < trigger.json.within | default(1e9) }}
+    actions:
+      - action: "{{ trigger.json.action }}"
+        target:
+          entity_id: "{{ player }}"
+        data: "{{ trigger.json.data }}"
+```
+
+Other voice devices have Home Assistant's timers. Its built-in Russian sentences miss «таймер на
+час» and «сколько осталось»; they are in
+[`vega_timers.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_timers.yaml).
+
+### What a Mini 3 and a Mini 3 Pro show
+
+With `--lights` «Вега» shows there what stock Alice shows, at the same moments and for as long. What
+that is was recorded on one station of each model on 2026-12-25 and 2026-12-26 from the interfaces of
+the lights themselves, while Alice was asked with the volume at zero. The program that repeats it
+has run on both in the same way, and what it drew there came within 0.07 s of what she draws.
+
+| She | Ring | Button of a Mini 3 Pro | Display of a Mini 3 | Display of a Mini 3 Pro |
+|---|---|---|---|---|
+| listens | `alice_listening` | the same | `alice_listening` | the time |
+| has heard nothing | dark; a Mini 3 Pro first `alice_listening_out`, 0.4 s | the same | dark for 0.54 s, then the time | the time |
+| thinks | `alice_thinking`; a Mini 3 Pro is dark before that | the same at once | dark for 1 s, then `alice_thinking` | the time |
+| speaks | `alice_speaking`; a Mini 3 Pro as bright as her voice is loud | `alice_speaking` | `alice_speaking` | the time |
+| rings | `timer`, green | dark | `ringing` | `ringing` |
+
+- After her answer the display of a Mini 3 is dark for 0.54 s, too, before the time comes back; a
+  countdown is there at once. So it is on both when a countdown is cancelled or paused.
+- These are the station's own files, read there when the satellite starts and kept only in memory:
+  purple becomes cyan and as bright as it was, everything else keeps its colour. The display is as
+  bright as Quasar has made the time for the light in the room.
+- **Weather:** the temperature comes in from the right and leaves to the left, of a whole day the
+  highest one. A Mini 3 Pro shows the sky on its ring while she speaks, if Quasar has shown that sky
+  once: clear, cloudy and rain are files of Yandex's server that it keeps. There the temperature
+  goes with the end of her answer. The weather of a whole week is only told.
+- **The air in the room**, on a Mini 3 Pro: the temperature or the humidity that its own module
+  measures comes and goes in the same way, only faster, and is gone after 3.1 s.
+- **Timers and alarms:** the time of a new alarm, or how long a new timer of an hour or more is, comes
+  and goes in the same way, and the dot beside the time blinks twice and stays as long as one of them
+  stands. In its last hour a timer counts down on the display to 00:00. In the last ten minutes the
+  ring of a Mini 3 Pro shows in green how much of the whole timer is left. A paused one shows
+  nothing.
+- **Eyes:** «ты супер», «молодец», «я тебя люблю» and the like make her shy; to «покажи глазки» and
+  «подмигни» she winks, glances around or looks happy, as it comes. She says a few words to that
+  herself; elsewhere such phrases go to Home Assistant and Alice.
+- A new volume is shown by Quasar, for which all this makes way until the time is there again: 1.9 s
+  on a Mini 3 Pro, 2.2 s on a Mini 3. It has one colour on the whole ring, never blue, and stands
+  still; a picture of the sun or the light of music does not, and nothing makes way for that.
+- **[Radio and the home's own music](#radio-and-the-homes-own-music)** have the lights of hers. On
+  a Mini 3 each digit of the display is a bar, from the lowest tones on the left to the highest, as
+  high as they are loud. On a Mini 3 Pro three soft lights wander on the ring, as bright as the
+  music is loud, orange and red by turns: only purple becomes cyan. Pause, going on, the next song
+  and the last one have her signs, 0.4 to 2.2 s long. What stock Alice shows of a press of the
+  button, though she has nothing to play, is hidden for 4 s. The player itself tells the program
+  that draws how loud the music is that sounds at this moment, on the station, 25 times a second.
+- What Alice draws on the ring or the button while «Вега» shows something, as when she answers
+  [there unheard](#what-nobody-at-home-can-answer), is drawn over before the LEDs have it: of a
+  whole answer 1–7 ms of her light were left on both stations, once 23 ms. While she is asked and
+  for 2 s after that her own drawings are cyan, too, like the pulse of a Mini 3 Pro after «стоп».
+  On the display they stay until she puts the time back, a countdown of «Вега» or not.
+- A Mini 1 has no such memory, and Alice's light and that of «Вега» take turns there. So the one of
+  «Вега» is written every 5 ms and not every 20: Alice's was seen for 15 % of the 0.7–1.2 s that she
+  draws, instead of 60–90 %. That costs 4 % of one processor.
+- **The LEDs of the ring and the button get what is in their framebuffer with `FBIOPAN_DISPLAY`.**
+  To write to the file or to read it sends what was there *before*, so a light that is put out in
+  that way stays on until somebody draws again. Quasar has that memory mapped, and nothing tells
+  when it draws there.
+- One small program in the station's memory draws all this, beside Quasar and not through `led_util`.
+  It ends with its connection or 15 s after the host's last word, and then leaves the lights dark and
+  the time on the display. It needs `led.show`, `display.show` and the standing permission.
+- Not measured: how long the ring of a Mini 3 Pro stays dark before she thinks, which needs a
+  voice, and what it does with a weather file that ends before she does (here it begins again).
+
+### Radio and the home's own music
+
+`--radio RU,RS` and `--music /PRIVATE/music` play without Yandex and without an account. Both need
+`python -m pip install -e '.[music]'`: [PyAV](https://github.com/PyAV-Org/PyAV) brings the
+libraries of ffmpeg.
+
+| Say | What happens |
+|---|---|
+| «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
+| «включи джазовое радио», «включи джаз», «поставь что-нибудь спокойное», «включи музыку для сна» | the most heard of that kind; «дальше» leads to the next of them |
+| «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
+| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning. Without files «включи музыку» is the radio, and a name is Alice's |
+| «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
+| «выключи радио через час», «включи радио на полчаса», «отмени таймер сна» | it ends by itself |
+
+- **The stations are those of [radio-browser.info](https://www.radio-browser.info)**, a list that
+  anybody may use and add to: up to 1000 of each country, the most heard first, fetched once a
+  week. Names are looked up here, by their sound, for the recognizer writes «монте карло», «d fm»
+  or «radio energy». Nobody but the station itself learns that somebody listens. One that is not
+  in the list is Alice's as before.
+- **Music of a kind** is played from the home's files if one has that word in its tags, and else by
+  the station that is called so or tagged with it. The words for some fifty kinds, moods and
+  occasions are in `KINDS` in `radio.py`; of two, as in «русский рок», a station needs both. What is
+  more than that stays Alice's, so that no word is lost: «мою волну», a playlist, a band, a song.
+  A word that may mean a lamp, as in «включи детскую», needs a word about music. «Нужна музыка» and
+  «сделай музыку повеселее» are such wishes, too; «сделай музыку тише» is about the volume.
+- **Files are found by their tags**, or by their own name and that of the folder, in whatever
+  letters and case: «включи Металлику». New ones are noticed when somebody asks for music and once
+  an hour. They are only read. «Включи Кино» without a word about music is asked here only after
+  Home Assistant has not understood it. While there is no file, music is Alice's as before.
+- **A stream or file is opened by a process of its own** that has no secrets, runs as `nobody` if
+  the satellite is root, gets at most 256 MB and may speak no more than HTTP. On the mini PC it
+  needs 44 MB and 1 % of a core. It makes everything equally loud, about −17 LUFS on one
+  loudspeaker: stations differ by 15 dB.
+- **It sounds beside stock Alice, who knows nothing of it.** A second player reads in the log of
+  her program when she is called, thinks or speaks, and is 20 dB softer then, as it is for «Вега».
+  What she begins to play takes its place. The button of a Mini 3 or a Mini 3 Pro pauses it and
+  lets it go on; the station's own program takes that press for hers, too, so she is told «стоп»
+  at once.
+- **What breaks off begins anew**, at another address of that station if the list has one: at
+  once, then after 1, 3 and 10 seconds. After that it ends without a word, for it may be night. If
+  nothing was heard within ten seconds she says that it did not work.
+- **On a Mini 1 its light is on the ring**, whose six lamps show what a Mini 3 Pro shows with
+  sixteen ([above](#what-a-mini-3-and-a-mini-3-pro-show)): soft lights that wander, orange and red by
+  turns, as bright as the music is loud. The player draws them itself, a frame every 40 ms, and not
+  while «Вега» or Alice listens, thinks or speaks, nor for 2 s after a new volume. Tested with an
+  imitated ring only. It may hide the red light of switched off microphones while music plays.
+- Seen on one unit of each model whose volume was held at 0, so nobody has listened yet: it began
+  0.5–2.4 s after the words were understood, paused within 0.2 s and went on within 0.3 s; the
+  player took 5–7 % of one of the station's four cores. Three presses of the button of a Mini 3 and
+  a Mini 3 Pro paused it, let it go on and paused it, and Alice began nothing of hers. On a Mini 3
+  her music took its place, and «включи радио» put this back.
+- Not known: how well «Вега» hears her name over it, and whether Quasar obeys «хватит» or «громче»
+  without a name while only this sounds. Not there: the same on several stations at once, an alarm
+  with music, likes, swipes on the station.
+
+### In other words
+
+This program and Home Assistant know fixed sentences, and «в зале темновато» is none of them. What
+neither has understood may still be one of their commands. The first that knows says so in the
+home's own words, «включи свет в зале», and the home does it as if somebody had said that.
+
+- **`--router FOLDER`** is a small Russian model on the same computer, taught with some 9,000 phrases
+  to know 55 commands. It needs `python -m pip install -e '.[voices]'`, 160 MB and, on the mini PC,
+  2 ms. Of 73 phrases for them that were written apart from its own it was sure of 52, and right with
+  each; of 428 commands that it was sure of among those kept back from its teaching, with 97 %.
+  - Lines of films, which nobody says to her, it takes for a command 16 times in 1,000, of which 9
+    would be carried out, and for a question 61 times. Before it was taught with a thousand scraps of
+    talk at home, twice as often.
+  - It leaves to others whatever it is less sure of, whatever has an «и», «если» or «не» in it, and
+    whatever cannot be undone with a word: the heater, unless «включи батарею» is all that was said,
+    switching off the computer, deleting timers, alarms and the shopping list. «Выключи всё» is
+    Alice's, in the very words that were said, and is never made of others: a language model had
+    made it of «спокойной ночи».
+  - **No detail is lost.** The colour, the room and «везде» go along with an order about the light.
+    What a command has no place for makes the phrase somebody else's: «на двадцать процентов», «через
+    час», «клубный свет», or a thing or place that the phrases of this command do not name, as in
+    «сделай экран ярче» or «темно на улице». A device then gets the very words that were said.
+  - **A thing that is not at home means the nearest one that is.** Home Assistant has been asked for
+    the words themselves before. So «включи торшер» is the light, «помой полы» the vacuum, «включи
+    увлажнитель» the dehumidifier; as soon as there is a real one of that name, it is that one.
+    «Жарко» lets an air conditioner cool, even if it was heating when it was last on.
+  - `scripts/router.py` makes it in a few minutes from a small BERT; its first lines say how. The
+    phrases are in `scripts/router.txt`. A language model wrote them, and what it did not sort in
+    the same way when it was asked again was left out. Add your own there.
+  - A larger one, [Laya](https://huggingface.co/convaiinnovations/laya-multilingual), taught with the
+    same phrases, was right as often, in 41–44 ms and with 650 MB, or less often in 15 ms with 8 bits.
+- **`--claude`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. Its small model
+  gets the words and the list of commands, such as «включи свет [в КОМНАТА]», but no names of rooms
+  or devices, and decides everything in one call: it names commands, keeps silent, answers, or leaves
+  the phrase to somebody else. What was meant was known after 0.82 s for half of 231 phrases made up
+  for this, and after 0.96 s for nine in ten.
+  - Only commands of that list are carried out, up to four. The model has to name the words that got
+    into none of them, too: «по москве», «в сбербанке», «только коридор». If there are any, or if a
+    number, a colour or «везде» is lost, or a room was made up, or an alarm or a reminder has another
+    time than was said, the station's own Alice gets the words that were said.
+  - Which way a dehumidifier helps it mixed up: of 70 answers about air that was too dry 15 switched
+    it on. So it only tells what the air is like, «слишком сухо» or «слишком сыро», and this program
+    knows what to do. Then all of 148 answers were right.
+  - **Whether it was said to her at all** is a part of that, for a detector may take a television for
+    her name. If hardly, «Вега» goes dark without a word: so it did with 26 of 30 scraps of other
+    talk, but also with some remarks that ask whether something is on, like «принтер допечатал».
+- **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
+  known at home, such as the time, the weather, timers and alarms. What the small model knows for a
+  question is then not even sent.
+- Phrases and numbers are of a list made up for this, not of anybody's home, and none of it has been
+  tried on a station yet.
+
+### What nobody at home can answer
+
+This program is asked first, then Home Assistant, then an encyclopedia at home, if there is one.
+With `--claude` a question that none of them can answer, like «почему небо голубое» or «что
+выгоднее, кредит или вклад», goes as text to Anthropic's Claude. With `--ask-alice` the rest, like
+«включи мою волну» or «закажи такси», goes as text to the station's own Alice, whom nobody hears.
+The voice is always that of «Вега».
+
+- **Asked about herself**, «на чём ты работаешь», «кто тебя сделал», «ты Яндекс» or «ты нас
+  подслушиваешь», she has four answers of her own (`herself.py`), of 7 to 12 s. They name
+  Anthropic and Yandex only as far as this program was started with them. The models are told the
+  same: left to itself one had invented «a language model of its own, made for our stations», and
+  told what is in the text, it still got the part about Yandex wrong in a third of its answers.
+
+- **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
+  Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
+  Пугачёвой», «кто написал Войну и мир», «сколько километров от Белграда до Москвы» without the
+  internet: with the beginning of an article, or with a line of its fact card. What is not there
+  for sure is left to Alice, and without her «Вега» says that she did not understand.
+- The file is made of an offline copy of the Russian Wikipedia by `scripts/encyclopedia.py`, whose
+  first lines say how. It is not in this repository: the text is licensed CC BY-SA 4.0.
+- It knows what was true when the copy was made; Kiwix makes a new one every few months. Who is
+  president, mayor, coach or owner **now**, and «какой сегодня праздник», is asked of the living
+  Wikipedia then, 0.4 to 0.5 s: it gets the title of the article or the date, nothing else that
+  was said, and needs no account. If it cannot be reached, «Вега» names the one in the copy, with
+  its month: «По данным октября 2026 года …». Of the holidays those of the world, of Russia and of
+  Serbia are told (`HERE` in `today.py`).
+- **`--claude http://localhost:8888/search`** needs `python -m pip install -e '.[claude]'`, a key of
+  the [Claude API](https://platform.claude.com/docs/en/api/overview) in `ANTHROPIC_API_KEY` and a
+  [SearXNG](https://docs.searxng.org) that answers in JSON, whose address this is. **Every phrase
+  that goes there is paid for.**
+  - **Only words leave the home**: those that nobody there has understood, as the recognizer wrote
+    them, with the questions and answers that this station had in the last three minutes, at most
+    three. After a false call that may be a scrap of what people say to each other. No sound, no
+    names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her name a
+    connection is opened, so Anthropic can tell when she is called; without it an answer would come
+    0.12 s later. What is searched for goes to the engines behind the SearXNG. Anthropic does not
+    train its models with the words ([terms](https://www.anthropic.com/legal/commercial-terms)), but
+    keeps what is asked of Opus 5.6 for
+    [30 days](https://platform.claude.com/docs/en/models/opus-5-6/overview).
+  - **`claude-haiku-5-5` is asked once, and always has to call a function**: do, ignore, leave it to
+    Alice, think, search or say. Free to write a text, it thought aloud before a quarter of its
+    calls. The text of «say» is spoken sentence by sentence while it is being written: the first was
+    there after 0.9 s in half of 33 answers, after 1.1 s in nine of ten. Such a phrase costs a
+    twentieth of a US cent.
+  - **Sums in several steps, choices, advice, plans** and whatever begins with «подумай» go to
+    `claude-opus-5-6`, known for such by the small model at home or by that one. Half of 16 questions
+    made up for this had their first sentence after 1.2 s and all of it after 2.7 s, for 0.7 cents
+    each; all eight puzzles among them were solved. If that model declines, another one of
+    Anthropic's may answer in its place (`fallbacks`), and if nothing comes, the small one does.
+  - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from the
+    larger one, too, for 1.5 to 2 cents: the small one does not rhyme.
+  - **What may have changed** since they were trained is searched for: the first sentence is there
+    after 2.1–2.6 s. The small one gets twenty results at once. With eight it did not find out who
+    had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up
+    for this 16 were answered right; the price of oil or of a share, and what is on in the cinemas,
+    it said it did not know for sure.
+  - **Numbers it writes as digits**, if the voice can read them, as that of GigaEdge can: «в 1876
+    году», «2:1», «Людовик XIV». In words it had written «тысяча sixty четыре».
+  - **An order is done at home or is Alice's**: whatever begins with «включи», «позвони», «закажи»
+    and the like and is no command of the home, recorded tales, poems and songs, jokes and riddles.
+    What the model takes for one it gives back: «какие пробки», «где мой телефон», «другую».
+  - **An answer is begun in the pause that may end the question**, if the small model of `--router`
+    knows it for one, and is dropped if somebody goes on.
+  - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
+    reply. A question that goes on from the answer needs her name.
+  - If there is no sign of an answer for 2.5 s, it is asked once more. Then, and without the
+    internet or means, Alice is asked, or «Вега» says that she did not understand. In some 2,700
+    calls made for these numbers, on the mini PC and without a station, that never happened.
+  - The address may name engines: `…/search?engines=yahoo,bing+news`. One that hangs makes every
+    answer wait for the SearXNG's own three seconds.
+- **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
+  somebody changes it, until she has ended. On a Mini 1 that is the volume of everybody but «Вега»,
+  on a Mini 3 and a Mini 3 Pro that of the amplifier, and there «Вега» speaks after it. The station
+  has its own volume back then, or the one that somebody has set meanwhile: at the latest after
+  30 s, and also when the player has ended or its connection is gone. Somebody who calls «Алиса»
+  meanwhile hears her: the volume is back at once, and «Вега» falls silent.
+- **Her words are read in the log of the station's own program**, which has them 0.05–0.3 s before
+  her first sound, on all three models alike. They are kept nowhere and never logged here. As soon
+  as all of them are there «Вега» makes speech of them, and Alice is told to end.
+- Of an answer that is still being made while she speaks a Mini 3 and a Mini 3 Pro log only the
+  size, once it is longer than 100 bytes: the weather, or all that a language model says. Then Alice
+  is ended as soon as she begins, and told «повтори». What she repeats is in the log as a whole.
+- An order that comes to a Mini 3 or a Mini 3 Pro after a long time can be refused, for the key of
+  the link is too old, and the link begins anew. So it is tried as soon as «Вега» hears her name,
+  with the integration's `ping`, which nobody sees or hears, and the music is told to pause once
+  more 0.8 s later. If a request is refused all the same, which the station's log tells, Alice is
+  asked again.
+- What sounds itself, like music, begins after Alice's unheard «включаю», and «Вега» says nothing to
+  it. For the sound of rain the station is first told no more than to ask for what is to play, and
+  that second answer is waited for. What is done without a word stays so. If Alice asks something,
+  «Вега» asks it, and the reply needs no name.
+- «Дальше», «лайк», «включи блютуз» and the like go the same way on a Mini 3 and a Mini 3 Pro, for
+  Alice may have something to say to them, and so do «стоп», «хватит» and «пауза»: at the end of a
+  game she has a last word. On a Mini 1 they are typed, and she says nothing to that.
+- It needs `alice.ask` and the right to change the volume. Without them, or without an answer within
+  15 s, «Вега» speaks Home Assistant's sentence.
+- Give the stations an Assist pipeline of their own whose conversation agent is *Home Assistant*:
+  it says within 0.05 s that it does not understand. A language model has something to say about
+  everything, so with one as the agent nothing reaches Alice.
+- The sign is Home Assistant's own Russian sentence, like «Обращение не распознано» or «Отсутствует
+  объект …», which is then not spoken. A device that Home Assistant knows and cannot switch is
+  still reported by «Вега».
+- **The words of what Alice is asked go to Yandex**, as after «Алиса», and no others do. Without
+  that option «Вега» says that she did not understand.
+- A Mini 3 and a Mini 3 Pro get the words through the webhook above, over the home network.
+- **On a Mini 1 `quasar_client` types a question**, like «кто такой …», «почему …», «какая погода
+  в …» or «расскажи про …». Alice says nothing to that, but what a language model answers is in the
+  log all the same. What has no words there, like a sum or a translation, and all that is no question
+  goes through Yandex's cloud, as the integration does it for a station that it has no link to: that
+  takes a second longer, and at most 100 characters. Without the webhook everything is typed: then
+  she does what she is told, but answers without a word.
+- **Measured on 2026-12-27** with some 150 harmless questions on one station of each model, at
+  volume 0 and with digital silence for the voice of «Вега». From the order to Alice until all her
+  words were known:
+
+  | Station | «Сколько будет …» | «Расскажи коротко про …» |
+  |---|---|---|
+  | Mini 3 Pro | 0.9–1.1 s | 1.8–2.5 s, once 2.9 s, with «повтори» |
+  | Mini 3 | 1.1–1.2 s | 2.4–3.0 s, twice 3.3 s, with «повтори» |
+  | Mini 1 | 2.3–2.7 s, through the cloud | 1.0–1.9 s, typed |
+
+  The first sound of «Вега» follows 0.1–0.35 s later. Such a request is on its way 0.15–0.95 s
+  after its last word, as a rehearsal with the real Home Assistant and recognizer showed.
+- Not measured: whether a text with the name «Алиса» in it wakes the station when «Вега» says it.
+- **«Вега» ends what Alice says or listens for**, as her own name does. Else both would answer what
+  is said to «Вега» in those 5 s. The station's log tells whether Alice is busy; only then a word is
+  typed to her, and the music is as before afterwards. With the volume at zero she stopped 0.4 s
+  after the order on the Mini 3 Pro and 0.8 s after it on the Mini 1.
+
+### Whose voice it is
+
+«Вега, давай познакомимся»: she asks for the name, has four phrases repeated, and from then on
+tells this person from the others, on every station of the home. It takes about a minute. The
+replies need no name; the ring shows when she listens. «Нет» corrects a name that she misheard,
+«хватит» ends the conversation.
+
+| Say | She |
+|---|---|
+| «давай познакомимся», «запомни мой голос» | meets a new owner, or learns a known one anew |
+| «кто я», «как меня зовут», «ты меня узнаёшь» | says the name; if so short a phrase is not enough she asks for a longer one |
+| «кого ты знаешь» | names all owners |
+| «забудь мой голос», «забудь Сашу» | forgets that owner |
+
+It needs one of the
+[speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) for
+sherpa-onnx:
+
+```sh
+... python -m alice_mcp.satellite ... --owners /PRIVATE/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+```
+
+- Without `--owners` these phrases are Home Assistant's, as before.
+- Kept are a name and 192 numbers for each owner, in `owners.json` of the private `--state`
+  folder: no recording, no words, and nothing of it is logged. Another model cannot use the
+  numbers, so after a change of the model everybody has to be met again.
+- **It is no lock.** A similar voice or a recording passes for the owner, so nothing is allowed or
+  refused by voice. Today the name is only said; reminders, lists and Home Assistant do not
+  know who speaks.
+- That model (CAM++ of [3D-Speaker](https://github.com/modelscope/3D-Speaker), 28 MB,
+  SHA-256 `53cab20b…4574b`) was the best of seven on 48 Russian speakers of
+  [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. In a home of three owners
+  2 s of speech were recognized in 89 %, 1.2 s, like «Вега, кто я?», in 74 %; one owner was taken
+  for another in 0.1 %, a stranger for an owner in 3–6 %. Measuring a phrase takes 0.1 s, and the
+  model 90 MB of memory.
+- Rehearsed with synthetic voices, the real Home Assistant, recognizer and voice, and stubs
+  instead of the stations: two met her at the same time, each within a minute, one of them was
+  then recognized on the other station, and a third voice was not. No person has met her yet.
+
+### Weather, news and rates without Yandex
+
+[`integrations/home-assistant`](../integrations/home-assistant/README.md) is configuration for
+Home Assistant: weather and rain, news by topic and exchange rates are loaded in advance and
+answered without a language model, and the weather and the time of any other place are looked up
+when somebody asks. The rooms are as warm as Home Assistant's own thermometers say.
+
+### Devices without Yandex's servers
+
+«Вега, включи …» reaches whatever entity Home Assistant has under that name, so the way depends
+on the integration behind the entity, not on the station. A device that came with a Yandex
+integration is switched through Yandex's cloud; the same device added by an integration of its
+own that works over the home network is not. Give the local entity the name and aliases people
+say, and stop exposing the cloud copy to Assist, or a phrase may reach the wrong one. An
+integration's page on home-assistant.io names its class: *Local push* and *Local polling* need no
+cloud. Infrared devices behind a Yandex remote have no such way; they need another transmitter.
 
 ## Room → home: events for automations
 
@@ -257,7 +1012,7 @@ Limits:
 
 | Gap | Why it is not closed here |
 |---|---|
-| Only Mini 1 listens, one station at a time | Wake word, recognition and the direct voice client are pinned Mini 1 builds; Lite and Mini 3 only speak. Another model needs its own microphone path, build, pin and live acceptance ([MODELS.md](MODELS.md)). |
+| The `voice` listener is Mini 1 only, one station at a time | Its wake word, recognition and the direct voice client are pinned Mini 1 builds. Satellites run for all stations at once and also listen on Mini 3 and Mini 3 Pro; Lite only speaks. Another model needs its own microphone path, build, pin and live acceptance ([MODELS.md](MODELS.md)). |
 | Music only through stock Alice, Mini 1 only | `alice.ask` asks Alice to play; there is no playback state, pause or track control, and other models have no Quasar client build. `audio.play` stays 1–10 s of a registered asset. Stations are not Home Assistant media players through this server. |
 | `alice.ask` is not voice-requestable | `voice_service.VOICE_ACTIONS` is the owner's fixed set; adding it there is an owner decision. |
 | Command text on the agent routes is not pushed | With the answer agent or the cloud voice, the webhook gets `turn` without the words; only the stock spotter phrases and the legacy text route carry text. |

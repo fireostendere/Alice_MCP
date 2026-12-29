@@ -1,0 +1,125 @@
+# For custom_sentences/ru/. The light of a room: on, off, its colour, warmth and brightness, in the many words that the built-in
+# Russian intents miss. It is the room that is named, or else the one where the device stands that has heard it: give that device
+# its area in Home Assistant. What is done is in packages/vega_light.yaml. The recognizer writes «е» for «ё».
+language: ru
+lists:
+  vega_room:
+    values: ["спальне", "кухне", "зале", "гостиной", "детской", "кабинете", "ванной", "коридоре", "прихожей", "туалете",
+             "столовой", "гардеробной", "кладовке", "мастерской", "гараже", "холле", "балконе", "лоджии", "веранде"]
+  vega_all:
+    values:
+      - {in: "(везде|всюду|повсюду|дома|в [нашем] доме|во вс(е|ё)м доме|в [нашей] квартире|во всей квартире)", out: "everywhere"}
+  vega_colour:  # As Yandex's own lamps call them; custom_templates/vega_light.jinja knows them for the other ones.
+    values:
+      - {in: "красн(ый|ая|ое|ого|ую|ым|ой)", out: "Красный"}
+      - {in: "коралл(овый|овая|овое|ового|овую|овым|овой)", out: "Коралловый"}
+      - {in: "оранжев(ый|ая|ое|ого|ую|ым|ой)", out: "Оранжевый"}
+      - {in: "ж(е|ё)лт(ый|ая|ое|ого|ую|ым|ой)", out: "Желтый"}
+      - {in: "салатов(ый|ая|ое|ого|ую|ым|ой)", out: "Салатовый"}
+      - {in: "зел(е|ё)н(ый|ая|ое|ого|ую|ым|ой)", out: "Зеленый"}
+      - {in: "изумрудн(ый|ая|ое|ого|ую|ым|ой)", out: "Изумрудный"}
+      - {in: "бирюзов(ый|ая|ое|ого|ую|ым|ой)", out: "Бирюзовый"}
+      - {in: "голуб(ой|ая|ое|ого|ую|ым)", out: "Голубой"}
+      - {in: "син(ий|яя|ее|его|юю|им|ей)", out: "Синий"}
+      - {in: "лунн(ый|ая|ое|ого|ую|ым|ой)", out: "Лунный"}
+      - {in: "сиренев(ый|ая|ое|ого|ую|ым|ой)", out: "Сиреневый"}
+      - {in: "фиолетов(ый|ая|ое|ого|ую|ым|ой)", out: "Фиолетовый"}
+      - {in: "пурпурн(ый|ая|ое|ого|ую|ым|ой)", out: "Пурпурный"}
+      - {in: "розов(ый|ая|ое|ого|ую|ым|ой)", out: "Розовый"}
+      - {in: "малинов(ый|ая|ое|ого|ую|ым|ой)", out: "Малиновый"}
+      - {in: "лилов(ый|ая|ое|ого|ую|ым|ой)", out: "Лиловый"}
+      - {in: "мягк(ий|ая|ое|ого|ую|им|ой) [бел(ый|ого|ым)]", out: "Мягкий белый"}
+      - {in: "т(е|ё)пл(ый|ая|ое|ого|ую|ым|ой) [бел(ый|ого|ым)]", out: "Теплый белый"}
+      - {in: "(бел|обычн|нормальн)(ый|ая|ое|ого|ую|ым|ой)", out: "Белый"}
+      - {in: "дневн(ой|ая|ое|ого|ую|ым) [бел(ый|ого|ым)]", out: "Дневной белый"}
+      - {in: "холодн(ый|ая|ое|ого|ую|ым|ой) [бел(ый|ого|ым)]", out: "Холодный белый"}
+  vega_mode: {wildcard: true}  # Whatever stands there: the lamps say whether they have that.
+  vega_scene:  # What can hardly be anything but the light.
+    values: ["свечу", "свечи", "свечку", "северное сияние", "сказочные огни"]
+expansion_rules:
+  vega_light: "(свет|света|освещение|освещения|ламп(а|у|ы|очка|очку|очки))"
+  vega_in: "((в|во|на) {vega_room:place}|{vega_all:place}|здесь|тут|в [этой] комнате)"
+  vega_on: "(включи|включить|зажги|зажечь|вруби)"
+  vega_off: "(выключи|выключить|отключи|погаси|потуши|выруби|гаси|туши)"
+  vega_make: "(сделай|поставь|установи|выстави|поменяй|смени|измени|переключи)"
+  vega_percent: "{brightness:percent} [процент|процента|процентов|%]"
+  vega_full: "(максимум|полную [мощность|яркость]|всю [мощность|яркость]|максимальную [мощность|яркость])"
+  vega_bit: "(чуть|чуть чуть|чуть-чуть|чуточку|капельку|слегка|немного|немножко|еще|ещё|намного|сильно)"
+  vega_brighter: "(ярче|поярче|светлее|посветлее)"
+  vega_dimmer: "(тусклее|потусклее|темнее|потемнее)"
+intents:
+  VegaLight:
+    data:
+      - sentences: ["<vega_on> <vega_light> [<vega_in>]", "<vega_on> <vega_in> <vega_light>", "<vega_in> <vega_on> <vega_light>",
+                    "<vega_light> [<vega_in>] <vega_on>", "да будет свет"]
+        slots: {do: "on"}
+      - sentences: ["<vega_off> <vega_light> [<vega_in>]", "<vega_off> весь <vega_light> <vega_in>", "<vega_off> <vega_in> [весь] <vega_light>",
+                    "<vega_in> <vega_off> [весь] <vega_light>", "<vega_light> [<vega_in>] <vega_off>"]
+        slots: {do: "off"}
+      - sentences: ["<vega_on> весь свет"]
+        slots: {do: "on", place: "everywhere"}
+      - sentences: ["<vega_off> весь свет"]
+        slots: {do: "off", place: "everywhere"}
+      - sentences:
+          - "(<vega_on>|<vega_make>|хочу) [<vega_in>] {vega_colour:colour} [цвет] [<vega_light>] [<vega_in>]"
+          - "(<vega_on>|<vega_make>) [цвет] <vega_light> [<vega_in>] [на] {vega_colour:colour} [цвет|цвета|цветом] [<vega_in>]"
+          - "<vega_make> [<vega_in>] цвет [<vega_in>] на {vega_colour:colour}"
+          - "{vega_colour:colour} (свет|цвет) [<vega_in>]"
+          - "(свет|цвет) [<vega_in>] {vega_colour:colour}"
+        slots: {do: "colour"}
+      - sentences: ["[<vega_on>|<vega_make>] [<vega_in>] <vega_light> [<vega_in>] [<vega_bit>] (теплее|потеплее) [<vega_in>]"]
+        slots: {do: "warmer"}
+      - sentences: ["[<vega_on>|<vega_make>] [<vega_in>] <vega_light> [<vega_in>] [<vega_bit>] (холоднее|похолоднее) [<vega_in>]"]
+        slots: {do: "cooler"}
+      - sentences:
+          - "[<vega_on>|<vega_make>] <vega_light> [<vega_in>] на <vega_percent> [<vega_in>]"
+          - "[<vega_make>] яркость [<vega_light>] [<vega_in>] [на|до] <vega_percent> [<vega_in>]"
+          - "(прибавь|убавь|увеличь|уменьши|подними|снизь) (яркость [света]|свет) [<vega_in>] до <vega_percent> [<vega_in>]"
+        slots: {do: "brightness"}
+      - sentences:
+          - "[<vega_on>|<vega_make>] (<vega_light>|яркость [света]) [<vega_in>] на <vega_full> [<vega_in>]"
+          - "[<vega_make>] максимальн(ую|ая) яркость [света] [<vega_in>]"
+          - "<vega_on> яркий свет [<vega_in>]"
+        slots: {do: "brightness", percent: 100}
+      - sentences: ["<vega_on> (неяркий|тусклый|приглуш(е|ё)нный|слабый) свет [<vega_in>]"]
+        slots: {do: "brightness", percent: 30}
+      - sentences:
+          - "[<vega_on>|<vega_make>] (<vega_light>|яркость [света]) [<vega_in>] на (минимум|минимальную [яркость]) [<vega_in>]"
+          - "[<vega_make>] минимальн(ую|ая) яркость [света] [<vega_in>]"
+        slots: {do: "brightness", percent: 10}
+      - sentences:
+          - "[<vega_on>|<vega_make>] [<vega_in>] [<vega_light>] [<vega_in>] [<vega_bit>] [на <vega_percent>] <vega_brighter> [на <vega_percent>] [<vega_in>]"
+          - "(прибавь|добавь|увеличь|подними) [<vega_bit>] (яркость [света]|свет|света) [<vega_in>] [на <vega_percent>] [<vega_in>]"
+        slots: {do: "brighter"}
+      - sentences:
+          - "[<vega_on>|<vega_make>] [<vega_in>] [<vega_light>] [<vega_in>] [<vega_bit>] [на <vega_percent>] <vega_dimmer> [на <vega_percent>] [<vega_in>]"
+          - "(убавь|уменьши|снизь|приглуши|притуши) [<vega_bit>] (яркость [света]|свет|света|освещение) [<vega_in>] [на <vega_percent>] [<vega_in>]"
+        slots: {do: "dimmer"}
+      - sentences:
+          - "[<vega_on>|<vega_make>] [<vega_in>] режим {vega_mode:colour} [<vega_in>]"
+          - "(<vega_on>|<vega_make>) <vega_light> [<vega_in>] [в|на|как] [режим|режиме] {vega_mode:colour} [<vega_in>]"
+          - "(<vega_on>|<vega_make>) [<vega_in>] {vega_mode:colour} (режим|свет|освещение) [<vega_in>]"
+          - "<vega_on> {vega_scene:colour}"
+        slots: {do: "mode"}
+      # A lamp by its name in Home Assistant, which itself knows «яркость … процентов» with it.
+      - sentences: ["<vega_on> [<vega_in>] {name} [<vega_in>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "on"}
+      - sentences: ["<vega_off> [<vega_in>] {name} [<vega_in>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "off"}
+      - sentences: ["(<vega_on>|<vega_make>|хочу) {vega_colour:colour} {name}", "(<vega_on>|<vega_make>) [цвет] {name} [на] {vega_colour:colour} [цвет|цвета|цветом]"]
+        requires_context: {domain: "light"}
+        slots: {do: "colour"}
+      - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_brighter> [на <vega_percent>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "brighter"}
+      - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_dimmer> [на <vega_percent>]", "(приглуши|притуши) {name}"]
+        requires_context: {domain: "light"}
+        slots: {do: "dimmer"}
+      - sentences: ["(<vega_on>|<vega_make>) {name} [в|на|как] [режим|режиме] {vega_mode:colour}", "[<vega_on>|<vega_make>] режим {vega_mode:colour} на {name}"]
+        requires_context: {domain: "light"}
+        slots: {do: "mode"}
+  VegaKnows:  # Its answer is in packages/vega_devices.yaml.
+    data:
+      - sentences: ["знаком ли тебе [весь ][{vega_colour:colour} ]<vega_light>[ <vega_in>]"]

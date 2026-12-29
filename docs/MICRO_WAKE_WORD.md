@@ -4,6 +4,7 @@ Status 2026-10-30: model training and evaluation are offline developer tools in
 `scripts/voice/`, excluded from the runtime wheel. Historical synthetic results
 below do not qualify room or ARM behavior. No new detector was deployed overnight;
 ARM RSS/CPU and exact ARM/x86 comparison are still pending.
+«Вега» (2026-12-23) has [its own section](#вега).
 
 The available fine-tuned x86 helper (binary SHA-256
 `f8648a5c71c4382407f43a8a09b2edab0014d401ac02b2a01d9f0fe6205d059f`, embedded
@@ -299,6 +300,142 @@ events, and +24 dB would put the owner's −27 dBFS speech peaks at −3 dBFS, s
 close or loud speech would clip. `--gain-db` (0–30, saturating, default 0)
 exists only as a calibration knob for the live test, e.g. if speech from across
 the room is far below −45 dBFS. Silence at −79 dBFS produced no detections.
+
+## Вега
+
+The word of the Home Assistant satellites
+([SMART_HOME.md](SMART_HOME.md#every-station-as-a-home-assistant-device)). It has two
+syllables and many neighbours («лего», «мега», «века», «коллега»), so no threshold of a
+131 KB model gives few misses and few false wakes together. `satellite.py` lets the detector
+only **propose** (threshold 0.02, window 5, cooldown 700 ms), and something larger decides: with
+`--judge` a model that was trained for this name alone, else recognizers that must write it
+([SMART_HOME.md](SMART_HOME.md#every-station-as-a-home-assistant-device)).
+
+Helper `bb749054818e5d70a0476b81815b0ac749a924892ce0cdde8e1eec9e58c44fb9`
+(`wake_listen.MWW_PINS["vega"]`), model
+`3457b9c8a3a5f3e3f99b9e77917a819aa1fa126c9c9d945d932d844998280fd8`.
+
+### The judge, 2026-12-26
+
+It is one ONNX file: `sound`, 1.6 s of 16 kHz audio as `[1, 25600]` floats from -1 to 1, in, and
+`sure`, `[1]` from 0 to 1, out. Inside are the sound preparation and the encoder of
+[GigaAM-v4](https://huggingface.co/istupakov/gigaam-v4-onnx) (MIT; `v4_rnnt_encoder.int8.onnx`
+`2709bd39…c7f922` and onnx-asr's `gigaam_v4_conv.onnx`) and, on its 40 frames of 768 numbers,
+the mean of four small heads of 167,042 numbers each: a dense layer of 96, two residual
+convolutions of 5 frames, attention and maximum pooling. Only the heads were trained. The file
+has 252 MB, is not in Git and inherits the terms of its training data, like the detector.
+
+- **Names:** 46,000 windows from the detector's own synthetic clips, half of them with another
+  pitch and speed, 85 % in an invented room, 30 % after other speech, that end from 0.1 s before
+  to 0.55 s after the name, and 10,000 without a room.
+- **Everything else:** 12,000 windows with similar words, 76,600 that detectors had proposed in
+  public speech, music and household sounds, and 24,500 from speech that came through a room, as
+  from a television. These last ones matter: heads that had never heard any, and took 0.85 for a
+  yes, were wrong twice in 52 h of speech as it was recorded, but 146 times in 15 h of it through
+  a room.
+- **Training:** 3,000 steps of AdamW from 0.001 down to 0, each with 76 windows with the name, 14
+  with similar words, 74 of that far speech and 76 of the rest.
+
+The satellite asks it at the proposal and 0.1, 0.3 and 0.5 s later, and adds up the odds,
+sure / (1 - sure), of its answers: they must reach those of 0.977, a level that was chosen on
+24 of the 30 hours of far speech below. Sound that was a call once is
+not judged again: the detector proposes one name twice, and before that rule both of two stations
+answered 13 of 47 recorded calls, after it none.
+
+| Never trained on | First detector, recognizers in the process | New detector, judge |
+|---|---|---|
+| 270 synthetic phrases with the name: near / room / noise 10 dB / 5 dB lower | 98 / 92 / 85 / 77 % | 97 / 97 / 96 / 90 % |
+| 7 names that 5 real people say in public recordings, cut out of their sentences in 5 ways, in the same scenes | 73 / 68 / 73 / 63 % | 75 / 74 / 77 / 74 % |
+| 60 whispered phrases, the quietest of six scenes | 43 | 60 |
+| 60 phrases over music as loud as the voice / 5 dB louder | 52 / 37 | 59 / 54 |
+| 40 phrases with similar words, in the same four scenes | 4 / 5 / 4 / 7 wrong | 0 / 0 / 1 / 1 |
+| Other people's Russian speech as it was recorded | 8 wrong in 67 h | none in 52 h |
+| The same kind of speech through an invented room, 30 h | 27 wrong | 13 |
+| Music and household sounds, 1.8 h | 5 wrong | none |
+| Her own voice as loud as in the room, 0.6 h | not measured | none |
+
+Of 94 phrases that one station said and two others heard in other rooms, the whole program on
+the home's mini PC took 71 for a call at one of them at least, with the first detector 45.
+One look takes 94 ms on an i5-8500T with three threads, 0.1 to 0.2 s when several stations ask
+at once, and the process needs 0.5 GB more memory. On synthetic names the ring lights as early as
+with the small recognizer before: 15 ms later close by, 15 ms earlier in a room or in noise
+(medians).
+
+**The detector was trained anew** for calls from another room, with the recipe above and
+`--pointwise_filters 128,128,128,128 --repeat_in_block 1,1,1,1 --mixconv_kernel_sizes
+[5],[7,11],[9,15],[23] --first_conv_filters 64 --stride 3` (79,745 numbers), in three rounds of up
+to 9,000 steps. Each round also learned what the one before had wrongly proposed in public speech
+and sounds (`bond005/sova_rudevices`, `rulibrispeech`, `sberdevices_golos_100h_farfield`,
+`sberdevices_golos_10h_crowd`, `taiga_speech_v2`, AudioSet). Every clip also went through invented
+rooms: one or two walls, echo, noise, and as quiet as the stations hear it, in whole 16-bit steps.
+Of 94 calls between stations it proposes 92, the first detector 72. In other people's speech it
+proposes something 150 times an hour, and 560 times if that comes through a room, where the first
+one did 260 times. In a silent room it proposes the noise of the microphone, 12 to 26 times a
+minute, which the first one did not: the satellite leaves that alone.
+
+**Not measured:** a person who calls her, other rooms, people who talk while she is called. The few
+names by real people say that synthetic voices flatter both ways.
+
+### The first detector, 2026-12-23
+
+Helper `74c6503e…cd748b`, model `ada29588…a0dd85`, threshold 0.08. The home's GigaAM-v4
+(`gigaam-v4-rnnt`, int8) had to write the whole word, «вега» or `vega`. It heard the last
+second at once, 0.15 s and 0.3 s later. If it found nothing, it heard from 1.5 s before to
+0.7 s after the proposal, then the same without the first 0.8 s.
+
+**Training.** The recipe above (`--word vega`) with these differences, made by one-off scripts
+that are not in Git:
+
+- More native speakers instead of accented ones. GigaAM-v4 accepted only 238 of 5,000
+  LibriTTS-R clips, so 2,186 clips by random mixtures of Supertonic 3's ten voices, 1,845 by
+  the five speakers of Vosk TTS 0.7 and 1,695 by five Piper voices were used. A clip was kept
+  only if GigaAM-v4 heard the word in it.
+- 3,500 clips where the first 0.2 s of a command follow the word at once (sampling weight
+  1.5): without them a command said in the same breath hid the name.
+- Negative class weight 10 instead of 20, and **1,000 steps instead of 10,000**. At 200
+  false proposals an hour the checkpoints at 1,000, 4,000, 8,000 and 10,000 steps proposed
+  the same share of synthetic names, but 31, 25, 27 and 27 of 32 noisy copies of two
+  recordings of real people. Weak evidence (two people), in line with «компьютер», whose
+  synthetic-only model heard the owner 10 times of 20.
+- The pinned Piper voices now come only from tag `v1.0.0` of `rhasspy/piper-voices`: the
+  files on `main` were retrained. Added: Piper natasha `e8b6fda3…538b7e`, Vosk TTS zip
+  `5da7414f…62de38`, Supertonic 3 `vector_estimator.onnx` `883ac868…d7c61c`.
+
+**Result of the whole program code** with this detector and GigaAM-v4 on the PC, 120 commands by
+two voices that are in no training set (GigaEdge), speech at −40…−45 dBFS:
+
+| Synthetic scene | Woke: pause after the name / none | Command word for word |
+|---|---|---|
+| quiet | 60 / 60 of 60 | 58 / 59 |
+| room echo, noise 25 dB lower | 60 / 59 | 60 / 58 |
+| echo, noise 10 dB lower | 60 / 57 | 58 / 53 |
+| echo, noise 5 dB lower | 55 / 52 | 52 / 48 |
+
+**How soon the name is known**, 180 recordings of the word alone by many voices, counted
+from its end, with the 0.15 s that one question takes on the home's i5-8500T (0.32 s when
+three stations ask at once). The way of the sound from the station is not measured and not
+in it.
+
+| Synthetic scene | Median | 10–90 % | Woke | Asked only after 0.9 s, as before |
+|---|---|---|---|---|
+| room echo, noise 25 dB lower | 0.17 s | 0.07–0.33 s | 146 of 180 | 1.11 s, 129 of 180 |
+| echo, noise 10 dB lower | 0.19 s | 0.07–0.38 s | 108 | 1.12 s, 103 |
+
+On 4.4 h of speech and household sounds outside the training data (FLEURS test, Golos
+far-field, `bg_eval`) the detector proposed about 1,300 times; the recognizer wrote the name
+in none of the 3,915 early questions and in none of the late ones. 40 phrases with similar
+words, «Лас-Вегас» among them, woke it once in 160 noisy scenes.
+The two real recordings, where the name stands inside a sentence, woke it 6 times of 6 in the
+quiet scene and 9 of 18 in the others.
+
+**Not measured:** the owner's voice, a real room, music, several people at once. The public
+Russian sets searched hold four recordings of the word, two of them usable here (the full
+Golos set was not searched), so the owner's own «Вега» clips are the most valuable next
+training data.
+
+**«Стоп» and «хватит» have no detector.** Two trained in this way heard 26 of 31 and 21 of 29
+recordings of real people and were wrong 28 and 43 times in an hour of other speech, so
+`satellite.py --ear` listens for them with a small recognizer, which heard all 60.
 
 ## Pinned inputs (all outside Git)
 

@@ -1,0 +1,5 @@
+# Small talk. Sentences: custom_sentences/ru/vega_talk.yaml; answers: custom_templates/vega_talk.jinja.
+intent_script:
+  VegaTalk:
+    speech:
+      text: "{% from 'vega_talk.jinja' import talk %}{{ talk(about, high | default(none)) }}"

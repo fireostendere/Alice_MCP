@@ -159,3 +159,36 @@ def test_station_script_binds_firmware_and_state_and_feeds_only_the_player(
     assert (quasar / "maind.args").read_text().startswith("--gst-launch fdsrc fd=0 ! decodebin")
     (quasar / "maind.code").write_text("3")
     assert run("apply", state, audio=_wav())["player_exit"] == 3
+
+
+def test_a_killed_player_leaves_no_sound_channel_that_the_next_sound_would_hang_in(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    (tmp_path / "maind").write_text("#!/bin/sh\nexec sleep 9\n")  # Hangs, so it is killed.
+    (tmp_path / "ipcrm").write_text('#!/bin/sh\necho "$@" > "$0.did"\n')
+    for name in ("maind", "ipcrm"):
+        (tmp_path / name).chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    source = speech_stream.SCRIPT
+    for old, new in (("OWNER_UID=0", f"OWNER_UID={os.getuid()}"),
+                     ("Q=/system/vendor/quasar", f"Q={tmp_path}"),
+                     ("SHM=/proc/sysvipc/shm", f"SHM={tmp_path}/shm"),
+                     ("pidof maind >/dev/null", "true"), ("sleep 26", "sleep 0.2")):
+        assert old in source
+        source = source.replace(old, new)
+
+    def run(mode: str, state: str = "") -> dict[str, Any]:
+        firmware = hashlib.sha256((tmp_path / "maind").read_bytes()).hexdigest()
+        return dict(json.loads(subprocess.run(
+            ["sh", "-c", source, "sh", mode, firmware, "c" * 64, state], input=_wav(),
+            capture_output=True, check=True, timeout=10).stdout))
+
+    state = run("inspect")["state_sha256"]
+    for users in (1, 0):  # Quasar plays something in it, or nobody does.
+        # The channel, its mixing buffer and the memory of another program.
+        (tmp_path / "shm").write_text("key shmid perms size cpid lpid nattch uid\n" + "".join(
+            f"{key:10} {number:10}   600        496 27604  1778 {attached:6}     0\n"
+            for key, number, attached in ((1024, 32778, users), (1025, 32779, users), (7, 5, 0))))
+        assert run("apply", state)["player_exit"] == 137
+        assert (tmp_path / "ipcrm.did").exists() is (users == 0)
+    assert (tmp_path / "ipcrm.did").read_text() == "-m 32778 -m 32779\n"

@@ -219,9 +219,8 @@ def test_owner_cli_uses_explicit_pinned_ssh(monkeypatch: Any, tmp_path: Path,
         def station(self, alias: str) -> Any:
             return SimpleNamespace(id=alias, native_mcp={"url": "x"})
 
-    from alice_mcp import vqe_experiment
     monkeypatch.setattr(core, "Controller", FakeController)
-    monkeypatch.setattr(vqe_experiment, "_ssh", lambda s: SimpleNamespace(native_mcp={}))
+    monkeypatch.setattr(core, "_ssh", lambda s: SimpleNamespace(native_mcp={}))
     monkeypatch.setenv("ALICE_MCP_INVENTORY", str(tmp_path / "inventory.json"))
     assert capture_probe.main(["--station", "desk"]) == 0
     printed = capsys.readouterr().out

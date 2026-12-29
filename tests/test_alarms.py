@@ -1,0 +1,403 @@
+"""Timers and alarms: what survives, what rings, what ends it, and what is understood."""
+
+import contextlib
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from alice_mcp import alarms, moments
+
+NONE = alarms.NONE
+WHEN = "На какое время поставить будильник?"
+
+
+class Station:
+    """One synthetic station and the clock of the wall."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.wall = datetime(2026, 12, 23, 22, 15).timestamp()
+        self.rung: list[float | None] = []  # For how long it had, each time.
+        self.attentive: list[bool] = []  # Whether its ear and light got ready, or were let go.
+        self.silenced: list[int] = []  # After how many rings the sound was ended.
+        self.heard: list[str | Exception] = []  # After each look at the room, in turn.
+        self.talking = False
+        self.broken = False
+        self.logged: list[str] = []
+        self.closing = threading.Event()
+        self.alarms = self.started()
+
+    def started(self) -> alarms.Alarms:
+        """The program after a (re)start: only the file is left of the one before."""
+        return alarms.Alarms(self.path, self.play, lambda: self.silenced.append(len(self.rung)),
+                             self.ready, self.hear,
+                             lambda: self.talking,
+                             lambda event, **fields: self.logged.append(event), self.closing,
+                             now=lambda: self.wall)
+
+    @contextlib.contextmanager
+    def ready(self) -> Iterator[None]:
+        self.attentive.append(True)
+        yield
+        self.attentive.append(False)
+
+    def play(self, seconds: float | None) -> None:
+        self.rung.append(seconds)
+        if self.broken:
+            raise BrokenPipeError
+
+    def hear(self) -> str:
+        said = self.heard.pop(0) if self.heard else ""
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    def say(self, text: str) -> str:
+        answer = self.alarms.said(text)
+        assert answer is not None, "left to the hub"
+        return answer
+
+    def at(self, hour: int, minute: int, day: int = 23) -> None:
+        self.wall = datetime(2026, 12, day, hour, minute).timestamp()
+
+    def run(self) -> None:
+        threading.Thread(target=self.alarms.run, daemon=True).start()
+
+    def over(self) -> None:
+        """A timer has run down."""
+        self.alarms.change(set(), {f"timer {self.wall:.2f} 60 - ": self.wall})
+
+
+def until(done: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 5
+    while not done():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def station(tmp_path: Path, monkeypatch: Any) -> Iterator[Station]:
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.05)
+    station = Station(tmp_path / "kitchen.json")
+    yield station
+    station.closing.set()
+
+
+@pytest.mark.parametrize(("said", "time_of_day"), [
+    ("семь", (7, 0)), ("семь утра", (7, 0)), ("семь вечера", (19, 0)), ("семь часов", (7, 0)),
+    ("семь тридцать", (7, 30)), ("семь тридцать пять утра", (7, 35)), ("7 30", (7, 30)),
+    ("семь часов пятнадцать минут утра", (7, 15)), ("семь ноль пять", (7, 5)),
+    ("семь ноль ноль", (7, 0)), ("двадцать два", (22, 0)), ("двадцать тридцать", (20, 30)),
+    ("двадцать один час", (21, 0)), ("двадцать два ноль пять", (22, 5)), ("час", (1, 0)),
+    ("час дня", (13, 0)), ("час тридцать ночи", (1, 30)), ("три часа ночи", (3, 0)),
+    ("одиннадцать ночи", (23, 0)), ("двенадцать дня", (12, 0)), ("двенадцать ночи", (0, 0)),
+    ("половине восьмого", (7, 30)), ("полвосьмого вечера", (19, 30)),
+    ("половину первого ночи", (0, 30)), ("пол второго дня", (13, 30)),
+    ("без четверти восемь", (7, 45)), ("без пяти двенадцать ночи", (23, 55)),
+    ("", None), ("через час", None), ("пять минут", None), ("семь и девять", None),
+    ("семь утра каждый день", None), ("будням семь", None), ("семьдесят", None),
+    ("семь девяносто", None), ("без семь", None), ("утра", None)])
+def test_a_time_is_understood_as_it_is_said_or_not_at_all(
+    said: str, time_of_day: tuple[int, int] | None,
+) -> None:
+    assert moments.clock(said.split()) == time_of_day
+
+
+@pytest.mark.parametrize(("said", "answer"), [
+    ("поставь будильник на семь утра", "Разбужу завтра в семь утра."),
+    ("разбуди меня в половине восьмого", "Разбужу завтра в семь тридцать утра."),
+    ("Поставь, пожалуйста, будильник на 7:05!", "Разбужу завтра в семь ноль пять утра."),
+    ("разбуди меня завтра в час дня", "Разбужу завтра в час дня."),
+    ("будильник на двадцать три сорок", "Разбужу сегодня в одиннадцать сорок вечера."),
+    ("разбуди меня завтра в двадцать три", "Разбужу завтра в одиннадцать вечера."),
+    ("поставь на семь утра будильник", "Разбужу завтра в семь утра."),
+    ("поставь будильник на восемь утра по будням", "Разбужу по будням в восемь утра."),
+    ("разбуди нас по выходным в десять", "Разбужу по выходным в десять утра."),
+    ("будильник на каждый вторник и четверг на шесть",
+     "Разбужу по вторникам и четвергам в шесть утра."),
+    ("поставь будильник на двадцать пятое октября на девятнадцать ноль ноль",
+     "Разбужу в понедельник, двадцать пятого октября, в семь вечера."),
+    ("поставь будильник на 25 октября 19:00",
+     "Разбужу в понедельник, двадцать пятого октября, в семь вечера."),
+    ("разбуди меня в понедельник в семь",
+     "Разбужу в понедельник, двадцать восьмого декабря, в семь утра."),
+    ("разбуди меня через двадцать минут", "Разбужу сегодня в десять тридцать пять вечера."),
+    # What is not known is asked for, and what is no alarm of this kind is left to others.
+    ("поставь будильник", WHEN), ("разбуди меня завтра утром", WHEN),
+    ("разбуди меня песней битлз в девять утра", None), ("поставь рок на будильник", None),
+    ("не ставь будильник на семь", None), ("включи свет и поставь будильник на семь", None)])
+def test_an_alarm_is_set_only_if_every_word_was_understood(
+    station: Station, said: str, answer: str | None,
+) -> None:
+    assert station.alarms.said(said) == answer
+    assert len(station.alarms.due) == (answer not in {None, WHEN})
+
+
+def test_at_night_tomorrow_is_still_this_morning(station: Station) -> None:
+    station.at(0, 30, day=24)
+    assert station.say("разбуди меня завтра в семь") == "Разбужу сегодня в семь утра."
+    station.at(5, 0, day=25)
+    assert station.say("разбуди меня завтра в семь") == "Разбужу завтра в семь утра."
+
+
+def test_an_alarm_that_comes_again_does_so(station: Station) -> None:
+    station.say("разбуди меня по будням в семь")  # On a Wednesday evening.
+    station.run()
+    station.heard = ["стоп"]
+    station.at(7, 0, day=24)
+    until(lambda: station.rung and not station.alarms.ringing)
+    assert station.say("какие будильники стоят") == "Разбужу по будням в семь утра."
+    assert set(station.alarms.due.values()) == {datetime(2026, 12, 25, 7).timestamp()}
+    station.closing.set()
+    station.at(12, 0, day=26)  # It was off on Friday, and there is none on Saturday.
+    station.alarms = station.started()
+    assert set(station.alarms.due.values()) == {datetime(2026, 12, 28, 7).timestamp()}
+    assert station.say("отмени будильник") == "Будильник по будням в семь утра отменён."
+
+
+@pytest.mark.parametrize(("said", "minutes", "answer"), [
+    ("дай поспать", 10, "Хорошо, разбужу через десять минут."),
+    ("Вега, ещё 5 минуточек", 5, "Хорошо, разбужу через пять минут."),
+    ("разбуди попозже", 10, "Хорошо, разбужу через десять минут."),
+    ("разбуди меня через полчаса", 30, "Хорошо, разбужу через тридцать минут."),
+    ("переведи будильник на восемь утра", 60, "Разбужу сегодня в восемь утра.")])
+def test_whoever_is_woken_may_sleep_a_little_longer(
+    station: Station, said: str, minutes: int, answer: str,
+) -> None:
+    station.say("разбуди меня каждый день в семь")
+    station.at(7, 0, day=24)
+    assert station.alarms.ringing and station.say(said) == answer
+    assert not station.alarms.ringing and station.silenced == [0]
+    assert sorted(station.alarms.due.values()) == [
+        station.wall + minutes * 60, datetime(2026, 12, 25, 7).timestamp()]
+
+
+def test_how_long_until_it_and_how_loud(station: Station) -> None:
+    assert station.say("сколько осталось до будильника") == NONE
+    station.say("поставь будильник на семь")
+    assert station.say("сколько осталось до будильника") == (
+        "До будильника восемь часов сорок пять минут.")
+    assert station.alarms.loudest == 7
+    for said, level in (("поставь громкость будильника на пять", 5),
+                        ("измени громкость будильника на 10", 10), ("будильник потише", 9),
+                        ("громкость будильника на максимум", 10), ("сделай будильник тише", 9),
+                        ("какая громкость будильника", 9)):
+        assert station.say(said).startswith("Громкость будильника ")
+        assert station.alarms.loudest == station.started().loudest == level
+    assert "от одного до десяти" in station.say("поставь громкость будильника на двадцать")
+    assert station.say("поставь стандартный звук будильника") == "На будильнике стандартный звук."
+    assert len(station.alarms.alarms()) == 1
+
+
+def test_the_only_alarm_can_be_moved(station: Station) -> None:
+    station.say("поставь будильник на восемь утра по будням")
+    assert station.say("перенеси будильник на девять") == "Разбужу по будням в девять утра."
+    assert len(station.alarms.due) == 1
+    station.say("поставь будильник на семь")
+    assert station.say("переведи будильник на десять").endswith("поставьте новый.")
+    assert len(station.alarms.due) == 2
+
+
+def test_an_alarm_keeps_its_time_of_day_when_the_clocks_change(
+    station: Station, monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("TZ", "Europe/Belgrade")
+    time.tzset()
+    try:
+        station.wall = datetime(2027, 3, 27, 23, 0).timestamp()  # Summer time begins at two.
+        station.say("разбуди меня в семь")
+        (due,) = station.alarms.due.values()
+        assert datetime.fromtimestamp(due) == datetime(2027, 3, 28, 7, 0)
+        assert due - station.wall == 7 * 3600
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_alarms_are_named_and_cancelled(station: Station) -> None:
+    assert station.say("какие будильники стоят") == NONE
+    assert station.say("отмени будильник") == NONE
+    assert station.say("отмени будильник на семь") == NONE
+    station.say("поставь будильник на восемь")
+    station.say("поставь будильник на семь")
+    station.say("поставь будильник на семь")  # Said twice, it is still one.
+    both = "Разбужу завтра в семь утра; завтра в восемь утра."
+    assert station.say("на какое время стоит будильник") == both
+    assert station.say("отмени будильник") == both + " Какой отменить?"
+    assert station.say("отмени будильник на девять") == "Такого будильника нет. " + both
+    # A reply to that question ends the phrase.
+    assert station.say("отмени будильник на семь") == "Будильник завтра в семь утра отменён."
+    assert station.say("отмени тот будильник") == "Будильник завтра в восемь утра отменён."
+    station.say("поставь будильник на семь")
+    station.say("поставь будильник на восемь")
+    assert station.say("отмени будильник все") == "Все будильники отменены."
+    assert station.started().due == {}
+
+
+@pytest.mark.parametrize("said", [
+    "стоп", "хватит", "дай поспать", "ещё пять минут", "включи свет", ""])
+def test_everything_else_is_left_to_the_hub(station: Station, said: str) -> None:
+    station.say("поставь будильник на семь")
+    assert station.alarms.said(said) is None
+    assert len(station.alarms.due) == 1
+
+
+def test_only_what_is_on_disk_is_called_set(station: Station) -> None:
+    station.path = station.path.parent / "gone" / "kitchen.json"
+    station.alarms = station.started()
+    assert station.say("разбуди меня в семь") == "Не могу сохранить будильник, он не поставлен."
+    assert station.alarms.due == {} and station.logged[0] == "not saved"
+    station.say("поставь таймер на минуту")
+    assert len(station.alarms.due) == 1  # A timer rings all the same.
+
+
+def test_a_restart_loses_nothing_that_can_still_ring(station: Station) -> None:
+    station.say("разбуди меня в семь")
+    station.say("поставь таймер на минуту")
+    station.at(7, 40, day=24)
+    station.alarms = station.started()
+    assert station.alarms.ringing and len(station.alarms.due) == 1  # The timer is long over.
+    assert station.logged == ["came due too long ago"]
+    station.at(8, 1, day=24)
+    assert not station.started().ringing
+
+
+@pytest.mark.parametrize("content", ["", "{", "[]", '{"a": "x"}', '{"a": null}'])
+def test_a_broken_file_does_not_stop_the_program(station: Station, content: str) -> None:
+    station.path.write_text(content)
+    assert station.started().due == {} and station.logged == ["unreadable"]
+
+
+def test_it_rings_until_somebody_says_stop(station: Station) -> None:
+    station.say("разбуди меня в семь")
+    station.say("разбуди меня в восемь")
+    station.run()
+    time.sleep(0.3)
+    assert station.rung == []
+    station.heard = ["да", "", "ну хватит"]
+    station.at(7, 0, day=24)
+    until(lambda: not station.alarms.ringing)
+    time.sleep(0.3)
+    # One more may have begun before the recognizer answered.
+    assert 3 <= len(station.rung) <= 4 and station.logged == ["ringing", "stopped"]
+    assert station.silenced == [len(station.rung)]
+    assert len(station.started().due) == 1  # The one at eight still stands.
+
+
+@pytest.mark.parametrize("said", [
+    "стоп", "сток", "Вега, стоп.", "хватит", "ну всё, хватит", "выключи", "vega выключи",
+    "выключи будильник", "отмени таймер", "останови сигнал"])
+def test_what_ends_a_ring(station: Station, said: str) -> None:
+    station.over()
+    assert station.say(said) == "" and not station.alarms.ringing
+    assert station.say("стоп") == ""  # The same word, once more through the hub.
+
+
+@pytest.mark.parametrize("said", [
+    "да", "", "выключи свет", "вега выключи свет на кухне", "сколько времени", "стопка",
+    "остановка"])
+def test_what_does_not_end_a_ring(station: Station, said: str) -> None:
+    station.over()
+    assert station.alarms.said(said) is None and station.alarms.ringing
+
+
+def test_stop_belongs_to_the_hub_again_soon_after_a_ring(
+    station: Station, monkeypatch: Any,
+) -> None:
+    station.over()
+    station.say("стоп")
+    monkeypatch.setattr(alarms, "ECHO_S", 0.0)
+    assert station.alarms.said("стоп") is None
+
+
+def test_its_light_and_ear_are_ready_when_it_begins(station: Station) -> None:
+    station.say("разбуди меня в семь")
+    station.run()
+    station.wall = datetime(2026, 12, 24, 6, 59, 40).timestamp()
+    time.sleep(0.3)
+    assert station.attentive == []
+    station.wall += 10
+    until(lambda: station.attentive)
+    time.sleep(0.1)
+    assert station.attentive == [True] and station.rung == []
+    station.heard = ["", "стоп"]
+    station.wall += 10
+    until(lambda: len(station.attentive) > 1)
+    rung = len(station.rung)
+    assert station.attentive == [True, False] and 2 <= rung <= 3
+    station.say("поставь таймер на пять секунд")
+    until(lambda: len(station.attentive) > 2)
+    station.say("отмени таймер")
+    until(lambda: len(station.attentive) > 3)
+    assert len(station.rung) == rung
+
+
+def test_an_alarm_is_told_apart_from_a_timer_which_is_loud_at_once(station: Station) -> None:
+    station.say("разбуди меня в семь")
+    station.heard = ["", "", ""]
+    station.run()
+    station.at(7, 0, day=24)
+    until(lambda: len(station.rung) > 2)
+    alone = station.rung[:3]
+    assert None not in alone and alone == sorted(alone, key=float)  # type: ignore[arg-type]
+    station.over()
+    rung = len(station.rung)
+    until(lambda: len(station.rung) > rung + 1)
+    assert station.rung[-1] is None
+
+
+def test_it_never_rings_for_ever(station: Station, monkeypatch: Any) -> None:
+    monkeypatch.setattr(alarms, "RING_S", 0.3)
+    station.over()
+    station.run()
+    until(lambda: json.loads(station.path.read_text()) == {})
+    assert station.rung and station.logged == ["ringing", "nobody stopped it"]
+
+
+def test_a_failing_player_or_recognizer_does_not_end_a_ring(station: Station) -> None:
+    station.broken = True
+    station.over()
+    station.run()
+    until(lambda: len(station.rung) > 2)
+    station.broken = False
+    station.heard = [TimeoutError(), OSError(), "хватит"]
+    until(lambda: not station.alarms.ringing)
+
+
+def test_the_next_ring_does_not_wait_for_a_slow_recognizer(station: Station) -> None:
+    answers = threading.Event()
+    station.alarms.hear = lambda: "выключи будильник" if answers.wait(5) else ""
+    station.over()
+    station.run()
+    until(lambda: len(station.rung) > 3)
+    assert station.silenced == []
+    answers.set()
+    until(lambda: not station.alarms.ringing)
+    until(lambda: station.silenced)  # In the middle of the ring that has begun meanwhile.
+
+
+def test_a_ring_that_cannot_sound_is_not_tried_again_at_once(
+    station: Station, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.2)
+    station.over()
+    station.run()
+    time.sleep(0.9)  # On a Mini 1 that plays music the card is taken, and it ends at once.
+    assert 3 <= len(station.rung) <= 5
+
+
+def test_a_ring_waits_for_a_phrase_but_not_for_ever(station: Station, monkeypatch: Any) -> None:
+    monkeypatch.setattr(alarms, "PHRASE_S", 0.4)
+    station.talking = True
+    station.over()
+    station.run()
+    until(lambda: station.rung)
+    time.sleep(0.2)
+    assert len(station.rung) == 1
+    until(lambda: len(station.rung) > 1)  # Stuck, that flag must not silence an alarm.

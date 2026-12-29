@@ -245,14 +245,13 @@ def main(argv: list[str] | None = None) -> int:
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory:
         parser.error("Set ALICE_MCP_INVENTORY privately; never paste its contents")
-    from alice_mcp import vqe_experiment
-    from alice_mcp.core import Controller, SSHInput
+    from alice_mcp.core import Controller, SSHInput, _ssh
 
     controller = Controller(Path(inventory), writes=False)
 
     def snapshot() -> dict[str, Any]:
         # Fresh pinned SSH trust per phase; explicit operator transport, not a native fallback.
-        station = vqe_experiment._ssh(controller.station(args.station))
+        station = _ssh(controller.station(args.station))
         return parse_snapshot(controller.runner(station, SSHInput("sh -s", SNAPSHOT.encode())))
 
     result = run(snapshot)

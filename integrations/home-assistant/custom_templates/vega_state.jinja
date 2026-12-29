@@ -1,0 +1,152 @@
+{#- What is on at home, for the questions of custom_sentences/ru/vega_state.yaml (packages/vega_state.yaml). The room that they
+    are about is `said`: «спальне», or "here" for that of the station, `here`; without one it is all of the home. -#}
+{%- from 'vega.jinja' import at, near, plural, sentence, where -%}
+{%- from 'vega_lists.jinja' import several -%}
+
+{%- macro spot(said) -%}
+{{- 'здесь' if said == 'here' else at(said) if said and said != 'everywhere' else '' -}}
+{%- endmacro -%}
+
+{#- Which of `all`, a list of ids, are there, as a JSON list. -#}
+{%- macro there(all, said, here) -%}
+{{- near(all, '' if said == 'here' else said, here) if said else all | to_json -}}
+{%- endmacro -%}
+
+{#- The device of which a switch only sets something, as that of a dehumidifier's ioniser, as a JSON list. -#}
+{%- macro whole(id) -%}
+{{- (device_entities(device_id(id)) | select('match', '(humidifier|climate|fan|vacuum)\\.') | list
+     if id is match('switch\\.') and device_id(id) else []) | to_json -}}
+{%- endmacro -%}
+
+{#- Which of `all` are on, which are off and which do not tell, as JSON. What such a switch sets is off if its device is. -#}
+{%- macro sorted(all) -%}
+{%- set ns = namespace(on=[], off=[], mute=[]) -%}
+{%- for id in all -%}
+{%- set of = whole(id) | from_json -%}
+{%- if states(id) in ['unavailable', 'unknown'] -%}
+{%- set ns.mute = ns.mute + [id] -%}
+{%- elif states(id) in ['off', 'docked', 'idle', 'paused', 'error'] or of and not of | reject('is_state', 'off') | list -%}
+{%- set ns.off = ns.off + [id] -%}
+{%- else -%}
+{%- set ns.on = ns.on + [id] -%}
+{%- endif -%}
+{%- endfor -%}
+{{- {'on': ns.on, 'off': ns.off, 'mute': ns.mute} | to_json -}}
+{%- endmacro -%}
+
+{%- macro called(id) -%}
+{%- set name = state_attr(id, 'friendly_name') or id -%}
+{{- name[0] | lower ~ name[1:] if name[1:2] is lower else name -}}
+{%- endmacro -%}
+
+{#- «Включён», «включена», «включено» or «включены», by the first word of the name. -#}
+{%- macro lit(name, on=true) -%}
+{%- set word = name.split()[0] -%}
+{%- set end = 'а' if word is match('.*([ая]|(?<!тел)ь)$') else 'о' if word is match('.*(о|[ое]е|[еа]ние|реле)$')
+      else 'ы' if word is match('.*[ыи]е?$') else '' -%}
+{{- 'выключен' ~ end if not on else 'включен' ~ end if end else 'включён' -}}
+{%- endmacro -%}
+
+{#- What is told of one thing after its name; if its `settings` were asked for, also what one that is off will do. -#}
+{%- macro how(id, on, settings=false) -%}
+{%- set modes = {'cool': 'охлаждение', 'heat': 'обогрев', 'dry': 'осушение', 'fan_only': 'вентиляция', 'auto': 'автоматический режим',
+                 'heat_cool': 'автоматический режим'} -%}
+{%- set state = states(id) -%}
+{%- set mode = state if on else (state_attr('sensor.vega_climate', 'last') or {}).get(id) if settings else '' -%}
+{%- set degrees = 0 if mode in ['dry', 'fan_only'] else (state_attr(id, 'temperature') or 0) | round | int -%}
+{%- set does = [modes.get(mode), degrees ~ ' ' ~ plural(degrees, 'градус', 'градуса', 'градусов') if degrees else ''] | select | join(', ') -%}
+{%- if state == 'unavailable' -%}
+не отвечает
+{%- elif state == 'unknown' -%}
+не сообщает, {{ lit(called(id)) }} ли {{ {'а': 'она', 'о': 'оно', 'ы': 'они'}.get(lit(called(id))[-1], 'он') }}
+{%- elif id is match('vacuum\\.') -%}
+{{- {'cleaning': 'убирает', 'returning': 'возвращается на базу', 'docked': 'стоит на базе', 'paused': 'стоит на паузе'}.get(state, 'не убирает') -}}
+{%- else -%}
+{{- lit(called(id), on) ~ (': ' ~ does if mode in modes and on else ', в настройках ' ~ does if settings and does and not on else '') -}}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- « в кабинете и в спальне»: where these are. -#}
+{%- macro rooms(all) -%}
+{%- set ns = namespace(said=[]) -%}
+{%- for id in all -%}
+{%- set ns.said = ns.said + ([where(id)] if where(id) and where(id) not in ns.said else []) -%}
+{%- endfor -%}
+{{- ' ' ~ several(ns.said) if ns.said else '' -}}
+{%- endmacro -%}
+
+{#- Whether something is on: a `thing`, "light", "air", "heater", "humidifier", "vacuum" or "printer", or what has this `name`;
+    `found` is what Home Assistant has for it if that is an alias. Where there is no heater an air conditioner does its work. -#}
+{%- macro told(thing, name, said, here, found=[], settings=false) -%}
+{%- set words = {'heater': '(обогреват|радиатор|конвектор)', 'printer': '.*(принтер|printer)'} -%}
+{%- set kind = 'heater' if name | lower is match(words.heater) else thing -%}
+{%- set airs = states.climate | selectattr('attributes.hvac_modes', 'defined') | selectattr('attributes.hvac_modes', 'contains', 'cool')
+      | map(attribute='entity_id') | list -%}
+{%- set kinds = {'light': states.light, 'humidifier': states.humidifier, 'vacuum': states.vacuum} -%}
+{%- set ns = namespace(all=airs if kind == 'air' else kinds[kind] | map(attribute='entity_id') | list if kind in kinds else [], said=[], last='') -%}
+{%- for one in states.light | list + states.switch | list + states.climate | list + states.humidifier | list + states.fan | list + states.vacuum | list
+      if (one.name | lower is match(words[kind]) if kind in words else not kind and one.name | lower == name | lower) -%}
+{%- set ns.all = ns.all + [one.entity_id] -%}
+{%- endfor -%}
+{%- set all = ns.all or found -%}
+{%- if kind == 'heater' -%}
+{%- set instead = there(airs, said or 'here', here) | from_json -%}
+{%- set all = all + (instead if (said or not all) and not there(all, said, here) | from_json else instead | select('is_state', 'heat') | list) -%}
+{%- endif -%}
+{%- set some = there(all, said, here) | from_json -%}
+{%- set now = sorted(some) | from_json -%}
+{%- set gone = now.mute | select('is_state', 'unavailable') | list -%}
+{%- if not all -%}
+Отсутствует такой прибор
+{%- elif not some -%}
+{{- sentence(spot(said) ~ (' ламп' if kind == 'light' else ' такого прибора') ~ ' я не вижу') -}}
+{%- elif kind == 'light' and now.on -%}
+{{- 'Свет' ~ rooms(now.on) ~ ' включён' -}}
+{%- elif kind == 'light' and now.off -%}
+{{- 'Свет' ~ (' ' ~ spot(said) if spot(said) else '') ~ ' выключен' ~ (', но не все лампы отвечают' if gone and spot(said) else
+      ', но лампы' ~ rooms(gone) ~ ' не отвечают' if gone else '') -}}
+{%- elif kind == 'light' and gone -%}
+{{- 'Лампы' ~ rooms(gone) ~ ' не отвечают' -}}
+{%- else -%}
+{%- for state in ['on', 'off', 'mute'] -%}
+{%- for id in now[state] -%}
+{%- set name, place = called(id), '' if id is match('vacuum\\.') else where(id) -%}
+{%- set ns.said = ns.said + [sentence([name if name != ns.last or not place else '', place, how(id, state == 'on', settings)] | select | join(' '))] -%}
+{%- set ns.last = name -%}
+{%- endfor -%}
+{%- endfor -%}
+{{- ns.said | join('. ') -}}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- What these are called and, if no room was `said`, where they are, as a JSON list. What is nowhere comes last, or it would
+    seem to be where the next one is. -#}
+{%- macro names(all, said) -%}
+{%- set ns = namespace(there=[], nowhere=[]) -%}
+{%- for id in all -%}
+{%- set place = '' if spot(said) or id is match('vacuum\\.') else where(id) -%}
+{%- if place -%}
+{%- set ns.there = ns.there + [called(id) ~ ' ' ~ place] -%}
+{%- else -%}
+{%- set ns.nowhere = ns.nowhere + [called(id)] -%}
+{%- endif -%}
+{%- endfor -%}
+{{- (ns.there + ns.nowhere) | unique | list | to_json -}}
+{%- endmacro -%}
+
+{#- What is on; `all` are the things that the voice may hear of. If nothing is, also what does not answer: a heater may be on
+    nevertheless, but a lamp like that has no power. -#}
+{%- macro on(all, said, here='') -%}
+{%- set ns = namespace(all=[]) -%}
+{%- for id in all + states.climate | map(attribute='entity_id') | reject('in', all) | list if not whole(id) | from_json -%}
+{%- set ns.all = ns.all + [id] -%}
+{%- endfor -%}
+{%- set some = there(ns.all, said, here) | from_json -%}
+{%- set now = sorted(some) | from_json -%}
+{%- set told = names(now.on, said) | from_json -%}
+{%- set mute = names(now.mute | reject('match', 'light\\.') | list, said) | from_json -%}
+{%- set text = lit(told[0]) ~ ' ' ~ told[0] if told | count == 1 else 'включено: ' ~ several(told) if told else
+      'приборов я не вижу' if not some else 'ничего не отвечает' if not now.off else
+      'всё выключено' ~ (', но не отвеча' ~ ('ют ' if mute | count > 1 else 'ет ') ~ several(mute) if mute else '') -%}
+{{- sentence((spot(said) ~ ' ' ~ text) | trim) -}}
+{%- endmacro -%}

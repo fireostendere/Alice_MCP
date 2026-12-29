@@ -14,8 +14,7 @@ from typing import Any
 from alice_mcp import device_runtime as rt
 from alice_mcp import io_channel_pilot as iop
 from alice_mcp import wake_pilot as wp
-from alice_mcp.core import Controller, SafetyError, SSHInput, Station, ssh_argv
-from alice_mcp.vqe_experiment import _ssh
+from alice_mcp.core import Controller, SafetyError, SSHInput, Station, _ssh, ssh_argv
 
 DIRECTORY = r"/bkupgrade/data/opt/alice-local-asr-[a-f0-9]{12}"
 ACTION = "voice.station_asr"

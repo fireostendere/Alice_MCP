@@ -1,0 +1,93 @@
+# News for the voice assistant. The feeds are loaded in advance by the Feedparser integration
+# (https://github.com/custom-components/feedparser, install it first); an answer reads out the
+# newest headlines. The last good ones stay when a feed or the internet is away.
+# Sentences: custom_sentences/ru/vega_news.yaml, wording: custom_templates/vega.jinja.
+# Two topics are Google News searches (personal use only, ask rarely): politics takes six
+# publishers, Belgrade every headline that names the city.
+
+sensor:
+  - platform: feedparser
+    name: Vega feed world
+    feed_url: https://www.kommersant.ru/rss/section-world.xml
+    <<: &feed
+      date_format: "%Y-%m-%dT%H:%M:%S%z"
+      local_time: true
+      inclusions: [title, published, source]
+      show_topn: 100
+      scan_interval: {minutes: 45}
+  - platform: feedparser
+    name: Vega feed technology
+    feed_url: https://3dnews.ru/news/rss/
+    <<: *feed
+    exclude_match: ^Новая статья
+  - platform: feedparser
+    name: Vega feed war
+    feed_url: https://rss.dw.com/xml/rss-ru-ukr
+    <<: *feed
+  - platform: feedparser
+    name: Vega feed politics
+    feed_url: https://news.google.com/rss/search?q=%28%D0%B2%D1%8B%D0%B1%D0%BE%D1%80%D1%8B%20OR%20%D0%BF%D0%B0%D1%80%D0%BB%D0%B0%D0%BC%D0%B5%D0%BD%D1%82%20OR%20%D0%BF%D1%80%D0%B5%D0%B7%D0%B8%D0%B4%D0%B5%D0%BD%D1%82%20OR%20%D0%BF%D1%80%D0%B5%D0%BC%D1%8C%D0%B5%D1%80%29%20%28site%3Adw.com%20OR%20site%3Abbc.com%20OR%20site%3Asvoboda.org%20OR%20site%3Ameduza.io%20OR%20site%3Akommersant.ru%20OR%20site%3Ainterfax.ru%29%20when%3A1d&hl=ru&gl=RU&ceid=RU:ru
+    <<: *feed
+  - platform: feedparser
+    name: Vega feed belgrade
+    feed_url: https://news.google.com/rss/search?q=intitle%3A%D0%91%D0%B5%D0%BB%D0%B3%D1%80%D0%B0%D0%B4%20when%3A4d&hl=ru&gl=RU&ceid=RU:ru
+    <<: *feed
+  - platform: feedparser
+    name: Vega feed serbia
+    feed_url: https://ruserbia.com/feed/
+    <<: *feed
+  - platform: feedparser
+    name: Vega feed economy
+    feed_url: https://frankmedia.ru/feed
+    <<: *feed
+  - platform: feedparser
+    name: Vega feed science
+    feed_url: https://naked-science.ru/feed
+    <<: *feed
+  - platform: feedparser
+    name: Vega feed sport
+    feed_url: https://www.championat.com/rss/news/
+    <<: *feed
+
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - sensor.vega_feed_world
+          - sensor.vega_feed_technology
+          - sensor.vega_feed_war
+          - sensor.vega_feed_politics
+          - sensor.vega_feed_belgrade
+          - sensor.vega_feed_serbia
+          - sensor.vega_feed_economy
+          - sensor.vega_feed_science
+          - sensor.vega_feed_sport
+    sensor:
+      - name: Vega news
+        unique_id: vega_news
+        icon: mdi:newspaper-variant-outline
+        state: "{{ now().isoformat(timespec='seconds') }}"
+        attributes:
+          topics: >-
+            {% from 'vega.jinja' import headlines %}
+            {% set ns = namespace(topics=this.attributes.get('topics') or {}) %}
+            {% for topic in ['world', 'technology', 'war', 'politics', 'belgrade', 'serbia', 'economy', 'science', 'sport'] %}
+              {% set fresh = headlines(state_attr('sensor.vega_feed_' ~ topic, 'entries') or []) | from_json %}
+              {% set ns.topics = combine(ns.topics, {topic: fresh} if fresh else {}) %}
+            {% endfor %}
+            {{ ns.topics }}
+
+intent_script:
+  VegaNews:
+    speech:
+      text: >-
+        {% set titles = {'world': 'Новости мира', 'technology': 'Новости технологий', 'war': 'Новости войны',
+           'politics': 'Новости политики', 'belgrade': 'Новости Белграда', 'serbia': 'Новости Сербии',
+           'economy': 'Новости экономики', 'science': 'Новости науки', 'sport': 'Новости спорта'} %}
+        {% set topics = state_attr('sensor.vega_news', 'topics') or {} %}
+        {% set since = (now() - timedelta(days=3)).strftime('%Y-%m-%dT%H:%M:%S%z') %}
+        {% set fresh = (topics.get(topic) or []) | selectattr(0, 'gt', since) | map(attribute=1) | list %}
+        {% if fresh %}{{ titles[topic] }}.{% for headline in fresh[:5] %} {{ headline }}{{ '' if headline[-1] in '.!?…' else '.' }}{% endfor %}
+        {% else %}Свежих новостей на эту тему пока нет{% endif %}

@@ -1,0 +1,57 @@
+# The light, in all the words of custom_sentences/ru/vega_light.yaml; what each lamp is told is in custom_templates/vega_light.jinja.
+# The answer does not wait for the lamps: one that is reached through a cloud takes half a second.
+intent_script:
+  VegaLight:
+    mode: parallel
+    async_action: true
+    action:
+      - variables:
+          told: >-
+            {% from 'vega_light.jinja' import lamps, orders %}
+            {% set meant = lamps(place | default(''), preferred_area_id | default(''), name | default(''),
+                                 (targets | default({})).get('entities', [])) | from_json %}
+            {{ orders(meant, do, colour | default(''), percent | default(0)) | from_json }}
+      - parallel:
+          - if: "{{ told.dark | count > 0 }}"
+            then:
+              - action: light.turn_on
+                target: {entity_id: "{{ told.dark }}"}
+                continue_on_error: true  # Yandex's cloud calls both of them failed, and does them.
+          - repeat:
+              for_each: "{{ told.orders }}"
+              sequence:
+                - action: "light.turn_{{ 'off' if do == 'off' else 'on' }}"
+                  target: {entity_id: "{{ repeat.item.lamps }}"}
+                  data: "{{ repeat.item.data }}"
+                  continue_on_error: true
+    speech:
+      text: >-
+        {% from 'vega_light.jinja' import lamps, orders, told %}
+        {% set meant = lamps(place | default(''), preferred_area_id | default(''), name | default(''),
+                             (targets | default({})).get('entities', [])) | from_json %}
+        {{ told(meant, place | default(''), do != 'mode' or (orders(meant, do, colour) | from_json).orders) }}
+
+# An order to a lamp in a cloud gets there some 0.2 s sooner if a connection is open already. So the lamps of a room are asked how
+# they are as soon as somebody calls the station there, with all that belongs to them: two orders at once need two connections.
+automation:
+  - id: vega_light_ready
+    alias: "Вега: лампы наготове"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: template
+        value_template: "{{ states.assist_satellite | selectattr('state', 'eq', 'listening') | list | count > 0 }}"
+    actions:
+      - variables:
+          asked: >-
+            {% set ns = namespace(all=[]) %}
+            {% for station in states.assist_satellite if station.state == 'listening' and area_id(station.entity_id) %}
+            {% for lamp in area_entities(area_id(station.entity_id)) if lamp.startswith('light.') %}
+            {% set ns.all = ns.all + (device_entities(device_id(lamp)) if device_id(lamp) else [lamp]) %}
+            {% endfor %}
+            {% endfor %}
+            {{ ns.all }}
+      - condition: template
+        value_template: "{{ asked | count > 0 }}"
+      - action: homeassistant.update_entity
+        data: {entity_id: "{{ asked }}"}

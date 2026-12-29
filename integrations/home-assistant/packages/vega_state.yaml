@@ -1,0 +1,14 @@
+# Whether something is on and what is, in all the words of custom_sentences/ru/vega_state.yaml; how that is told is in
+# custom_templates/vega_state.jinja. `targets` are the things of that name or kind that the voice may hear of.
+intent_script:
+  VegaIsOn:
+    speech:
+      text: >-
+        {% from 'vega_state.jinja' import told %}
+        {{ told(thing | default(''), name | default(''), place | default(''), preferred_area_id | default(''),
+                (targets | default({})).get('entities', []), settings | default(false)) }}
+  VegaWhatIsOn:
+    speech:
+      text: >-
+        {% from 'vega_state.jinja' import on %}
+        {{ on((targets | default({})).get('entities', []), place | default(''), preferred_area_id | default('')) }}

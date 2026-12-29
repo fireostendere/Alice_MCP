@@ -1,0 +1,88 @@
+{#- What an order about the light means for each lamp (packages/vega_light.yaml). -#}
+{%- from 'vega.jinja' import near, meant -%}
+
+{#- Yandex's lamps have these colours under their names among the effects, any other lamp gets this red, green and blue. -#}
+{%- set COLOURS = {'Красный': [255, 0, 0], 'Коралловый': [255, 100, 70], 'Оранжевый': [255, 120, 0], 'Желтый': [255, 200, 0],
+  'Салатовый': [140, 255, 0], 'Зеленый': [0, 255, 0], 'Изумрудный': [0, 210, 90], 'Бирюзовый': [0, 255, 190],
+  'Голубой': [0, 180, 255], 'Синий': [0, 0, 255], 'Лунный': [170, 200, 255], 'Сиреневый': [180, 130, 255],
+  'Фиолетовый': [140, 0, 255], 'Пурпурный': [200, 0, 200], 'Розовый': [255, 100, 180], 'Малиновый': [255, 0, 100],
+  'Лиловый': [200, 110, 255]} -%}
+{%- set WHITES = {'Мягкий белый': 2700, 'Теплый белый': 3400, 'Белый': 4500, 'Дневной белый': 5600, 'Холодный белый': 6500} -%}
+
+{#- What the modes are called in Russian that a lamp gives in English. -#}
+{%- set MODES = {'blink': 'мигание', 'breathe': 'дыхание', 'wipe': 'волна', 'chase': 'бегущие огни', 'theater': 'театр',
+  'rainbow': 'радуга'} -%}
+
+{#- What a lamp itself calls the mode that is `said` in whatever form, «игровой», «для чтения»; nothing if it has none. -#}
+{%- macro mode(lamp, said) -%}
+{%- for effect in state_attr(lamp, 'effect_list') or [] -%}
+{%- set ns = namespace(stems=[]) -%}
+{%- for word in MODES.get(effect, effect) | lower | regex_findall('[a-zа-я0-9]+') -%}
+{%- set ns.stems = ns.stems + [word[:(word | length) - (2 if word | length > 5 else 1 if word | length > 3 else 0)]] -%}
+{%- endfor -%}
+{%- if said | lower is match('(?:(?:для|как|под) )?' ~ ns.stems | join('\\w* ')) -%}
+{{- effect -}}
+{%- break -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+
+{#- The lamps that are meant, as a JSON list: those of the room that is `said`, «спальне», or else those `here`. Of lamps with
+    the `name` also the only one in another room; `found` is what Home Assistant has for it if that is an alias. -#}
+{%- macro lamps(said, here, name='', found=[]) -%}
+{%- set ns = namespace(named=[]) -%}
+{%- for lamp in states.light if not name or lamp.name | lower == name | lower -%}
+{%- set ns.named = ns.named + [lamp.entity_id] -%}
+{%- endfor -%}
+{{- meant(ns.named or found, said, here) if name else near(ns.named, said, here) -}}
+{%- endmacro -%}
+
+{#- What they are told, as JSON: `orders` is [{"lamps": […], "data": {…}}, …], and `dark` are those to be lit meanwhile, for a
+    colour takes Yandex's lamps a second, and lighting up only half of that. One that is told how bright it is to be only
+    lights up like that: it might dazzle somebody at night. `percent` is how bright, or how much more or less; for a mode
+    `colour` is what somebody has called it, and only the lamps that have it are told anything. -#}
+{%- macro orders(lamps, do, colour='', percent=0) -%}
+{%- set ns = namespace(told={}, dark=[]) -%}
+{%- for lamp in lamps | reject('is_state', 'unavailable') if not (
+      do == 'dimmer' and is_state(lamp, 'off') or do == 'mode' and not mode(lamp, colour)) -%}
+{%- set lit = is_state(lamp, 'on') -%}
+{%- set bright = ((state_attr(lamp, 'brightness') or 255) / 2.55) | round | int if lit else 0 -%}
+{%- if do == 'mode' -%}
+{%- set data = {'effect': mode(lamp, colour) | string} -%}
+{%- elif do == 'colour' -%}
+{%- set data = {'effect': colour} if colour in (state_attr(lamp, 'effect_list') or [])
+      else {'color_temp_kelvin': WHITES[colour]} if colour in WHITES else {'rgb_color': COLOURS[colour]} -%}
+{%- elif do in ('warmer', 'cooler') -%}
+{%- set kelvin = (state_attr(lamp, 'color_temp_kelvin') or 4500) + (1000 if do == 'cooler' else -1000) -%}
+{%- set data = {'color_temp_kelvin': [[kelvin, state_attr(lamp, 'min_color_temp_kelvin') or 2700] | max,
+                                      state_attr(lamp, 'max_color_temp_kelvin') or 6500] | min} -%}
+{%- elif do in ('brighter', 'dimmer') -%}
+{%- set step = percent | int or 25 -%}
+{%- set data = {'brightness_pct': [[bright + (step if do == 'brighter' else -step), 5] | max, 100] | min} -%}
+{%- else -%}
+{%- set data = {'brightness_pct': percent | int} if do == 'brightness' else {} -%}
+{%- endif -%}
+{%- set key = data | to_json -%}
+{%- set ns.told = dict(ns.told, **{key: ns.told.get(key, []) + [lamp]}) -%}
+{%- if not lit and do in ('colour', 'mode', 'warmer', 'cooler') -%}
+{%- set ns.dark = ns.dark + [lamp] -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set each = namespace(orders=[]) -%}
+{%- for key, some in ns.told.items() -%}
+{%- set each.orders = each.orders + [{'lamps': some, 'data': key | from_json}] -%}
+{%- endfor -%}
+{{- {'dark': ns.dark, 'orders': each.orders} | to_json -}}
+{%- endmacro -%}
+
+{#- What is said to that. «Отсутствует …» is Home Assistant's own way to say that it has no such thing, so somebody else is
+    asked: also after «везде», for lamps of the home that it does not know, and if none of them has such a mode. -#}
+{%- macro told(lamps, said, orders=true) -%}
+{%- if not lamps or said == 'everywhere' or not orders and lamps | reject('is_state', 'unavailable') | list -%}
+Отсутствует лампа
+{%- elif not lamps | reject('is_state', 'unavailable') | list -%}
+Лампа не отвечает
+{%- else -%}
+Выполнено
+{%- endif -%}
+{%- endmacro -%}

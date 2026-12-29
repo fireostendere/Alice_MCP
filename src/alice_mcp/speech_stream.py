@@ -22,6 +22,7 @@ ERRORS = frozenset({"not_owner", "runtime_tools_missing", "firmware_mismatch",
 # utterance; give this path its own SSH timeout if long phrases end as `unknown`.
 SCRIPT = r'''OWNER_UID=0
 Q=/system/vendor/quasar
+SHM=/proc/sysvipc/shm
 exec 2>/dev/null
 LC_ALL=C; export LC_ALL
 mode=$1; firmware=$2; binding=$3; expected=$4
@@ -52,6 +53,10 @@ exec 3<&-
 guard=$!
 wait "$player"; code=$?
 kill "$guard"
+# Both Mini 3 mix the sound of all programs in one place (dmix, ipc_key 1024). Its last user, when
+# killed, leaves it behind, and the next sound, stock Alice's too, never begins.
+left=$(awk '($1 == 1024 || $1 == 1025) && $7 == 0 { print "-m", $2 }' "$SHM")
+[ -z "$left" ] || ipcrm $left
 running=false; if pidof maind >/dev/null; then running=true; fi
 printf '{"outcome":"played","player_exit":%s,"quasar_running":%s}\n' "$code" "$running"
 '''

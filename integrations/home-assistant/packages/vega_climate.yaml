@@ -1,0 +1,42 @@
+# Air conditioners and heaters, in all the words of custom_sentences/ru/vega_climate.yaml; what each of them is told is in
+# custom_templates/vega_climate.jinja. The answer does not wait for them, as with the light.
+template:
+  # In which mode each air conditioner was last, also after a restart: that is how it goes on again.
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    sensor:
+      - name: Vega climate
+        unique_id: vega_climate
+        icon: mdi:air-conditioner
+        state: "{{ states.climate | rejectattr('state', 'in', ['off', 'unavailable', 'unknown']) | list | count }}"
+        attributes:
+          last: >-
+            {% set ns = namespace(last=this.attributes.get('last') or {}) %}
+            {% for air in states.climate if air.state not in ['off', 'unavailable', 'unknown'] %}
+              {% set ns.last = combine(ns.last, {air.entity_id: air.state}) %}
+            {% endfor %}
+            {{ ns.last }}
+
+intent_script:
+  VegaClimate:
+    mode: parallel
+    async_action: true
+    action:
+      - variables:
+          told: >-
+            {% from 'vega_climate.jinja' import climate %}
+            {{ climate(thing, do, place | default(''), preferred_area_id | default(''), mode | default(''), degrees | default(0),
+                       speed | default('')) | from_json }}
+      - repeat:
+          for_each: "{{ told.orders }}"
+          sequence:
+            - action: "{{ repeat.item.action }}"
+              target: {entity_id: "{{ repeat.item.thing }}"}
+              data: "{{ repeat.item.data }}"
+              continue_on_error: true
+    speech:
+      text: >-
+        {% from 'vega_climate.jinja' import climate %}
+        {{ (climate(thing, do, place | default(''), preferred_area_id | default(''), mode | default(''), degrees | default(0),
+                    speed | default('')) | from_json).told }}

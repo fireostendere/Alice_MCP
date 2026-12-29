@@ -1,0 +1,31 @@
+# For custom_sentences/ru/. Timer phrasings the built-in Russian intents miss: «таймер на час»
+# was taken for a song, «сколько осталось» for a question to the language model. For phones and
+# other voice devices: a station keeps its timers and alarms itself (timers.py, alarms.py).
+language: ru
+expansion_rules:
+  vega_timer: "((поставь|включи|заведи|запусти|установи) [мне ]таймер|[мне ]таймер|засеки) [на ]"
+intents:
+  HassStartTimer:
+    data:
+      - sentences: ["<vega_timer>{timer_seconds:seconds} секунд[у|ы]"]
+      - sentences: ["<vega_timer>{timer_minutes:minutes} минут[у|ы]"]
+      - sentences: ["<vega_timer>{timer_hours:hours} час[а|ов]"]
+      - sentences: ["<vega_timer>минуту"]
+        slots: {minutes: 1}
+      - sentences: ["<vega_timer>(полчаса|пол часа)"]
+        slots: {minutes: 30}
+      - sentences: ["<vega_timer>час"]
+        slots: {hours: 1}
+      - sentences: ["<vega_timer>полтора часа"]
+        slots: {hours: 1, minutes: 30}
+      - sentences: ["<vega_timer>час [и ]{timer_minutes:minutes} [минут[у|ы]]"]
+        slots: {hours: 1}
+  HassCancelTimer:
+    data:
+      - sentences: ["(сбрось|убери) таймер"]
+  HassIncreaseTimer:
+    data:
+      - sentences: ["<timer_increase> [(ещё|еще) ]{timer_minutes:minutes} минут[у|ы] (к таймеру|на таймер)"]
+  HassTimerStatus:
+    data:
+      - sentences: ["сколько [времени ]осталось [времени] [(до конца|на|у) таймер(а|е)]", "какие [у меня ]таймеры [стоят|запущены]"]

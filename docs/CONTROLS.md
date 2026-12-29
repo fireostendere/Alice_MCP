@@ -131,10 +131,15 @@ only `controls.firmware_sha256` and `controls.local_tts`; `local_tts` wins over 
 Python, nothing installed) that checks the firmware digest and binds the state. Apply
 synthesizes on this PC, then streams one canonical WAV (mono 16-bit, at most 20 s,
 attenuated to a quarter of full scale) into the firmware's own GStreamer player:
-the `audio.play` pipeline reading the SSH stream instead of a file. The text never
-reaches the station, nothing is written there and Quasar keeps running. A 26-second
-watchdog on the station ends a stuck player. `applied` means the player exited
-cleanly, not that anyone heard it; any other exit is `unknown` and is not retried.
+the `audio.play` pipeline reading the SSH stream instead of a file. Mini 1's firmware
+has no such player; there the resident agent's own reviewed `pcm-player`, already
+installed and checked by digest, takes the same stream (not at 24 kHz, which fails on
+it). The text never reaches the station, nothing is written there and Quasar keeps
+running. A 26-second watchdog on the station ends a stuck player. The stream stays open
+behind the audio: when it closes, because the satellite wants silence or this PC is gone, the
+player is killed at once. `applied` means the player exited cleanly, not that anyone heard it,
+or was ended on request (`playback_completed` is false); any other exit is `unknown` and is
+not retried. A Wi-Fi link that vanishes without closing leaves the sound to its end.
 
 One observation, 2026-11-12, Station Lite (BusyBox 1.31, no Python): `applied` for a
 2.5-second phrase. Loudness against the station's own voice, behaviour while Alice is
@@ -583,7 +588,8 @@ python -m ziglang cc -target arm-linux-musleabihf -std=c11 -D_POSIX_C_SOURCE=200
 
 Compare the SHA-256 with the pin before replacing the private file. A preview reads
 that file, so a missing or unknown build is refused before any station traffic. The
-current build has host frame tests only; it has not run on a station.
+current build ran on one Mini 1 on 2026-12-23, where volume steps and the typed words
+«пауза» and «стоп» arrived.
 
 Sources: [LED recipe](https://hackalice.me/recipes/led/),
 [sounds recipe](https://hackalice.me/recipes/sounds/),

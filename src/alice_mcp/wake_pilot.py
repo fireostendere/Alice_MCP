@@ -26,9 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from alice_mcp import io_channel_pilot as iop
-from alice_mcp.core import Controller, SafetyError, Station, _unique, confirm
+from alice_mcp.core import Controller, SafetyError, Station, _ssh, _unique, confirm
 from alice_mcp.pcm_pilot import _Transfer, _transfer
-from alice_mcp.vqe_experiment import _ssh
 
 # W5's three-model ARM32 build (komp, okey_dom, marusya); docs/MICRO_WAKE_WORD.md.
 DETECTOR_SHA256 = "d2b73953eeaa144ff4b8baa08f06a660bbbc8be698852a3f4881f39c25be45c4"
@@ -79,7 +78,7 @@ for pin in "$firmware" "$first_sha" "$detector_sha"; do
     case "$pin" in *[!0-9a-f]*) blocked invalid_request;; esac
 done
 for c in awk cat chmod cut dd grep id kill ls mkdir od pidof readlink rm rmdir sha256sum \
-    sleep sort; do
+    sleep sort tr; do
     command -v "$c" >/dev/null 2>&1 || blocked runtime_tools_missing
 done
 ''' + iop.GUARDS + r'''OUT=$DATA/opt/alice-mcp-wake-$nonce

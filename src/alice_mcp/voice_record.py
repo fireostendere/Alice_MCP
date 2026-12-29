@@ -28,9 +28,8 @@ from typing import Any
 
 from alice_mcp import io_channel_pilot as iop
 from alice_mcp import wake_pilot as wp
-from alice_mcp.core import Controller, SafetyError, Station
+from alice_mcp.core import Controller, SafetyError, Station, _ssh
 from alice_mcp.pcm_pilot import _Transfer, _transfer_bytes
-from alice_mcp.vqe_experiment import _ssh
 
 ACTION = "voice.record"
 DEFAULT_DIR = Path.home() / ".local" / "share" / "alice-mcp" / "voice-train"

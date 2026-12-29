@@ -61,7 +61,9 @@ def test_one_take_exports_pcm_only_to_a_private_wav_with_manifest(
     assert preview["cue"] == "скажи: компьютер" and preview["audio_exported"] is True
     assert "exported" in preview["impact"]
     result = rec.apply(controller, preview["plan_id"], preview["expected_sha256"], take, base)
-    assert server.close() == [field(159, field(3, b"")), field(159, field(6, b""))]
+    assert server.close() == [
+        field(159, field(3, b"")), field(252, field(3, b"")) + field(253, 159),
+        field(159, field(6, b"")), field(252, field(6, b"")) + field(253, 159)]
     assert result["outcome"] == "complete", result
     assert result["audio_exported"] is True and result["clip_saved"] is True
     assert result["cleanup_verified"] and result["quasar_unchanged"] and result["do_not_retry"]

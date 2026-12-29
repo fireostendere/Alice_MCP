@@ -82,7 +82,7 @@ DATASETS = {
         "1966e34c17d612317f03916fb45159c793947de77e1988fe76b3b53cf6c40b44",
 }
 # Any FLEURS utterance containing one of these stems is excluded from every negative set.
-WAKE_STEMS = ("компьют", "марус", "окей", "о кей")
+WAKE_STEMS = ("компьют", "марус", "окей", "о кей", "вега")
 
 WORDS: dict[str, dict[str, list[str]]] = {
     "komp": {
@@ -121,6 +121,19 @@ WORDS: dict[str, dict[str, list[str]]] = {
             "Марат", "маршрут", "мадам", "Мару", "Алиса", "Компьютер", "Окей, дом",
             "Сол", "Яндекс", "Салют"],
     },
+    "vega": {
+        "positive": ["Вега.", "Вега!", "Вега?", "Вега,", "вега", "Вега...", "Эй, Вега!",
+                     "Вега!!"],
+        "near_miss": [
+            "коллега", "телега", "Олега", "Олег", "человека", "аптека", "века", "полвека",
+            "библиотека", "дискотека", "ипотека", "опека", "бега", "побега", "пробега",
+            "снега", "берега", "мега", "омега", "нега", "ночлега", "стратега", "Мегафон",
+            "мегабайт", "Вегас", "веган", "вегетарианец", "Норвегия", "Вера", "вера", "Вена",
+            "вето", "ветка", "веха", "ведро", "ветер", "вечер", "весна", "вещи", "Венера",
+            "лего", "его", "всего", "ничего", "моего", "твоего", "этого", "сегодня", "бегать",
+            "Диего", "книга", "нога", "дорога", "бумага", "радуга", "вьюга", "моя Вега",
+            "наша Вега", "Компьютер", "Маруся", "Алиса", "Окей, дом", "Яндекс", "Салют"],
+    },
 }
 # General Russian sentences (context negatives, random truncation). None contains a wake word.
 SENTENCES = [
@@ -156,7 +169,8 @@ def _rng(*parts: object) -> random.Random:
 
 def training_phrases(word: str) -> dict[str, list[str]]:
     """A detector hears the wake phrase inside a sentence too; keep its label positive."""
-    phrase = {"komp": "компьютер", "okey_dom": "окей дом", "marusya": "маруся"}[word]
+    phrase = {"komp": "компьютер", "okey_dom": "окей дом", "marusya": "маруся",
+              "vega": "вега"}[word]
     spec = {key: list(values) for key, values in WORDS[word].items()}
     negatives = []
     for text in spec["near_miss"]:

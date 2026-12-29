@@ -980,6 +980,24 @@ def test_pc_owner_claim_is_released_only_after_station_cleanup(
     assert order == ["indicator", "owner"]
 
 
+def test_cleanup_that_raises_still_ends_stopped_and_frees_the_pc_claim(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    def broken() -> None:
+        raise RuntimeError("SENSITIVE_SENTINEL")
+
+    monkeypatch.setattr(vs.vi, "Indicator", lambda *args, **kwargs: SimpleNamespace(
+        close=broken, status=lambda: {}))
+    voice_service = service(tmp_path, monkeypatch, station(tmp_path))
+    (tmp_path / "client").write_bytes(b"tampered")  # The worker ends at once.
+    voice_service.start("mini1")
+    # Otherwise start says "already running" and stop says "not running" until a restart.
+    wait(lambda: voice_service.status()["state"] == "stopped")
+    assert voice_service._owner_fd is None
+    assert "SENSITIVE_SENTINEL" not in str(voice_service.status())
+    assert "cleanup" in voice_service.status()["last_error"]
+
+
 def test_agent_tools_policy_names_other_mcp_servers_never_station_or_builtin_tools(
         tmp_path: Path) -> None:
     allowed = ["home-assistant_*", "music_HassMediaPause"]

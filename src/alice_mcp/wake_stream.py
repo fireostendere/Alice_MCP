@@ -28,9 +28,8 @@ from typing import Any
 
 from alice_mcp import io_channel_pilot as iop
 from alice_mcp import wake_pilot as wp
-from alice_mcp.core import Controller, SafetyError, Station, ssh_argv
+from alice_mcp.core import Controller, SafetyError, Station, _ssh, ssh_argv
 from alice_mcp.pcm_pilot import _Transfer, _transfer
-from alice_mcp.vqe_experiment import _ssh
 
 ACTION = "wake.stream"
 META_LIMIT = 8192
@@ -59,6 +58,17 @@ class _Backlog(queue.Queue[Any]):
         self.size -= len(item[1]) or 1
         return item
 
+# A place in the station's memory that only its owner can write to; needs a `blocked`.
+TMPFS = r'''TMPFS=
+for t in /tmp /run /dev/shm /var/run; do
+    if awk -v m="$t" '$2 == m && $3 == "tmpfs" { f = 1 } END { if (!f) exit 1 }' /proc/mounts
+    then TMPFS=$t; break; fi
+done
+[ -n "$TMPFS" ] && [ -d "$TMPFS" ] && [ ! -L "$TMPFS" ] || blocked tmpfs_unavailable
+set -- $(ls -ldn "$TMPFS")
+[ "$3" = "$(id -u)" ] || blocked tmpfs_unavailable
+case "$1" in d????????t|d????-??-?) ;; *) blocked tmpfs_unavailable;; esac
+'''
 # Fixed wrapper; only validated numbers, pins and a setup identity digest are arguments.
 # Chunk metadata goes to the session's stderr, so its stdout is raw PCM only.
 SCRIPT = r'''
@@ -88,25 +98,10 @@ if [ "$mode" = chunk ] || [ "$mode" = cleanup ]; then
     case "$known" in *[!0-9a-f]*) blocked invalid_request;; esac
 fi
 for c in awk cat chmod cut grep id kill ls mkdir od pidof readlink rm rmdir sha256sum \
-    sleep sort; do
+    sleep sort tr; do
     command -v "$c" >/dev/null 2>&1 || blocked runtime_tools_missing
 done
-identity() {
-    # BusyBox pidof also lists led_util players (a maind symlink): not Quasar itself.
-    for p in $(pidof maind); do awk '$2 != "(led_util)" { print $1 ":" $22 }' "/proc/$p/stat"
-    done |
-        sort | sha256sum | cut -d ' ' -f 1
-}
-TMPFS=
-for t in /tmp /run /dev/shm /var/run; do
-    if awk -v m="$t" '$2 == m && $3 == "tmpfs" { f = 1 } END { if (!f) exit 1 }' /proc/mounts
-    then TMPFS=$t; break; fi
-done
-[ -n "$TMPFS" ] && [ -d "$TMPFS" ] && [ ! -L "$TMPFS" ] || blocked tmpfs_unavailable
-set -- $(ls -ldn "$TMPFS")
-[ "$3" = "$(id -u)" ] || blocked tmpfs_unavailable
-case "$1" in d????????t|d????-??-?) ;; *) blocked tmpfs_unavailable;; esac
-DIR=$TMPFS/alice-mcp-stream
+''' + iop.IDENTITY + TMPFS + r'''DIR=$TMPFS/alice-mcp-stream
 running() { ls -l /proc/[0-9]*/exe | grep -F " -> $DIR/client" >/dev/null; }
 if [ "$mode" = cleanup ]; then
     i=0
@@ -176,7 +171,7 @@ exit 0
 @dataclass(frozen=True)
 class Stream:
     client: bytes = field(repr=False)
-    port: int = 9850  # yio_audio on Mini 1 (docs/IO_CHANNEL.md, round 2).
+    port: int = 9850  # yio_audio on every Mini (docs/IO_CHANNEL.md, round 2).
     run_s: int = 60  # One chunk: one SSH session, one --stream window.
     lead_s: int = 5  # Start the next chunk this early; 0 = sequential chunks with a gap.
 
@@ -209,7 +204,7 @@ def _command(station: Station, item: Stream, mode: str, expected: str = "",
 
 def preview(controller: Controller, station_id: str, item: Stream) -> dict[str, Any]:
     station = controller.station(station_id)
-    iop._permitted(controller, station)
+    iop._permitted(controller, station, iop.STREAM_MODELS)
     item.validate()
     ssh = _ssh(station)
     state = iop.ready_state(controller.runner(ssh, _command(station, item, "inspect").command),
@@ -220,7 +215,7 @@ def preview(controller: Controller, station_id: str, item: Stream) -> dict[str, 
                                     remote_sha256=state)
     return {"plan_id": plan_id, "expected_sha256": digest, "expires_in_seconds": 300,
             "audio_exported": True,
-            "impact": f"Mini 1 room audio (Quasar vqe_0, port {item.port}) streams to this PC "
+            "impact": f"Room audio (Quasar vqe_0, port {item.port}) streams to this PC "
                       f"in {item.run_s} s chunks until stopped; processed in RAM only, never "
                       "written to disk. The pinned client lives in station tmpfs and is "
                       "removed at the end; no Quasar stop or configuration change"}
@@ -475,7 +470,7 @@ def apply(controller: Controller, plan_id: str, expected: str, item: Stream,
         plan = controller.take_plan(plan_id, expected)
         with controller.execution_lock(plan.station.id):
             station = controller.station(plan.station.id)
-            iop._permitted(controller, station)
+            iop._permitted(controller, station, iop.STREAM_MODELS)
             ssh = _ssh(station)
             if (plan.action != ACTION or station != plan.station
                 or controller.clock() >= plan.expires

@@ -136,8 +136,12 @@ def source_allowed(path: str) -> bool:
     if parts[:3] == ["integrations", "opencode", "alice-voice"] and len(parts) == 4:
         return parts[3] in {"README.md", "package.json", "index.js", "lib.js", "lib.test.js",
                             "panel.jsx", "tui.js"}
+    if parts[:2] == ["integrations", "home-assistant"]:
+        return parts[2:] == ["README.md"] or (*parts[2:-1], suffix) in {
+            ("packages", ".yaml"), ("packages", ".py"), ("custom_sentences", "ru", ".yaml"),
+            ("custom_templates", ".jinja")}
     if parts[0] in {"tests", "scripts"}:
-        return suffix == ".py"
+        return suffix == ".py" or path == "scripts/router.txt"  # Phrases that nobody has said.
     if parts[0] in {"docs", "skills"}:
         return suffix == ".md"
     if parts[:2] == [".github", "workflows"]:
@@ -145,6 +149,8 @@ def source_allowed(path: str) -> bool:
     if parts[:2] == ["src", "alice_mcp"] and len(parts) > 2:
         if path in {"src/alice_mcp/native/asr_once.c", "src/alice_mcp/native/vqe_audit.c",
                     "src/alice_mcp/native/pcm_player.c",
+                    "src/alice_mcp/native/voice_player.c",
+                    "src/alice_mcp/native/voice_lights.c",
                     "src/alice_mcp/native/live_client.c",
                     "src/alice_mcp/native/io_channel_levels.c",
                     "src/alice_mcp/native/station_asr.c",

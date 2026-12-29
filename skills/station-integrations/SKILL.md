@@ -1,6 +1,6 @@
 ---
 name: station-integrations
-description: Assess third-party on-station integrations - Home Assistant voice satellite (Pulsar), bt-proxy MPRIS-to-Bluetooth bridge and the MidiPult web panel - for scope, exposure and rollback without installing them; triggers include Home Assistant на Алисе, колонка как спутник HA, bt-proxy, веб-панель Миди, MidiPult.
+description: Assess third-party on-station integrations - Home Assistant voice satellite (Pulsar), bt-proxy MPRIS-to-Bluetooth bridge and the MidiPult web panel - for scope, exposure and rollback without installing them; triggers include Home Assistant на Алисе, колонка как спутник HA, Вега, bt-proxy, веб-панель Миди, MidiPult.
 ---
 
 # Integrations: know what each one replaces or exposes
@@ -9,6 +9,13 @@ Require owner authorization and existing secure access. Keep Quasar enabled: one
 integration below stops stock Alice, which needs its own explicit request and is
 never an implied step. Installing daemons, autostart files, D-Bus changes and web
 panels is guidance-only; nothing here downloads or runs upstream scripts or binaries.
+
+For stations as Home Assistant voice devices *beside* stock Alice, look at this
+project's own way first: `python -m alice_mcp.satellite` runs on the Home Assistant
+host, installs nothing that replaces Alice and gives every station a Wyoming device
+that answers to «Вега» (`docs/SMART_HOME.md` in the repository). Its
+`integrations/home-assistant` holds ready phrases for weather, rain, news, exchange
+rates and time. The integrations below are other people's work.
 
 ## Prerequisites
 

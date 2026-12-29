@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -228,6 +228,23 @@ def _check_ssh_file(path: Path, *, private: bool = False) -> None:
                 raise ValueError("writable SSH trust path")
     if private and os.name != "nt" and path.stat().st_mode & 0o077:
         raise ValueError("private identity permissions required")
+
+
+def _ssh(station: Station) -> Station:
+    """The station through its pinned SSH entry: an explicit recovery/experiment transport,
+    never an automatic native-MCP fallback."""
+    try:
+        _check_ssh_file(station.identity_file, private=True)
+        _check_ssh_file(station.known_hosts_file)
+        stamp = station.identity_file.stat()
+        hosts = station.known_hosts_file.read_bytes()
+    except (OSError, ValueError):
+        raise SafetyError("Pinned SSH entry missing or untrusted; inspect locally") from None
+    if len(hosts) > 65536:
+        raise SafetyError("Recovery SSH trust file exceeds bounds")
+    trust = hashlib.sha256(repr((stamp.st_dev, stamp.st_ino, stamp.st_ctime_ns,
+                                 stamp.st_mtime_ns, stamp.st_size)).encode() + hosts).hexdigest()
+    return replace(station, native_mcp={}, trust_sha256=trust)
 
 
 def _process_bindings(name: str) -> dict[str, str]:
@@ -464,12 +481,20 @@ def watch_adb_wake(inventory: Path | None, interval: float = 30.0) -> None:
         time.sleep(interval)
 
 
-def run_ssh(station: Station, command: str | SSHInput) -> str:
-    """Bound runtime and output; never expose subprocess exceptions or stderr."""
+def run_ssh(station: Station, command: str | SSHInput, shared: str = "") -> str:
+    """Bound runtime and output; never expose subprocess exceptions or stderr. With a private
+    folder to share it in, one connection to each station serves all that follows: opening one
+    takes 0.3 s."""
     ensure_ssh(station)
+    argv = ssh_argv(station, command)
+    if shared:
+        argv[1:1] = ["-o", "ControlMaster=auto", "-o", f"ControlPath={shared}/%C",
+                     "-o", "ControlPersist=900",
+                     # A lost one must not hold up the next command for long.
+                     "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
     try:
         with subprocess.Popen(
-            ssh_argv(station, command),
+            argv,
             stdin=subprocess.PIPE if isinstance(command, SSHInput) else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ) as process:
@@ -677,8 +702,6 @@ class Controller:
         with self._probe_slots:
             station = self.station(station_id)
             if probe == "asr_resources":
-                from alice_mcp.vqe_experiment import _ssh
-
                 # Explicit maintenance probe over pinned SSH, never a TLS failure fallback.
                 station = _ssh(station)
             if station.native_mcp:
@@ -734,7 +757,7 @@ class Controller:
         digest, _ = self._digest(station, action)
         plan_id = self.store_plan(station, action, digest)
         return {"plan_id": plan_id, "expected_sha256": digest, "station_id": station_id,
-                "action": action, "expires_in_seconds": "300",
+                "action": action, "expires_in_seconds": 300,
                 "approval_required": not station.preauthorize_all_actions,
                 "impact": "Voice and playback may be interrupted; no files are edited"}
 

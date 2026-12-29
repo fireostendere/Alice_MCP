@@ -122,8 +122,10 @@ One `display.show` (`12:34`, level 8, 3 s) then ran through preview and apply:
 was watching the clock, so the visible effect is not owner-confirmed. That run used
 the helper of an earlier branch that also drove sysfs rings; the clock path ported
 here is that helper with the ring and trigger handling removed, not re-run since.
-Other models' clocks (Mini 2, Mini 3 Pro, Midi) are wiki listings only and have no
-`display.show` adapter.
+Other models' clocks (Mini 2, Mini 3 Pro, Midi) have no `display.show` adapter. That of a Mini 3
+Pro has the same names after `pickle:white:clock` (read on 2026-12-25), and the satellite draws on
+both ([SMART_HOME.md](SMART_HOME.md#what-a-mini-3-and-a-mini-3-pro-show)); the others are wiki
+listings only.
 
 ## Known gaps
 

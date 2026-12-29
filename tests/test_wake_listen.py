@@ -328,6 +328,11 @@ def test_mww_process_is_pinned_and_parsed_strictly(tmp_path: Path, monkeypatch: 
     bad = wl.Mww(path)
     bad.feed(b"\0" * 3200)
     assert ("invalid",) in bad.close() and not bad.alive()
+    path.write_bytes(stand_in().replace(b"--gain-db 0", b"--gain-db 0 --threshold 0.5"))
+    monkeypatch.setitem(wl.MWW_PINS, "ft", hashlib.sha256(path.read_bytes()).hexdigest())
+    eager = wl.Mww(path, options=("--threshold", "0.5"))
+    eager.feed(b"\0" * 3200)
+    assert ("wake", "komp", 80) in eager.close()
 
 
 def clip(path: Path, seconds: float) -> None:

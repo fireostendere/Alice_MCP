@@ -1,0 +1,81 @@
+# Shopping list and to-do list. The first is Home Assistant's «Список покупок» (todo.shopping_list),
+# the second a local to-do list named «Дела» (todo.dela). Both are on its page «Списки дел», too.
+# Sentences: custom_sentences/ru/vega_lists.yaml. The built-in ones cannot read a list out.
+intent_script:
+  VegaListAdd:
+    action:
+      - repeat:
+          for_each: "{% from 'vega_lists.jinja' import items %}{{ items(item, list) | from_json }}"
+          sequence:
+            - action: todo.add_item
+              target: {entity_id: "{{ list }}"}
+              data: {item: "{{ repeat.item }}"}
+    speech:
+      text: >-
+        {% from 'vega_lists.jinja' import items, several %}
+        Добавила в список {{ 'дел' if list == 'todo.dela' else 'покупок' }}: {{ several(items(item, list) | from_json) | lower }}.
+
+  VegaListRead:
+    action:
+      - action: todo.get_items
+        target: {entity_id: "{{ list }}"}
+        data: {status: needs_action}
+        response_variable: found
+      - stop: ""
+        response_variable: found
+    speech:
+      text: >-
+        {% from 'vega_lists.jinja' import several %}
+        {% set left = action_response[list]['items'] | map(attribute='summary') | list %}
+        {% set dela = list == 'todo.dela' %}
+        {% if left %}{{ 'В списке дел' if dela else 'Нужно купить' }}: {{ several(left) | lower }}.
+        {% else %}Список {{ 'дел' if dela else 'покупок' }} пуст.{% endif %}
+
+  VegaListDone:
+    action:
+      - action: todo.get_items
+        target: {entity_id: "{{ list }}"}
+        data: {status: needs_action}
+        response_variable: found
+      - variables:
+          chosen: >-
+            {% from 'vega_lists.jinja' import items, chosen %}
+            {{ chosen(items(item, list), found[list]['items']) | from_json }}
+      - repeat:
+          for_each: "{{ chosen.uids }}"
+          sequence:
+            - if: "{{ gone == 'yes' }}"
+              then:
+                - action: todo.remove_item
+                  target: {entity_id: "{{ list }}"}
+                  data: {item: "{{ repeat.item }}"}
+              else:
+                - action: todo.update_item
+                  target: {entity_id: "{{ list }}"}
+                  data: {item: "{{ repeat.item }}", status: completed}
+      - stop: ""
+        response_variable: chosen
+    speech:
+      text: >-
+        {% from 'vega_lists.jinja' import several %}
+        {% set name = 'дел' if list == 'todo.dela' else 'покупок' %}
+        {% if action_response.names %}{{ 'Удалила' if gone == 'yes' else 'Вычеркнула' }} из списка {{ name }}: {{ several(action_response.names) | lower }}.{% endif %}
+        {% if action_response.missing %}Не нашла в списке {{ name }}: {{ several(action_response.missing) | lower }}.{% endif %}
+
+  VegaListClear:
+    action:
+      - action: todo.get_items
+        target: {entity_id: "{{ list }}"}
+        data: {status: [needs_action, completed]}
+        response_variable: found
+      - if: "{{ found[list]['items'] | length > 0 }}"
+        then:
+          - action: todo.remove_item
+            target: {entity_id: "{{ list }}"}
+            data: {item: "{{ found[list]['items'] | map(attribute='uid') | list }}"}
+      - stop: ""
+        response_variable: found
+    speech:
+      text: >-
+        {% set name = 'дел' if list == 'todo.dela' else 'покупок' %}
+        {{ 'Очистила список' if action_response[list]['items'] else 'И так пуст список' }} {{ name }}.

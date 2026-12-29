@@ -43,7 +43,10 @@ Never request credentials, factory keys or private device files.
    revision Max has no confirmed root and Orion's network route failed; the live
    wiki has since added Max ADB, Mini 1 own-image-over-USB and Orion DNS routes
    that this skill has not reviewed. Read the current page for those models and
-   do not manufacture a supported path from this summary.
+   do not manufacture a supported path from this summary. The Smart Home Hub /
+   Saturn (`yandex,saturn`, a non-speaker Zigbee/BLE/IR bridge with no audio) is
+   likewise unreviewed here; its only documented route is DNS substitution,
+   reportedly verified on the 24.09.2026 build.
 5. Android first-generation Station has a separate **boot-image write** route.
    AliceBridge's reported Lite 1/Mini 1/Midi/Lite 2 tests do not establish every
    server profile; Shizuku networking remains experimental. Phone-kernel rooting

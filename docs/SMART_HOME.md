@@ -619,7 +619,7 @@ a Mini 3 Pro, but not on a Mini 3 or a Mini 1. «Вега» draws her own on the
 | «режим ночник», «включи ночник на колонке» | an even, dim, cool white |
 | «включи гирлянду», «включи новогоднюю подсветку» | red, gold, green and blue lamps that glow up and fade, if nothing at home has that name |
 | «сделай свечу ярче», «лава-лампу потемнее», «сделай ночник на колонке синим», «включи красную лава-лампу» | it goes on in that way; if it was off it begins so |
-| «включи лава-лампу на полчаса» | it ends by itself |
+| «включи лава-лампу на полчаса», «выключи лава-лампу через час» | it ends by itself |
 | «выключи лава-лампу», «выключи режим свеча», «погаси колонку», «хватит» | it goes out softly |
 | «погаси экран», «выключи часы», and «включи экран», «покажи часы» | a Mini 3 and a Mini 3 Pro do not show the time, or do again |
 
@@ -651,7 +651,7 @@ With «в спальне» all of this is for the station there.
 - On a Mini 1 nobody can read what the ring shows. After a new volume the mode waits for 2 s; if
   Quasar draws there without a reason that this program knows, that is drawn over within 0.05 s. So a
   mode hides the red light of switched off microphones for as long as it is on.
-- Not there: «выключи лава-лампу через час», and «выключи всё» does not end a mode.
+- Not there: «выключи всё» does not end a mode.
 - All of this was on the rings of the three models and on the display as it was drawn, for 0.7 % of
   one core on a Mini 1, too. The string of lights was asked for aloud: in one colour, off, and on all
   three at once. How the colours look there nobody has seen yet.

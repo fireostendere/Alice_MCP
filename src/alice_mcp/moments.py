@@ -171,14 +171,19 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
         part = {"утро": "утра", "вечер": "вечера"}.get(unit, "")
         if unit in DAYS:
             day = now + timedelta(days=(DAYS.index(unit) - now.weekday()) % 7)
-    if match := cut(rf"через (?:({COUNT}) )?(день|дн(?:я|ей)|недел[юиь]|месяц(?:а|ев)?)"):
-        count, same = float(NUMBERS.get(match[1], match[1] or 1)), True
+    if match := cut(rf"через (?:({COUNT}) )?(день|дн(?:я|ей)|недел[юиь]|месяц(?:а|ев)?)"
+                    rf"(?:(?<=недел\w) (?:во? )?({_any(DAYS)}))?"):
+        count, same = float(NUMBERS.get(match[1], match[1] or 1)), match[3] is None
         day = (_later(now, int(count)) if match[2].startswith("мес")
                else now + timedelta(days=count * (7 if match[2][0] == "н" else 1)))
+        if match[3]:  # «Через неделю в пятницу» is that of the week that this leads to.
+            day += timedelta(days=DAYS.index(match[3]) - day.weekday())
     elif match := cut(rf"(?:{_BESIDE} )?(?:на )?({_any(NTH)}|\d{{1,2}}) (числа|{_any(MONTHS)})"
                       rf"(?: {_BESIDE})?"):
         number, month = NTH.get(match[1]) or int(match[1]), match[2]
         first = now.replace(day=1)
+        if month == "числа" and cut("(?:в )?следующ(?:ем|его) месяц[еа]"):
+            first = _later(first, 1)
         if month in MONTHS:
             first = first.replace(month=MONTHS.index(month) + 1)
         for _ in range(48):  # The next one that exists: the 29th of February, the 31st.
@@ -193,7 +198,8 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
         day, period = today + timedelta(days=after) if after else None, timedelta(days=1)
     elif match := cut(rf"(на следующей неделе )?{_ON}({_any(DAYS)})( на следующей неделе)?"):
         after = DAYS.index(match[2]) - now.weekday()
-        day = now + timedelta(days=after + 7 if match[1] or match[3] else after % 7)
+        far = match[1] or match[3] or "следующ" in match[0]
+        day = now + timedelta(days=after + 7 if far else after % 7)
 
     words = phrase.split()
     hands = None

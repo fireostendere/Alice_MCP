@@ -38,7 +38,7 @@ COLOURS: dict[str, Colour] = {
     "розовый": (355, 0.16), "малиновый": (10, 0.21), "лиловый": (315, 0.17), "белый": (100, 0),
     "теплый": (75, 0.08), "холодный": (250, 0.04), "дневной": (230, 0.01), "мягкий": (85, 0.04)}
 
-LASTS = re.compile(r"\bна (?:\w+ ){0,4}?(?:час|минут|полчас)")
+LASTS = re.compile(r"\b(?:на|(через)) (?:\w+ ){0,4}?(?:час|минут|полчас)")
 _FILLERS = set("пожалуйста мне нам снова опять чуть чуточку немного немножко слегка еще".split())
 _HERE = re.compile(r"\b(?:(?:на|в|у) )?(?:(?:этой|своей|твоей|самой) )?(?:колонк[еи]|станции)\b"
                    r"|\bна (?:колонку|станцию)\b")
@@ -76,7 +76,8 @@ class Wish(NamedTuple):
 def asked(said: str) -> Wish | None:
     """What these words want of the ring or the display, None if they are about something else. All
     of them must have a meaning: small letters, and «е» for «ё»."""
-    seconds, said = (moments.duration(said) if LASTS.search(said) else None) or (0, said)
+    lasts = LASTS.search(said)
+    seconds, said = (moments.duration(said) if lasts else None) or (0, said)
     said, here = _HERE.subn(" ", " ".join(each for each in said.split() if each not in _FILLERS))
     dye, step = _DYE.search(said), _BRIGHTER.search(said)
     colour = COLOURS[router.COLOURS[dye[1]]] if dye else None
@@ -92,8 +93,12 @@ def asked(said: str) -> Wish | None:
             found["mode"] or here or found["lava"] or found["one"] or found["string"]):
         return None
     what = next(mode for mode in (LAVA, CANDLE, NIGHT, STRING) if found[mode])
+    late = lasts is not None and lasts[1] is not None  # «Выключи лава-лампу через час».
     if found["off"]:
-        return Wish(signs.OFF, what) if plain else None
+        return Wish(signs.OFF, what, seconds=seconds) if plain or (
+            late and not dye and not step) else None
+    if late:
+        return None
     if not (found["on"] or found["mode"] or here or dye or step):
         return None  # «Поставь свечу», or the name alone.
     return Wish(signs.ON, what, colour, brighter, seconds)
@@ -252,7 +257,14 @@ class Modes:
             if lamps and wish.what in {CANDLE, STRING} - {self.on} and not _HERE.search(said):
                 return None
             return partial(self.turn, wish)
-        return self.end if self.on and wish.what in {"", self.on} else None
+        if not self.on or wish.what not in {"", self.on}:
+            return None
+        return partial(self.go_out, wish.seconds) if wish.seconds else self.end
+
+    def go_out(self, seconds: int) -> str:
+        with self.lock:
+            self._until(seconds)
+        return f"Выключу через {moments.length(seconds)}."
 
     def turn(self, wish: Wish) -> str:
         """That mode is on. If it was already, what the wish says nothing about stays as it is."""

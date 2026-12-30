@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Any
@@ -34,6 +35,8 @@ BLUE, WARM = COLOURS["синий"], COLOURS["теплый"]
         "включи гирлянду", "зажги гирлянду", "режим гирлянда", "включи новогоднюю гирлянду",
         "включи новогоднюю подсветку", "зажги праздничные огни", "включи гирлянду на колонке")),
     ("включи синюю гирлянду на час", Wish("on", STRING, BLUE, seconds=3600)),
+    ("выключи лава лампу через час", Wish("off", LAVA, seconds=3600)),
+    ("через полчаса выключи гирлянду", Wish("off", STRING, seconds=1800)),
     ("выключи гирлянду", Wish("off", STRING)),
     ("включи лава лампу на полчаса", Wish("on", LAVA, seconds=1800)),
     ("включи на полчаса лава лампу", Wish("on", LAVA, seconds=1800)),
@@ -127,7 +130,7 @@ def test_what_names_the_mode_or_the_station_is_understood(said: str, wish: Wish 
 что такое лава лампа
 сколько стоит лава лампа
 не включай лава лампу
-выключи лава лампу через час
+включи лава лампу через час
 включи свечу через час
 включи свечу на
 включи свечу и свет
@@ -233,7 +236,8 @@ def test_it_gets_darker_but_never_dark() -> None:
 
 def test_a_mode_ends_by_itself_unless_there_is_another_one_by_then(monkeypatch: Any) -> None:
     ring = Ring()
-    monkeypatch.setattr(modes.moments, "duration", lambda said: (0.2, said.partition(" на ")[0]))
+    monkeypatch.setattr(modes.moments, "duration", lambda said: (
+        0.2, re.sub(" (?:на|через) минуту", "", said)))
     monkeypatch.setattr(modes.moments, "length", lambda seconds: f"{seconds}")
     assert ring.hears("включи свечу на минуту") == "Включаю на 0.2."
     assert not ring.out.wait(0.05) and ring.out.wait(2) and not ring.modes.on
@@ -248,6 +252,10 @@ def test_a_mode_ends_by_itself_unless_there_is_another_one_by_then(monkeypatch: 
     ring.hears("включи лава лампу")
     time.sleep(0.3)
     assert ring.light and ring.modes.on == LAVA
+    assert ring.hears("выключи свечу через минуту") is None  # Another one is on.
+    ring.out.clear()
+    assert ring.hears("выключи лава лампу через минуту") == "Выключу через 0.2."
+    assert ring.light and ring.out.wait(2) and not ring.modes.on
 
 
 def test_the_display_has_its_time_back_only_if_it_is_dark() -> None:

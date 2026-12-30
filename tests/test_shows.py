@@ -372,6 +372,25 @@ def test_a_podcast_without_a_name_is_asked_about(known: shows.Shows) -> None:
         assert asks().startswith("Есть Радио-Т, ") and asks().endswith(shows.WHICH_PODCAST)
 
 
+def test_a_reply_may_count_what_was_named(known: shows.Shows) -> None:
+    for place, said in enumerate(("первый", "второй", "третий")):
+        found: Any = known.wish(f"включи подкаст {said}")
+        assert found.args == (LIST["podcasts"][place]["said"], LIST["podcasts"][place]["feed"])
+
+
+def test_a_name_that_was_badly_heard_is_the_nearest_of_the_list(
+    station: Station, net: dict[str, Any],
+) -> None:
+    net[f"{shows.DIRECTORY}{shows.quote('волка')}"] = b'{"results": []}'
+    net[next(row["feed"] for row in LIST["podcasts"] if row["said"] == "Полка")] = (
+        FEED + END).encode()
+    assert station.music.wish("включи подкаст волка") is None  # First its own name is looked for.
+    begin: Any = station.music.bare("включи подкаст волка")
+    while callable(begin):
+        begin = begin()
+    assert begin == f"Включаю подкаст Полка, {NEWEST}."
+
+
 def test_any_podcast_is_one_of_the_list(known: shows.Shows) -> None:
     there = {*known.podcasts.values()}
     for said in ("включи любой подкаст", "включи какой нибудь подкаст", "другой подкаст",

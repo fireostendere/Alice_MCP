@@ -62,6 +62,7 @@ _ANY = (r"(?:люб|друг|интересн)(?:ой|ый|ого|ую|[ыи]е)
         r"|на твой (?:выбор|вкус)|все равно")
 SOME = re.compile(rf"{_BEGINS}(?:(?P<any>{_ANY}) )*подкаст\w?(?: (?P<rather>{_ANY}))?")
 WHICH_PODCAST = "Какой включить?"
+COUNT = "первый", "второй", "третий"  # Of those that this question names.
 EPISODE = re.compile(rf"(?:{music._PLAY.pattern})?(?:(?P<back>предыдущ|прошл)|следующ)\w+ "
                      r"(?:выпуск|эпизод)(?: подкаста)?")
 ORDERS = {"stop": "выключи|останови|выруби|отключи|заглуши|убери", "resume": "продолж(?:и|ай)"}
@@ -191,7 +192,9 @@ class Shows:
                     if some["any"] or some["rather"] else self.which)
         asked = PODCAST.fullmatch(said)
         if asked and (asked["podcast"] or asked["newest"]):
-            name = _called(asked["name"], self.podcasts)
+            name = asked["name"]
+            name = (self._named[COUNT.index(name)] if name in COUNT
+                    else _called(name, self.podcasts))
             return partial(self.podcast, *self.podcasts[name]) if name else None
         if CALM.fullmatch(said):
             return self._pieces("calm", "спокойную музыку")
@@ -214,13 +217,14 @@ class Shows:
         return next((order for order, way in self.orders if way.fullmatch(said)), "")
 
     def names(self) -> str:
-        return f"Например, {self._some(6)}."
+        return f"Например, {', '.join(self._named[:6])}."
 
     def which(self) -> str:
-        return f"Есть {self._some(3)} и другие. {WHICH_PODCAST}"
+        return f"Есть {', '.join(self._named[:len(COUNT)])} и другие. {WHICH_PODCAST}"
 
-    def _some(self, many: int) -> str:
-        return ", ".join([*dict.fromkeys(name for name, _ in self.podcasts.values())][:many])
+    @property
+    def _named(self) -> list[str]:
+        return [*dict.fromkeys(name for name, _ in self.podcasts.values())]
 
     def podcast(self, name: str, feed: str) -> music.Choice:
         """Its episodes, beginning with the newest."""
@@ -233,7 +237,8 @@ class Shows:
         return f"Включаю подкаст {name}, {items[-1].said}.", items, len(items) - 1
 
     def search(self, said: str) -> music.Choice | None:
-        """A podcast that is not in the list, None if the directory has none of that name."""
+        """A podcast that is not in the list. If the directory has none of that name either, it may
+        be one of the list, badly heard. None if there is nothing like it."""
         asked = PODCAST.fullmatch(_straight(said))
         if asked is None or not asked["podcast"]:
             return None
@@ -244,6 +249,8 @@ class Shows:
                      if "feedUrl" in row}
             if name := _called(asked["name"], found):
                 return self.podcast(name, found[name])
+            if name := _called(asked["name"], self.podcasts, least=0.75):
+                return self.podcast(*self.podcasts[name])
         return None
 
     def _sound(self, name: str, said: str) -> music.Choice:

@@ -16,7 +16,7 @@ import time
 from array import array
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from http.client import HTTPException
@@ -36,6 +36,7 @@ AGAIN_S = 5.0  # After so long «назад» is the beginning of a song and not
 # What breaks off begins anew after these pauses, and is given up after the last one, or if it has
 # not begun at all so long after it was asked for.
 WAITS, NEVER_S, STEADY_S = (0, 1, 3, 10, 30), 10.0, 20.0
+PASSED = 5  # So many stations in a row are passed over: one in sixteen of the list is silent.
 BEGINS_S = 5.0  # A station that takes longer to say anything is left for its next address.
 SLOW_S = 15.0  # The archive of the shows takes its time.
 SPOKEN = {"tale", "part", "episode"}
@@ -159,12 +160,14 @@ KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напо
 class Item:
     """Something to be played, as she says it. A file and not a stream if it is `whole`. Those of
     shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
-    the last one, after a `tale` there is silence, but not after a `part` of it or an `episode`."""
+    the last one, after a `tale` there is silence, but not after a `part` of it or an `episode`.
+    A station that nobody has named is passed over if it keeps silent: a `step` in that way."""
 
     said: str
     sources: tuple[str, ...]
     whole: bool = False
     kind: str = ""
+    step: int = 0
 
 
 Choice = tuple[str, list[Item], int]  # What she says, all of it, and with which one it begins.
@@ -245,18 +248,19 @@ class Library:
         """A radio station by its name or its `kind`, and where «дальше» leads from there. Without
         any it is the last one."""
         known = self.stations.known if self.stations is not None else []
-        places = list(range(len(known)))
+        places, step = list(range(len(known))), int(not name)
         if self.stations is not None and not name:
             last = self.stations.last
             place = next((at for at in places if known[at].said == last), None)
             place = radio.find(known, radio.FIRST) if place is None else place
         elif (place := None if kind else radio.find(known, name)) is None and (
                 some := radio.genre(known, name)):
-            places, place = some, some[0]
+            places, place, step = some, some[0], 1
         if place is None:
             return None
         return (f"Включаю {known[place].said}.",
-                [Item(known[at].said, known[at].sources) for at in places], places.index(place))
+                [Item(known[at].said, known[at].sources, step=step) for at in places],
+                places.index(place))
 
     def found(self, wish: str, sure: bool = True) -> Choice | None:
         """Of the home's own files, see songs.py."""
@@ -699,7 +703,8 @@ class Music:
             self.shows("next" if step > 0 else "previous")
             if step < 0 and self.item.whole and self._place() > AGAIN_S and not sure:
                 step = 0
-            self.play(self.items, (self.at + step) % len(self.items))
+            self.play([replace(each, step=step) for each in self.items],
+                      (self.at + step) % len(self.items))
 
     def forget(self) -> None:
         with self.lock:
@@ -835,7 +840,7 @@ class Music:
 
     def _sound(self, hush: threading.Event) -> None:
         """One after the other, until something else is wanted."""
-        tries = 0
+        tries = passed = 0
         while True:
             result: dict[str, Any] = {}
             try:
@@ -867,6 +872,11 @@ class Music:
                         self.at %= len(self.items)
                     elif item.kind == "tale":
                         self.at = len(self.items)
+                if not (self.heard or item.whole) and item.step and passed < PASSED and (
+                        tries >= len(item.sources)):
+                    self.at = (self.at + item.step) % len(self.items)
+                    tries, passed = 0, passed + 1
+                    self._tuned()
                 if self.at == len(self.items) or tries >= len(WAITS) or not self.heard and (
                         time.monotonic() - self.wanted > NEVER_S):
                     self.log("music ends", why="end" if self.at == len(self.items) else "source",

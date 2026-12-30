@@ -538,6 +538,36 @@ def test_a_station_that_never_answers_is_given_up_aloud(station: Station) -> Non
     assert station.logged[-1][1]["why"] == "source"
 
 
+def test_a_station_that_nobody_has_named_is_passed_over_if_it_keeps_silent(
+    station: Station,
+) -> None:
+    def silent(number: int, said: str) -> None:
+        until(lambda: len(station.sources) == number)
+        assert station.music.item.said == said
+        station.sources[-1].ends()
+
+    station.says("включи радио маяк")
+    station.sounds(1)
+    assert station.says("следующая станция") == "Радио DFM."
+    silent(2, "радио DFM")
+    station.sounds(3)
+    assert station.music.item.said == KNOWN[4].said == station.music.library.stations.last  # type: ignore[union-attr]
+    station.music.obey("previous")
+    silent(4, "радио DFM")
+    station.sounds(5)
+    assert station.music.item.said == "Радио Маяк"
+    assert station.says("включи джаз") == "Включаю Радио JAZZ."
+    silent(6, "Радио JAZZ")
+    station.sounds(7)
+    assert station.music.item.said == "радио Smooth Jazz Lounge" and not station.failed
+    station.says("включи джаз")
+    for number in range(8, 8 + music.PASSED + len(music.WAITS)):  # Nothing is there any more.
+        until(lambda number=number: len(station.sources) == number)  # type: ignore[misc]
+        station.sources[-1].ends()
+    until(lambda: station.failed)
+    assert not station.music.items
+
+
 def test_an_address_that_keeps_silent_is_left_for_the_next(
     station: Station, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -998,6 +998,12 @@ home's own words, «включи свет в зале», and the home does it as
 - **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
   known at home, such as the time, the weather, timers and alarms. What the small model knows for a
   question is then not even sent.
+  - **What she lights is dim then**, an eighth of its levels by day, so that a name heard by mistake
+    does not light up a bedroom: ring and button while she listens, thinks and speaks, and the light
+    of music, on all three models. An alarm, a timer, the doorbell and a
+    [light mode](#lava-lamp-candle-and-night-light) that somebody has asked for are as bright as by
+    day, and the display follows the light in the room anyway. A light that is on when the night
+    begins or ends stays as it is until it goes out. Tried with imitated stations only.
 - Phrases and numbers are of a list made up for this, not of anybody's home. On a station only some
   of them were tried.
 

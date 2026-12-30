@@ -411,16 +411,17 @@ class Background(Voice):
     """A second player, for music. It takes no turns: it sounds beside everything else, softer
     behind a voice, and tells what the station's program writes into its log meanwhile, and the
     station's lights (voice_lights.py), if they run, how loud the music is. A Mini 1 has none of
-    these: there it lights the `ring` itself, in these colours, but not while somebody speaks, and
-    while no music is heard it shows a mode there (modes.py)."""
+    these: there it lights the `ring` itself, in the colours that this tells for now, but not while
+    somebody speaks, and while no music is heard it shows a mode there (modes.py)."""
 
     name = "music"
 
     def __init__(self, controller: Controller, station_id: str, player: bytes,
-                 ring: bytes = b"") -> None:
+                 ring: Callable[[], bytes] = bytes) -> None:
         super().__init__(controller, station_id, player)
         self.busy, self.softer, self.dark, self.ring = threading.Lock(), 0, False, ring
-        self.mode = 0, b""  # What an M says.
+        self.colours = b""  # What the last C said,
+        self.mode = 0, b""  # and what an M says.
 
     @property
     def turn(self) -> threading.Lock:
@@ -449,13 +450,16 @@ class Background(Voice):
             self._tell()
 
     def _tell(self) -> None:
+        if (colours := self.ring()) != self.colours:
+            self._send(b"C", len(colours), colours)
+            self.colours = colours
         self._send(b"G", self.softer)
-        self._send(b"L", not (self.ring and self.dark))
+        self._send(b"L", not (colours and self.dark))
 
     def _open(self) -> None:
         super()._open()
-        if self.ring:
-            self._send(b"C", len(self.ring), self.ring)
+        self.colours = b""
+        if self.ring():
             self._send(b"M", *self.mode)
         self._send(b"W", 1)
         self._tell()

@@ -242,7 +242,7 @@ DOOR_S = 1.0  # And so long after the doorbell.
 WORDS_S = 2.0  # So long what rings waits for the end of what she says.
 BRINGS_S = 20.0  # So long somebody else's words wait until nobody talks to a station.
 PEAK = 20000  # The loudest sample of a usual sentence.
-GLOW = "#00ffff"  # Stock Alice is purple.
+GLOW = "#00ffff", "#002020"  # Stock Alice is purple. At night an eighth, as in voice_lights.NIGHT.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
 # How often it is checked that it still waits, and the player, too: a connection may break at any
 ALIVE_S = 2.0  # time.
@@ -465,8 +465,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                  synthesized: Callable[[str], Iterable[tuple[int, bytes]]],
                  chime: tuple[int, bytes], state: Path, relay: str,
                  people: owners.Owners | None = None, refers: bool = False,
-                 lights: Callable[[alarms.Alarms, Callable[[Exception], None]],
-                                  vl.Lights] | None = None,
+                 lights: Callable[[alarms.Alarms, Callable[[Exception], None],
+                                   Callable[[], bool]], vl.Lights] | None = None,
                  judge: Callable[[bytes], float] | None = None, book: Path | None = None,
                  signs: dict[str, tuple[int, bytes]] | None = None,
                  library: music.Library | None = None,
@@ -593,16 +593,19 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.hub is None, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
-        # that station's own patterns.
+        # that station's own patterns, and is dim at night, too.
         ring = b"" if self.model != station_commands.MINI1 else b"".join(
             colours for _, colours in vl.wandering(6, 0.58)[1])
+        rings = ring, ring.translate(vl.NIGHT)
         self.music = None if library is None else music.Music(
-            voice_player.Background(controller, station_id, voice.player, ring), library,
+            voice_player.Background(controller, station_id, voice.player,
+                                    lambda: rings[self.asleep]), library,
             self.end_hers, self.unplayed, self.sign, self.log, self.closing,
             partial(self.heeds, by="station"))
         self.tuner = threading.Thread(target=self.music.run if self.music else str, daemon=True)
         self.lights = lights and lights(
-            self.alarms, lambda error: self.log("no light", error=_reason(error)))
+            self.alarms, lambda error: self.log("no light", error=_reason(error)),
+            lambda: self.asleep)
         # What the ring shows while nothing else does. On a Mini 1 the music's player lights it.
         self.modes: modes.Modes | None = None
         if self.lights is not None:
@@ -889,7 +892,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """One effect of the ring, in a thread of its own. Its player takes seconds to start, so
         the next one already waits on the station; the voice never waits for it."""
         hold: vi.Hold | None = None
-        wish, lit, late, tries = "away", False, 0.0, voice_player.Tries()
+        wish, lit, late, tries, was = "away", False, 0.0, voice_player.Tries(), ""
         while wish != "stop":
             try:
                 wish = wishes.get(timeout=ALIVE_S)
@@ -901,17 +904,19 @@ class Satellite(socketserver.ThreadingTCPServer):
             if wish == ("on" if lit else "off"):  # It is already.
                 wish = "ready"
             here = wish not in {"away", "stop"}
+            color = "purple" if wishes is self.bell else GLOW[self.asleep]
             for _ in range(2):  # One that ended while it waited is replaced at once.
                 try:
                     lit = lit and wish in {"ready", "renew"}
                     if hold is not None and (not here or not hold.alive()
                                              or wish == "off" and not hold.again()
-                                             or wish == "renew" and not hold.renew()):
+                                             or wish == "renew" and (color != was and not lit
+                                                                     or not hold.renew())):
                         self.dark(hold)
                         hold, lit = None, False
                     if hold is None and here:
-                        hold = vi.ready(self.controller, self.station_id, "purple" if wishes is
-                                        self.bell else GLOW, wishes.seconds, wishes.effect)
+                        hold, was = vi.ready(self.controller, self.station_id, color,
+                                             wishes.seconds, wishes.effect), color
                     if hold is not None and wish == "on" and wishes.empty() and wanted():
                         if not hold.start():
                             raise SafetyError("Light player did not start")
@@ -2855,7 +2860,7 @@ def main(argv: list[str] | None = None) -> int:
                              "alice-mcp[claude]")
     parser.add_argument("--night", type=_hours, metavar="FROM-TO",
                         help="The hours, such as 23-9, when whatever is neither an order nor "
-                             "known at home is met with silence")
+                             "known at home is met with silence, and the lights are dim")
     parser.add_argument("--ask-alice", action="store_true",
                         help="What nobody at home understands is asked of the station's own Alice: "
                              "the words of such a request go to Yandex")

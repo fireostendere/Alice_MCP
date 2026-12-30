@@ -835,8 +835,10 @@ class Home:
         self.kept = alarms.Alarms(
             folder / "alarms.json", lambda seconds: None, lambda: None, contextlib.nullcontext,
             str, lambda: False, lambda *event, **fields: None, threading.Event())
+        self.night = False
         self.lights = vl.Lights(controller, "kitchen", b"program",  # type: ignore[arg-type]
-                                self.kept, lambda error: self.failed.append(str(error)))
+                                self.kept, lambda error: self.failed.append(str(error)),
+                                lambda: self.night)
         self.thread = threading.Thread(target=self.lights.run, daemon=True)
         self.thread.start()
 
@@ -910,6 +912,35 @@ def test_she_shows_what_alice_shows_there_in_cyan(home: Home) -> None:
         time.sleep(0.02)
     home.wishes((vl.HERS, "off"))
     home.shows(dark, minute)
+    assert (home.opened, home.failed) == (1, [])
+
+
+def test_at_night_what_she_shows_is_dim_but_not_what_rings(home: Home, monkeypatch: Any) -> None:
+    monkeypatch.setattr(vl, "ALIVE_S", 0.05)
+    dark, minute = bytes(3 * home.leds), Minute()
+    home.night = True
+    home.wishes((vl.LISTENS, "on"))
+    home.shows(cyan(0x80 // 8, home.leds), minute if home.pro else segments("11:11", 90))
+    home.night = False  # That changes nothing before she is done.
+    home.station.stays(home.output, cyan(0x80 // 8, home.leds).__eq__, 0.3)
+    home.wishes((vl.LISTENS, "off"))
+    home.shows(dark, minute)
+    time.sleep(0.3)
+    home.wishes((vl.THINKS, "on"))
+    home.station.shows(BUTTON, cyan(0x40, 6))
+    home.night = True
+    home.wishes((vl.THINKS, "off"))
+    home.shows(dark, minute)
+    time.sleep(0.3)
+    home.wishes((vl.THINKS, "on"))
+    home.station.shows(BUTTON, cyan(0x40 // 8, 6))
+    home.wishes((vl.THINKS, "off"), (vl.RINGS, "on"))
+    home.shows(bytes([0, 8, 0]) * home.leds, segments("44:44", 90))
+    home.wishes((vl.RINGS, "away"), (vl.DOOR, "on"))
+    late = time.monotonic() + 2
+    while max(home.station.sees(home.output)) < 150:
+        assert time.monotonic() < late
+    home.wishes((vl.DOOR, "off"))
     assert (home.opened, home.failed) == (1, [])
 
 

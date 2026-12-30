@@ -58,6 +58,10 @@ EFFECTS = {LISTENS: LISTENS, DOOR: "", SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "r
            HERS: "", **{sign: sign for sign in SIGNS.values()}}
 # Numbers of animations: those with a meaning for the station's program, the effects and the skies.
 VOICE, PASSED, FIRST, SKIES, MUSIC, DRAWING, MODE = 1, 2, 3, 14, 30, 31, 32
+# These are as bright at night as by day: what rings, the rest of a timer and the doorbell.
+RINGING = {PASSED, *(number for number, effect in enumerate(EFFECTS, FIRST)
+                     if effect in {RINGS, DOOR})}
+NIGHT = bytes(math.ceil(level / 8) for level in range(256))  # What becomes of all other levels.
 LATER = 1 << 24  # Then a scene begins in a moment, unless another one comes.
 NEVER = 0xffff
 ALIVE_S = 2.0  # As in satellite.py.
@@ -291,14 +295,18 @@ class Lights:
     microphone nor the voice ever waits for them."""
 
     def __init__(self, controller: Controller, station_id: str, program: bytes,
-                 kept: alarms.Alarms, failed: Callable[[Exception], None]) -> None:
+                 kept: alarms.Alarms, failed: Callable[[Exception], None],
+                 asleep: Callable[[], bool] = bool) -> None:
         self.controller, self.station_id, self.program = controller, station_id, program
-        self.kept, self.failed = kept, failed
+        self.kept, self.failed, self.asleep = kept, failed, asleep
         self.pro = controller.station(station_id).model == "station-mini3-pro"
         self.process: subprocess.Popen[bytes] | None = None
         self.tasks: queue.SimpleQueue[Callable[[], None] | None] = queue.SimpleQueue()
         self.signs = _signs(kept)
-        self.stock: list[bytes] = []  # The station's own animations, as its program takes them.
+        # The station's own animations, each with its number and its place, and whether its program
+        # has them for the night.
+        self.stock: list[tuple[int, int, Animation]] = []
+        self.night = False
         self.skies: dict[str, int] = {}
         self.lit: dict[str, float] = {}  # Which effects are on, and until when at most.
         self.scene, self.marks = "", [0.0, 0.0]  # What the station was told last.
@@ -384,6 +392,8 @@ class Lights:
         self.lit = {effect: until for effect, until in self.lit.items() if until > now}
         effect = next((effect for effect in EFFECTS if effect in self.lit), "")
         was, self.scene = self.scene, effect
+        if not effect and not was and self.asleep() != self.night:
+            self._teach()
         if effect != was:
             number = list(EFFECTS).index(effect or OUT) + FIRST
             ring = (self.sky or VOICE) if effect == SPEAKS and self.pro else number
@@ -434,6 +444,14 @@ class Lights:
             self.process.stdin.write(struct.pack("<cI", letter, number) + data)
             self.process.stdin.flush()
 
+    def _teach(self) -> None:
+        """The display needs no night: it is as bright as Quasar makes the time."""
+        self.night = self.asleep()
+        for number, output, (again, frames) in self.stock:
+            if self.night and output != CLOCK and number not in RINGING:
+                frames = [(ms, levels.translate(NIGHT)) for ms, levels in frames]
+            self._learn(_packed(number, output, (again, frames)))
+
     def _learn(self, animation: bytes) -> None:
         self._send(b"A", len(animation), animation)
 
@@ -458,8 +476,8 @@ class Lights:
             told = process.stdout.readline(256).strip()
         if told != b"ready":
             raise voice_player.refused("The light", told.decode("utf-8", "replace"))
-        for animation in (*self.stock, self.light):
-            self._learn(animation)
+        self._teach()
+        self._learn(self.light)
         self._send(b"N", self.blind)
         self.scene, self.marks = "", [0.0, 0.0]
 
@@ -467,7 +485,7 @@ class Lights:
         process, self.process = self.process, None
         voice_player.finished(process)
 
-    def _stock(self, station: Station) -> list[bytes]:
+    def _stock(self, station: Station) -> list[tuple[int, int, Animation]]:
         outputs = MODELS[station.model][1]
         # A Mini 3 shows another song on the display alone.
         rings = [name for name in (*EFFECTS, "timer_countdown") if self.pro or "track" not in name]
@@ -475,42 +493,42 @@ class Lights:
             station, PATTERNS, *(f"{folder}/{name}.led" for _, folder, _ in outputs
                                  for name in rings),
             *(f"clock/{name}.binscled.zst" for name in EFFECTS.values() if name))
-        stock = []
+        stock: list[tuple[int, int, Animation]] = []
         for number, (effect, name) in enumerate(EFFECTS.items(), FIRST):
             for output, (_, folder, leds) in enumerate(outputs):
                 if effect == HERS:  # Dark until she does.
-                    stock.append(_packed(number, output, (0, [(1000, bytes(3 * leds))])))
+                    stock.append((number, output, (0, [(1000, bytes(3 * leds))])))
                 elif effect == DOOR:
-                    stock.append(_packed(number, output, welcome(leds)))
+                    stock.append((number, output, welcome(leds)))
                 elif (text := found.get(f"{folder}/{effect}.led")) is not None:
                     animation = rendered(text.decode(), leds, effect != RINGS)
                     if effect == THINKS and self.pro and output == RING:
                         # shortcut: this dark lasts at least 0.2 s, longer was not measured; do
                         # so before anybody compares her side by side with Alice.
                         animation = after(200, animation)
-                    stock.append(_packed(number, output, animation))
+                    stock.append((number, output, animation))
             if (data := found.get(f"clock/{name}.binscled.zst")) is not None:
                 # Without the module (it came with Python 3.14) the display keeps the time.
                 with contextlib.suppress(ModuleNotFoundError):
                     animation = displayed(data)
                     if any(any(levels) for _, levels in animation[1]):  # So does a Mini 3 Pro.
-                        stock.append(_packed(number, CLOCK, after(1000, animation)
-                                             if effect == THINKS else animation))
+                        stock.append((number, CLOCK, after(1000, animation)
+                                      if effect == THINKS else animation))
         if not self.pro:  # The music's steps, from the lowest: they get as high as it is loud.
-            stock.append(_packed(MUSIC, CLOCK, (0, [
+            stock.append((MUSIC, CLOCK, (0, [
                 (1000, bytes(255 * (node in {f"{letter}{digit}" for digit in range(4)})
                              for node in NODES)) for letter in "DGA"])))
         else:
-            stock.append(_packed(MUSIC, RING, wandering()))
-            stock.append(_packed(VOICE, RING, (0, [(1000, b"\xff\xff\0" * 16)])))
+            stock.append((MUSIC, RING, wandering()))
+            stock.append((VOICE, RING, (0, [(1000, b"\xff\xff\0" * 16)])))
             if (text := found.get("ring/timer_countdown.led")) is not None:
-                stock.append(_packed(PASSED, RING, rendered(text.decode(), 16, False)))
+                stock.append((PASSED, RING, rendered(text.decode(), 16, False)))
             with contextlib.suppress(Exception):  # Quasar has shown no weather yet.
                 for number, (name, text) in enumerate(sorted(self._fetched(
                         station, CACHE, "*,weather,*_ring.led").items()), SKIES):
                     if number < MUSIC:  # They have no «loop», but she may speak for longer.
-                        stock.append(_packed(
-                            number, RING, (0, rendered(text.decode(), 16, False)[1])))
+                        stock.append(
+                            (number, RING, (0, rendered(text.decode(), 16, False)[1])))
                         self.skies[name.split(",weather,")[1].split(",")[0]] = number
         return stock
 

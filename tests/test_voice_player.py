@@ -863,7 +863,8 @@ def beside(voice: voice_player.Voice, card: Card, monkeypatch: Any) -> Iterator[
     (card.folder / "ring").touch()
     monkeypatch.setenv("LD_PRELOAD", str(card.library))
     monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library), "own")})
-    music = voice_player.Background(voice.controller, "desk", voice.player, bytes([0, 9, 255] * 6))
+    music = voice_player.Background(
+        voice.controller, "desk", voice.player, lambda: bytes([0, 9, 255] * 6))
     yield music
     music.close()
 
@@ -944,6 +945,18 @@ def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
         hush.set()
         music.cut(hush)
         playing.join(5)
+
+
+def test_that_light_is_another_one_as_soon_as_the_player_is_told_anything(
+    beside: voice_player.Background, card: Card,
+) -> None:
+    beside.keep()
+    beside.ring = lambda: bytes([0, 2, 32] * 6)  # It is night now.
+    beside.soften(0, False)  # Somebody has called her.
+    before = len(shown(card))
+    beside.play(48000, pieces(tone(0.5, 48000)), threading.Event(), lambda note: None)
+    lit = shown(card)[before:]
+    assert 0 < max(map(max, lit)) <= 32 and lit[-1] == bytes(18)
 
 
 def test_whatever_ends_the_program_it_closes_the_card_itself(card: Card) -> None:

@@ -137,7 +137,8 @@ class Light:
 class Display:
     """voice_lights.Lights's surface, on a station that has one."""
 
-    def __init__(self, kept: Any, failed: Callable[[Exception], None]) -> None:
+    def __init__(self, kept: Any, failed: Callable[[Exception], None],
+                 asleep: Callable[[], bool]) -> None:
         self.did: list[str] = []  # What each effect was to do,
         self.shown: list[Any] = []  # and the picture of every answer.
         self.hers: list[float] = []  # For how long Alice's own light is in cyan.
@@ -229,6 +230,7 @@ class Room:
         self.mind: list[str] = []  # to that of thinking,
         self.bell: list[str] = []  # and to that of a timer.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
+        self.cyan = "#00ffff"  # In which colour they shall be.
         self.glows: list[bytes] = []  # In which colours a Mini 1 shows what it plays.
         self.player = b"player"
 
@@ -368,7 +370,7 @@ class Room:
 
     def light(self, controller: Any, station_id: str, color: str, seconds: int,
               effect: str) -> Light:
-        assert (station_id, color) == ("kitchen", "purple" if effect == "timer" else "#00ffff")
+        assert (station_id, color) == ("kitchen", "purple" if effect == "timer" else self.cyan)
         if effect == "alice_speaking":
             assert seconds >= sat.ANSWER_S
             return Light(self.mouth)
@@ -1137,6 +1139,26 @@ def test_a_waiting_light_is_renewed_before_the_station_ends_it(
     while len(room.ring) < 5 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert room.ring[:5] == ["ready", "renew", "dark", "ready", "renew"]
+
+
+def test_at_night_a_dim_light_waits_but_none_goes_out_for_that(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "RENEW_S", 0.4)
+    monkeypatch.setattr(sat, "ALIVE_S", 0.05)
+    heard, _ = listening(room, hub)
+    heard(tone(100, 500))
+    room.shows("ready")
+    device.asking = True
+    device.light.put("on")
+    room.shows("on")
+    room.cyan = "#002020"
+    monkeypatch.setattr(sat.Satellite, "asleep", True)
+    room.shows("renew")
+    device.light.put("off")
+    room.shows("again")
+    room.shows("dark", "ready")
+    room.shows("renew")
 
 
 def test_a_waiting_light_that_was_lost_is_replaced_before_anybody_calls(

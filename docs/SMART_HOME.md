@@ -120,7 +120,8 @@ After the port stands the station's room, in Russian: with it people can speak
 [from one room to another](#from-one-room-to-another).
 
 `--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
-and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
+and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)) and `--shows`
+([below](#sounds-tales-and-podcasts)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
 loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
@@ -380,11 +381,12 @@ Home Assistant's.
 |---|---|---|
 | «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
-| «поставь таймер на пиццу на десять минут», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
+| «поставь таймер на пиццу на десять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
 | «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
-| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «удали напоминание позвонить маме» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «удали напоминание позвонить маме», «отмени напоминание на завтра» | the satellite's own | the same |
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
-| two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор» | one after the other | the same |
+| two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
+| «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
 | «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
 | «какая температура в комнате», «какая здесь влажность», «сколько углекислого газа», «душно ли в комнате» | Home Assistant's thermometers | on a Mini 3 Pro its [climate module](#climate-module-and-ring-on-the-mini-3-pro), read in the station's own log; without one as on a Mini 1 |
 
@@ -624,6 +626,55 @@ libraries of ffmpeg.
   without a name while only this sounds. Not there: the same on several stations at once, an alarm
   with music, likes, swipes on the station.
 
+### Sounds, tales and podcasts
+
+`--shows /PRIVATE/shows` plays these without Yandex and without an account. It needs
+`alice-mcp[music]`, too, and 1.7 GB in that folder.
+
+| Say | What happens |
+|---|---|
+| «включи звуки природы», «включи шум дождя», «звуки грозы», «пение птиц», and so the sea, a forest, a brook, the wind, a campfire, a fan | a recording that begins again at its end, until somebody ends it; «дальше» leads to the other sounds |
+| «включи белый шум», «розовый шум», «коричневый шум» | the same, but ffmpeg makes it |
+| «включи колыбельную», «что-нибудь для сна» | lullabies without words, or Satie and Chopin, in any order and over and over |
+| «расскажи сказку», «другую сказку» | one of twelve gentle ones, and not the last one again |
+| «включи сказку Дюймовочка», «расскажи сказку про Бабу-ягу» | that one. If there is none of it, all is as before: Claude or Alice may know one |
+| «включи подкаст Радио-Т», «последний выпуск подкаста …», «какие подкасты ты знаешь» | the newest episode, after its date and title, or some names |
+| «следующий выпуск», «предыдущий выпуск» | the one that came out after or before this one |
+| «пауза», «продолжи», «дальше», «сначала», «что сейчас играет», «выключи сказку», «включи шум моря на полчаса», «через час выключи» | as with the radio |
+
+- **What there is stands in `shows.json`**, one line for each file: who has made or read it, and on
+  which terms. All of it is in the public domain or under CC BY, which asks for these names.
+  «Расскажи сказку» chooses among those marked `gentle`; some of Afanasyev's are grim and have to
+  be asked for by name.
+- **It is fetched once**, in the background and one file after the other, and then played from the
+  folder, for the archives take 2–8 s to begin. What is not there yet is played from them. A file
+  counts when all of it has come. If the satellite is root, `nobody` must be able to read that
+  folder.
+- **A tale or an episode begins when she has finished speaking.** After a tale there is silence, for
+  somebody may be asleep, and after an episode comes the next newer one. The place in it is
+  forgotten when something else is played.
+- **A podcast that is not in the list is looked up in Apple's directory**, which learns the name
+  that somebody said. One that is not there either is Alice's as before. Of a feed only the titles,
+  dates and addresses of the last 100 episodes are used, and of its first 8 MB. Addresses inside the
+  home are refused, but not if the server of an episode sends the player on to one.
+- Tried on a computer only: 3 s of each kind were decoded, but no station has played any of it and
+  nobody has listened.
+
+### Good morning, good night and leaving
+
+| Say | What she says |
+|---|---|
+| «доброе утро», «я проснулась», «утренняя сводка» | the date, the weather of the day and what is to be done today, then «Рассказать новости?» |
+| «спокойной ночи», «я ложусь спать» | when the alarm rings, if it does within fourteen hours; the light that is still on in other rooms, then «Выключить?» |
+| «я ухожу», «мы пошли гулять» | which lights and whatever heats or cools are still on, then «Выключить?» |
+
+- «Да», «только свет» or whatever else somebody wants instead is a reply; «нет» or none ends it, and
+  nothing is switched without one.
+- What is on Home Assistant tells and switches
+  ([`vega_state.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_state.yaml)), and only
+  what is exposed to the voice.
+- Tried aloud on one station: the first sound came 0.9–1.3 s after the last word.
+
 ### From one room to another
 
 | Say | What happens |
@@ -643,10 +694,51 @@ libraries of ffmpeg.
   about a room without a station, too.
 - Tested with imitated stations only.
 
+### Games, riddles and jokes
+
+| Say | What happens |
+|---|---|
+| «давай поиграем», «во что можно поиграть» | she names her games and asks which one |
+| «сыграем в города» | she names a city and the letter for the next one, and says why she refuses yours |
+| «загадай загадку» | a folk riddle, a hint after the first mistake or «не знаю», then the answer; «давай другую» leads to the next |
+| «викторина», «правда или ложь» | five questions and the score; of three choices one is named, or its place, like «второе» |
+| «проверь меня на умножение», «таблица умножения на семь» | ten examples and the score |
+| «загадай число, а я угадаю», «я загадал число», «угадай число» | she tells whether hers is greater or less, or guesses yours; after the last she asks who is to think of one |
+| «расскажи анекдот», «пошути», and up to two minutes later «ещё один» | a joke |
+
+- **Replies need no name.** There are 10 s to begin one, twice as long as after her other
+  questions, and as much again after «дай подумать» or «не подсказывай». «Повтори» repeats the
+  question, after «не знаю» she helps, and with «сдаюсь» one gives in.
+- **A game ends** with «хватит», «стоп», «я больше не хочу», «закончим» or «спасибо», when nobody
+  has answered twice in a row, when all she hears for a while is no reply, like a television, and
+  after 100 replies in any case. Her name ends it, too.
+- **An order for the home ends it without a word and is carried out**, like «включи свет», «поставь
+  таймер» or «громче», and so is the wish for another game.
+- **Cities**: she accepts some 11,500 names: towns of more than 50,000 people, all those of Russia,
+  and smaller ones that many know. The 646 that she names herself were picked by hand; one of these
+  counts even if the recognizer has written it a little wrong, and she says which she took it for.
+  «Ь», «ъ», «ы» and «й» at the end of a name do not count.
+- The names are from [Wikidata](https://www.wikidata.org) (CC0), in `data/cities.json`. The 98
+  riddles are folk riddles; the 87 questions, 47 statements and 60 jokes were made up for this and
+  are in `data/games.json`. None comes again before all the others have, unless the program was
+  started anew.
+- Whatever has a subject stays with Home Assistant or Alice, like «загадай загадку про зиму» or
+  «анекдот про медведя», and so do other games.
+- The words of players are not logged. Tested with imitated stations only.
+
 ### In other words
 
-This program and Home Assistant know fixed sentences, and «в зале темновато» is none of them. What
-neither has understood may still be one of their commands. The first that knows says so in the
+This program and Home Assistant know fixed sentences, and «в зале темновато» is none of them.
+
+- **What people say around an order is taken off** before anybody else gets the phrase: «не могла бы
+  ты включить свет», «мне нужно выключить свет», «хочу послушать джаз», «включишь свет?» and «хочу,
+  чтобы ты разбудила меня в семь» are orders, «мне нужно сделать уроки» is none, and «напомни, какая
+  завтра погода» is a question.
+- **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
+  or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
+  субботу?» – «а в Белграде?»; «а теперь выключи».
+
+What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.
 
 - **`--router FOLDER`** is a small Russian model on the same computer, taught with some 9,000 phrases
@@ -755,8 +847,9 @@ The voice is always that of «Вега».
   - **Numbers it writes as digits**, if the voice can read them, as that of GigaEdge can: «в 1876
     году», «2:1», «Людовик XIV». In words it had written «тысяча sixty четыре».
   - **An order is done at home or is Alice's**: whatever begins with «включи», «позвони», «закажи»
-    and the like and is no command of the home, recorded tales, poems and songs, jokes and riddles.
-    What the model takes for one it gives back: «какие пробки», «где мой телефон», «другую».
+    and the like and is no command of the home, recorded tales, poems and songs, or a joke or a
+    riddle about something. What the model takes for one it gives back: «какие пробки», «где мой
+    телефон», «другую».
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the

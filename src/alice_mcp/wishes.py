@@ -1,0 +1,128 @@
+"""«Не могла бы ты включить свет» is «включи свет»: what people say around an order.
+
+Every parser here, the router and the hub know orders as orders. So whatever asks for one in another
+way is turned into it once, before any of them. Only at the beginning of a phrase, and only before
+these verbs: «можешь ли ты петь» and «надо подумать» stay what they are. So is what goes on from the
+last phrase: «а в спальне?», «а завтра?».
+"""
+
+from __future__ import annotations
+
+import re
+
+from alice_mcp import later, moments, router
+
+_ENDS = {"ить": "(?:ить|ишь|им|ил[аи]?)", "ать": "(?:ать|аешь|аем|ал[аи]?)"}
+# An order, and the same verb in «можешь …», «… ли ты», «давай …» and «хочу, чтобы ты …».
+ORDERS = {
+    "включи": f"включ{_ENDS['ить']}|послуша(?:ть|ем)", "выключи": f"выключ{_ENDS['ить']}",
+    "отключи": f"отключ{_ENDS['ить']}", "переключи": f"переключ{_ENDS['ить']}",
+    "поставь": f"постав{_ENDS['ить']}", "установи": f"установ{_ENDS['ить']}",
+    "заведи": "заве(?:сти|дешь|дем|л[аи]?)", "засеки": "засе(?:чь|чешь|чем|кл[аи]?|к)",
+    "сделай": f"сдел{_ENDS['ать']}", "открой": "откр(?:ыть|оешь|оем|ыл[аи]?)",
+    "закрой": "закр(?:ыть|оешь|оем|ыл[аи]?)", "убери": "уб(?:рать|ерешь|ерем|рал[аи]?)",
+    "прибавь": f"прибав{_ENDS['ить']}", "убавь": f"убав{_ENDS['ить']}",
+    "увеличь": f"увелич{_ENDS['ить']}", "уменьши": f"уменьш{_ENDS['ить']}",
+    "приглуши": f"приглуш{_ENDS['ить']}", "погаси": "пога(?:сить|сишь|сим|сил[аи]?)",
+    "зажги": "за(?:жечь|жжешь|жжем|жгл[аи]|жег)", "останови": f"останов{_ENDS['ить']}",
+    "запусти": "запус(?:тить|тишь|тим|тил[аи]?)", "продолжи": f"продолж{_ENDS['ить']}",
+    "повтори": f"повтор{_ENDS['ить']}", "отмени": f"отмен{_ENDS['ить']}",
+    "удали": f"удал{_ENDS['ить']}", "добавь": f"добав{_ENDS['ить']}",
+    "запиши": "запи(?:сать|шешь|шем|сал[аи]?)", "напомни": f"напомн{_ENDS['ить']}",
+    "разбуди": f"разбуд{_ENDS['ить']}", "расскажи": "расска(?:зать|жешь|жем|зал[аи]?)",
+    "подскажи": "подска(?:зать|жешь|жем|зал[аи]?)", "скажи": "ска(?:зать|жешь|жем|зал[аи]?)",
+    "покажи": "пока(?:зать|жешь|жем|зал[аи]?)", "узнай": f"узн{_ENDS['ать']}",
+    "спроси": "спро(?:сить|сишь|сим|сил[аи]?)", "передай": "переда(?:ть|шь|дим|л[аи]?)",
+    "посчитай": f"посчит{_ENDS['ать']}", "прочитай": f"прочит{_ENDS['ать']}",
+    "почитай": f"почит{_ENDS['ать']}", "загадай": f"загад{_ENDS['ать']}",
+    "переведи": "переве(?:сти|дешь|дем|л[аи]?)", "найди": "най(?:ти|дешь|дем)|наш(?:ел|л[аи])",
+}
+_KIND = (r"(?:(?:а|ну|и|эй|ка|слушай|послушай|пожалуйста|будь (?:так )?добр[аы]?|будь другом"
+         r"|будьте (?:так )?добры) )*")
+_ASKS = "|".join((
+    r"(?:ты |вы )?(?:не )?(?:мог(?:ла|ли)? бы|с?можешь|с?можете)(?: ли)?(?: (?:ты|вы)\b)?",
+    r"(?:ты |вы )?(?:не )?(?=\w+(?:ешь|ишь|ашь)\b)", r"(?:я )?тебя (?:попрошу|прошу)",
+    r"(?:я )?(?:попрошу|прошу)(?: (?:тебя|вас)\b)?(?: чтобы ты\b)?", r"можно",
+    r".* чтобы ты"))
+# With these somebody may speak of what they do themselves: «мне нужно сделать уроки».
+_OWN = "|".join((
+    r"(?:мне |нам )?(?:нужно|надо|необходимо|пора)(?: бы\b)?(?: (?:мне|нам)\b)?",
+    r"(?:я |мы )?(?:бы )?(?:хочу|хотим|хотел[аи]?)(?: бы\b)?",
+    r"(?:мне |нам )?хо(?:чется|телось бы)", r"давай(?:те)?(?: ка\b)?(?: мы\b)?"))
+THEIRS = {"открой", "закрой", "сделай", "убери", "запиши", "расскажи", "подскажи", "скажи",
+          "покажи", "спроси", "передай", "посчитай", "прочитай", "почитай", "загадай", "переведи",
+          "найди"}
+_FRAME = re.compile(rf"{_KIND}(?:{_ASKS}|(?P<own>{_OWN})) ?"
+                    r"(?:(?:пожалуйста|мне|нам|сейчас|просто|лучше|еще) )*"
+                    r"(?P<verb>\w+)(?: ли)?(?: (?:ты|вы))?\b *(?P<rest>.*)")
+_VERBS = [(order, re.compile(f"{order}(?:те)?|{forms}")) for order, forms in ORDERS.items()]
+_CALLS = re.compile(rf"{_KIND}(?=\S)")
+# No reminder, but a question: «напомни, какая завтра погода».
+_REMINDS = re.compile(
+    r"напомни(?:те)? (?:(?:мне|нам|пожалуйста) )*(?=(?:как(?! только)(?:ой|ая|ое|ие|ую|ого)?"
+    r"|сколько|кто|где|почему|зачем|чей|котор\w+)\b)")
+_JOKES = {"включи тишину": "выключи звук", "включи темноту": "выключи свет"}
+
+_ANYWHERE = rf"(?:во?|на) \w*(?:{'|'.join(router.ROOMS)})\w{{0,3}}|на улице|дома"
+_DAY = (rf"(?:на )?(?:сегодня|завтра|послезавтра)|утром|днем|вечером|ночью|{moments._ON}"
+        rf"(?:{'|'.join(moments.DAYS)})|на (?:следующей )?недел[юе]|(?:на|в) выходны[ех]")
+_AND = r"(?:(?:а|и|ну|лучше|тогда|теперь|тоже|также|еще|что|как) )*"
+_ALSO = r"(?: (?:тоже|также|пожалуйста|лучше))*"
+_GOES_ON = re.compile(rf"(?P<no>(?:нет|ой|не (?:там|здесь|тут|в \w+)) )?{_AND}"
+                      rf"(?:(?P<day>{_DAY})|(?P<room>{_ANYWHERE})|(?P<city>во? \w+(?: \w+)?))"
+                      rf"{_ALSO}")
+_BACK = re.compile(rf"(?:(?:а|и|ну|теперь|потом|все|пожалуйста) )*(?P<verb>{'|'.join(later.DO)})"
+                   r"(?: (?:обратно|назад|его|ее|их|уже|пожалуйста))*")
+_BY_DAY = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко|зонт"
+                     r"|оде[тв]|наде[тв]|солн|осадк|гололед|праздник|рассвет|закат|восход)")
+_BY_ROOM = re.compile(
+    r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
+    r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише)")
+_BY_CITY = re.compile(r"\b(?:погод|дожд|снег|вет[ер]|температур|градус|который час|времени)")
+
+
+def plain(said: str) -> str:
+    """The order in these words, or they as they are."""
+    words = " ".join(_words(said))
+    if words in _JOKES:
+        return _JOKES[words]
+    if asks := _REMINDS.match(words):
+        return words[asks.end():]
+    if frame := _FRAME.fullmatch(words):
+        for order, forms in _VERBS:
+            if forms.fullmatch(frame["verb"]) and not (frame["own"] and order in THEIRS):
+                return f"{order} {frame['rest']}".strip()
+    lead = _CALLS.match(words)
+    return words[lead.end():] if lead and lead.end() else said
+
+
+def follow(before: str, said: str) -> str:
+    """What this means after that phrase, "" if it is one of its own."""
+    before, said = " ".join(_words(before)), " ".join(_words(said))
+    verb, _, thing = before.partition(" ")
+    if back := _BACK.fullmatch(said):
+        if not thing or later.DO.get(verb, ("", ""))[1] != back["verb"]:
+            return ""
+        lasts = moments.duration(thing)  # «Включи свет на полчаса»: it is over now.
+        return f"{back['verb']} {lasts[1] if lasts else thing}"
+    more = _GOES_ON.fullmatch(said)
+    if more is None:
+        return ""
+    if more["day"]:
+        return f"{_without(_DAY, before)} {more['day']}" if _BY_DAY.search(before) else ""
+    if more["city"]:
+        if not _BY_CITY.search(before):
+            return ""
+        return f"{_without(rf'(?!(?:{_DAY})$)во? [^ ]+(?: [^ ]+)?$', before)} {more['city']}"
+    if not (verb in later.DO or _BY_ROOM.search(before)):
+        return ""
+    there = f"{_without(_ANYWHERE, before)} {more['room']}"
+    return f"{later.DO[verb][1]} {thing} и {there}" if more["no"] and verb in later.DO else there
+
+
+def _without(what: str, said: str) -> str:
+    return " ".join(re.sub(rf"\b(?:{what})(?!\w)", " ", said).split())
+
+
+def _words(said: str) -> list[str]:
+    return re.findall(r"\w+", said.lower().replace("ё", "е"))

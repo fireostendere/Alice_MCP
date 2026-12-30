@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from alice_mcp import moments
@@ -80,7 +81,8 @@ def standing(kept: Kept) -> list[Timer]:
 def said(kept: Kept, phrase: str) -> str | None:
     """The answer to a phrase, None if it is not about timers."""
     stand = standing(kept)
-    length, rest = moments.duration(phrase) or (0, phrase)
+    now = datetime.fromtimestamp(kept.now())
+    length, rest = moments.until(phrase, now) or moments.duration(phrase) or (0, phrase)
     longer = stand and length and re.fullmatch("(?:добавь|прибавь|накинь)(?: еще)?", rest)
     if not (longer or ABOUT.search(phrase)):
         return None

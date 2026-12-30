@@ -201,9 +201,23 @@ def test_the_time_may_come_first(station: Station) -> None:
 
 @pytest.mark.parametrize("said", [
     "поставь будильник на семь", "какая погода", "стоп", "", "вега",
-    "найди песню напомни мне о лете"])
+    "найди песню напомни мне о лете", "спасибо за напоминание"])
 def test_everything_else_is_left_to_others(station: Station, said: str) -> None:
     assert station.reminders.said(said) is None
+
+
+def test_a_reminder_is_moved_or_deleted_by_its_day(station: Station) -> None:
+    station.say("напомни завтра в девять утра позвонить маме")
+    station.say("напомни в пятницу в десять утра купить торт")
+    assert station.say("перенеси напоминание про маму на завтра на полдень") == (
+        "Хорошо, напомню завтра в двенадцать дня: позвонить маме.")
+    assert station.say("перенеси напоминание").endswith("Какое перенести?")
+    assert station.say("отмени напоминание на пятницу") == "Удалила напоминание: купить торт."
+    assert station.say("перенеси напоминание") == "На какое время перенести?"
+    assert station.say("передвинь напоминание на час дня завтра") == (
+        "Хорошо, напомню завтра в час дня: позвонить маме.")
+    assert station.say("отмени напоминание на завтра") == "Удалила напоминание: позвонить маме."
+    assert station.say("отмени напоминание на завтра") == NONE
 
 
 def test_reminders_are_listed_and_deleted(station: Station) -> None:

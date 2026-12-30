@@ -209,6 +209,16 @@ def test_whatever_is_not_known_for_sure_is_left_to_others(book: Path, said: str)
     assert encyclopedia.answer(book, said, NOW) is None
 
 
+def test_who_has_only_a_first_name_is_somebody_that_people_know_themselves(
+    book: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert encyclopedia.answer(book, "что такое белград", NOW)
+    monkeypatch.setattr(encyclopedia, "OURS", {"белград"})
+    assert encyclopedia.answer(book, "что такое белград", NOW) is None
+    assert encyclopedia.answer(book, "какое население белграда", NOW) == encyclopedia.answer(
+        book, "население белграда", NOW)
+
+
 @pytest.mark.parametrize("name, others", [
     ("Орёл", "орла орлу орлом орле"), ("Пётр I", "петра первого|петру первому|петре первом"),
     ("Чехов", "чехова чехову чеховым чехове"), ("Людовик XIV", "людовика четырнадцатого"),

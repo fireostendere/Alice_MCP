@@ -95,6 +95,7 @@ def test_a_device_in_some_room_is_left_to_who_knows_where_it_is() -> None:
 
 def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> None:
     seen = {"в комн": ["light_on"], "на улиц": ["temp_out"], "комп": ["pc_on"],
+            "в скол": ["alarm_ask"], "пылесос": ["vacuum_on"], "холодильник": ["cool_off"],
             "свет": ["light_on", "light_off"]}
     for name, said, order in (
             ("light_on", "темно в комнате", "включи свет"), ("light_on", "темно в шкафу", None),
@@ -112,6 +113,14 @@ def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> No
             ("dimmer", "слишком тускло", None), ("brighter", "ярко", None),
             ("cool_on", "прохладно", None), ("light_off", "папа выключил свет", None),
             ("pc_on", "компьютер включился", None), ("dehumidify", "зачем нужен осушитель", None),
+            # Of these it is sure, and wrong: nobody asks for that.
+            ("vacuum_on", "я убрался", None), ("vacuum_on", "пылесос грязный", None),
+            ("cool_off", "закрой холодильник", None), ("timer", "подожди пять минут", None),
+            ("time", "сколько можно", None), ("news", "что случилось", None),
+            ("alarm_ask", "во сколько поезд", None), ("timer_left", "сколько ждать", None),
+            ("alarm_ask", "во сколько подъем", "какие у меня будильники"),
+            ("cool_on", "я вспотела", "включи кондиционер на охлаждение"),
+            ("vacuum_on", "дома грязно", "включи пылесос"),
             ("quieter", "сделай тихо", "тише"), ("quieter", "слишком громко", "тише"),
             ("cool_on", "сделай прохладно", "включи кондиционер на охлаждение")):
         assert router.phrase(name, said, NOW, seen) == order

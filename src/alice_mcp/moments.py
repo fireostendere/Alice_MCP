@@ -319,6 +319,23 @@ def duration(phrase: str) -> tuple[int, str] | None:
     return round(seconds), left
 
 
+def until(phrase: str, now: datetime) -> tuple[int, str] | None:
+    """The seconds until «до восьми вечера» or «на восемь часов вечера», and the phrase without
+    that. None if it names no such time."""
+    of_day = "(утра|дня|вечера|ночи)"
+    found = (re.search(rf"\bдо (?:({_any(_TO)}|\d\d?)(?: час(?:ов|а))?|полуночи|полудня)"
+                       rf"(?: {of_day})?(?!\w| (?:минут|секунд))", phrase)
+             or re.search(rf"\bна ({_any(HOURS)}|\d\d?) час(?:ов|а)? {of_day}(?!\w)", phrase))
+    if found is None:
+        return None
+    hour = found[1] and (HOURS[_TO.index(found[1])] if found[1] in _TO else found[1])
+    told = f"в {hour} {found[2] or ''}" if hour else (
+        f"в двенадцать {'ночи' if 'полуночи' in found[0] else 'дня'}")
+    at = understood(told.strip(), now)[1]
+    left = f"{phrase[:found.start()].rstrip()} {phrase[found.end():].lstrip()}".strip()
+    return None if at is None else (round((at - now).total_seconds()), left)
+
+
 def length(seconds: int, *, within: bool = False) -> str:
     """«час двадцать минут», as after «на» and «через»; `within`, as after «осталось»."""
     if seconds >= 600:

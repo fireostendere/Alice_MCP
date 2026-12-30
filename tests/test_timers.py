@@ -52,6 +52,18 @@ def test_about_so_long_is_said_the_other_way_round(said: str, seconds: int) -> N
     assert moments.understood("чай часа через два", now)[:2] == ("чай", now + timedelta(hours=2))
 
 
+@pytest.mark.parametrize(("said", "length"), [
+    ("поставь таймер до восьми часов", "сорок семь минут"),
+    ("поставь таймер до восьми вечера", "сорок семь минут"),
+    ("таймер на восемь часов вечера", "сорок семь минут"),
+    ("заведи таймер до семи утра", "одиннадцать часов сорок семь минут"),
+    ("поставь таймер до полуночи", "четыре часа сорок семь минут"),
+    ("поставь таймер на восемь часов", "восемь часов")])
+def test_a_timer_runs_until_the_clock_shows_that(kept: Kept, said: str, length: str) -> None:
+    kept.wall = datetime(2026, 12, 28, 19, 13).timestamp()
+    assert kept.say(said) == f"Поставила таймер на {length}."
+
+
 def test_no_duration_is_heard_where_there_is_none() -> None:
     for said in ("таймер", "который час нет часы", "поставь таймер на пять", "минутный",
                  "поставь таймер на двести минут"):

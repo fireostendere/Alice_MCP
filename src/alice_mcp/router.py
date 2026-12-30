@@ -103,6 +103,12 @@ _WORSE = {name: re.compile(r"^(?!.*\b(?:сдела|включ|вруб|выст�
               "quieter": "тих", "louder": "громк|шумн", "dimmer": "тускл|темн|мрачн",
               "brighter": "ярк|светл", "light_on": "ярк|светл", "heat_on": "жарк|душн",
               "cool_on": "холодн|прохладн|свеж|зябк"}.items()}
+# It has never seen the like of these, and is sure of a command all the same.
+_STRAYS = re.compile(
+    r"^(?:я (?:уже |только что )?\w+(?:лся|лась|л|ла)$|(?:подо|обо|по)жди|сколько (?:можно|ждать)"
+    r"|что (?:тут |там |у вас |у нас )?(?:случилось|произошло)$|(?:за|от)крой (?:холод|мороз)ильник"
+    r"|во сколько (?!.*(?:будильник|разбуд|встав|вста[тн]|подъем|просып))"
+    r"|(?:робот )?пылесос (?:\w+ )?\w+(?:ый|ся|л|ит)$)")
 # To the model that looks like «потише» and «погромче».
 _NOT_LOUD = re.compile(r"\bпо(?:суш|влаж|медл|быстр)")
 # «Клубный свет» is more than the light, but «верхний свет» is not.
@@ -210,6 +216,7 @@ def phrase(name: str, said: str, now: datetime,
         return said  # In the very words: it is Alice's, and may be meant for the lamps alone.
     form = COOLS if name == "cool_on" and not _AIR.search(said) else COMMANDS.get(name)
     if form is None or MORE.search(said) or name != "night_on" and NAMED.search(said) or (
+            name != "cool_on" and _STRAYS.search(said)) or (  # «Я вспотела»: that is an order.
             name in {"louder", "quieter"} and _NOT_LOUD.search(said)) or (
             name in _WORSE and _WORSE[name].search(said)):
         return None

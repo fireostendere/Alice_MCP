@@ -1,0 +1,516 @@
+"""Sounds, recorded tales and podcasts: what is meant, what is played and what is fetched."""
+
+from __future__ import annotations
+
+import http.server
+import json
+import re
+import socket
+import threading
+import time
+from array import array
+from collections.abc import Iterator
+from datetime import datetime
+from importlib.resources import files
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from test_music import Station, tone, until
+
+from alice_mcp import decoder, music, shows
+from alice_mcp import satellite as sat
+
+LIST = json.loads(files("alice_mcp").joinpath("shows.json").read_text(encoding="utf-8"))
+GENTLE = {row["said"] for row in LIST["tales"] if row.get("gentle")}
+YEAR = datetime.now().year
+
+
+def urls(shelf: str, said: str) -> tuple[str, ...]:
+    return tuple(row["url"] for row in LIST[shelf] if row["said"] == said)
+
+
+@pytest.fixture
+def known(tmp_path: Path) -> shows.Shows:
+    return shows.Shows(tmp_path / "shows", lambda *_, **__: None)
+
+
+@pytest.fixture
+def station(known: shows.Shows, monkeypatch: pytest.MonkeyPatch) -> Iterator[Station]:
+    monkeypatch.setattr(music, "WAITS", (0, 0, 0))
+    station = Station(None, monkeypatch)
+    station.music.library.shows = known
+    yield station
+    station.closing.set()
+    station.thread.join(5)
+
+
+def test_the_list_names_who_has_made_each_file_and_on_which_terms(known: shows.Shows) -> None:
+    rows = [row for shelf in ("sounds", "lullabies", "calm", "tales") for row in LIST[shelf]
+            if not row["url"].startswith("anoisesrc=")]
+    for row in rows:
+        assert row["url"].startswith("https://") and "?" not in row["url"] and row["by"]
+        assert re.fullmatch(r"https://creativecommons\.org/(?:licenses/by/[34]\.0"
+                            r"|publicdomain/(?:mark|zero)/1\.0)/", row["licence"])
+    assert all(row["reader"] for row in LIST["tales"])
+    names = [known._path(row["url"]).name for row in rows]
+    assert len({*names}) == len(names)  # Each has a place of its own in the folder.
+    assert not any(name.endswith("mus.mp3") for name in names)  # Whose music that is, nobody knows.
+    assert all(row["feed"].startswith("http") for row in LIST["podcasts"])
+
+
+@pytest.mark.parametrize("said, says, first", [
+    ("включи звуки природы", "звуки природы", "шум леса"),
+    ("включи шум дождя", "шум дождя", "шум дождя"),
+    ("вега поставь пожалуйста шум моря", "шум моря", "шум моря"),
+    ("давай звук прибоя", "шум моря", "шум моря"),
+    ("шум леса включи", "шум леса", "шум леса"),
+    ("включи шум костра", "треск костра", "треск костра"),
+    ("включи шум ветра", "шум ветра", "шум ветра"),
+    ("хочу послушать шум ручья", "шум ручья", "шум ручья"),
+    ("звуки грозы", "шум грозы", "шум грозы"),
+    ("включи пение птиц", "пение птиц", "пение птиц"),
+    ("включи белый шум для сна", "белый шум", "белый шум"),
+    ("включи малышу белый шум на всю ночь", "белый шум", "белый шум"),
+    ("включи розовый шум", "розовый шум", "розовый шум"),
+    ("коричневый шум", "коричневый шум", "коричневый шум"),
+    ("включи шум фена", "шум вентилятора", "шум вентилятора"),
+    ("включи колыбельную", "колыбельную", None),
+    ("поставь ребенку колыбельную песню", "колыбельную", None),
+    ("что нибудь для сна", "спокойную музыку", None),
+    ("поставь мне что нибудь спокойное перед сном", "спокойную музыку", None),
+    ("включи сказку дюймовочка", "сказку Дюймовочка", "Дюймовочка"),
+    ("расскажи сказку про принцессу", "сказку Принцесса на горошине", "Принцесса на горошине"),
+    ("расскажи детям сказку на ночь про соловья", "сказку Соловей", "Соловей"),
+    ("включи сказку о коньке горбунке", "сказку Конёк-Горбунок", "Конёк-Горбунок"),
+    ("поставь аудиосказку про оловянного солдатика", "сказку Стойкий оловянный солдатик",
+     "Стойкий оловянный солдатик"),
+    ("сказку про бабу ягу расскажи", "сказку Баба-Яга", "Баба-Яга"),
+    ("расскажи сказку о розе", "сказку Жаба и роза", "Жаба и роза"),
+])
+def test_what_is_in_the_list_is_known_in_other_words_too(
+    known: shows.Shows, said: str, says: str, first: str | None,
+) -> None:
+    choice = known.wish(said)
+    assert isinstance(choice, tuple) and choice[0] == f"Включаю {says}."
+    assert first in {None, choice[1][choice[2]].said}
+
+
+OTHERS = [
+    "включи свет", "включи лампу", "включи камин", "включи дождь", "включи ночник для сна",
+    "включи звук", "звук", "включи шум", "шум", "что за шум", "убери шум", "выключи шум дождя",
+    "откуда шум моря", "сделай шум дождя потише", "что такое белый шум", "включи музыку для сна",
+    "включи шум дождя в спальне", "поставь будильник со звуком дождя", "спой колыбельную",
+    # Somebody else tells these, and a word more may be what matters.
+    "расскажи сказку про колобка", "включи сказку гадкий утенок", "расскажи сказку о царе салтане",
+    "расскажи сказку про морозко", "расскажи сказку про волка и семерых козлят",
+    "включи сказку три поросенка", "включи сказку царевна лягушка", "расскажи короткую сказку",
+    "сочини сказку", "придумай сказку про лису", "расскажи страшную сказку", "сказка",
+    "какая сказка самая длинная", "расскажи историю", "включи аудиокнигу русалочка",
+    "включи подкаст", "включи мой любимый подкаст", "включи подкаст про космос", "дальше",
+    "включи последний выпуск новостей", "следующий выпуск", "предыдущий выпуск",
+    "что такое подкаст"]
+
+
+def test_what_is_not_in_it_is_left_to_others(station: Station) -> None:
+    station.music.library.stations = None
+    assert [said for said in OTHERS if station.says(said) is not None] == []
+
+
+def test_a_tale_without_a_name_is_a_gentle_one_and_not_the_last_again(
+    known: shows.Shows,
+) -> None:
+    last = ""
+    for said in ["расскажи сказку", "почитай мне сказку перед сном", "другую сказку",
+                 "расскажи еще одну сказку", "включи какую нибудь добрую детскую сказку",
+                 "хочу сказку", "включи детские сказки", "можешь рассказать сказку"] * 5:
+        choice = known.wish(said)
+        assert isinstance(choice, tuple) and choice[2] == 0
+        name = choice[0].removeprefix("Включаю сказку ").rstrip(".")
+        assert name in GENTLE and name != last
+        assert len({item.said for item in choice[1]}) >= len(GENTLE) - 1
+        last = name
+
+
+def test_what_is_on_the_disk_is_played_from_there_and_comes_first(known: shows.Shows) -> None:
+    known.folder.mkdir()
+    [url] = urls("tales", "Свинопас")
+    path = known._path(url)
+    path.write_bytes(b"synthetic")
+    choice = known.wish("расскажи сказку")
+    assert isinstance(choice, tuple) and choice[1][0] == music.Item(
+        "Свинопас", (str(path), url), True, "tale")
+    assert choice[1][1].sources[0].startswith("https://")  # Not there yet.
+
+
+def test_a_sound_goes_on_until_somebody_ends_it(station: Station) -> None:
+    assert station.says("включи шум дождя на полчаса") == "Включаю шум дождя на тридцать минут."
+    assert station.music.until and 1790 < station.music.until - time.monotonic() < 1801
+    assert station.sounds(1).arguments == (urls("sounds", "шум дождя")[0], "0.0", "again")
+    assert station.says("что сейчас играет") == "Играет шум дождя."
+    station.sources[-1].sound.put(b"broken")
+    assert station.sounds(2).arguments[0] == urls("sounds", "шум дождя")[1]
+    assert station.music.obey("next") == "Пение птиц."
+    station.sounds(3)
+    assert station.music.library.stations
+    assert station.music.library.stations.last == ""  # «Включи радио» is no sound.
+    assert station.says("выключи шум") == ""
+    assert not station.music.playing and station.music.items
+    assert station.says("включи белый шум") == "Включаю белый шум."
+    assert station.sounds(4).arguments == ("anoisesrc=color=white", "0.0", "again")
+    assert station.says("включи радио маяк") == "Включаю Радио Маяк."
+    station.sounds(5)
+    assert station.says("выключи шум") is None  # That is none.
+
+
+def test_it_ends_by_itself_as_the_radio_does(station: Station) -> None:
+    device: Any = SimpleNamespace(music=station.music)
+    hour = "Хорошо, выключу через час."
+    wishes = {"через час выключи": hour, "выключи шум дождя через час": hour,
+              "выключи белый шум через час": hour, "выключи звуки природы через час": hour,
+              "выключи пение птиц через час": hour, "выключи колыбельную через час": hour,
+              "через сорок пять минут выключи": "Хорошо, выключу через сорок пять минут.",
+              "через час свет выключи": None, "через час выключи свет": None}
+    assert not any(sat.Satellite.sounds(device, said) for said in wishes)  # Nothing is on.
+    station.says("включи шум дождя")
+    station.sounds(1)
+    for said, says in wishes.items():
+        work = sat.Satellite.sounds(device, said)
+        assert (work and work()) == says, said
+
+
+def ends(station: Station) -> None:
+    """What plays has been heard for a while, and that was all of it."""
+    assert station.music.began is not None
+    station.music.began -= music.STEADY_S + 1
+    station.sources[-1].sound.put(b"")
+
+
+def test_lullabies_follow_each_other_and_begin_again_after_the_last(station: Station) -> None:
+    assert station.says("включи колыбельную") == "Включаю колыбельную."
+    many = len(LIST["lullabies"])
+    for at in range(1, many + 2):
+        source = station.sounds(at)
+        assert len(source.arguments) == 2
+        ends(station)
+    assert station.sources[many].arguments[0] == station.sources[0].arguments[0]
+    assert len({source.arguments[0] for source in station.sources}) == many
+    station.sounds(many + 2)
+    assert station.says("выключи колыбельную") == ""
+
+
+def test_after_a_tale_there_is_silence_and_another_one_is_a_word_away(station: Station) -> None:
+    assert station.says("включи сказку принцесса на горошине")
+    [url] = urls("tales", "Принцесса на горошине")
+    assert station.sounds(1).arguments == (url, "0.0")
+    station.music.since += 40
+    assert station.says("сначала") == ""
+    assert station.sounds(2).arguments == (url, "0.0")
+    station.music.since += 40
+    station.music.obey("pause")
+    assert station.says("продолжи сказку") == ""
+    assert 40 <= float(station.sounds(3).arguments[1]) < 42
+    other = station.music.obey("next").removesuffix(".")
+    assert other in GENTLE - {"Принцесса на горошине"}
+    station.sounds(4)
+    station.says("включи сказку принцесса на горошине")
+    station.sounds(5).sound.put(b"")
+    until(lambda: not station.music.items)
+    assert not station.failed and len(station.sources) == 5
+    assert "горошине" not in (station.says("другую сказку") or "горошине")
+    station.sounds(6)
+    assert station.says("выключи сказку") == ""
+
+
+def test_the_parts_of_a_long_tale_belong_together(station: Station) -> None:
+    station.says("включи сказку конек горбунок")
+    for at, url in enumerate(urls("tales", "Конёк-Горбунок"), 1):
+        assert station.sounds(at).arguments[0] == url
+        ends(station)
+    until(lambda: not station.music.items)
+
+
+def test_a_stream_that_breaks_off_goes_on_from_there(station: Station) -> None:
+    [url] = urls("tales", "Принцесса на горошине")
+    station.says("включи сказку принцесса на горошине")
+    source: Any = station.sounds(1)
+    source.wait = lambda: 1  # The decoder has failed.
+    station.music.since += 40
+    ends(station)
+    source = station.sounds(2)
+    assert source.arguments[0] == url and 60 <= float(source.arguments[1]) < 70
+    ends(station)  # And this was all of it.
+    until(lambda: not station.music.items)
+    assert len(station.sources) == 2
+
+
+def test_a_tale_begins_when_she_has_finished(station: Station) -> None:
+    station.music.soften(True)
+    station.says("расскажи сказку")
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"\1" * 100)
+    time.sleep(0.2)
+    assert station.music.began is None
+    station.music.soften(False)
+    until(lambda: station.music.began is not None)
+    station.music.soften(True)  # A question in the middle of it.
+    assert station.player.softer == music.SOFTER and station.music.playing
+    station.says("включи шум моря")
+    station.sounds(2)  # A sound has no words to be missed.
+
+
+NOWHERE = "http:" + "//[/4.mp3"
+FEED = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+<title>Радио-Т</title>
+<item><title>Выпуск 2?!</title><itunes:title>другое</itunes:title>
+ <pubDate>Sat, 07 Mar {YEAR} 20:00:00 +0000</pubDate>
+ <enclosure type="audio/mpeg" length="1" url="https://x.test/2.mp3?a=1&amp;b=2"/></item>
+<item><title><![CDATA[Выпуск 3: <b>гости</b> &quot;и&quot; 🎙 https://x.test/a #радио]]></title>
+ <enclosure url="http://x.test/3.mp3"/><pubDate>Sat, 14 Mar {YEAR} 20:00:00 GMT</pubDate></item>
+<item><title>Старый</title><pubDate>Mon, 23 Dec 2024 12:00:00 +0300</pubDate>
+ <enclosure url="https://x.test/1.mp3"/></item>
+<item><title>Дома</title><pubDate>Sat, 28 Mar {YEAR} 20:00:00 GMT</pubDate>
+ <enclosure url="http://home.test/4.mp3"/></item>
+<item><title>Нигде</title><pubDate>Sat, 28 Mar {YEAR} 20:00:00 GMT</pubDate>
+ <enclosure url="{NOWHERE}"/></item>
+<item><title>Файл</title><pubDate>Sat, 21 Mar {YEAR} 20:00:00 GMT</pubDate>
+ <enclosure url="file:///etc/passwd"/></item>
+<item><title>Без даты</title><pubDate>вчера</pubDate><enclosure url="https://x.test/4.mp3"/></item>
+<item><title>Без звука</title><pubDate>Sat, 21 Mar {YEAR} 20:00:00 GMT</pubDate></item>
+"""
+END = "</channel></rss>"
+NEWEST = "выпуск от четырнадцатого марта: Выпуск 3: гости \"и\" радио"
+
+
+@pytest.fixture
+def net(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """What is where on the internet: bytes, or what goes wrong there."""
+    there: dict[str, Any] = {"asked": []}
+
+    def read(url: str) -> bytes:
+        there["asked"].append(url)
+        answer = there.get(url, OSError("synthetic"))
+        if isinstance(answer, Exception):
+            raise answer
+        return bytes(answer)
+
+    monkeypatch.setattr(shows, "_read", read)
+    monkeypatch.setattr(shows, "_public", lambda host: host == "x.test")
+    return there
+
+
+def played(station: Station, words: str) -> str:
+    """As the satellite does it: what had to be fetched begins after that."""
+    work: Any = station.music.wish(words)
+    while callable(work):
+        work = work()
+    return str(work)
+
+
+@pytest.mark.parametrize("said", [
+    "включи подкаст радио т", "подкаст радиот", "включи последний выпуск подкаста радио т",
+    "давай послушаем подкаст радио тэ пожалуйста", "включи новый выпуск радио т",
+    "подкаст радио т включи", "включи подкаст радио т последний выпуск"])
+def test_a_podcast_begins_with_its_newest_episode(
+    station: Station, net: dict[str, Any], said: str,
+) -> None:
+    net[LIST["podcasts"][0]["feed"]] = (FEED + END).encode()
+    work: Any = station.music.wish(said)
+    assert net["asked"] == []  # Not while the microphone waits for it.
+    begin = work()
+    time.sleep(0.05)
+    assert not station.music.playing  # Somebody may have said something else meanwhile.
+    assert begin() == f"Включаю подкаст Радио-Т, {NEWEST}."
+    assert station.sounds(1).arguments == ("http://x.test/3.mp3", "0.0")
+
+
+def test_episodes_follow_each_other_by_their_dates(station: Station, net: dict[str, Any]) -> None:
+    net[LIST["podcasts"][0]["feed"]] = (FEED + END).encode()
+    played(station, "включи подкаст радио т")
+    station.sounds(1)
+    station.music.since += 40
+    assert station.says("следующий выпуск") == "Это самый новый выпуск."
+    assert station.music.obey("next") == "Это самый новый выпуск."
+    assert station.says("предыдущий выпуск") == "Выпуск от седьмого марта: Выпуск 2."
+    assert station.sounds(2).arguments[0] == "https://x.test/2.mp3?a=1&b=2"
+    station.music.since += 40
+    again = station.music.obey("previous")  # From its beginning.
+    assert again == "Выпуск от седьмого марта: Выпуск 2."
+    station.sounds(3)
+    assert station.says("включи предыдущий выпуск") == (
+        "Выпуск от двадцать третьего декабря 2024 года: Старый.")
+    station.sounds(4)
+    assert station.says("предыдущий выпуск") == "Более старых выпусков я не вижу."
+    assert station.says("что играет") == (
+        "Играет выпуск от двадцать третьего декабря 2024 года: Старый.")
+    station.sources[-1].sound.put(b"")  # It ends, and the next newer one begins.
+    assert station.sounds(5).arguments[0] == "https://x.test/2.mp3?a=1&b=2"
+    assert station.says("выключи подкаст") == ""
+
+
+def test_what_comes_too_late_is_not_begun() -> None:
+    said: list[str] = []
+    device: Any = SimpleNamespace(say=lambda words, hush: said.append(words))
+    hush = threading.Event()
+    sat.Satellite.attune(device, lambda: lambda: "Включаю подкаст.", hush)
+    sat.Satellite.attune(device, lambda: "Например.", hush)
+    hush.set()  # She was called again, or silenced.
+    sat.Satellite.attune(device, lambda: lambda: said.append("begun") or "", hush)
+    assert said == ["Включаю подкаст.", "Например."]
+
+
+def test_some_podcasts_are_named(station: Station) -> None:
+    for said in ("какие подкасты ты знаешь", "какие есть подкасты", "список подкастов"):
+        assert played(station, said).startswith("Например, Радио-Т, ")
+
+
+@pytest.mark.parametrize("raw, many", [
+    ((FEED + END).encode(), 4), (FEED.encode(), 4),  # It was cut off.
+    (FEED.encode() + b"<item><title>&nbsp;</title></item>", 4), (b"", 0), (b"<html><p>", 0),
+    ((FEED + END).replace("UTF-8", "windows-1251").replace("🎙", "").encode("cp1251"), 4)])
+def test_a_feed_is_read_as_far_as_it_goes(raw: bytes, many: int) -> None:
+    assert [each[1] for each in shows.episodes(raw)] == [
+        "Старый", "Выпуск 2", 'Выпуск 3: гости "и" радио', "Дома"][:many]
+
+
+def test_a_feed_brings_no_entities_and_no_endless_title() -> None:
+    for raw in (b'<!DOCTYPE x [<!ENTITY a "aaaa">]><rss/>', FEED.encode("utf-16")):
+        with pytest.raises(ValueError):
+            shows.episodes(raw)
+    long = shows.episodes((FEED + END).replace("Старый", "очень длинно " * 999).encode())[0][1]
+    assert 50 < len(long) < 200 and long.endswith(("очень", "длинно"))
+
+
+def test_a_podcast_that_is_not_in_the_list_is_looked_for_by_its_name(
+    station: Station, net: dict[str, Any],
+) -> None:
+    said = "включи подкаст как устроен мир"
+    assert station.music.wish(said) is None
+    for answer in (OSError("synthetic"), b"not JSON", b"{}", b'{"results": [{}, 5]}',
+                   b'{"results": []}'):
+        net[f"{shows.DIRECTORY}%D0%BA%D0%B0%D0%BA%20%D1%83%D1%81%D1%82%D1%80%D0%BE%D0%B5%D0%BD"
+            "%20%D0%BC%D0%B8%D1%80"] = answer
+        assert station.music.bare(said) is None and len(net["asked"]) == 1
+        net["asked"].clear()
+    rows = [{"collectionName": "Как был устроен мой гараж", "feedUrl": "https://x.test/no"},
+            {"collectionName": "Как устроен мир?"},
+            {"collectionName": "Как устроен мир. Подкаст 🎙", "feedUrl": "https://x.test/feed"}]
+    net[next(iter({*net} - {"asked"}))] = json.dumps({"results": rows}).encode()
+    assert station.music.bare(said) is None  # Its feed is not there.
+    net["https://x.test/feed"] = b"<rss/>"
+    assert station.music.bare(said) is None  # Nor is there anything in it.
+    net["https://x.test/feed"] = (FEED + END).encode()
+    begin: Any = station.music.bare(said)
+    assert not station.music.playing
+    while callable(begin):
+        begin = begin()
+    assert begin == f"Включаю подкаст Как устроен мир. Подкаст, {NEWEST}."
+    net["asked"].clear()
+    for other in ("включи свет", "включи последний выпуск новостей", "включи кино"):
+        assert station.music.bare(other) is None and net["asked"] == []
+
+
+def test_nothing_is_fetched_from_inside_the_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    here, there = "127.0.0" + ".1", ".".join("8888")
+    found = {"public.test": [there], "both.test": [there, here], "six.test": [":" + ":1"],
+             "home.test": ["192.168.0" + ".1"]}
+
+    def looked_up(host: str, port: None) -> list[Any]:
+        if host not in found:
+            raise socket.gaierror
+        return [(0, 0, 0, "", (address, 0)) for address in found[host]]
+
+    monkeypatch.setattr(socket, "getaddrinfo", looked_up)
+    good = "https://public.test/feed"
+    assert shows._checked(good) == good and not shows._public("nowhere.test")
+    turned = shows._Turns().redirect_request
+    request: Any = shows.urllib.request.Request(good)
+    assert turned(request, None, 302, "", {}, good + "/2").full_url == good + "/2"  # type: ignore
+    for bad in ("http://home.test/", "http://both.test/a", "http://six.test/", "file:///etc/passwd",
+                "ftp://public.test/a", "//public.test/", "http:///a", ""):
+        with pytest.raises(ValueError):
+            shows._checked(bad)
+        with pytest.raises(ValueError):
+            turned(request, None, 302, "", {}, bad)  # type: ignore[arg-type]
+
+
+class Archive(http.server.BaseHTTPRequestHandler):
+    """Gives whole files, files that break off, and none."""
+
+    asked: list[str] = []
+    broken: set[str] = set()
+
+    def do_GET(self) -> None:
+        self.asked.append(self.path)
+        size = {"/many.mp3": 999, "/no.mp3": 0}.get(self.path, 100)
+        self.send_response(200 if size else 404)
+        if self.path != "/unknown.mp3":
+            self.send_header("Content-Length", str(size))
+        self.end_headers()
+        self.wfile.write(b"x" * (50 if self.path in self.broken else size))
+
+    def log_message(self, *_: Any) -> None: ...
+
+
+def test_the_files_of_the_list_are_fetched_once_and_whole(
+    known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = http.server.HTTPServer(("localhost", 0), Archive)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://localhost:{server.server_port}"
+    names = ["%D0%B0.mp3", "many.mp3", "broken.mp3", "no.mp3", "unknown.mp3", "b.mp3"]
+    known.shelves = {"sounds": {"шум": [f"{base}/{name}" for name in names],
+                                "белый шум": ["anoisesrc=color=white"]}}
+    monkeypatch.setattr(shows, "_checked", lambda url: url)
+    monkeypatch.setattr(shows, "MOST", 500)
+    monkeypatch.setattr(shows, "RETRY_S", 0.05)
+    monkeypatch.setattr(Archive, "asked", [])
+    monkeypatch.setattr(Archive, "broken", {"/broken.mp3"})
+    told, closing = [], threading.Event()
+    monkeypatch.setattr(known, "log", lambda what, **more: told.append(what))
+    thread = threading.Thread(target=known.run, args=(closing,))
+    thread.start()
+    try:
+        until(lambda: (known.folder / "b.mp3").exists())
+        assert Archive.asked[:6] == [f"/{name}" for name in names] and len(told) == 4
+        assert sorted(path.name for path in known.folder.iterdir() if path.suffix == ".mp3") == [
+            "b.mp3", "а.mp3"]
+        assert (known.folder / "а.mp3").read_bytes() == b"x" * 100
+        Archive.broken.clear()  # It is tried again later.
+        until(lambda: (known.folder / "broken.mp3").exists())
+    finally:
+        closing.set()
+        thread.join(5)
+        server.shutdown()
+        server.server_close()
+    assert Archive.asked.count("/b.mp3") == 1 and not [*known.folder.glob("*.part")]
+    assert known._item("sound", "шум", [f"{base}/b.mp3"]).sources[0] == str(known.folder / "b.mp3")
+
+
+def test_the_decoder_goes_on_with_a_file_from_its_beginning_and_makes_noise(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("av")
+    path = str(tone(tmp_path / "1.wav", 1, 0.5))
+    half = decoder.RATE  # Bytes: half a second.
+
+    def seconds(sound: Iterator[bytes], most: int) -> bytes:
+        got = b""
+        while len(got) < most * half * 2 and (piece := next(sound, b"")):
+            got += piece
+        return got
+
+    assert len(seconds(decoder.sound(path, 0), 3)) < 1.2 * half * 2
+    looped = array("h", seconds(decoder.sound(path, 0, again=True), 3))
+    assert len(looped) >= 3 * decoder.RATE
+    assert max(map(abs, looped[-decoder.RATE // 2:])) > 1000
+    with decoder.started("anoisesrc=color=pink", "0", "again") as process:
+        assert process.stdout is not None
+        noise = array("h", process.stdout.read(4 * decoder.RATE))
+        process.kill()
+    assert len(noise) == 2 * decoder.RATE and len(set(noise)) > 1000
+    (tmp_path / "no.mp3").write_bytes(b"nothing of music")
+    with pytest.raises(Exception):  # noqa: B017  (Whatever: it ends.)
+        next(decoder.sound(str(tmp_path / "no.mp3"), 0, again=True))

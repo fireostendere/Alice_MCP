@@ -136,6 +136,7 @@ def test_placeholder_prefix_does_not_exempt_arbitrary_credential() -> None:
         "src/alice_mcp/native/agent/mcp_test.go",
         "src/alice_mcp/native/agent/runtime_test.go",
         "src/alice_mcp/data/sources.json",
+        "src/alice_mcp/shows.json",
         "src/alice_mcp/skills/read-only/SKILL.md",
         "src/alice_mcp/data/skills/read-only/SKILL.md",
         "skills/read-only/SKILL.md",

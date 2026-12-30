@@ -46,6 +46,8 @@ class Reminders(alarms.Kept):
         words = alarms._words(text)
         words = words[words[:1] in (["вега"], ["vega"]):]
         named = next((i for i, word in enumerate(words) if word.startswith("напоминани")), None)
+        if "спасибо" in words:
+            return None
         asked = next((i for i, word in enumerate(words) if word in ASKS), None)
         if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
             before = [word for word in words[:asked] if word not in POLITE]
@@ -53,6 +55,8 @@ class Reminders(alarms.Kept):
                 return self.add(" ".join([*before, *words[asked + 1:]]))
         if named is not None and words[0] in MAKE:
             return self.add(" ".join(words[named + 1:]))
+        if named is not None and not alarms.MOVE.isdisjoint(words):
+            return self.move(" ".join(words[named + 1:]))
         if named is not None and not alarms.CANCEL.isdisjoint(words):
             return self.cancel(" ".join(words[named + 1:]), "все" in words)
         return self.standing() if named is not None or "напомнишь" in words else None
@@ -93,9 +97,32 @@ class Reminders(alarms.Kept):
     def what(key: str) -> str:
         return key.split(" ", 2)[2]
 
-    def cancel(self, about: str, every: bool) -> str:
+    def chosen(self, about: str) -> set[str]:
+        """Those that this is about: by their words, or by their time or only the day of that."""
         about = re.sub(r"^(?:о|об|обо|про|что|чтобы) ", "", about)
-        chosen = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        found = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        what, at, _ = moments.understood(about, datetime.fromtimestamp(self.now()))
+        if found or at is None:
+            return found
+        there = {key for key in self.due if moments.stems(what) <= moments.stems(self.what(key))}
+        return {key for key in there if self.due[key] == at.timestamp()} or {
+            key for key in there if datetime.fromtimestamp(self.due[key]).date() == at.date()}
+
+    def move(self, phrase: str) -> str:
+        now = datetime.fromtimestamp(self.now())
+        what, at, every = moments.understood(phrase, now)
+        chosen = self.chosen(re.sub(r" (?:на|с|со)$", "", what))
+        if len(chosen) != 1:
+            return f"{self.standing()} Какое перенести?" if chosen else self.standing()
+        if at is None:
+            return "На какое время перенести?"
+        key = chosen.pop()
+        every, words = every or self.often(key), self.what(key)
+        self.change({key}, {f"{at.isoformat()} {every or 'once'} {words}": at.timestamp()})
+        return f"Хорошо, напомню {moments.spoken(at, every, now)}: {words}."
+
+    def cancel(self, about: str, every: bool) -> str:
+        chosen = self.chosen(about)
         if not chosen:
             return ("Такого напоминания нет. " if self.due else "") + self.standing()
         if len(chosen) > 1 and not every:

@@ -18,10 +18,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from http.client import HTTPException
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alice_mcp import decoder, moments, radio, songs, voice_player
 from alice_mcp.core import SafetyError
+
+if TYPE_CHECKING:
+    from alice_mcp.shows import Shows
 
 SOFTER = 20  # Decibels: as far as stock Alice turns down her own music.
 SILENT = 100
@@ -31,6 +34,8 @@ AGAIN_S = 5.0  # After so long «назад» is the beginning of a song and not
 # not begun at all so long after it was asked for.
 WAITS, NEVER_S, STEADY_S = (0, 1, 3, 10, 30), 10.0, 20.0
 BEGINS_S = 5.0  # A station that takes longer to say anything is left for its next address.
+SLOW_S = 15.0  # The archive of the shows takes its time.
+SPOKEN = {"tale", "part", "episode"}
 PRESSED_S = 3.0  # What Alice plays because of the button has begun by then,
 CALLED_S = 10.0  # and what she was told after her name is known.
 KEEP_S, TICK_S = 30.0, 0.5
@@ -108,14 +113,18 @@ KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напо
 
 @dataclass(frozen=True)
 class Item:
-    """Something to be played, as she says it. A file and not a stream if it is `whole`."""
+    """Something to be played, as she says it. A file and not a stream if it is `whole`. Those of
+    shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
+    the last one, after a `tale` there is silence, but not after a `part` of it or an `episode`."""
 
     said: str
     sources: tuple[str, ...]
     whole: bool = False
+    kind: str = ""
 
 
 Choice = tuple[str, list[Item], int]  # What she says, all of it, and with which one it begins.
+Work = Callable[[], "str | Callable[[], str]"]  # What she says after it, or what is left to do.
 
 
 def asked(said: str) -> tuple[str, str]:
@@ -155,11 +164,12 @@ def _kind(said: str, plays: bool) -> str | None:
 class Library:
     """All that can be played here, the same for every station of this program."""
 
-    def __init__(self, stations: radio.Radio | None, files: songs.Songs | None) -> None:
-        self.stations, self.files = stations, files
+    def __init__(self, stations: radio.Radio | None, files: songs.Songs | None,
+                 shows: Shows | None = None) -> None:
+        self.stations, self.files, self.shows = stations, files, shows
 
     def run(self, closing: threading.Event) -> None:
-        for each in (self.stations, self.files):
+        for each in (self.stations, self.files, self.shows):
             if each is not None:
                 threading.Thread(target=each.run, args=(closing,), daemon=True).start()
 
@@ -205,19 +215,22 @@ class Library:
 
 
 class _Sound:
-    """What a source sounds like, from a process of its own."""
+    """What a source of this item sounds like, from a process of its own."""
 
-    def __init__(self, source: str, seconds: float) -> None:
-        self.process = decoder.started(source, f"{seconds:.1f}")
-        self.late = threading.Timer(BEGINS_S, self.end)
-        if "://" in source:  # A disk may have to wake up first.
-            self.late.start()
+    def __init__(self, item: Item, source: str, seconds: float) -> None:
+        self.process = decoder.started(
+            source, f"{seconds:.1f}", *["again"] * (item.kind == "sound"))
+        self.late = threading.Timer(SLOW_S if item.kind else BEGINS_S, self.end)
+        self.far, self.broke = "://" in source, False
 
     def __iter__(self) -> Iterator[bytes]:
         assert self.process.stdout is not None
+        if self.far:  # A disk may have to wake up first.
+            self.late.start()
         while piece := self.process.stdout.read(PIECE):
             self.late.cancel()
             yield piece
+        self.broke = self.far and bool(self.process.wait())  # That was not the end of it.
 
     def end(self) -> None:
         self.process.kill()
@@ -255,11 +268,19 @@ class Music:
         self.until: float | None = None  # «Выключи музыку через час».
         self.halted = False  # It waits for the doorbell, not for «продолжи».
 
-    def wish(self, said: str) -> Callable[[], str] | None:
+    def wish(self, said: str) -> Work | None:
         """What to do about these words: it gives what she says then. None if that is not meant
         for this, or nothing here has such a name."""
         lasts = moments.duration(said) if LASTS.search(said) else None
-        what, name = ("", "") if KEPT.search(said) else asked(lasts[1] if lasts else said)
+        plain, shows = lasts[1] if lasts else said, self.library.shows
+        if shows is not None and not KEPT.search(said):
+            if self.items and self.item.kind and (order := shows.order(plain, self.item.kind)):
+                return partial(self.obey, order)
+            if show := shows.wish(plain):
+                seconds = lasts[0] if lasts else 0
+                return (partial(self.begin, show, seconds) if isinstance(show, tuple)
+                        else partial(self.fetch, show, seconds))
+        what, name = ("", "") if KEPT.search(said) else asked(plain)
         if what in {"radio", "music", "any"}:
             choice = (self.library.tuned(name) if what == "radio" else self.library.found(name)
                       if what == "music" else self.library.any(name))
@@ -273,11 +294,18 @@ class Music:
             "next": partial(self.obey, "next"), "previous": partial(self.obey, "previous")}
         return ways.get(what)
 
-    def bare(self, said: str) -> Callable[[], str] | None:
+    def bare(self, said: str) -> Work | None:
         """«Включи Кино»: this may be anything, so it is asked about when nobody knew it."""
+        if self.library.shows is not None and (show := self.library.shows.search(said)):
+            return lambda: partial(self.begin, show)
         ordered = _BARE.match(said) if asked(said)[0] != "radio" else None
         choice = self.library.found(said[ordered.end():], False) if ordered else None
         return choice and partial(self.begin, choice)
+
+    def fetch(self, show: Callable[[], Choice | str], seconds: int) -> str | Callable[[], str]:
+        """What is not at home takes a while, and may not be wanted any more after that."""
+        choice = show()
+        return choice if isinstance(choice, str) else partial(self.begin, choice, seconds)
 
     def begin(self, choice: Choice, seconds: int = 0) -> str:
         said, items, at = choice
@@ -296,9 +324,14 @@ class Music:
                 self.pause()
             elif order == "resume":
                 self.resume()
-            elif order in {"next", "previous"} and self.items:
-                self.skip(1 if order == "next" else -1)
-                if not self.item.whole:
+            elif order in {"next", "previous", "earlier"} and self.items:
+                step = 1 if order == "next" else -1
+                if self.item.kind == "episode" and order != "previous" and not (
+                        0 <= self.at + step < len(self.items)):
+                    return ("Это самый новый выпуск." if step > 0
+                            else "Более старых выпусков я не вижу.")
+                self.skip(step, order == "earlier")
+                if self.item.kind or not self.item.whole:
                     self._tuned()
                     return f"{self.item.said[0].upper()}{self.item.said[1:]}."
             return ""
@@ -313,7 +346,7 @@ class Music:
             if not self.items:
                 return "Сейчас ничего не играет."
             item, title = self.item, ""
-        if not item.whole:
+        if not (item.whole or item.kind):
             with contextlib.suppress(OSError, ValueError, HTTPException):
                 title = radio.now(item.sources[0]).replace(" - ", ", ")
         return f"Играет {item.said}.{f' {title}.' * bool(title)}"
@@ -366,10 +399,10 @@ class Music:
                 self.shows("resume")
                 self._begin()
 
-    def skip(self, step: int) -> None:
+    def skip(self, step: int, sure: bool = False) -> None:
         with self.lock:
             self.shows("next" if step > 0 else "previous")
-            if step < 0 and self.item.whole and self._place() > AGAIN_S:
+            if step < 0 and self.item.whole and self._place() > AGAIN_S and not sure:
                 step = 0
             self.play(self.items, (self.at + step) % len(self.items))
 
@@ -446,7 +479,8 @@ class Music:
 
     def _tuned(self) -> None:
         """«Включи радио» means this one from now on."""
-        if self.library.stations is not None and self.items and not self.item.whole:
+        if self.library.stations is not None and self.items and not (
+                self.item.whole or self.item.kind):
             self.library.stations.chosen(self.item.said)
 
     def _place(self) -> float:
@@ -485,9 +519,12 @@ class Music:
                     if self.hush is not hush:
                         return
                     item = self.item
-                    self.source = source = _Sound(item.sources[tries % len(item.sources)],
+                    self.source = source = _Sound(item, item.sources[tries % len(item.sources)],
                                                   self.since if item.whole else 0)
                 try:
+                    # Nobody hears the first words of a tale behind hers.
+                    while item.kind in SPOKEN and self.behind and not hush.wait(0.05):
+                        self.wanted = time.monotonic()
                     result = self.voice.play(decoder.RATE, source, hush, partial(self._told, hush))
                 finally:
                     source.close()
@@ -500,14 +537,19 @@ class Music:
                 played = 0.0 if self.began is None else time.monotonic() - self.began
                 self.since, self.began = self._place(), None
                 tries = 0 if played > STEADY_S else tries + 1
-                if item.whole and result.get("playback_completed"):  # Or nothing was in it.
+                # Or nothing was in it.
+                if item.whole and result.get("playback_completed") and not source.broke:
                     self.at, self.since = self.at + 1, 0.0
+                    if item.kind == "music":
+                        self.at %= len(self.items)
+                    elif item.kind == "tale":
+                        self.at = len(self.items)
                 if self.at == len(self.items) or tries >= len(WAITS) or not self.heard and (
                         time.monotonic() - self.wanted > NEVER_S):
                     self.log("music ends", why="end" if self.at == len(self.items) else "source",
                              heard=self.heard, **result)
                     self.hush, self.items = None, []
                     break
-            hush.wait(0 if item.whole else WAITS[tries])
+            hush.wait(0 if item.whole and not item.kind else WAITS[tries])
         if not self.heard:
             self.failed(item)

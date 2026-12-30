@@ -118,6 +118,7 @@ JUDGES, JUDGED = (0, SECOND // 10, SECOND * 3 // 10, SECOND // 2), SECOND * 8 //
 CERTAIN = 0.977
 LIKELY = 0.1  # So much is enough where another station is sure of the call that is louder here.
 HOPELESS = 0.003  # What is no call mostly has less. What follows it is not listened to.
+SLIGHT = 0.05  # So has nearly all of it: 35,000 lines in 19 hours would say nothing.
 ASK_S = 3.0  # The microphone's backlog holds far more than a recognizer that hangs this long.
 # From this much before the detection on, a command said in the same breath is whole and the
 # name is gone.
@@ -346,6 +347,15 @@ def recognized(url: str, pcm: bytes) -> str:
         url, body, {"Content-Type": f"multipart/form-data; boundary={mark}"})
     with urllib.request.urlopen(request, timeout=ASK_S) as reply:
         return str(json.loads(reply.read(FRAME))["text"])
+
+
+def written(recognized: Callable[[bytes], str], pcm: bytes) -> str:
+    """The words of a phrase. For one in thirteen GigaAM-v4 writes nothing at all, however clear it
+    is: that depends on where the sound begins and ends. So then it is asked once more."""
+    said = recognized(pcm)
+    if said or loudness.loudest(pcm) <= loudness.hum(pcm):
+        return said
+    return recognized(loudness.clear(pcm))
 
 
 def named(url: str, pcm: bytes) -> bool:
@@ -1037,8 +1047,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 continue
             words = _spoken(text)
             heard: object = words
+            at = start + int(last * wl.RATE) * 2
             if awake:
-                at = start + int(last * wl.RATE) * 2
                 # It hears words in the noise of a room, too: those do not count.
                 heard = words and (self.stands_out if self.replying else self.near)(
                     at - SECOND // 10, at + SECOND // 5)
@@ -1053,7 +1063,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             if not wish or before not in {"", wish} or way != "stop" and (
                     start > first or not heard):
                 other = now
-            elif now - other >= ALL[way]:
+            elif now - other >= ALL[way] and (
+                    way == "stop"
+                    or not self.murmurs(min(at + _lasts(words[-1]), now - PAUSE))):
                 self.ended = wish
             before = wish
             own = set() if ringing else self.script
@@ -1765,24 +1777,29 @@ class Satellite(socketserver.ThreadingTCPServer):
         # The small one places the same word a little later at times: that is nothing new.
         if last > self.asked - SECOND // 10 and _spoken(said or "")[-1:] != [word]:
             self.asked = self.fed
-            self.command = self.asker.submit(self.recognized, bytes(self.whole))
+            self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
             self.command.add_done_callback(self.foresee)
             return
         if said == "":
             return  # It was noise after all.
         self.said = True
+        more = self.murmurs(self.fed - PAUSE)
         if said and not self.replying and (
                 station_commands.understood(said) is not None
                 or self.people is not None and self.people.wish(said) is not None):
+            if now - last < OPEN + PAUSE and QUICK.get(" ".join(_spoken(said))) != "stop":
+                if more and now - last < OPEN:
+                    return
+                if self.murmurs(max(self.asked, last + _lasts(word))):  # «Сделай тише везде».
+                    self.asked = self.fed
+                    self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
+                    return
             if self.enough(take=True):
                 self.do(hub, said)
-        else:
-            # The small one may not hear last words that are said more quietly than her name.
-            pause = self.fed - PAUSE, self.fed
-            more = said and GOES_ON.search(said) or self.loud(3, *pause) and self.stands_out(*pause)
-            if now - last >= (OPEN if more else OVER) and not self.loud(2, *pause):
-                self.asked = self.fed  # Nothing was said since.
-                self.end_phrase()
+        elif now - last >= (OPEN if more or said and GOES_ON.search(said) else OVER) and (
+                not self.loud(2, self.fed - PAUSE, self.fed)):
+            self.asked = self.fed  # Nothing was said since.
+            self.end_phrase()
 
     def foresee(self, command: Future[str]) -> None:
         """An answer from Claude takes longer than what is left of this pause. If this is a question
@@ -1828,7 +1845,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return
         if (command is None or self.words[0] > self.asked - SECOND // 10
                 or self.fed - self.asked > SECOND * 3 // 2):
-            command = self.asker.submit(self.recognized, whole)
+            command = self.asker.submit(written, self.recognized, whole)
         command.add_done_callback(partial(
             self.settle, self.text, None if self.replying else self.hub, whole))
 
@@ -1838,7 +1855,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         timer, too. A recognizer that fails is asked once more, and has heard nothing if it fails
         again; nor is the last sound of her name a word."""
         if command.exception() and whole:
-            self.asker.submit(self.recognized, whole).add_done_callback(
+            self.asker.submit(written, self.recognized, whole).add_done_callback(
                 partial(self.settle, text, hub, b""))
             return
         said = "" if command.exception() else self.asks(command)
@@ -2345,8 +2362,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                 for name, at in (("after_ms", self.fed), ("light_ms", lit))})
         elif self.last:
             self.refused += 1
-            self.log("not confirmed", count=self.refused, lit=bool(self.guessed),
-                     proof=round(proof, 4))
+            if self.judge is None or self.guessed or proof >= SLIGHT:
+                self.log("not confirmed", count=self.refused, lit=bool(self.guessed),
+                         proof=round(proof, 4))
 
     def sure(self) -> bool:
         """Whether the detector is, too, about what it has proposed."""
@@ -2409,6 +2427,11 @@ class Satellite(socketserver.ThreadingTCPServer):
     def near(self, start: int, end: int) -> bool:
         """Whether whoever has called her may have said that."""
         return not self.level or self.loud(5, start, end)
+
+    def murmurs(self, start: int) -> bool:
+        """Whether something since then may be words that are said more quietly than her name. The
+        small recognizer notices them late, or not at all."""
+        return self.loud(3, start, self.fed) and self.stands_out(start, self.fed)
 
     def stands_out(self, start: int, end: int) -> bool:
         """Whether something there was more than the sound of the room itself."""
@@ -2478,7 +2501,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.apart.power:
                 self.apart = loudness.Apart()
         elif since := self.apart.heard(pcm):
-            self.asker.submit(self.recognized, bytes(self.recent[-since - SECOND // 5:])
+            self.asker.submit(written, self.recognized, bytes(self.recent[-since - SECOND // 5:])
                               ).add_done_callback(partial(self.aside, self.fed - since))
         for event in self.mww.poll():
             if event[:2] == ("p", MODEL):
@@ -2607,7 +2630,7 @@ class Scribe(socketserver.ThreadingTCPServer):
         elif kind == "audio-stop" and not peer.known:
             said = ""
             with contextlib.suppress(Exception):
-                said = self.recognized(bytes(peer.pcm))
+                said = written(self.recognized, bytes(peer.pcm))
             peer.send("transcript", {"text": said})
 
     def left(self, peer: _Connection) -> None:
@@ -2630,6 +2653,11 @@ def _plain(text: str) -> str:
 
 def _spoken(text: str) -> list[str]:
     return re.findall(r"\w+", text.lower().replace("ё", "е"))
+
+
+def _lasts(word: str) -> int:
+    """How long it takes to say that word, slowly."""
+    return SECOND * (15 + 7 * len(word)) // 100
 
 
 def _written(said: str) -> str:

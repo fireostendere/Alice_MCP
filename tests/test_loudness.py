@@ -26,6 +26,19 @@ def test_the_noise_of_a_room_is_what_is_left_between_the_words(model: str) -> No
     assert loudness.noise(model, bytes(9600)) < 45  # Still, but not a crash.
 
 
+@pytest.mark.parametrize("amplitude, click, loud", [(100, 0, -25), (100, 20000, -49.8),
+                                                    (32000, 0, -3.2), (0, 0, None)])
+def test_a_phrase_is_made_clear(amplitude: int, click: int, loud: float | None) -> None:
+    sound = array("h", (round(amplitude * math.sin(at)) for at in range(16000)))
+    sound[8000] = click or sound[8000]
+    made = array("h", loudness.clear(sound.tobytes()))
+    assert len(made) == 16000 - 1600 + 2 * 3200 and not any(made[:3200]) and not any(made[-3200:])
+    assert max(map(abs, made)) <= 32000
+    tone = made[3300:9000].tobytes()  # Without the click.
+    assert loud is None or abs(10 * math.log10(loudness.loudest(tone)) - loud) < 0.6
+    assert loud is not None or not any(made)
+
+
 @pytest.mark.parametrize("model, half, decibels, wanted", [
     # As the stations' own logs have it: 35 % and 26.6 dB make 40, 95 % and 34.9 dB make 80.
     (PRO, 7, 26.6, 4), (MINI3, 19, 34.9, 8), (MINI1, 20, 40, 7),

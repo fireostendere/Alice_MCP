@@ -160,8 +160,9 @@ done
 `--doorbell` is one more such WAV file. Home Assistant rings it at a level from 1 to 10 of its own,
 muted or not; the station shows no other volume and has its own back afterwards. Music pauses from
 the beginning until a second after the end, and for as long the ring strikes in gold, now on one
-side and now on the other. On a Mini 1 it is as bright as the bell is loud. The command ends with
-the sound, or with the code 1 if there was none:
+side and now on the other. On a Mini 1 it is as bright as the bell is loud. If she is speaking, the
+bell waits for two seconds at most: a few words end first, a tale is cut, and so it is for a timer
+or an alarm that comes due. The command ends with the sound, or with the code 1 if there was none:
 
 ```yaml
 shell_command:
@@ -216,7 +217,7 @@ them without asking for them again. What another device sends there, like a phon
   synthetic phrases with and without a pause after the name, in noise, too, 464 were written down
   word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal),
   and of a proposal that was refused how near it came to a yes (`not confirmed`, `proof`, 1 being
-  enough).
+  enough; less than 0.05 is only counted).
 - **In silence nobody is asked.** The detector also proposes the noise of a microphone that hears
   nothing, 12 and 26 times a minute in two silent rooms, and is then deaf for 0.7 s. Such a
   proposal waits: what begins to sound within that time is looked at as if it had been proposed
@@ -263,12 +264,21 @@ them without asking for them again. What another device sends there, like a phon
   before one «да», «так», «ну» and «а» are left out: «да новость» asks for the news.
 - **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that must
   go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
-  In every pause of 0.25 s `--recognizer` writes down what was said so far, so the words are mostly
-  known by then. Of 313 recordings of requests by nine synthetic voices, half of them with noise
-  10 dB below the voice, 3 were cut too early, two of those at half a second of silence inside, and
-  in 5 only Home Assistant's own detector found the end. In a rehearsal with the real Home
-  Assistant and recognizer on a busy six-core mini PC seven requests were over 0.74–0.94 s after
-  their last sound.
+  It is 1.2 s, too, while there is something a third as loud and more than the sound of the room:
+  many people say the last words more quietly, and `--ear` may miss them. In every pause of 0.25 s
+  `--recognizer` writes down what was said so far, so the words are mostly known by then. Of 313
+  recordings of requests by nine synthetic voices, half of them with noise 10 dB below the voice, 3
+  were cut too early, two of those at half a second of silence inside, and in 5 only Home
+  Assistant's own detector found the end. In a rehearsal with the real Home Assistant and recognizer
+  on a busy six-core mini PC seven requests were over 0.74–0.94 s after their last sound.
+- **A command to the station itself is carried out in the first pause**: half of those with nothing
+  behind them 0.34 s after their last sound. It waits while something more is said, as in «сделай
+  тише везде» or «выключи музыку через час». Without that 6 of 11 such phrases, recorded beside a
+  Mini 1, had lost their end. «Стоп», «хватит» and «пауза» wait for nothing.
+- **A recognizer that writes nothing is asked once more**, with the same sound, but louder and with
+  silence around it. For one clear phrase in thirteen GigaAM-v4 has no words at all, depending on
+  where the sound begins and ends: of 900 cuts of 100 phrases that was so with 69, and with 16 after
+  the second question. For 341 sounds without speech that made up words 16 times, «да» mostly.
 - **Her answer begins while the rest of it is still being made.** A small player (1 MB) waits in
   the memory of each station, and the sound goes to it as it comes: with digital silence the first
   of it was in the card 0.02–0.07 s after the satellite had it, on all three. In a rehearsal with
@@ -277,7 +287,8 @@ them without asking for them again. What another device sends there, like a phon
   than the host has free cores. On a busy six-core one, 8 s of speech took 10 s with four threads
   and 1.3 s with two.
 - **After a question of her own she listens again without the name**, for the same 5.2 s, at most
-  ten times in a row.
+  ten times in a row. If nothing was louder than the sound of the room no recognizer is asked, for
+  that might make words of it.
 - **The name may be said again while Home Assistant still thinks about the last phrase.**
   Home Assistant 2026.12.3 loses the sound of a run that begins during another, so the
   satellite first ends the old one with a run that has no input. Home Assistant then notes
@@ -310,8 +321,8 @@ them without asking for them again. What another device sends there, like a phon
 - One reader gets a station's audio: do not run the `voice` listener on the same station.
 - **«Вега» interrupts her own speech.** The confirmed name ends the answer or announcement
   that plays, drops those that wait, and holds a ring back while somebody talks. With digital
-  silence the player had closed the card 10–39 ms after the order on all three stations. Whether
-  a station's microphone hears the name over her voice was not tried.
+  silence the player had closed the card 10–39 ms after the order on all three stations. A Mini 1
+  takes her voice out of what its microphone hears, so there the name is heard as in silence.
 - **While she speaks or rings, «стоп», «хватит», «замолчи» and «пауза» need no name**, and while
   she speaks «тише» and «громче» need none either, as with stock Alice. Two listen: Quasar's own
   quick words, which the player reads from Quasar's log, and `--ear`, which is asked
@@ -331,8 +342,9 @@ them without asking for them again. What another device sends there, like a phon
   answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
   be heard for 0.2 s. So of 34 minutes of her voice, full of such words, one answer ended itself
   («сто подарков»), and 13 minutes of the alarm never did; in 44 minutes of other people's speech it
-  heard 14 such words, and 12 of them had been said. How much of her voice a station's microphone
-  still hears is not measured.
+  heard 14 such words, and 12 of them had been said. A Mini 1's microphone still hears nothing of
+  her voice, but the ring of a timer, at −48 dBFS. Beside such a ring «хватит» ended it each time it
+  was said aloud, and «стоп» 3 of 8 times at the first try.
 - **While something rings the home's recognizer listens, too**, about once a second to the last two.
   Said aloud in ten synthetic voices and three degrees of loudness while a Mini 1 rang, «хватит» was
   heard 30 times of 30 by the small one, but «стоп» only 18 times; the two together heard 58 of the
@@ -677,12 +689,15 @@ libraries of ffmpeg.
 - **What breaks off begins anew**, at another address of that station if the list has one: at
   once, then after 1, 3 and 10 seconds. After that it ends without a word, for it may be night. If
   nothing was heard within ten seconds she says that it did not work.
+- **A station that keeps silent is passed over** if nobody has named it, as after «дальше» or
+  «включи джаз»: of the 1,068 of Russia and Serbia 66 gave no sound when each was asked once.
 - **On a Mini 1 its light is on the ring**, whose six lamps show what a Mini 3 Pro shows with
   sixteen ([above](#what-a-mini-3-and-a-mini-3-pro-show)): soft lights that wander, orange and red by
   turns, as bright as the music is loud. The player draws them itself, a frame every 40 ms, and not
-  while «Вега» or Alice listens, thinks or speaks, nor for 2 s after a new volume. Tested with an
-  imitated ring only. It may hide the red light of switched off microphones while music plays.
-- Seen on one unit of each model whose volume was held at 0, so nobody has listened yet: it began
+  while «Вега» or Alice listens, thinks or speaks, nor for 2 s after a new volume. Read back
+  from what the ring's driver was sent, but nobody has looked at it yet. It may hide the red light
+  of switched off microphones while music plays.
+- Seen on one unit of each model whose volume was held at 0: it began
   0.5–2.4 s after the words were understood, paused within 0.2 s and went on within 0.3 s; the
   player took 5–7 % of one of the station's four cores. Three presses of the button of a Mini 3 and
   a Mini 3 Pro paused it, let it go on and paused it, and Alice began nothing of hers. On a Mini 3
@@ -714,8 +729,11 @@ libraries of ffmpeg.
   14 were obeyed, and none of seven sentences that hold one of these words. After a pause «продолжи»
   needs the name again.
 - A Mini 1 hears nothing of what it plays itself, so the name is heard over it as in silence.
-- Not there: likes, swipes on the station. The alarm, all stations at once and the softer end are
-  tested with imitated stations only.
+- Not there: likes, swipes on the station.
+- Tried aloud in an empty home: a station in three rooms at once and «дальше везде», the sleep timer
+  with its question, and beside a Mini 1 an alarm with the radio, «оставь радио», «дай поспать» and
+  «хватит» over it; when its decoder was killed the usual ring followed 2.5 s later. Nobody has
+  listened to two rooms at once.
 
 ### Sounds, tales and podcasts
 
@@ -730,6 +748,7 @@ libraries of ffmpeg.
 | «расскажи сказку», «другую сказку» | one of twelve gentle ones, and not the last one again |
 | «включи сказку Дюймовочка», «расскажи сказку про Бабу-ягу» | that one. If there is none of it, all is as before: Claude or Alice may know one |
 | «включи подкаст Радио-Т», «последний выпуск подкаста …», «какие подкасты ты знаешь» | the newest episode, after its date and title, or some names |
+| «включи подкаст», «включи любой подкаст» | she names three and asks which one, or takes any of the list |
 | «следующий выпуск», «предыдущий выпуск» | the one that came out after or before this one |
 | «пауза», «продолжи», «дальше», «сначала», «что сейчас играет», «выключи сказку», «включи шум моря на полчаса», «через час выключи» | as with the radio |
 
@@ -745,11 +764,11 @@ libraries of ffmpeg.
   somebody may be asleep, and after an episode comes the next newer one. The place in it is
   forgotten when something else is played.
 - **A podcast that is not in the list is looked up in Apple's directory**, which learns the name
-  that somebody said. One that is not there either is Alice's as before. Of a feed only the titles,
-  dates and addresses of the last 100 episodes are used, and of its first 8 MB. Addresses inside the
-  home are refused, but not if the server of an episode sends the player on to one.
-- Tried on a computer only: 3 s of each kind were decoded, but no station has played any of it and
-  nobody has listened.
+  that somebody said. One that is not there either is the one of the list that sounds most like it,
+  «волка» is «Полка», or if none does Alice's as before. Of a feed only the titles, dates and
+  addresses of the last 100 episodes are used, and of its first 8 MB. Addresses inside the home are
+  refused, but not if the server of an episode sends the player on to one.
+- Tried aloud on a Mini 1: rain, a tale, episodes, winding, and the question which podcast.
 
 ### Good morning, good night and leaving
 
@@ -903,6 +922,9 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   ты включить свет», «мне нужно выключить свет», «хочу послушать джаз», «включишь свет?» and «хочу,
   чтобы ты разбудила меня в семь» are orders, «мне нужно сделать уроки» is none, and «напомни, какая
   завтра погода» is a question.
+- **What the recognizer writes for something else is put right**, as far as it is known
+  (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
+  Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
 - **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
   or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
   субботу?» – «а в Белграде?»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».
@@ -953,8 +975,8 @@ home's own words, «включи свет в зале», and the home does it as
 - **`--night 23-9`**: between these hours she has no word to say to anything but orders and what is
   known at home, such as the time, the weather, timers and alarms. What the small model knows for a
   question is then not even sent.
-- Phrases and numbers are of a list made up for this, not of anybody's home, and none of it has been
-  tried on a station yet.
+- Phrases and numbers are of a list made up for this, not of anybody's home. On a station only some
+  of them were tried.
 
 ### What nobody at home can answer
 

@@ -863,7 +863,52 @@ def test_a_request_goes_on_while_its_last_words_are_said_more_quietly(
     assert 800 <= silence_before_its_end(device, hub, 800) <= 1200 + 250
 
 
-@pytest.mark.parametrize("level, asked", [(150, 0), (800, 1)])
+@pytest.mark.parametrize("words", ["включи свет", ""])
+def test_a_recognizer_that_writes_nothing_is_asked_once_more(words: str) -> None:
+    asked: list[bytes] = []
+
+    def recognized(pcm: bytes) -> str:
+        asked.append(pcm)
+        return words * (len(asked) > 1)
+
+    room, phrase = tone(500, 100), tone(700, 900) + tone(300, 100)
+    assert sat.written(recognized, room + phrase) == words
+    assert asked == [room + phrase, loudness.clear(room + phrase)]
+    assert sat.written(recognized, room) == words and len(asked) == 3  # There was only the room.
+
+
+@pytest.mark.parametrize("said, more, lasts, does", [
+    ("сделай тише", " везде", 400, "сделай тише везде"), ("сделай тише", "", 0, "тише"),
+    ("выключи музыку", " в спальне", 700, "выключи музыку в спальне"),
+    ("громче", "", 0, "громче"), ("стоп", "", 0, "стоп")])
+def test_a_command_waits_for_what_follows_it_without_a_pause(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, said: str, more: str,
+    lasts: int, does: str,
+) -> None:
+    did: list[str] = []
+    room.fires, room.sounds, quick = [2500], {1000: "вега", 800: said}, device.quick
+
+    def noticed(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        words, last = quick(pcm, hint)  # It never hears the rest,
+        return words, last - 0.4 * (said in words)  # and tells where a word begins.
+
+    def do(hub: Any, said: str) -> bool:
+        did.append(said)
+        return True
+
+    device.quick = noticed
+    device.recognized = lambda pcm: said + more * (tone(lasts - 50, 500) in pcm)
+    monkeypatch.setattr(device, "do", do)
+    monkeypatch.setattr(device, "own", did.append)
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (500, 800), (lasts, 500), (300, 100))
+    late = did.copy()
+    aloud(heard, (600, 100))
+    assert did in ([said + more], [does]) and (late or more)
+
+
+@pytest.mark.parametrize("level, asked", [(150, 0), (800, 2)])  # Once more: see `written`.
 def test_the_noise_of_a_room_is_no_request_whatever_the_small_recognizer_makes_of_it(
     room: Room, device: sat.Satellite, hub: Hub, level: int, asked: int,
 ) -> None:
@@ -1246,6 +1291,17 @@ def test_a_judge_of_her_name_needs_no_recognizer(
     assert room.asked == [] and sat.HINT not in hints
     assert ('"wake"' if sure else '"proof": 0.9') in capfd.readouterr().err  # How near it was.
     assert sure or hub.quiet()
+
+
+@pytest.mark.parametrize("proof, noted", [(0.012, False), (0.013, True)])  # At each of four looks.
+def test_only_what_was_a_little_like_her_name_is_noted(
+    room: Room, device: sat.Satellite, hub: Hub, proof: float, noted: bool, capfd: Any,
+) -> None:
+    device.judge, room.fires, room.sounds = lambda pcm: proof, [1300], {500: "вега"}
+    heard, _ = listening(room, hub)
+    spoken(heard, (2300, 500))
+    assert device.refused == 1 and not device.proposed
+    assert ('"not confirmed", "count": 1' in capfd.readouterr().err) is noted
 
 
 @pytest.mark.parametrize("judged", [True, False])

@@ -43,6 +43,7 @@ WINDOW, QUIETEST = 256, 0.15
 # In a silent room a microphone hears its own noise: -83, -89 and -84 on that scale. Something
 # sounds there if 0.1 s of it is louder than SILENCE, or 5 dB over the quietest of the last seconds.
 SILENCE, RISE = -76.0, 3.2
+CLEAR = 10 ** -2.5  # The loudest 0.1 s of somebody who speaks into a microphone.
 BY_HAND_S = 300.0  # Whoever has just set the volume gets that one.
 FIRST, LAST, RISE_S = 1, 7, 10  # An alarm: half a level more every ten seconds.
 
@@ -77,6 +78,15 @@ def loudest(pcm: bytes | bytearray) -> float:
     """The power of the loudest 0.1 s in it, 1 being full scale."""
     power = _power(pcm)
     return max(sum(power[at:at + 6]) for at in range(max(1, len(power) - 5))) / 6 / WINDOW / 2**30
+
+
+def clear(pcm: bytes) -> bytes:
+    """The same without its first 0.1 s, as loud as somebody beside a microphone, and with 0.2 s of
+    silence before and after it."""
+    samples, still = array("h", pcm[3200:]), bytes(6400)
+    gain = max(1.0, min((CLEAR / max(loudest(samples.tobytes()), 1e-9)) ** 0.5,
+                        30000 / (max(map(abs, samples), default=1) or 1)))
+    return still + array("h", (round(each * gain) for each in samples)).tobytes() + still
 
 
 class Apart:

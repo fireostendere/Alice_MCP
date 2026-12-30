@@ -266,7 +266,10 @@ them without asking for them again. What another device sends there, like a phon
   go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
   It is 1.2 s, too, while there is something a third as loud and more than the sound of the room:
   many people say the last words more quietly, and `--ear` may miss them. In every pause of 0.25 s
-  `--recognizer` writes down what was said so far, so the words are mostly known by then. Of 313
+  `--recognizer` writes down what was said so far, so the words are mostly known by then. It is
+  asked when a word is over, and once more if that went on: `--ear` may notice only its beginning,
+  and «отмени таймер» had become «отмени да». Of 104 phrases recorded beside a Mini 1 five more are
+  now word for word what was said, 89, and none takes longer. Of 313
   recordings of requests by nine synthetic voices, half of them with noise 10 dB below the voice, 3
   were cut too early, two of those at half a second of silence inside, and in 5 only Home
   Assistant's own detector found the end. In a rehearsal with the real Home Assistant and recognizer

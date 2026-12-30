@@ -1781,25 +1781,28 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.command is not None:
             with contextlib.suppress(Exception):  # The hub will not know it either, then.
                 said = self.asks(self.command)
+        still = self.murmurs(self.fed - PAUSE // 2)
         # The small one places the same word a little later at times: that is nothing new.
         if last > self.asked - SECOND // 10 and _spoken(said or "")[-1:] != [word]:
-            self.asked = self.fed
-            self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
-            self.command.add_done_callback(self.foresee)
+            if not still or now - last >= OVER:  # Else that word is not over yet.
+                self.inquire()
+            return
+        order = said and not self.replying and (
+            station_commands.understood(said) is not None
+            or self.people is not None and self.people.wish(said) is not None)
+        if not (order or still) and now - last < OPEN + PAUSE and self.murmurs(self.asked):
+            self.inquire()  # The last word went on: «отмени та» was «отмени таймер».
             return
         if said == "":
             return  # It was noise after all.
         self.said = True
         more = self.murmurs(self.fed - PAUSE)
-        if said and not self.replying and (
-                station_commands.understood(said) is not None
-                or self.people is not None and self.people.wish(said) is not None):
+        if said and order:
             if now - last < OPEN + PAUSE and QUICK.get(" ".join(_spoken(said))) != "stop":
                 if more and now - last < OPEN:
                     return
                 if self.murmurs(max(self.asked, last + _lasts(word))):  # «Сделай тише везде».
-                    self.asked = self.fed
-                    self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
+                    self.inquire()
                     return
             if self.enough(take=True):
                 self.do(hub, said)
@@ -1807,6 +1810,12 @@ class Satellite(socketserver.ThreadingTCPServer):
                 not self.loud(2, self.fed - PAUSE, self.fed)):
             self.asked = self.fed  # Nothing was said since.
             self.end_phrase()
+
+    def inquire(self) -> None:
+        """The home's recognizer is to write down all that was said so far."""
+        self.asked = self.fed
+        self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
+        self.command.add_done_callback(self.foresee)
 
     def foresee(self, command: Future[str]) -> None:
         """An answer from Claude takes longer than what is left of this pause. If this is a question

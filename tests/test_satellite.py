@@ -934,6 +934,31 @@ def test_a_command_waits_for_what_follows_it_without_a_pause(
     assert did in ([said + more], [does]) and (late or more)
 
 
+@pytest.mark.parametrize("lasts, questions", [(150, 1), (600, 2)])
+def test_a_last_word_is_heard_to_its_end(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, lasts: int, questions: int,
+) -> None:
+    asked, did, quick = list[str](), list[str](), device.quick
+    room.fires, room.sounds = [2500], {1000: "вега", 800: "отмени"}
+
+    def recognized(pcm: bytes) -> str:
+        asked.append("отмени таймер" if tone(lasts - 50, 500) in pcm else "отмени та")
+        return asked[-1]
+
+    def do(hub: Any, said: str) -> bool:
+        did.append(said)
+        return True
+
+    device.quick = lambda pcm, hint="": (  # It places a word where that begins.
+        words := quick(pcm, hint), (words[0], words[1] - 0.3 * ("отмени" in words[0])))[1]
+    device.recognized = recognized
+    monkeypatch.setattr(device, "do", do)
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (400, 800), (lasts, 500), (900, 100))
+    assert did == ["отмени таймер"] and len(asked) == questions
+
+
 @pytest.mark.parametrize("level, asked", [(150, 0), (800, 2)])  # Once more: see `written`.
 def test_the_noise_of_a_room_is_no_request_whatever_the_small_recognizer_makes_of_it(
     room: Room, device: sat.Satellite, hub: Hub, level: int, asked: int,
@@ -986,9 +1011,16 @@ def test_a_word_that_is_only_placed_later_is_not_asked_about_again(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
     room.fires, room.words, room.sounds = [1000], "Какое слово?", {1000: "вега", 800: "слово"}
-    heard = called(room, hub, (300, 100), (400, 800), (400, 100), (200, 800), (450, 100))
+    quick = device.quick
+
+    def places(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        words, last = quick(pcm, hint)
+        return words, last - 0.2 * (not room.commands)
+
+    device.quick = places
+    heard = called(room, hub, (300, 100), (400, 800), (450, 100))
     assert device.asking and room.commands == 1
-    aloud(heard, (300, 100))
+    aloud(heard, (400, 100))
     assert not device.asking and room.commands == 1
 
 

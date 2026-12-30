@@ -158,6 +158,18 @@ def test_an_alarm_is_set_only_if_every_word_was_understood(
     assert len(station.alarms.due) == (answer not in {None, WHEN})
 
 
+@pytest.mark.parametrize(("said", "answer"), [
+    ("разбуди меня завтра в семь и в семь тридцать",
+     "Разбужу завтра в семь утра и в семь тридцать утра."),
+    ("поставь будильник на семь и на восемь", "Разбужу завтра в семь утра и в восемь утра."),
+    ("поставь два будильника на семь и восемь утра", "Разбужу завтра в семь утра и в восемь утра."),
+    ("разбуди меня по будням в семь а по выходным в десять",
+     "Разбужу по будням в семь утра и по выходным в десять утра.")])
+def test_two_times_are_two_alarms(station: Station, said: str, answer: str) -> None:
+    assert station.say(said) == answer
+    assert len(station.alarms.due) == 2
+
+
 def test_at_night_tomorrow_is_still_this_morning(station: Station) -> None:
     station.at(0, 30, day=24)
     assert station.say("разбуди меня завтра в семь") == "Разбужу сегодня в семь утра."

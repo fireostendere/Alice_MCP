@@ -77,17 +77,20 @@ class Reminders(alarms.Kept):
         now = datetime.fromtimestamp(self.now())
         if again:
             phrase = re.sub(r"\bчерез день\b", "каждые два дня", phrase)
-        what, at, every = moments.understood(phrase, now)
-        if again and at and not every and not ONCE.search(phrase):
-            what, at, every = moments.understood(f"каждый день {phrase}", now)
-        if at is None or not what:
-            return WHEN if at is None else WHAT
-        if len(self.due) >= MOST:
+        times, due = [], {}
+        for each in moments.apart(phrase):
+            what, at, every = moments.understood(each, now)
+            if again and at and not every and not ONCE.search(each):
+                what, at, every = moments.understood(f"каждый день {each}", now)
+            if at is None or not what:
+                return WHEN if at is None else WHAT
+            times.append(moments.spoken(at, every, now))
+            due[f"{at.isoformat()} {every or 'once'} {what}"] = at.timestamp()
+        if len(self.due) + len(due) > MOST:
             return "Напоминаний уже слишком много."
-        key = f"{at.isoformat()} {every or 'once'} {what}"
-        if self.change(set(), {key: at.timestamp()}):
-            return f"Хорошо, напомню {moments.spoken(at, every, now)}: {what}."
-        self.change({key})
+        if self.change(set(), due):
+            return f"Хорошо, напомню {moments.together(times)}: {what}."
+        self.change({*due})
         return "Не могу сохранить напоминание, оно не поставлено."
 
     def counts(self, wanted: bool) -> bool:
@@ -148,7 +151,7 @@ class Reminders(alarms.Kept):
         chosen = self.chosen(about)
         if not chosen:
             return ("Такого напоминания нет. " if self.due else "") + self.standing()
-        if len(chosen) > 1 and not every:
+        if len({self.what(key) for key in chosen}) > 1 and not every:
             return f"{self.standing()} Какое удалить?"
         self.change(chosen)
         return ("Все напоминания удалены." if every

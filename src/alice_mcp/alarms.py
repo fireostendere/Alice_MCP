@@ -50,6 +50,7 @@ PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "
          "мой", "мои", "пожалуйста", "переведи", "перенеси", "передвинь", "измени"}
 DAY = re.compile(rf"\b(?:завтра|послезавтра|числа|{'|'.join(moments.DAYS + moments.MONTHS)})\b")
 MOVE = {"переведи", "перенеси", "передвинь", "измени"}
+LEFT = {"на", "в", "с", "к"}  # What may remain of a phrase that was understood.
 SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b"
                     r"|\bразбуди\w* .*(?:позже|через)\b"
                     r"|^(?:вега |vega )?(?:ну )?(?:дай |давай |можно )?(?:мне )?еще (?:\w+ ){0,3}"
@@ -226,7 +227,18 @@ class Alarms(Kept):
         if not ASK.isdisjoint(words):
             return self.standing()
         plays = None
-        if set(what.split()) - {"на", "в", "с", "к"}:
+        rows = moments.apart(re.sub("^(?:два|три|пару) ", "", rest))
+        if len(rows) > 1 and not rings and MOVE.isdisjoint(words):
+            times = [(when, often) for left, when, often in (
+                moments.understood(each, now, alarm=True) for each in rows)
+                if when and LEFT.issuperset(left.split())]
+            if len(times) == len(rows):
+                sound = self.sound()
+                if not all(self.add(*each, sound=sound) for each in times):
+                    return UNSAVED
+                told = moments.together(moments.spoken(*each, now) for each in times)
+                return f"Разбужу {told}{_under(sound)}."
+        if not LEFT.issuperset(what.split()):
             plays = self._musical(re.sub(r" ?\bпожалуйста\b", "", named), now)
             if plays is None or isinstance(plays, str):
                 return plays

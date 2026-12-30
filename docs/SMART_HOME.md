@@ -493,7 +493,10 @@ Home Assistant's.
   was set, listed and spoken in its minute, and on a Mini 1 some were heard aloud.
   «Каждый час», «раз в два часа» and all that comes more often than every three hours rests from
   23 to 9, and she says so; «каждые шесть часов» comes at night, too. «Напоминай в девять» without a
-  day is every day.
+  day is every day. «Раз в полгода» begins after that time and not tomorrow. Several times or days
+  in a row are as many reminders: «в девять утра и в девять вечера», «утром и вечером», «в субботу
+  и воскресенье»; the same holds for alarms, «по будням в семь, а по выходным в десять». Only «три
+  раза в день» makes her ask when.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at

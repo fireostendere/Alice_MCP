@@ -2533,6 +2533,26 @@ def test_two_requests_in_one_phrase_are_done_one_after_the_other(
     assert len(device.later.due) == (two == "включи осушитель на полчаса")
 
 
+def test_the_sound_of_a_quiet_answer_is_over_before_the_next_question(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    told: list[str | None] = []
+    asks = threading.Thread(target=lambda: told.extend(
+        [device.through(words, quiet=True) for words in ("какое сегодня число", "погода")]))
+    asks.start()
+    for answer in ("Сегодня среда", "Ясно"):
+        while (event := hub.read())[0] != "audio-stop":
+            assert event[1] != sat.NOTHING  # The hub would go on with the sound all the same,
+        hub.send("transcript", {"text": "synthetic"})
+        hub.send("synthesize", {"text": answer})
+        time.sleep(0.3)  # which begins only now.
+        reply(hub, tone(300, 8000, 22050))
+        assert hub.read()[0] == "played"
+    asks.join(5)
+    assert told == ["Сегодня среда", "Ясно"] and room.played == []
+
+
 def test_good_morning_tells_what_is_worth_knowing_then_and_offers_the_news(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:

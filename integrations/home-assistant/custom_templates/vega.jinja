@@ -153,20 +153,22 @@
 {%- endfor -%}
 {%- set p = chance(known, date, [6 * (part - 1) if part else 0, hour if ahead == 0 else 0] | max, 6 * part if part else 24) | int -%}
 {%- set odds = p ~ ' ' ~ plural(p, 'процент', 'процента', 'процентов') -%}
+{#- Another service gives the odds: «дождь, вероятность 8 процентов» is no answer. -#}
+{%- set tells = p >= (30 if wet or not ask else 10) -%}
 {%- set name = (place if not ns.said else '') ~ name ~ (' ' ~ parts[part] if part else '') -%}
 
 {%- if not ask -%}
 {%- set temperatures = steps | map(attribute='values.@t') | map('int') | list if part and steps else [day['@tmin'] | int, day['@tmax'] | int] -%}
 {%- set gusts = day.get('@gust_speed', 0) | int -%}
 {%- set text = name ~ ' ' ~ between(temperatures | min, temperatures | max) ~ ', ' ~ sky ~ ns.at
-      ~ (', вероятность осадков ' ~ odds if when != 'week' and p >= (0 if wet else 30) else '')
+      ~ (', вероятность осадков ' ~ odds if when != 'week' and tells else '')
       ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if when != 'week' and gusts > 11 else '') -%}
 {%- else -%}
 {%- set rain = sky.split(', ') | select('search', 'дожд|лив|морос|снег|град|круп|гроз|осадк') | join(', ') or 'осадки' -%}
 {%- if ask == 'chance' and p >= 0 -%}
 {%- set text = 'вероятность осадков ' ~ name ~ ' ' ~ odds ~ (', ' ~ rain ~ ns.at if wet else '') -%}
 {%- else -%}
-{%- set text = name ~ ' ' ~ (rain ~ ns.at if wet else 'осадков не ожидается' if p < 50 else 'возможны осадки') ~ (', вероятность ' ~ odds if p >= 0 else '') -%}
+{%- set text = name ~ ' ' ~ (rain ~ ns.at if wet else 'осадков не ожидается' if p < 50 else 'возможны осадки') ~ (', вероятность ' ~ odds if tells else '') -%}
 {%- if ask == 'umbrella' -%}
 {%- set text = ('зонт пригодится: ' if wet or p >= 50 else 'зонт не нужен: ') ~ text -%}
 {%- elif days | length == 1 -%}

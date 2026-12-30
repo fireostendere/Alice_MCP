@@ -39,6 +39,6 @@ def test_she_greets_by_the_clock() -> None:
         "Хорошего дня!", "Хорошего вечера!", "Хорошего вечера!"]
 
 
-def test_all_that_is_known_is_told_in_one_go() -> None:
-    assert routines.told("Доброе утро!", "Сегодня среда", "", "Идёт дождь. ", "Рассказать?") == (
-        "Доброе утро! Сегодня среда. Идёт дождь. Рассказать?")
+def test_what_the_hub_tells_becomes_a_sentence() -> None:
+    assert [*map(routines.sentence, ("Идёт дождь", "Да.", "Что?", ""))] == [
+        "Идёт дождь.", "Да.", "Что?", ""]

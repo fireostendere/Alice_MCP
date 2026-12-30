@@ -52,7 +52,5 @@ def wanted(reply: str, wish: str) -> str:
     return re.sub("^(?:да |ну )*только ", "выключи ", reply)
 
 
-def told(*parts: str) -> str:
-    """All of them, one sentence after the other, without those that are empty."""
-    return " ".join(part if part[-1] in ".!?" else f"{part}." for part in map(str.strip, parts)
-                    if part)
+def sentence(told: str) -> str:
+    return told if not told or told[-1] in ".!?" else f"{told}."

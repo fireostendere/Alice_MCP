@@ -641,7 +641,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.log("fault", error=type(error).__name__)
         elif kind == "synthesize":
             answer = str(data["text"])
-            self.script, self.picture = _words(answer), vl.weather(answer)
+            if self.verdict is None or not self.quiet:  # Else she does not say it.
+                self.script, self.picture = _words(answer), vl.weather(answer)
             self.question = answer.rstrip(' "»)').endswith("?")
             request, self.request = self.request, ""
             unable = UNABLE.match(answer) is not None
@@ -1010,24 +1011,30 @@ class Satellite(socketserver.ThreadingTCPServer):
         def asked(words: str) -> str:
             return "" if hush.is_set() else self.through(words, quiet=True) or ""
 
+        asks = ""
+
+        def parts() -> Iterator[str]:
+            nonlocal asks
+            yield routines.hello(which, datetime.now().hour)  # While the hub looks up the rest.
+            if which == "morning":
+                yield asked(routines.DATE)
+                yield asked(routines.WEATHER)
+                yield self.reminders.today()
+                asks = routines.MORE
+            else:
+                yield self.alarms.tonight() if which == "night" else ""
+                left = asked(routines.LEFT[which])
+                asks = routines.SWITCH if routines.ON.search(left) else ""
+                yield left if asks or which == "leaving" else ""
+            yield asks
+
         self.mind.put("on")
-        told, asks, wish = [routines.hello(which, datetime.now().hour)], "", routines.NEWS
-        if which == "morning":
-            told += asked(routines.DATE), asked(routines.WEATHER), self.reminders.today()
-            asks = routines.MORE
-        else:
-            told += [self.alarms.tonight()] if which == "night" else []
-            left, wish = asked(routines.LEFT[which]), routines.OFF[which]
-            if routines.ON.search(left):
-                asks = routines.SWITCH
-            told += [left] if asks or which == "leaving" else []
-        if hush.is_set():
+        if not self.tell(filter(None, map(routines.sentence, parts())), hush) or not asks:
+            self.mind.put("off")
             return
-        if not asks:
-            self.say(routines.told(*told), hush)
-            return
-        reply = self.ask(routines.told(*told, asks))
-        if order := routines.wanted(" ".join(_spoken(reply[0])) if reply else "", wish):
+        reply = self.ask("")
+        if order := routines.wanted(" ".join(_spoken(reply[0])) if reply else "",
+                                    routines.OFF.get(which, routines.NEWS)):
             self.both(order, [order], self.hush)
         else:
             self.mind.put("off")
@@ -1213,7 +1220,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             try:
                 while not hush.is_set() and time.monotonic() < late:
                     with contextlib.suppress(queue.Empty):
-                        return verdict.get(timeout=0.1)
+                        told = verdict.get(timeout=0.1)
+                        if quiet:  # Its sound still comes, and would be taken for the next one's.
+                            self.free.wait(LOST_S)
+                        return told
                 if not (quiet or hush.is_set()):
                     self.mind.put("off")
                 return None
@@ -1508,7 +1518,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         assert self.claude and self.router
         if said := _written(self.asks(command)):
             name, sure = self.router.meant(said)
-            if sure >= router.SURE and name in router.QUESTIONS:
+            if sure >= router.SURE and name in router.QUESTIONS and not routines.meant(
+                    " ".join(_spoken(said))):
                 self.claude.begin(self.station_id, said, name == "think")
 
     def asks(self, command: Future[str]) -> str:
@@ -1628,7 +1639,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.log("no voice")
         self.mind.put("off")
 
-    def tell(self, text: str, hush: threading.Event | None = None,
+    def tell(self, text: str | Iterator[str], hush: threading.Event | None = None,
              loud: Callable[[str, int], int] | None = None) -> bool | None:
         """The same. Whether it was spoken, None if some of it may have been."""
         answer = self.utter(text, hush or self.hush, loud)

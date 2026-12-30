@@ -193,6 +193,13 @@ class Alarms(Kept):
         alarms = [moments.spoken(at, _often(key), now) for key, at in self.alarms().items()]
         return f"Разбужу {'; '.join(alarms)}." if alarms else NONE
 
+    def tonight(self) -> str:
+        """When somebody who goes to bed now will be woken, if at all."""
+        now = datetime.fromtimestamp(self.now())
+        at = next(iter(self.alarms().values()), None)
+        return (f"Разбужу {moments.spoken(at, '', now)}."
+                if at is not None and at - now < timedelta(hours=14) else "")
+
     def alarms(self) -> dict[str, datetime]:
         return {key: datetime.fromtimestamp(due) for key, due in
                 sorted(self.due.items(), key=lambda item: item[1]) if key.startswith(ALARM)}

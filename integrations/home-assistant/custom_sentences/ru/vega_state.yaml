@@ -12,6 +12,10 @@ lists:
       - {in: "(осушител|увлажнител)(ь|и)", out: "humidifier"}  # Few people mind which.
       - {in: "[робот] пылесос", out: "vacuum"}
       - {in: "[3d|3д|[3|три] (d|д|дэ|де)] принтер", out: "printer"}  # In Home Assistant it may well be a «printer».
+  vega_before:
+    values:
+      - {in: "(уходом|выходом)", out: "leaving"}
+      - {in: "сном", out: "night"}
   vega_here:
     values:
       - {in: "(здесь|тут|в [этой] комнате)", out: "here"}
@@ -71,3 +75,12 @@ intents:
           - "[<vega_ask>] (я|мы) [<vega_still>] (<vega_anything> <vega_forgot>|<vega_forgot> <vega_anything>) <vega_to_switch> [<vega_where>]"
           - "[<vega_ask>] <vega_forgot> ли (я|мы) <vega_anything> <vega_to_switch> [<vega_where>]"
         slots: {domain: ["light", "switch", "humidifier", "fan", "vacuum"]}
+  # «Я ухожу» and «спокойной ночи» ask this and, after a «да», want that (src/alice_mcp/routines.py).
+  VegaLeft:
+    data:
+      - sentences: ["[<vega_ask>] что [<vega_still>] [нужно|надо|стоит] выключить перед {vega_before:before}"]
+        slots: {domain: ["light", "switch"]}
+  VegaSwitchLeft:
+    data:
+      - sentences: ["выключи все перед {vega_before:before}"]
+        slots: {domain: ["light", "switch"]}

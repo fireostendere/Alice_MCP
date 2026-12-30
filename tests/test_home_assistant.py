@@ -512,6 +512,22 @@ def test_an_air_conditioner_tells_what_it_is_set_to(
     assert said.told("air", "", "", "", [], True) == f"Кондиционер в зале {told}"
 
 
+@pytest.mark.parametrize(("things", "before", "here", "left", "told"), [
+    (STATE, "leaving", "study", ["light.study", "switch.bed", "climate.hall"],
+     "Включено: лампочка в кабинете, обогреватель в спальне и кондиционер в зале"),
+    (STATE, "night", "bedroom", ["light.study"], "Включена лампочка в кабинете"),
+    (STATE, "night", "", ["light.study"], "Включена лампочка в кабинете"),
+    (STATE, "night", "study", [], "Всё выключено"),  # Whoever sleeps there switches it off.
+    (OFF, "leaving", "", [], "Всё выключено"), ({}, "leaving", "", [], "Всё выключено")])
+def test_what_is_left_on_by_somebody_who_leaves_or_goes_to_bed(
+    things: Any, before: str, here: str, left: list[str], told: str,
+) -> None:
+    heard = [name for name in things if not name.startswith("climate")]
+    state = home("vega_state.jinja", things, **STANDS)
+    assert json.loads(state.left(heard, before, here)) == left
+    assert state.still(heard, before, here) == told
+
+
 def test_what_is_on_has_the_gender_of_its_name() -> None:
     state = home("vega_state.jinja", STATE)
     for on, names in (("включён", ("обогреватель", "верхний свет", "3d printer")),

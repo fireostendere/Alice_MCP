@@ -13,7 +13,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from alice_mcp import alarms, moments
@@ -66,11 +66,19 @@ class Reminders(alarms.Kept):
         return "Не могу сохранить напоминание, оно не поставлено."
 
     def standing(self) -> str:
+        return self.told() or NONE
+
+    def today(self) -> str:
+        """What is still due before midnight."""
+        now = datetime.fromtimestamp(self.now())
+        return self.told(datetime.combine(now + timedelta(days=1), datetime.min.time()).timestamp())
+
+    def told(self, until: float = math.inf) -> str:
         now = datetime.fromtimestamp(self.now())
         kept = [f"{moments.spoken(datetime.fromtimestamp(due), self.often(key), now)}: "
                 f"{self.what(key)}"
-                for key, due in sorted(self.due.items(), key=lambda item: item[1])]
-        return f"Напомню {'; '.join(kept)}." if kept else NONE
+                for key, due in sorted(self.due.items(), key=lambda item: item[1]) if due < until]
+        return f"Напомню {'; '.join(kept)}." if kept else ""
 
     @staticmethod
     def often(key: str) -> str:

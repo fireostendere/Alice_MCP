@@ -134,6 +134,11 @@
 {{- (ns.there + ns.nowhere) | unique | list | to_json -}}
 {%- endmacro -%}
 
+{#- «Включён ночник», «включено: лампочка в кабинете и обогреватель в спальне»; `told` are some names. -#}
+{%- macro those(told) -%}
+{{- lit(told[0]) ~ ' ' ~ told[0] if told | count == 1 else 'включено: ' ~ several(told) -}}
+{%- endmacro -%}
+
 {#- What is on; `all` are the things that the voice may hear of. If nothing is, also what does not answer: a heater may be on
     nevertheless, but a lamp like that has no power. -#}
 {%- macro on(all, said, here='') -%}
@@ -145,8 +150,24 @@
 {%- set now = sorted(some) | from_json -%}
 {%- set told = names(now.on, said) | from_json -%}
 {%- set mute = names(now.mute | reject('match', 'light\\.') | list, said) | from_json -%}
-{%- set text = lit(told[0]) ~ ' ' ~ told[0] if told | count == 1 else 'включено: ' ~ several(told) if told else
+{%- set text = those(told) if told else
       'приборов я не вижу' if not some else 'ничего не отвечает' if not now.off else
       'всё выключено' ~ (', но не отвеча' ~ ('ют ' if mute | count > 1 else 'ет ') ~ several(mute) if mute else '') -%}
 {{- sentence((spot(said) ~ ' ' ~ text) | trim) -}}
+{%- endmacro -%}
+
+{#- What is worth switching off before somebody leaves: the light and whatever heats or cools. Before the `night` it is only the
+    light in other rooms than `here`, for the rest may be wanted then. As a JSON list of what is on. -#}
+{%- macro left(all, before, here) -%}
+{%- set lights = all | select('match', 'light\\.') | list -%}
+{%- set warm = states.switch | selectattr('entity_id', 'in', all) | selectattr('name', 'search', '(?i)обогрев|радиатор|конвектор|камин|утюг|чайник|плит|печ')
+      | map(attribute='entity_id') | list -%}
+{%- set some = lights | reject('in', area_entities(here) if here else []) | list if before == 'night' else
+      lights + warm + states.climate | map(attribute='entity_id') | list -%}
+{{- (sorted(some) | from_json).on | to_json -}}
+{%- endmacro -%}
+
+{%- macro still(all, before, here) -%}
+{%- set told = names(left(all, before, here) | from_json, '') | from_json -%}
+{{- sentence(those(told)) if told else 'Всё выключено' -}}
 {%- endmacro -%}

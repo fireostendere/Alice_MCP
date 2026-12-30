@@ -65,6 +65,7 @@ from alice_mcp import (
     reminders,
     rooms,
     router,
+    routines,
     signs,
     songs,
     station_commands,
@@ -444,7 +445,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         # And whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
-        self.verdict: queue.SimpleQueue[bool | None] | None = None
+        self.verdict: queue.SimpleQueue[str | None] | None = None
         self.quiet, self.passing = False, threading.Lock()
         self.referring = threading.Lock()
         self.turning = threading.Lock()
@@ -500,6 +501,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.replies: queue.SimpleQueue[tuple[str, bytes]] | None = None
         self.replying = self.called = False  # What this phrase is, and whether by her name.
         self.prompted = ""  # A phrase may begin now without it: the hub's last work on that.
+        self.waits = 0.0  # Since when somebody has been waiting for the first sound of an answer.
         self.question, self.turns = False, 0  # Her answer is one; how many she has asked so.
         self.picture: vl.Picture | None = None  # What the display shows during that answer.
         # Her name sets it, and another takes its place: all that began before falls silent.
@@ -643,7 +645,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             sign = self.signs.get(signs.sign(request, answer))
             if self.verdict is not None:
                 self.dropped = self.quiet or unable and self.further
-                self.verdict.put(not unable)
+                self.verdict.put("" if unable else answer)
             elif self.further and request and unable:
                 self.dropped = True
                 threading.Thread(target=self.refer, args=(request, answer, self.hush, True),
@@ -706,6 +708,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             ended, self.asking = self.asking, False
             self.taken |= ended and take
         if ended:
+            self.waits = time.monotonic() - (self.fed - max(self.words[0], self.name)) / SECOND
             before = NAME if self.called else LEAD
             self.clip = bytes(self.recent[-(self.fed - self.name + before):])
             self.low = self.asker.submit(whispers.whispered, self.clip).result
@@ -857,6 +860,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         """What the station notes while she speaks. Its own ear hears quick words over her voice
         and changes the volume by itself, but «хватит» would end only its own sound."""
         if note == "playing":
+            waited, self.waits = time.monotonic() - self.waits, 0.0
+            if waited < PHRASE_S * 2:  # Else nobody has asked for this.
+                self.log("answers", after_ms=round(waited * 1000))
             self.talking.set()
             self.mouth.put("on")
             self.mind.put("off")
@@ -970,6 +976,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         words = " ".join(_spoken(said))
         if (other := self.elsewhere(said, words)) is not None:
             return other
+        if which := routines.meant(words):
+            return partial(self.day, which, self.hush)
         if (work := self.sounds(words)) is not None:
             return partial(self.attune, work, self.hush)
         if self.refers and SLEEPS.search(words):
@@ -992,6 +1000,34 @@ class Satellite(socketserver.ThreadingTCPServer):
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
         return hers if self.refers and WAITS.search(words) else None
+
+    def day(self, which: str, hush: threading.Event) -> None:
+        """«Доброе утро», «спокойной ночи» or «я ухожу»: all that is worth knowing then in one go,
+        and one question (routines.py)."""
+        def asked(words: str) -> str:
+            return "" if hush.is_set() else self.through(words, quiet=True) or ""
+
+        self.mind.put("on")
+        told, asks, wish = [routines.hello(which, datetime.now().hour)], "", routines.NEWS
+        if which == "morning":
+            told += asked(routines.DATE), asked(routines.WEATHER), self.reminders.today()
+            asks = routines.MORE
+        else:
+            told += [self.alarms.tonight()] if which == "night" else []
+            left, wish = asked(routines.LEFT[which]), routines.OFF[which]
+            if routines.ON.search(left):
+                asks = routines.SWITCH
+            told += [left] if asks or which == "leaving" else []
+        if hush.is_set():
+            return
+        if not asks:
+            self.say(routines.told(*told), hush)
+            return
+        reply = self.ask(routines.told(*told, asks))
+        if order := routines.wanted(" ".join(_spoken(reply[0])) if reply else "", wish):
+            self.both(order, [order], self.hush)
+        else:
+            self.mind.put("off")
 
     def elsewhere(self, said: str, words: str) -> partial[None] | None:
         """What is meant for another room: words, or what the station there does by itself."""
@@ -1126,7 +1162,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         for each in two:
             self.mind.put("on")
             work = self.own(each)
-            if (self.through(each) is False and self.further if work is None
+            if (self.through(each) == "" and self.further if work is None
                     else work.func == self.refer):
                 hers.append(each)
                 if later.AND.search(said):
@@ -1148,9 +1184,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.closing.wait(0.05)
         return False
 
-    def through(self, words: str, *, quiet: bool = False) -> bool | None:
-        """These to the hub as if somebody had said them here. Whether it knew what to do, None if
-        that is not known. It gives its answer aloud, unless this is to be `quiet`."""
+    def through(self, words: str, *, quiet: bool = False) -> str | None:
+        """These to the hub as if somebody had said them here. What it says to that, "" if it did
+        not know what to do, None if nothing came. It says so aloud, unless this is `quiet`."""
         words = _written(words)
         with self.passing:
             hub, hush, late = self.hub, self.hush, time.monotonic() + KNOWN_S
@@ -1164,7 +1200,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.free.clear()
             self.given += 1
             self.request, self.dropped, self.taken, self.quiet = words, False, True, quiet
-            self.verdict = verdict = queue.SimpleQueue[bool | None]()
+            self.verdict = verdict = queue.SimpleQueue[str | None]()
             # Its speech-to-text service knows them by the sound, of which there is no other.
             self.head, self.text = b"\1" + os.urandom(LEAD - 1), Future()
             self.text.set_result(words)
@@ -1183,7 +1219,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def postpone(self, said: str, thing: str, hush: threading.Event) -> None:
         """What the hub cannot switch is Alice's from the beginning: she does it without a word."""
-        if self.through(f"{later.KNOWS} {thing}", quiet=True) is False:
+        if self.through(f"{later.KNOWS} {thing}", quiet=True) == "":
             self.refer(said, "Не получилось.", hush)
         else:
             self.converse(said, self.later.said(said), hush)
@@ -1196,7 +1232,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 raise SafetyError("The climate module is silent")
         except SafetyError as error:
             self.log("no climate module", error=_reason(error))
-            if self.through(said) is False:
+            if self.through(said) == "":
                 self.refer(said, "Не получилось.", hush)
             return
         self.say(air.told(kind, measured), hush, {  # Alice shows these two.

@@ -18,7 +18,7 @@ import wave
 from array import array
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import groupby
@@ -1295,6 +1295,19 @@ def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
     assert capfd.readouterr().err.count("another station answers") == (not answers)
 
 
+def test_how_long_somebody_waited_for_the_first_sound_is_noted(
+    device: sat.Satellite, capfd: Any,
+) -> None:
+    device.fed, device.name, device.asking = sat.SECOND * 10, sat.SECOND * 7, True
+    device.words = sat.SECOND * 9, device.fed, "погода"  # The last word was a second ago.
+    device.enough()
+    for _ in range(2):  # The next sound is no answer to that.
+        device.told("playing")
+    (line,) = [json.loads(line) for line in capfd.readouterr().err.splitlines()
+               if '"answers"' in line]
+    assert 1000 <= line["after_ms"] < 1500
+
+
 @pytest.mark.parametrize("proof, loud, ago, answers", [
     (0.2, -35, 0.2, True), (0.2, -25, 0.2, False), (0.02, -35, 0.2, False), (0.2, -35, 1.1, False)])
 def test_the_nearest_station_answers_even_if_only_a_farther_one_is_sure(
@@ -2040,7 +2053,7 @@ def due(device: sat.Satellite) -> None:
 def replies(hub: Hub, text: str) -> None:
     """She listens without her name; the hub writes down what it hears, and nothing else."""
     kind, data, _ = hub.read()
-    while kind == "audio-chunk":  # The end of the last phrase.
+    while kind in {"audio-chunk", "played"}:  # The end of the last phrase, or of its answer.
         kind, data, _ = hub.read()
     assert (kind, data) == ("run-pipeline", {"start_stage": "asr", "end_stage": "asr"})
     assert hub.read()[0] == "audio-chunk"
@@ -2518,6 +2531,50 @@ def test_two_requests_in_one_phrase_are_done_one_after_the_other(
     time.sleep(0.3)
     assert [order for _, order, *_ in room.orders] == told
     assert len(device.later.due) == (two == "включи осушитель на полчаса")
+
+
+def test_good_morning_tells_what_is_worth_knowing_then_and_offers_the_news(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    assert device.reminders.said("напомни через минуту позвонить маме")
+    with sounding(heard):
+        hub.send("transcript", {"text": "Доброе утро, Вега."})
+        passed_on(device, hub, "какое сегодня число", "Сегодня среда, 30 декабря")
+        passed_on(device, hub, "какая сегодня погода", "Сейчас 11 градусов тепла, ясно")
+        replies(hub, "Да, давай.")
+        assert device.script >= {"среда", "11", "маме", "новости"}
+        passed_on(device, hub, "какие новости", "Всё спокойно")
+        room.speaks(2)
+
+
+@pytest.mark.parametrize("said, on, reply", [
+    ("я ухожу", "Включён обогреватель в спальне", "Выключи."),
+    ("спокойной ночи", "Включена лампочка в кабинете", "нет, пусть горит"),
+    ("спокойной ночи", "Всё выключено", None), ("мы ушли", "Всё выключено", None),
+    ("спокойной ночи", "Обращение не распознано", None)])
+def test_whoever_goes_to_bed_or_out_is_told_what_is_still_on(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, on: str, reply: str | None,
+) -> None:
+    heard, _ = listening(room, hub)
+    in_the_morning = datetime.now() + timedelta(hours=8)
+    device.alarms.add(in_the_morning, "")
+    with sounding(heard):
+        hub.send("transcript", {"text": said})
+        before = "сном" if said == "спокойной ночи" else "уходом"
+        passed_on(device, hub, f"что выключить перед {before}", on)
+        if reply is None:
+            room.speaks(1)
+        else:
+            replies(hub, reply)
+        heard_of = device.script
+        if reply == "Выключи.":
+            passed_on(device, hub, "выключи все перед уходом", "Выключено")
+            room.speaks(2)
+    assert ("разбужу" in heard_of) is (before == "сном")
+    # At night nobody needs to hear that everything is off.
+    assert any(word.startswith(("включ", "выключен")) for word in heard_of) is (
+        before == "уходом" or reply is not None)
 
 
 def test_a_request_for_later_is_kept_here_only_if_the_hub_can_carry_it_out(

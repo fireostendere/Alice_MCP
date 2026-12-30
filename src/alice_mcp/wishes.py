@@ -110,15 +110,33 @@ _BACK = re.compile(rf"(?:(?:а|и|ну|теперь|потом|все|пожал
 _MORE = re.compile(r"(?:(?:а|и|ну|есть|какие|какая|какой|какое) )*еще"
                    r"(?: (?:есть|какие|какая|какой|какое|один|одна|одно|одну|рядом))*")
 _WEATHER = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко"
-                      r"|зонт|осадк|гололед)")
-_BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:оде[тв]|наде[тв]|солн|праздник|рассвет|закат"
-                     r"|восход)")
+                      r"|зонт|осадк|гололед|оде[тв]|наде[тв])")
+_BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:солн|праздник|рассвет|закат|восход)")
 # The hub knows the weather of a week, but its days only by their names.
 _DATE = re.compile(
     rf"\b(?:(?P<eve>(?:в|на) (?:новогоднюю ночь|ночь на (?:новый год|первое января)))"
     rf"|(?:на |во? )?(?P<date>{_NTH}|новый год|через (?:день|\w+ дн(?:я|ей))"
     rf"|(?P<named>(?:эт|ближайш|следующ)\w+ (?:{'|'.join(moments.DAYS)}))))(?!\w)")
 _KEEPS = re.compile(r"\b(?:напомин|напомн|запомн|запиши|добавь|разбуди|будильник)")
+# Other words for what the hub is asked of a day, of a part of it, or of now.
+_WHEN = (rf"(?:на )?(?:сегодня|(?:после)?завтра)|{moments._ON}(?:{'|'.join(moments.DAYS)})"
+         r"|(?:на|в) выходны[ех]")
+_PART = r"утром|днем|вечером|ночью|на (?:утро|день|вечер|ночь)"
+_WORDED = [(re.compile(asked), known) for asked, known in (
+    (r"\b(на (?:сегодня|(?:после)?завтра))шн\w+ день\b", r"\1"),
+    (r"\b(на (?:сегодня|(?:после)?завтра))шн\w+ (?=утро|вечер|ночь)", r"\1 на "),
+    (r" у нас\b|^у нас ", ""),
+    (rf"^((?:{_WHEN}|{_PART})(?: (?:{_WHEN}|{_PART}))*) ((?:какая|какой|сколько) .+)", r"\2 \1"))]
+_SKY = re.compile(
+    rf"(?:(?:(?P<day>{_WHEN})|(?P<part>{_PART})|(?P<soon>когда)"
+    r"|(?P<ends>(?:за)?кончится|прекратится|перестанет(?: идти)?)"
+    r"|(?P<ahead>будет|будут|станет|пойдет|начнется|ожидается)"
+    r"|(?P<now>сейчас|идет|на улице|за окном)"
+    r"|(?P<sky>(?:(?:по)?(?:тепл|холод)|жар[кч]|прохладн|мороз|замороз|солн|ясно|пасмурн|облачн"
+    r"|туман|метел)\w*)"
+    r"|(?P<wind>вет(?:ер|ра|рен)\w*)|(?P<wet>дождь?|снег)|(?P<warm>температура|градусов)"
+    r"|ли|уже|скоро|очень|сильн\w+|не|там|какая|какой|сколько|воздуха|чем (?:сегодня|вчера))"
+    r"(?: |$))+")
 _BY_ROOM = re.compile(
     r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
     r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише)")
@@ -137,8 +155,10 @@ def plain(said: str) -> str:
 
 def _dated(words: str, now: datetime | None = None) -> str:
     """«Погода первого января» is «погода в пятницу» if that is one of the next six days."""
-    if not _WEATHER.search(words) or _KEEPS.search(words):
+    if _KEEPS.search(words):
         return words
+    if not _WEATHER.search(words):
+        return _weather(words)
     now = now or datetime.now()
 
     def named(date: re.Match[str]) -> str:
@@ -155,7 +175,29 @@ def _dated(words: str, now: datetime | None = None) -> str:
             f"{'во' if at.weekday() == 1 else 'в'} {moments.DAYS[at.weekday()]}",)
         return day[0] + night
 
-    return _DATE.sub(named, words)
+    return _weather(_DATE.sub(named, _corrected(words, _WORDED)))
+
+
+def _weather(words: str) -> str:
+    """This question about the weather as the hub knows it."""
+    if not (asks := _SKY.fullmatch(words)):
+        return words
+    when = " ".join(filter(None, asks.group("day", "part")))
+    if asks["wet"]:
+        if asks["ends"]:  # It is told until when.
+            return f"будет ли {asks['wet']} {when}".strip()
+        if asks["soon"]:
+            return f"будет ли {asks['wet']} на этой неделе"
+        return "какая сейчас погода" if asks["now"] and not (when or asks["ahead"]) else words
+    if asks["wind"] and not (asks["part"] or asks["soon"]):
+        return f"какой ветер {asks['day'] or 'сегодня' * bool(asks['ahead'])}".strip()
+    if asks["sky"] and asks["soon"]:
+        return "погода на неделю"
+    if when and (asks["sky"] or asks["part"] and asks["warm"]):
+        return f"какая погода {when}"
+    if asks["sky"] and (asks["ahead"] or asks["now"]):
+        return "какая погода" if asks["ahead"] else "какая сейчас погода"
+    return words
 
 
 def _corrected(words: str, slips: list[tuple[re.Pattern[str], str]]) -> str:
@@ -197,7 +239,8 @@ def follow(before: str, said: str) -> str:
     if more is None:
         return ""
     if more["day"]:
-        return _dated(f"{_without(_DAY, before)} {more['day']}") if _BY_DAY.search(before) else ""
+        before = _without(rf"{_DAY}|сейчас", before)
+        return _dated(f"{before} {more['day']}") if _BY_DAY.search(before) else ""
     if more["city"]:
         if not _BY_CITY.search(before):
             return ""

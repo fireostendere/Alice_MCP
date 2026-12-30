@@ -84,11 +84,13 @@
 {{- ns.top -}}
 {%- endmacro -%}
 
-{#- Which days from today on these are, as JSON: 0…2, w0…w6 (weekday), weekend, week. -#}
+{#- Which days from today on these are, as JSON: digits (012 is three days), w0…w6 (weekday),
+    weekend, week. -#}
 {%- macro days_of(when, today) -%}
 {{- (range(7) | list if when == 'week' else [0] if when == 'weekend' and today == 6
      else [5 - today, 6 - today] if when == 'weekend'
-     else [(when[1:] | int - today) % 7] if when[:1] == 'w' else [when | int(0)]) | to_json -}}
+     else [(when[1:] | int - today) % 7] if when[:1] == 'w'
+     else when | list | map('int') | list if when | int(-1) >= 0 else [0]) | to_json -}}
 {%- endmacro -%}
 
 {%- macro day_name(ahead, today) -%}
@@ -96,7 +98,7 @@
     ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[(today + ahead) % 7] -}}
 {%- endmacro -%}
 
-{#- when: '' (now and the day ahead), now, 0…2 (days from today), w0…w6 (weekday), weekend, week.
+{#- when: '' (now and the day ahead), now, or what days_of knows.
     part: 1 night, 2 morning, 3 day, 4 evening, as Gismeteo counts them; 0 is the whole day.
     ask: '' (everything), rain, umbrella, chance.
     there: vega_city.py's answer about another place; without it this is the home's weather. -#}
@@ -161,8 +163,8 @@
 {%- set temperatures = steps | map(attribute='values.@t') | map('int') | list if part and steps else [day['@tmin'] | int, day['@tmax'] | int] -%}
 {%- set gusts = day.get('@gust_speed', 0) | int -%}
 {%- set text = name ~ ' ' ~ between(temperatures | min, temperatures | max) ~ ', ' ~ sky ~ ns.at
-      ~ (', вероятность осадков ' ~ odds if when != 'week' and tells else '')
-      ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if when != 'week' and gusts > 11 else '') -%}
+      ~ (', вероятность осадков ' ~ odds if days | length < 4 and tells else '')
+      ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if days | length < 4 and gusts > 11 else '') -%}
 {%- else -%}
 {%- set rain = sky.split(', ') | select('search', 'дожд|лив|морос|снег|град|круп|гроз|осадк') | join(', ') or 'осадки' -%}
 {%- if ask == 'chance' and p >= 0 -%}

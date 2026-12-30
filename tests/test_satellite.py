@@ -3270,7 +3270,8 @@ def test_what_goes_on_from_the_last_phrase_is_heard_as_a_whole_one(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
     listening(room, hub)
-    for words, heard in (("Какая погода?", "Какая погода?"),
+    for words, heard in (("wega какая погода", "какая погода"),
+                         ("Какая погода?", "Какая погода?"),
                          ("А завтра?", "какая погода завтра"),
                          ("А в субботу?", "какая погода в субботу")):
         command: sat.Future[str] = sat.Future()

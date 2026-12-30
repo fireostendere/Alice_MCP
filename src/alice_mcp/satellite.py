@@ -152,7 +152,7 @@ GOES_ON = re.compile(
     r"|разбуди|будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
 ECHO = SECOND * 3 // 20  # So long after her name its last sound may still be taken for a word,
 # like one of these.
-ECHOED = re.compile(r"^\W*(?:[вбм]?е?[гк]а|[vbmp]?e?ga|g)\b\W*", re.IGNORECASE)
+ECHOED = re.compile(r"^\W*(?:[вбм]?е?[гк]а|[vbmpw]?e?ga|g)\b\W*", re.IGNORECASE)
 # Before a request these are the rest of it, too, or only a breath: «да новость», «ну а погода».
 LEADS = re.compile(r"^\W*(?:(?:да(?! будет)|так|вау|ну|а)\b\W*)+", re.IGNORECASE)
 NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only cancels.

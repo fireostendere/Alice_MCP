@@ -65,6 +65,7 @@ from alice_mcp import (
     loudness,
     modes,
     moments,
+    moon,
     music,
     notes,
     owners,
@@ -1143,7 +1144,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.places is not None and (asked := places.asked(words)) is not None:
             return partial(self.attune, partial(self.places.answer, asked, datetime.now()),
                            self.hush)
-        told = self.about.get(herself.asked(words)) or sums.answer(words, datetime.now())
+        told = (self.about.get(herself.asked(words)) or moon.answer(words, datetime.now())
+                or sums.answer(words, datetime.now()))
         return None if told is None else partial(self.say, told, self.hush)
 
     def own(self, said: str) -> partial[None] | None:

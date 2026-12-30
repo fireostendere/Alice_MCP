@@ -410,6 +410,7 @@ Home Assistant's.
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
 | «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «какая сейчас луна», «луна растёт или убывает», «какая луна на Новый год», «когда полнолуние», «сколько дней до новолуния» | the satellite reckons, to six minutes (compared with [NASA's table](https://eclipse.gsfc.nasa.gov/phase/phase2001gmt.html) of the 1,237 phases from 2001 to 2025) | the same |
 | «запомни, что ключи от гаража в синей коробке», «где ключи от гаража», «забудь про ключи» | the satellite's own [notes](#what-she-is-to-remember) | the same |
 | «где ближайшая аптека», «какая аптека сейчас работает», «какие кафе рядом» | the satellite's own, from a [file about the city](#what-is-near) | the same |
 | «какая температура в комнате», «какая здесь влажность», «сколько углекислого газа», «душно ли в комнате» | Home Assistant's thermometers | on a Mini 3 Pro its [climate module](#climate-module-and-ring-on-the-mini-3-pro), read in the station's own log; without one as on a Mini 1 |
@@ -492,7 +493,7 @@ Home Assistant's.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
-  once. «Отмени обратный отсчёт» takes it back.
+  once. «Отмени обратный отсчёт» takes it back. Heard on a Mini 1: the count for now; no midnight yet.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
   Assistant restarts, until its Yandex integration has fetched the station's token once.
 - Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and
@@ -648,7 +649,8 @@ With «в спальне» all of this is for the station there.
   mode hides the red light of switched off microphones for as long as it is on.
 - Not there: «выключи лава-лампу через час», and «выключи всё» does not end a mode.
 - All of this was on the rings of the three models and on the display as it was drawn, for 0.7 % of
-  one core on a Mini 1, too. How the colours look there nobody has seen yet.
+  one core on a Mini 1, too. The string of lights was asked for aloud: in one colour, off, and on all
+  three at once. How the colours look there nobody has seen yet.
 
 ### Radio and the home's own music
 
@@ -738,7 +740,7 @@ libraries of ffmpeg.
   needs the name again.
 - A Mini 1 hears nothing of what it plays itself, so the name is heard over it as in silence.
 - Not there: likes, swipes on the station.
-- Tried aloud in an empty home: a station in three rooms at once and «дальше везде», the sleep timer
+- Tried aloud: a station in three rooms at once and «дальше везде», the sleep timer
   with its question, and beside a Mini 1 an alarm with the radio, «оставь радио», «дай поспать» and
   «хватит» over it; when its decoder was killed the usual ring followed 2.5 s later. Nobody has
   listened to two rooms at once.
@@ -811,7 +813,7 @@ libraries of ffmpeg.
   frightened by a mistake.
 - Messages are neither kept nor logged. A lamp «в спальне» or «везде» stays Home Assistant's, and
   what is said about a room without a station, too.
-- Tried aloud from one room to two others, in an empty home.
+- Tried aloud from one room to two others.
 
 ### What she is to remember
 

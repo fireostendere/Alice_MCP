@@ -462,7 +462,7 @@ _GUESSES = rf"{_GUESS}(?:а|ыва)\w+ числ[оа]"
 _TRUE = r"(?:правд[ау] или (?:лож\w*|не ?правд[ау])|верю (?:или )?не верю)"
 WISHES: tuple[tuple[Callable[[Game], Rules], re.Pattern[str]], ...] = tuple(
     (play, re.compile(wish)) for play, wish in (
-        (cities, rf"(?:{_game('города')})"),
+        (cities, rf"(?:{_game('города')}|{_PLAY} в город)"),  # The last sound gets lost.
         (riddles, rf"(?:{_SAYS} )?{_TELLS}загад(?:к[ауи]|ок)(?: {_SAYS})?|{_game('загадки')}"),
         (quiz, rf"(?:(?:{_START}|проведи|проведем|устрой) )?викторин[ауы](?: знаний)?"
                rf"|{_game('викторин[ауы]')}"),

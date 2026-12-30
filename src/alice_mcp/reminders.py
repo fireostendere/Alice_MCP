@@ -171,20 +171,21 @@ class Reminders(alarms.Kept):
             for key, due in sorted(self.due.items(), key=lambda item: item[1]):
                 if due > self.now() or self.busy() or self.closing.is_set():
                     break
-                if moments.rests(self.often(key), datetime.fromtimestamp(self.now())):
+                what = self.what(key)
+                count = self.count if what == countdown.WHAT else None
+                gone = count and self.now() > due + countdown.EARLY_S + countdown.LATE_S
+                if gone or moments.rests(self.often(key), datetime.fromtimestamp(self.now())):
                     self.over({key})  # It is too late for this one.
                     break
-                try:
-                    what = self.what(key)
-                    said = (self.count(datetime.fromisoformat(key.split()[0]).timestamp())
-                            if what == countdown.WHAT and self.count else
-                            self.tell(self.says.format(what)))
+                try:  # Nobody wants to hear a part of the countdown twice.
+                    said = (count(datetime.fromisoformat(key.split()[0]).timestamp()) is not False
+                            if count else self.tell(self.says.format(what)))
                 except Exception as error:  # Whatever failed, it is tried again.
                     self.log(f"not {self.done}", error=type(error).__name__)
                     said = False
                 unsure[key] += said is None
                 if not said and unsure[key] < TRIES:
-                    self.closing.wait(RETRY_S)
+                    self.closing.wait(1 if count else RETRY_S)
                     break
                 del unsure[key]
                 self.log(self.done)

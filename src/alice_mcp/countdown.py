@@ -10,6 +10,7 @@ YEAR, NOW, OFF = "year", "now", "off"
 WISH, GO = "С Новым годом! Пусть он будет добрым и счастливым!", "Пуск!"
 WHAT = "обратный отсчёт до Нового года"  # As it is called among the reminders.
 EARLY_S = 20  # So long before, all this is made.
+LATE_S = 60  # A station that was away for longer keeps silent: whoever is there may be asleep.
 SET = "Хорошо, отсчитаю последние десять секунд этого года."
 NONE, UNSAVED = "Хорошо, без отсчёта.", "Не могу этого запомнить."
 

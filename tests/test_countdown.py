@@ -1,8 +1,9 @@
 """The last seconds of the year: which words ask for them, and when they are due."""
 
+import time
 from datetime import datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from typing import Any
 
 import pytest
@@ -52,3 +53,28 @@ def test_it_is_kept_like_a_reminder(tmp_path: Path) -> None:
     kept, clock = started(), datetime(2026, 12, 31, 23, 59, 41).timestamp()  # After a restart.
     kept.run()
     assert told == [datetime(2027, 1, 1)] and not kept.due
+
+
+@pytest.mark.parametrize(("late", "tries"), [(0, 3), (50, 3), (90, 0), (3 * 3600, 0)])
+def test_nobody_is_woken_by_a_new_year_that_has_begun(
+    tmp_path: Path, late: float, tries: int,
+) -> None:
+    """A station that cannot be reached at midnight says nothing when it is back at three."""
+    began, came = time.monotonic(), datetime(2026, 12, 31, 23, 59, 40).timestamp() + late
+    closing, outcomes = Event(), [None, OSError("synthetic"), False]  # The last one comes first.
+
+    def count(at: float) -> bool | None:
+        outcome = outcomes.pop()
+        if isinstance(outcome, OSError):
+            raise outcome
+        return outcome
+
+    kept = reminders.Reminders(tmp_path / "kitchen.json", str, lambda: False,
+                               lambda event, **fields: None, closing,
+                               lambda: came + time.monotonic() - began, count)
+    kept.due = {f"2027-01-01T00:00:00 once {countdown.WHAT}": came - late}
+    Thread(target=kept.run, daemon=True).start()
+    while kept.due and time.monotonic() - began < 10:
+        time.sleep(0.05)
+    closing.set()
+    assert not kept.due and 3 - len(outcomes) == tries  # What may have been heard is not repeated.

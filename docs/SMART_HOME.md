@@ -500,7 +500,8 @@ Home Assistant's.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
-  once. «Отмени обратный отсчёт» takes it back. Heard on a Mini 1: the count for now; no midnight yet.
+  once. «Отмени обратный отсчёт» takes it back. A station that cannot be reached at midnight catches
+  up within a minute and is silent later on. Heard on a Mini 1: the count for now; no midnight yet.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
   Assistant restarts, until its Yandex integration has fetched the station's token once.
 - Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and

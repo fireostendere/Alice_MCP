@@ -11,11 +11,14 @@
  *              frames, each its milliseconds (two bytes) and its levels
  *     S number these are drawn: ring, button and display in the three lower bytes, 0 for nothing.
  *              1 on the ring is the light of her voice, whose only frame is as bright as V says.
- *              8 on the ring or the button is what Alice draws there meanwhile, but her purple
+ *              9 on the ring or the button is what Alice draws there meanwhile, but her purple
  *              is cyan
  *              30 is never asked for. While music plays, which its player (voice_player.c) tells
  *              by itself, and nothing else is drawn there, the ring shows it as bright as the
  *              music is loud, and the display its frames as the steps of four bars, one a digit
+ *              32 neither: a lava lamp, a candle or a night light, which the ring shows while it
+ *              would be dark. Each of its frames goes over into the next, and all of it into what
+ *              was there before. Without a frame it goes out
  *              The upper byte tells when: 0 now, 1 in a moment unless another S comes
  *     P number the display shows this one first, whatever else is drawn. If it goes on for ever,
  *              it is over with what the ring shows
@@ -24,6 +27,7 @@
  *              nothing else is drawn the display counts down, and in the last ten minutes the
  *              ring shows its animation 2 as far as the time has gone
  *     D 1      the dot beside the time, until D 0
+ *     N 1      the display is dark, but for what is drawn there, until N 0
  *     H ms     for so long nothing that Quasar draws is seen, but a new volume.
  *              shortcut: of that the display may miss the first number, if it is written before
  *              the ring shows it; tell them apart there, too, if somebody misses it
@@ -59,8 +63,8 @@ enum {
     RING, BUTTON, CLOCK, ONCE, OUTS,
     LEDS = 32, DOT = 28, COLON = 29, /* Of the display: 4 x A-G, the dot, both of the colon, - */
     WIDE = 48, /* Bytes of the longest frame. */
-    SLOTS = 32,
-    VOICE = 1, PASSED = 2, ALICE = 8, MUSIC = 30, /* Animations with a meaning. */
+    SLOTS = 33,
+    VOICE = 1, PASSED = 2, ALICE = 9, MUSIC = 30, MODE = 32, /* Animations with a meaning. */
     DIMMEST = 15, /* Of the light of a voice. */
     /* Milliseconds. */
     SILENT = 15000, /* The host says something every 2 s. */
@@ -74,7 +78,9 @@ enum {
     GAP = 540, FADE = 80, /* After a scene the display is dark, then the time comes back. */
     HOUR = 3600000, /* From 59:59 on the display counts down; the dot stands for a longer timer. */
     LAST = 600000, /* So much of a timer is on the ring, too. */
-    TICK = 20, GONE = 200 /* The player tells how loud it is every 40 ms. */
+    TICK = 20, GONE = 200, /* The player tells how loud it is every 40 ms. */
+    GROWS = 1200, /* So softly a mode comes and goes, */
+    CALM = 300 /* and not before Quasar has drawn nothing for so long. */
 };
 #define NEVER INT64_MAX
 #ifndef LIGHTS
@@ -110,6 +116,9 @@ static unsigned char loud[5]; /* The music: four bands and all of it, as it was 
 static int bar[5]; /* and as it is shown: it rises quickly and falls slowly. */
 static int64_t told = -GONE, tick;
 static bool sings;
+static bool stays, fresh; /* The ring shows its mode; that has just been learned. */
+static bool blank; /* As N says. */
+static const unsigned char none[WIDE];
 
 /* The display. Quasar writes all of it, the middle dot last, but only for a new minute, a new
  * second of its own timer or the next step of a drawing, which may stand still for seconds. */
@@ -184,7 +193,6 @@ static void put(struct out *o, const unsigned char *levels, bool waits) {
 
 /* Whether nobody else has drawn there since, or nothing is lit. If somebody has: what. */
 static bool alone(const struct out *o, unsigned char *there) {
-    static const unsigned char none[WIDE];
     memcpy(there, o->memory, o->size);
     return !memcmp(there, o->ours ? o->shown : none, o->size);
 }
@@ -243,10 +251,51 @@ static void foreign(int i, int64_t t) {
 }
 
 static void dark(struct out *o, int64_t t) {
-    static const unsigned char none[WIDE];
     unsigned char there[WIDE];
     if (t < hidden || (o->ours && alone(o, there))) put(o, none, false);
     if (t >= hidden && !(o->unsure && o->ours && t >= hands && alone(o, there))) o->ours = false;
+}
+
+/* The mode of the ring, or darkness. Quasar's light is not touched, but its darkness alone is. */
+static void stay(struct out *o, int64_t t) {
+    static unsigned char from[WIDE];
+    static int64_t since, calm;
+    const struct animation *a = o->list + MODE;
+    const unsigned char *one = none, *other = none; /* Between these two it is. */
+    unsigned char there[WIDE];
+    int each = 1, part = 0;
+    if (!a->count && !stays) {
+        dark(o, t);
+        return;
+    }
+    by(t + 2 * TICK);
+    if (t >= hidden && !alone(o, there)) {
+        const bool lights = memcmp(there, none, o->size);
+        if (lights) calm = t + CALM;
+        if (stays && !lights) o->unsure = true; /* Then it is drawn once more. */
+        else o->ours = stays = false;
+    }
+    if (t < calm) return;
+    if (!stays || fresh) {
+        memcpy(from, o->ours ? o->shown : none, o->size);
+        since = t;
+        stays = true;
+        fresh = false;
+    }
+    if (a->count) {
+        each = (int)two(frame_of(o, MODE, 0));
+        part = (int)(t % each);
+        one = frame_of(o, MODE, (unsigned)(t / each % a->count)) + 2;
+        other = frame_of(o, MODE, (unsigned)((t / each + 1) % a->count)) + 2;
+    }
+    const int64_t x = t < since + GROWS ? (t - since) * 256 / GROWS : 256;
+    const int grown = (int)(x * x * (768 - 2 * x) >> 16);
+    for (unsigned k = 0; k < o->size; k++) {
+        const int wanted = (one[k] * (each - part) + other[k] * part + each / 2) / each;
+        there[k] = (unsigned char)(from[k] + (wanted - from[k]) * grown / 256);
+    }
+    put(o, there, false);
+    if (!a->count && grown == 256) stays = false;
 }
 
 /* The music in steps of TICK, as fast as stock Alice's lights follow hers. */
@@ -268,13 +317,14 @@ static void follow(int64_t t) {
     if (sings) by(tick + TICK);
 }
 
-/* The ring while nothing is drawn there: how much of the timer is left, or the music. */
+/* The ring while nothing is drawn there: how much of the timer is left, the music or a mode. */
 static void rest(struct out *o, int64_t t) {
     const struct animation *a = o->list + PASSED, *lights = o->list + MUSIC;
     unsigned char there[WIDE];
     if (!due || !a->count || due - t > LAST) {
         if (sings && lights->count) {
             const unsigned char *drawn = frame_of(o, MUSIC, 0);
+            stays = false;
             drawn = frame_of(o, MUSIC, (unsigned)(t / two(drawn) % lights->count)) + 2;
             if (t >= hidden && !alone(o, there)) o->ours = false; /* Until Quasar puts it out. */
             else {
@@ -282,10 +332,11 @@ static void rest(struct out *o, int64_t t) {
                     there[k] = (unsigned char)(drawn[k] * bar[4] / 255);
                 put(o, there, false);
             }
-        } else dark(o, t);
+        } else stay(o, t);
         if (due - t > LAST) by(due - LAST);
         return;
     }
+    stays = false;
     if (passes && t < looked + LOOK) {
         by(looked + LOOK);
         return;
@@ -377,7 +428,6 @@ static void face(unsigned char *levels, bool mark) {
 
 /* A drawing of the display. One that ends by itself makes way for the music once it is dark. */
 static const unsigned char *drawing(struct out *o, int64_t t, bool bars) {
-    static const unsigned char none[LEDS];
     const unsigned char *drawn = frame(o, t);
     const struct animation *a = o->list + o->number;
     if (!drawn || !bars || !o->at || a->again < a->count || memcmp(drawn, none, LEDS)) return drawn;
@@ -389,7 +439,7 @@ static void display(int64_t t) {
     unsigned char levels[LEDS];
     struct out *once = outs + ONCE;
     const struct animation *steps = outs[CLOCK].list + MUSIC;
-    const bool bars = sings && steps->count && !(due && due - t < HOUR);
+    const bool bars = sings && steps->count && !blank && !(due && due - t < HOUR);
     const unsigned char *drawn = drawing(once, t, bars);
     if (once->list[once->number].again < once->list[once->number].count && !outs[RING].number) {
         once->number = 0;
@@ -413,7 +463,7 @@ static void display(int64_t t) {
         back = scene ? NEVER : 0; /* After a drawing the time is there at once. */
         return;
     }
-    if (back == NEVER && !bars) back = t;
+    if (back == NEVER && !bars && !blank) back = t;
     if (late) { /* Quasar draws, or did a moment ago. */
         by(moved + OVER);
         if (t < moved + OVER) return;
@@ -425,10 +475,10 @@ static void display(int64_t t) {
         by(moved + HERS);
         return;
     }
-    if (bars) {
-        if (ours && back == NEVER && tick / TICK % 2) return; /* Every 40 ms is enough. */
+    if (bars || blank) {
+        if (bars && ours && back == NEVER && tick / TICK % 2) return; /* 40 ms are enough. */
         memset(levels, 0, LEDS);
-        for (unsigned at = 0; at < steps->count; at++)
+        for (unsigned at = 0; bars && at < steps->count; at++)
             for (int i = 0; i < DOT; i++) {
                 int part = bar[i / 7] * (int)steps->count - 255 * (int)at;
                 if (part > 255) part = 255;
@@ -478,6 +528,7 @@ static void draw(int64_t t) {
     foreign(RING, t);
     foreign(BUTTON, t);
     if (t < hands) {
+        stays = false; /* The volume may have taken its place. */
         by(outs[RING].number ? t + 1 : hands);
         return;
     }
@@ -500,7 +551,7 @@ static void draw(int64_t t) {
             o->twice = 0;
             emit(o, false);
         }
-        if (drawn && i == RING) passes = false;
+        if (drawn && i == RING) passes = stays = false;
         if (!drawn && i == RING) rest(o, t);
         if (!drawn && i != RING) dark(o, t);
         if (drawn || t < hidden) by(t + 1);
@@ -534,18 +585,19 @@ static bool keep(const unsigned char *data, uint32_t number) {
     const struct out *o = outs + data[1];
     const size_t each = o->size + 2, bytes = number - 4;
     if (!o->size) return true; /* This station has no button. */
-    if (!bytes || bytes % each) return false;
+    if ((!bytes && data[0] != MODE) || bytes % each) return false;
     for (size_t at = 4; at < number; at += each) if (!two(data + at)) return false;
     struct animation *a = o->list + data[0];
     for (int i = 0; i < OUTS; i++)
         if (outs[i].list == o->list && outs[i].number == data[0]) outs[i].number = 0;
     a->count = 0;
     free(a->frames);
-    a->frames = malloc(bytes);
+    a->frames = malloc(bytes + 1); /* Of none it may give NULL. */
     if (!a->frames) return false;
     memcpy(a->frames, data + 4, bytes);
     a->count = (unsigned)(bytes / each);
     a->again = two(data + 2);
+    if (a == outs[RING].list + MODE) fresh = true;
     return true;
 }
 
@@ -564,6 +616,7 @@ static bool obey(unsigned char letter, uint32_t number, const unsigned char *dat
         due = four(data) ? t + four(data) : 0;
         passes = false;
     } else if (letter == 'D') dot = number;
+    else if (letter == 'N') blank = number;
     else if (letter == 'H') hidden = t + number;
     else return letter == 'K';
     return true;
@@ -656,7 +709,8 @@ int main(int argc, char **argv) {
     player = -1;
     told = -GONE;
     memset(bar, 0, sizeof bar);
-    dot = late = counting = false;
+    dot = late = counting = stays = blank = false;
+    outs[RING].list[MODE].count = 0;
     due = hands = hidden = back = outs[ONCE].number = 0;
     begin(0, now());
     for (int tries = 0; tries < 3; tries++) draw(now());

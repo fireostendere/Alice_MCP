@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "e4573417192e447e22b2d82a712ed05d8019c4072bd75ec5eca8393d8de5a1a3"
+PLAYER_SHA256 = "db933eda35cffc5fe3cfb70e6368f931c9f82f16279fe70ca2c749f4c38bfa98"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -243,6 +243,15 @@ class Voice:
         finally:
             self.lock.release()
 
+    def glow(self, colours: bytes) -> None:
+        """What this plays from now on lights the ring of a Mini 1 in these, as bright as it is
+        loud, or not at all."""
+        with contextlib.suppress(SafetyError, OSError):  # Then it sounds in the dark.
+            self._lights()
+            if colours:
+                self._send(b"C", len(colours), colours)
+            self._send(b"L", bool(colours))
+
     def duck(self, on: bool) -> bool:
         """Everything else that sounds there becomes softer, or as loud as it was. False where
         the volume is that of the card: her voice would be softer, too."""
@@ -340,6 +349,11 @@ class Voice:
             raise SafetyError("Station has no standing authorization; nothing was played")
         return station
 
+    def _lights(self) -> None:
+        """Whether the owner allows that."""
+        controls._check_permission(
+            self.controller, self.controller.station(self.station_id), "led.show")
+
     def _open(self) -> None:
         station = self._permitted()
         self.close()
@@ -389,7 +403,8 @@ class Background(Voice):
     """A second player, for music. It takes no turns: it sounds beside everything else, softer
     behind a voice, and tells what the station's program writes into its log meanwhile, and the
     station's lights (voice_lights.py), if they run, how loud the music is. A Mini 1 has none of
-    these: there it lights the `ring` itself, in these colours, but not while somebody speaks."""
+    these: there it lights the `ring` itself, in these colours, but not while somebody speaks, and
+    while no music is heard it shows a mode there (modes.py)."""
 
     name = "music"
 
@@ -397,6 +412,7 @@ class Background(Voice):
                  ring: bytes = b"") -> None:
         super().__init__(controller, station_id, player)
         self.busy, self.softer, self.dark, self.ring = threading.Lock(), 0, False, ring
+        self.mode = 0, b""  # What an M says.
 
     @property
     def turn(self) -> threading.Lock:
@@ -408,6 +424,16 @@ class Background(Voice):
                 self._wait()
             finally:
                 self.turn.release()
+
+    def shine(self, ms: int = 0, frames: Iterable[bytes] = ()) -> None:
+        """That mode is on: these frames, over and over. Without any it goes out."""
+        light = b"".join(frames)
+        if light:
+            self._lights()
+            self.keep()
+        self.mode = ms << 16 | len(light), light
+        with contextlib.suppress(OSError):  # The next player begins so.
+            self._send(b"M", *self.mode)
 
     def soften(self, decibels: int, dark: bool) -> None:
         self.softer, self.dark = decibels, dark
@@ -422,5 +448,6 @@ class Background(Voice):
         super()._open()
         if self.ring:
             self._send(b"C", len(self.ring), self.ring)
+            self._send(b"M", *self.mode)
         self._send(b"W", 1)
         self._tell()

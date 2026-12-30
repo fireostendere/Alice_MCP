@@ -165,7 +165,7 @@ def test_a_sound_goes_on_until_somebody_ends_it(station: Station) -> None:
 
 
 def test_it_ends_by_itself_as_the_radio_does(station: Station) -> None:
-    device: Any = SimpleNamespace(music=station.music)
+    device: Any = SimpleNamespace(music=station.music, modes=None)
     hour = "Хорошо, выключу через час."
     wishes = {"через час выключи": hour, "выключи шум дождя через час": hour,
               "выключи белый шум через час": hour, "выключи звуки природы через час": hour,
@@ -352,7 +352,7 @@ def test_episodes_follow_each_other_by_their_dates(station: Station, net: dict[s
 
 def test_what_comes_too_late_is_not_begun() -> None:
     said: list[str] = []
-    device: Any = SimpleNamespace(say=lambda words, hush: said.append(words))
+    device: Any = SimpleNamespace(say=lambda words, hush: said.append(words), signs={})
     hush = threading.Event()
     sat.Satellite.attune(device, lambda: lambda: "Включаю подкаст.", hush)
     sat.Satellite.attune(device, lambda: "Например.", hush)

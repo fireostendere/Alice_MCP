@@ -726,6 +726,88 @@ def test_that_ring_never_stays_lit(card: Card, mini: Player) -> None:
         assert not any(shown(card)[-1]), happens
 
 
+STILL = bytes([32, 64, 192] * 6)
+
+
+def news(card: Card, seconds: float) -> list[bytes]:
+    """What that ring gets from now on."""
+    before = len(shown(card))
+    time.sleep(seconds)
+    return shown(card)[before:]
+
+
+def rises(frames: list[bytes], top: bytes = STILL) -> bool:
+    """It comes out of the dark, and nothing on the way is a jump."""
+    red = [frame[2] for frame in frames]
+    return red[0] < 20 and red == sorted(red) and len(set(red)) > 6 and frames[-1] == top
+
+
+def test_a_mode_is_on_that_ring_while_no_music_is(card: Card, mini: Player) -> None:
+    mini.hears("M", 1000 << 16 | 18, STILL)
+    assert rises(news(card, 1.7))
+    mini.hears("B", 48000)
+    assert set(news(card, 0.3)) == {STILL}  # Not before it is heard.
+    before = len(shown(card))
+    mini.sound(tone(0.6, 48000, 16000))
+    mini.hears("E")
+    assert [mini.says(), mini.says()] == ["playing", "done"]
+    time.sleep(1.7)
+    frames = [frame for frame in shown(card)[before:] if frame != STILL]
+    music = [frame for frame in frames if not frame[1]]
+    assert max(map(max, music)) > 100 and max(music[0]) == 32
+    assert rises([*frames[frames.index(bytes(18)):], STILL])
+    mini.hears("L", 0)  # Somebody speaks.
+    time.sleep(0.1)
+    assert shown(card)[-1] == bytes(18) and not news(card, 0.3)
+    mini.hears("L", 1)
+    assert rises(news(card, 1.7))
+    (card.folder / "volume").write_text("22  ")
+    time.sleep(0.1)
+    assert not news(card, 1.5)
+    assert rises(news(card, 2.3))
+    mini.hears("M")
+    fall = news(card, 1.7)
+    assert rises([*reversed(fall), STILL]) and fall[-1] == bytes(18)
+    assert not news(card, 0.3)
+
+
+def test_each_frame_of_a_mode_goes_over_into_the_next(card: Card, mini: Player) -> None:
+    frames = bytes([0, 0, 16] * 6 + [0, 0, 208] * 6)
+    mini.hears("M", 400 << 16 | len(frames), frames)
+    time.sleep(1.4)
+    seen = {frame[2] for frame in news(card, 1.6)}
+    assert min(seen) < 0x30 and max(seen) > 0xb0 and len(seen) > 8
+
+
+def test_a_mode_is_not_drawn_before_all_of_it_has_come(card: Card, mini: Player) -> None:
+    frames = bytes([192, 64, 32] * 6) * 40 + STILL * 40  # The network brings it in two pieces.
+    mini.hears("M", 60_000 << 16 | len(frames), frames[:1000])
+    assert not news(card, 0.3)
+    assert mini.process.stdin is not None
+    mini.process.stdin.write(frames[1000:])
+    mini.process.stdin.flush()
+    assert news(card, 0.3)
+
+
+@pytest.mark.parametrize("how", ["asked", "left", "nonsense", "cut"])
+def test_a_mode_never_outlives_that_program(card: Card, mini: Player, how: str) -> None:
+    mini.hears("M", 1000 << 16 | 18, STILL)
+    time.sleep(1.5)
+    if how == "cut":  # Before that has sounded: it goes on as if nothing had been.
+        mini.hears("B", 48000)
+        mini.hears("F")
+        assert mini.says() == "cut" and set(news(card, 0.3)) == {STILL}
+    if how == "asked":
+        mini.process.terminate()
+    elif how == "nonsense":
+        mini.hears("M", 1000 << 16 | 17)
+    else:
+        assert mini.process.stdin is not None
+        mini.process.stdin.close()
+    mini.process.wait(timeout=2)
+    assert shown(card)[-1] == bytes(18)
+
+
 def test_more_sound_than_may_wait_leaves_the_station_as_it_was(card: Card, mini: Player) -> None:
     mini.hears("D", 1)
     mini.hears("B", 48000)
@@ -773,14 +855,80 @@ def test_a_level_that_somebody_sets_while_the_others_are_soft_stays(
             assert int(volume.read_text()) == wanted, (level, wanted)
 
 
-def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
-    voice: voice_player.Voice, card: Card, monkeypatch: Any,
-) -> None:
+@pytest.fixture
+def beside(voice: voice_player.Voice, card: Card, monkeypatch: Any) -> Iterator[
+        voice_player.Background]:
+    """The player of a Mini 1's music."""
     (card.folder / "volume").write_text("20  ")
     (card.folder / "ring").touch()
     monkeypatch.setenv("LD_PRELOAD", str(card.library))
     monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library), "own")})
     music = voice_player.Background(voice.controller, "desk", voice.player, bytes([0, 9, 255] * 6))
+    yield music
+    music.close()
+
+
+def test_a_mode_waits_for_no_music_and_comes_back_with_a_new_player(
+    beside: voice_player.Background, card: Card,
+) -> None:
+    for turn in range(2):
+        if turn:
+            assert beside.process is not None
+            beside.process.kill()
+            beside.process.wait()
+            beside.keep()  # As music.py does now and then.
+        else:
+            beside.shine(1000, [STILL, STILL])
+        assert news(card, 1.7)[-1] == STILL
+    beside.soften(0, True)
+    time.sleep(0.1)
+    assert shown(card)[-1] == bytes(18)
+    beside.soften(0, False)
+    assert news(card, 1.7)[-1] == STILL
+    beside.shine()
+    assert news(card, 1.7)[-1] == bytes(18)
+    beside.close()
+    beside.keep()
+    assert not news(card, 0.3)  # It is forgotten.
+
+
+def test_nobody_is_told_that_a_mode_is_on_if_it_is_not(
+    beside: voice_player.Background, voice: voice_player.Voice, card: Card,
+) -> None:
+    allow(voice, allowed_actions=["speech.say"])
+    with pytest.raises(SafetyError):
+        beside.shine(1000, [STILL])
+    allow(voice, allowed_actions="all")
+    beside.player += b" of another version"
+    with pytest.raises(SafetyError):
+        beside.shine(1000, [STILL])
+    assert not beside.mode[1] and shown(card) == []
+
+
+def test_the_doorbell_lights_that_ring_as_loud_as_it_sounds(
+    beside: voice_player.Background, voice: voice_player.Voice, card: Card,
+) -> None:
+    for gold in bytes([10, 100, 200] * 6), b"":
+        voice.keep()
+        before = len(shown(card))
+        voice.glow(gold)
+        assert voice.play(48000, pieces(tone(0.5, 48000, 16000)), threading.Event(),
+                          lambda note: None, ring=True)["playback_completed"]
+        frames = shown(card)[before:]
+        assert any(frame[2] > 90 and frame[0] < frame[1] < frame[2] for frame in frames) is (
+            gold != b"")
+        assert not frames or frames[-1] == bytes(18)
+    before = len(shown(card))
+    allow(voice, allowed_actions=["speech.say"])
+    voice.glow(STILL)  # The owner allows no light: then it rings in the dark.
+    voice.play(48000, pieces(tone(0.3, 48000, 16000)), threading.Event(), lambda note: None)
+    assert len(shown(card)) == before
+
+
+def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
+    beside: voice_player.Background, card: Card,
+) -> None:
+    music = beside
     hush, sounds = threading.Event(), threading.Event()
     playing = threading.Thread(target=music.play, args=(
         48000, pieces(tone(20, 48000)), hush, lambda note: sounds.set()))
@@ -796,7 +944,6 @@ def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
         hush.set()
         music.cut(hush)
         playing.join(5)
-        music.close()
 
 
 def test_whatever_ends_the_program_it_closes_the_card_itself(card: Card) -> None:

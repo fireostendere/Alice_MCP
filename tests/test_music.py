@@ -388,7 +388,7 @@ class Player:
 
     def __init__(self) -> None:
         self.softer = self.kept = 0
-        self.dark = False
+        self.dark, self.mode = False, (0, b"")
         self.journal: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         self.turn = threading.Lock()
         self.told: Callable[[str], None] = lambda note: None
@@ -497,6 +497,18 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     until(lambda: not station.player.turn.locked())
     assert not station.failed and station.says("включи радио неизвестное") is None
     assert station.signs == ["pause", "resume", "next", "previous", "pause"]
+
+
+def test_the_player_waits_there_for_a_mode_of_the_ring_too(
+    station: Station, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music, "TICK_S", 0.01)
+    monkeypatch.setattr(music, "KEEP_S", 0)
+    station.notes("nothing of ours")
+    time.sleep(0.1)
+    assert not station.player.kept
+    station.player.mode = 1000 << 16 | 18, bytes(18)  # It lights the ring for hours.
+    until(lambda: station.player.kept > 1)
 
 
 def test_a_stream_that_breaks_off_begins_anew_at_another_address(station: Station) -> None:

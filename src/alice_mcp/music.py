@@ -474,9 +474,10 @@ class Music:
             if self.until is not None and now > self.until:
                 self.log("music ends", why="timer")
                 self.pause()
-            if self.items and not self.playing and now > late:
+            if (self.items or self.voice.mode[1]) and not self.playing and now > late:
                 late = now + KEEP_S
-                with contextlib.suppress(Exception):  # Without it only the button does nothing.
+                # Without it only the button does nothing, or the ring of a Mini 1 is dark.
+                with contextlib.suppress(Exception):
                     self.voice.keep()
         self.forget()
         self.voice.close()

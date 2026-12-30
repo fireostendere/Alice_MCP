@@ -61,6 +61,7 @@ from alice_mcp import (
     later,
     local_tts,
     loudness,
+    modes,
     moments,
     music,
     notes,
@@ -160,8 +161,10 @@ ENCORE = re.compile(
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
     r"(?: (?:пожалуйста|еще раз|ответ|последнее|тебя|что (?:ты )?(?:сказала|говорила)))*")
 TOLD_S = 600.0
+NO_LAMP = "Отсутствует лампа", "Лампа не отвечает"  # Then the ring can be the candle.
 SAID_S = 1.5  # So long after her own voice its last word may still be on its way to a model.
 FOLLOWS_S = 90.0  # So long «а завтра?» goes on from the last phrase.
+ENOUGH = {"хватит", "ну хватит", "хватит пожалуйста"}  # That ends a mode of the ring, too.
 ALL_OFF = re.compile(r"(?:выключи|отключи|погаси|выруби) все")  # Our own music, too.
 # The timer that ends the music is that of the station's own Alice.
 SLEEPS = re.compile(
@@ -571,6 +574,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.tuner = threading.Thread(target=self.music.run if self.music else str, daemon=True)
         self.lights = lights and lights(
             self.alarms, lambda error: self.log("no light", error=_reason(error)))
+        # What the ring shows while nothing else does. On a Mini 1 the music's player lights it.
+        self.modes: modes.Modes | None = None
+        if self.lights is not None:
+            self.modes = modes.Modes(self.lights.shine, self.lights.blank,
+                                     vl.MODELS[self.model][1][vl.RING][2])
+        elif self.music is not None and ring:
+            self.modes = modes.Modes(self.music.voice.shine, None, 6, modes.GREEN)
         # What the effects of the ring shall do, see `glow`: she listens, speaks, thinks, or a
         # timer rings.
         self.stirred = threading.Event()
@@ -585,7 +595,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.lamps += [threading.Thread(target=self.glow, args=args, daemon=True) for args in (
                 (self.light, lambda: self.guessed or self.known or self.asking),
                 (self.mouth,
-                 lambda: self.talking.is_set() and not (self.known or self.asking)),
+                 lambda: self.talking.is_set() and not (
+                     self.known or self.asking
+                     or self.door is not None and self.model == station_commands.MINI1)),
                 (self.mind,
                  lambda: not (self.talking.is_set() or self.known or self.asking)),
                 (self.bell,
@@ -690,7 +702,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if self.verdict is not None:
                 self.dropped = self.quiet or unable and self.further
                 self.verdict.put("" if unable else answer)
-            elif self.further and request and unable:
+            elif request and (self.further and unable
+                              or answer.startswith(NO_LAMP) and self.shown(request)):
                 self.dropped = True
                 threading.Thread(target=self.refer, args=(request, answer, self.hush, True),
                                  daemon=True).start()
@@ -1113,6 +1126,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.acquaint, self.people, *wish, self.clip, self.hush)
         if self.lights is not None and (smile := vl.smile(words)) is not None:
             return partial(self.say, smile[0], self.hush, smile[1])
+        if (words in ENOUGH and self.modes is not None and self.modes.on
+                and not (self.music is not None and self.music.means("stop"))):
+            return partial(self.attune, self.modes.end, self.hush)
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
         # The hub must not hear of it, but others may know: «какая погода через час».
@@ -1233,12 +1249,20 @@ class Satellite(socketserver.ThreadingTCPServer):
                     or self.hub is not None and self.owes)
 
     def sounds(self, words: str) -> music.Work | None:
-        """What these words want of radio or the home's own music, None if nothing."""
+        """What these words want of the ring's modes, of radio or the home's own music, None if
+        nothing."""
+        if self.modes is not None and (work := self.modes.wish(words)) is not None:
+            return work
         if self.music is None:
             return None
         if SLEEPS.search(words):
             return partial(self.music.sleeps, words, datetime.now()) if self.music.items else None
         return None if WAITS.search(words) else self.music.wish(words)
+
+    def shown(self, said: str) -> music.Work | None:
+        """A mode of the ring that these words mean if no lamp has it."""
+        return None if self.modes is None else self.modes.wish(
+            " ".join(_spoken(said)), lamps=False)
 
     def attune(self, work: music.Work, hush: threading.Event) -> None:
         """What takes a while, such as radio or the home's own music, and what she says to that."""
@@ -1251,7 +1275,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         except Exception as error:
             self.log("fault", error=type(error).__name__)
             words = "Не получилось."
-        self.say(words, hush)
+        if sign := self.signs.get(words):
+            self.confirm(sign, hush)
+        else:
+            self.say({signs.ON: "Включаю.", signs.OFF: "Выключаю."}.get(words, words), hush)
 
     def end_hers(self, pressed: bool) -> None:
         """What the station's own Alice plays makes way for that, or does not begin because its
@@ -1497,7 +1524,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         for Claude, if the hub did not know it (`unknown`). What is left is asked of the station's
         own Alice, whom nobody hears: the words of either are said here. If they are a question,
         the reply is asked in the same way."""
-        if self.music is not None and (work := self.music.bare(" ".join(_spoken(request)))):
+        if (work := self.shown(request)) or self.music is not None and (
+                work := self.music.bare(" ".join(_spoken(request)))):
             self.attune(work, hush)
             return
         known = self.looked_up(request)
@@ -1888,6 +1916,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         answer.add(pcm)
         answer.end()
         self.door = answer
+        self.welcome(True)
         self.mouth.put("on")  # The music does not wait for the first sound.
         self.speech.put(answer)
         rang = answer.over.result() is not False
@@ -1896,9 +1925,19 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.closing.wait(DOOR_S)
         if self.door is answer:  # Else somebody has rung again.
             self.door = None
+            self.welcome(False)
             self.stirred.set()
         if not rang:
             raise OSError
+
+    def welcome(self, on: bool) -> None:
+        """The light of the doorbell. A Mini 1 shows its sound in the same colour."""
+        if self.lights is not None:
+            self.lights.wish(vl.DOOR, "on" if on else "off", CHIME_S)
+        elif self.model == station_commands.MINI1:
+            blue, green, red = vl.GOLD
+            self.voice.glow(bytes(round(255 * part) for part in (
+                blue, modes.GREEN * green, red)) * 6 if on else b"")
 
     def ask(self, text: str, leisure: int = 1) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None

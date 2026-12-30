@@ -159,8 +159,9 @@ done
 
 `--doorbell` is one more such WAV file. Home Assistant rings it at a level from 1 to 10 of its own,
 muted or not; the station shows no other volume and has its own back afterwards. Music pauses from
-the beginning until a second after the end. The command ends with the sound, or with the code 1 if
-there was none:
+the beginning until a second after the end, and for as long the ring strikes in gold, now on one
+side and now on the other. On a Mini 1 it is as bright as the bell is loud. The command ends with
+the sound, or with the code 1 if there was none:
 
 ```yaml
 shell_command:
@@ -389,6 +390,7 @@ Home Assistant's.
 | «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «удали напоминание позвонить маме», «отмени напоминание на завтра» | the satellite's own | the same |
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
+| «включи лава-лампу», «сделай свечу темнее», «режим ночник», «выключи лава-лампу» | the satellite's own light [on the ring](#lava-lamp-candle-and-night-light), if it has a player for music | the same with `--lights`, and there «погаси экран», «включи экран» |
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
 | «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
@@ -528,6 +530,7 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
 | thinks | `alice_thinking`; a Mini 3 Pro is dark before that | the same at once | dark for 1 s, then `alice_thinking` | the time |
 | speaks | `alice_speaking`; a Mini 3 Pro as bright as her voice is loud | `alice_speaking` | `alice_speaking` | the time |
 | rings | `timer`, green | dark | `ringing` | `ringing` |
+| rings for somebody at the door | gold, by turns on one side and on the other: a light of this program | the same | the time | the time |
 
 - After her answer the display of a Mini 3 is dark for 0.54 s, too, before the time comes back; a
   countdown is there at once. So it is on both when a countdown is cancelled or paused.
@@ -575,6 +578,55 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
   the time on the display. It needs `led.show`, `display.show` and the standing permission.
 - Not measured: how long the ring of a Mini 3 Pro stays dark before she thinks, which needs a
   voice, and what it does with a weather file that ends before she does (here it begins again).
+
+### Lava lamp, candle and night light
+
+Stock Alice has such [light modes](https://alice.yandex.ru/support/ru/station/skills/light-modes) on
+a Mini 3 Pro, but not on a Mini 3 or a Mini 1. «Вега» draws her own on the rings of all three: with
+`--lights` on a Mini 3 and a Mini 3 Pro, and on a Mini 1 with the player that
+[`--radio`, `--music`](#radio-and-the-homes-own-music) or `--shows` bring.
+
+| Say | What happens |
+|---|---|
+| «включи лава-лампу» | clouds of close colours flow through each other, and all of them wander from coral and gold to teal and blue and back |
+| «включи свечу», «зажги свечу», «режим свеча» | the lamps in that room, if they can look like a candle; if there are none, or none answers, a warm flame on the ring that leans, wavers and flutters. «… на колонке» is always the ring |
+| «режим ночник», «включи ночник на колонке» | an even, dim, cool white |
+| «сделай свечу ярче», «лава-лампу потемнее», «сделай ночник на колонке синим», «включи красную лава-лампу» | it goes on in that way; if it was off it begins so |
+| «включи лава-лампу на полчаса» | it ends by itself |
+| «выключи лава-лампу», «выключи режим свеча», «погаси колонку», «хватит» | it goes out softly |
+| «погаси экран», «выключи часы», and «включи экран», «покажи часы» | a Mini 3 and a Mini 3 Pro do not show the time, or do again |
+
+With «в спальне» all of this is for the station there.
+
+- **Only what names a mode or the station is meant.** «Включи ночник» and «включи свечи» stay Home
+  Assistant's, whatever is on here, for a lamp may be called so.
+- **A mode is the background.** Everything that is described [above](#what-a-mini-3-and-a-mini-3-pro-show)
+  is drawn over it as before: what she does, timers, the light of music, a new volume and all that
+  Alice draws. Then it comes back softly, within 1.5 s.
+  «Хватит» ends what rings, a game or her own music first, and only then a mode; «стоп» is for what
+  Alice plays. Nothing begins by itself, at night or after a restart of the satellite.
+- **The colours** are those that the home's lamps know. They are mixed in
+  [OKLCH](https://bottosson.github.io/posts/oklab/), so nothing between two of them is grey, and none
+  is purple, which is Alice's, unless somebody asks for that. There are eight steps of brightness,
+  each a fifth more to the eye; the lava lamp and the candle have only the upper five, for to move
+  softly takes enough levels. No lamp is ever quite dark: beside a dim light a change between 0 and
+  1 would be seen.
+- **It is drawn once**, when somebody asks for it and each time a bit differently: ten minutes of a
+  lava lamp, two of a candle, which begin again without a seam. The station's own program goes from
+  each frame to the next, 25 times a second and on a Mini 1 20 times. That took 0.4 to 0.7 % of one
+  core of a Mini 3 and a Mini 3 Pro.
+- **A dark display** still shows what is drawn there: the temperature, a new volume, what rings.
+  Quasar writes every new minute, which is seen for some milliseconds. Stock Alice has a «выключи
+  часы» of her own, of which this program knows nothing.
+- **It never outlives the satellite.** When the connection ends the ring goes dark and the time is
+  back; if the network fails silently, 15 s after the host's last word and on a Mini 1 after up to
+  120 s. With a new connection the mode is there again.
+- On a Mini 1 nobody can read what the ring shows. After a new volume the mode waits for 2 s; if
+  Quasar draws there without a reason that this program knows, that is drawn over within 0.05 s. So a
+  mode hides the red light of switched off microphones for as long as it is on.
+- Not there: «выключи лава-лампу через час», and «выключи всё» does not end a mode.
+- On a Mini 3 and a Mini 3 Pro all of this was on the ring and on the display as it was drawn. How
+  the colours look there nobody has seen yet.
 
 ### Radio and the home's own music
 

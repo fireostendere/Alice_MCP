@@ -128,6 +128,8 @@ class Display:
         self.shown: list[Any] = []  # and the picture of every answer.
         self.hers: list[float] = []  # For how long Alice's own light is in cyan.
         self.new: Any = None  # What has been set since the last one.
+        self.light: list[bytes] = []  # The frames of a mode,
+        self.blind = False  # and whether the display is dark.
         self.over = threading.Event()
 
     def wish(self, effect: str, item: str, seconds: float) -> None:
@@ -144,6 +146,12 @@ class Display:
 
     def news(self) -> Any:
         return self.new
+
+    def shine(self, ms: int = 0, frames: Iterable[bytes] = ()) -> None:
+        self.light = list(frames)
+
+    def blank(self, on: bool) -> None:
+        self.blind = on
 
     def run(self) -> None:
         assert self.over.wait(60)
@@ -206,6 +214,11 @@ class Room:
         self.mind: list[str] = []  # to that of thinking,
         self.bell: list[str] = []  # and to that of a timer.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
+        self.glows: list[bytes] = []  # In which colours a Mini 1 shows what it plays.
+        self.player = b"player"
+
+    def glow(self, colours: bytes) -> None:
+        self.glows.append(colours)
 
     def keep(self) -> None:
         self.kept += 1
@@ -1579,6 +1592,41 @@ def test_the_doorbell_rings_at_its_own_volume_without_a_hub(
     assert not room.played
 
 
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_the_doorbell_has_its_own_light_until_the_last_visitor_was_heard(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    lights = device.lights
+    assert isinstance(lights, Display)
+    device.signs, room.lasts = {"door": CHIME}, 0.3
+    lights.did.clear()
+    again = Hub(device.server_address[1])
+    for bell in hub, again:
+        bell.send("doorbell", {"level": 5})
+        assert bell.read()[0] == "played"
+        time.sleep(sat.DOOR_S / 2)
+        assert "door off" not in lights.did
+    assert soon(lambda: "door off" in lights.did)
+    assert lights.did[0] == "door on"  # Before the sound has begun.
+    assert [wish for wish in lights.did if "door" in wish] == ["door on", "door on", "door off"]
+    again.close()
+
+
+@pytest.mark.parametrize("model, golden", [("station-mini", True), ("station-mini3", False)])
+def test_the_doorbell_is_golden_on_a_mini_1_and_elsewhere_as_her_voice(
+    device: sat.Satellite, room: Room, hub: Hub, model: str, golden: bool,
+) -> None:
+    device.signs, device.model, room.lasts = {"door": CHIME}, model, 0.5
+    hub.send("doorbell", {"level": 5})
+    assert hub.read()[0] == "played"
+    assert soon(lambda: device.door is None)
+    assert ("on" in room.mouth) is not golden and len(room.glows) == 2 * golden
+    if golden:
+        gold, dark = room.glows
+        blue, green, red = gold[:3]
+        assert gold == bytes([blue, green, red]) * 6 and blue < green < red == 255 and dark == b""
+
+
 @pytest.mark.parametrize("ducks", [False, True])
 def test_music_pauses_for_the_doorbell_and_a_second_longer(
     device: sat.Satellite, room: Room, hub: Hub, ducks: bool,
@@ -1680,6 +1728,121 @@ def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
     room.speaks(2)
     room.shows("on", speaking=True)  # The rest is not made yet,
     room.shows("again", speaking=True)  # and the hub, whose voice has failed, never says so.
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_a_mode_of_the_ring_is_on_until_somebody_ends_it(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    lights, sounds = device.lights, 0
+    assert isinstance(lights, Display) and device.modes is not None
+    device.signs = SIGNS
+    listening(room, hub)
+    for words, sound, lit in (
+            ("Включи лава-лампу.", "on", True), ("Сделай лава-лампу синей.", "on", True),
+            ("Хватит!", "off", False), ("Режим ночник.", "on", True),
+            ("Погаси колонку.", "off", False), ("Включи свечу на колонке.", "on", True)):
+        assert device.do(device.hub, words)
+        sounds += 1
+        room.speaks(sounds)
+        assert room.played[-1] == SIGNS[sound] and bool(lights.light) is lit, words
+    for words, blind in ("Погаси экран.", True), ("Включи часы на экране.", False):
+        assert device.do(device.hub, words)
+        sounds += 1
+        room.speaks(sounds)
+        assert lights.blind is blind and lights.light
+    # These are a lamp's, or another program's, whatever is on here.
+    for words in "Включи ночник", "Выключи ночник", "Включи свечи", "Включи свет в режиме свеча":
+        assert device.own(words) is None
+    assert device.do(device.hub, "Включи свечу на полчаса")  # One wish, and not two of them.
+    room.speaks(sounds + 1)
+    assert len(room.played[-1][1]) == len("Включаю на тридцать минут.") * 320
+    assert device.modes.ends is not None and device.modes.ends.interval == 1800
+    assert room.orders == [] and device.modes.on == "candle"
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_enough_ends_what_sounds_before_it_ends_a_mode(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    assert device.modes is not None
+    work = device.own("включи лава-лампу")
+    assert work is not None
+    work()
+    plays = SimpleNamespace(means=lambda order: True, wish=lambda said: None)
+    for music_of_ours, words, does in (
+            (plays, "хватит", device.obey), (None, "ну хватит", device.attune),
+            (None, "стоп", device.obey)):  # That is for what Alice plays.
+        device.music = music_of_ours  # type: ignore[assignment]
+        assert device.own(words).func == does, words  # type: ignore[union-attr]
+    assert device.do(device.hub, "Поставь таймер на одну секунду")
+    assert soon(lambda: device.alarms.ringing)
+    assert device.do(device.hub, "Хватит")
+    assert soon(lambda: not device.alarms.ringing) and device.modes.on
+    device.modes.end()
+    device.alarms.hushed = -math.inf
+    assert device.own("хватит").func == device.obey  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_a_mode_that_cannot_be_shown_is_not_confirmed(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    def refuses(ms: int, frames: Any) -> None:
+        raise SafetyError("synthetic")
+
+    assert device.modes is not None
+    monkeypatch.setattr(device.modes, "shine", refuses)
+    work = device.own("включи свечу на колонке")
+    assert work is not None
+    work()
+    room.speaks(1)
+    assert len(room.played[-1][1]) == len("Не получилось.") * 320 and not device.modes.on
+    monkeypatch.undo()
+    work()
+    room.speaks(2)  # Without a sound for that she says it.
+    assert len(room.played[-1][1]) == len("Включаю.") * 320 and device.modes.on == "candle"
+
+
+def test_a_mini_1_has_modes_if_its_music_has_a_player_and_no_display(
+    device: sat.Satellite, room: Room, tmp_path: Path,
+) -> None:
+    assert device.modes is None and device.own("погаси экран") is None  # There are no lights.
+    state = tmp_path / "other"
+    state.mkdir()
+    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(
+        id="kitchen", model="station-mini"))
+    for library in None, music.Library(None, None):
+        other = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
+                              "kitchen", b"client", room, room.detector, room.named,
+                              room.recognized, room.quick, voice, (CHIME[0], bytes(CHIME[1])),
+                              state, "http://hub/webhook", library=library)
+        other.server_close()
+        assert (other.modes is None) is (library is None)
+    assert other.modes is not None and other.music is not None
+    assert (other.modes.leds, other.modes.green) == (6, sat.modes.GREEN)
+    assert other.modes.shine == other.music.voice.shine
+    assert other.own("погаси экран") is None and other.own("включи лава-лампу") is not None
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+@pytest.mark.parametrize("said, answer, lit", [
+    ("Включи режим свеча.", "Отсутствует лампа", True),
+    ("Зажги свечу.", "Лампа не отвечает", True), ("Включи свет.", "Лампа не отвечает", False),
+    ("Включи свечу.", "Выполнено", False)])
+def test_the_ring_is_the_candle_where_no_lamp_is(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, answer: str, lit: bool,
+) -> None:
+    device.signs = SIGNS
+    listening(room, hub)
+    hub.send("transcript", {"text": said})  # Not known here: it may be for a lamp.
+    hub.send("synthesize", {"text": answer, "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    assert hub.read()[0] == "played"
+    room.speaks(1)
+    assert device.modes is not None and bool(device.modes.on) is lit
+    assert (room.played[0] == SIGNS["on"]) is (lit or answer == "Выполнено")
 
 
 @pytest.mark.parametrize("device", [Display], indirect=True)
@@ -2256,6 +2419,23 @@ def test_another_station_does_there_what_it_is_told_from_here(
     work()
     assert len(other.alarms.due) == 1 and not device.alarms.due
     assert device.own("включи свет в спальне") is None  # The hub knows which one that is.
+
+
+def test_a_mode_of_another_room_is_asked_for_and_ended_from_here(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
+) -> None:
+    other, there = bedroom
+    device.signs, ring = SIGNS, list[tuple[Any, ...]]()
+    other.modes = sat.modes.Modes(lambda *light: ring.append(light), None, 6)
+    for at, (words, sound) in enumerate((
+            ("Включи лава-лампу в спальне", "on"), ("Сделай лава-лампу в спальне темнее", "on"),
+            ("Погаси колонку в спальне", "off"))):
+        work = device.own(words)
+        assert work is not None
+        work()
+        room.speaks(at + 1)  # It is confirmed here.
+        assert room.played[-1] == SIGNS[sound] and len(ring) == at + 1
+    assert ring[-1] == () and there.played == []
 
 
 def known_by(device: sat.Satellite, folder: Path) -> list[bytes]:

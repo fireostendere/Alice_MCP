@@ -32,7 +32,7 @@ from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp.core import Controller, SafetyError, Station, _ssh
 
-LIGHTS_SHA256 = "7d829fe4b81b6f5fc0800f55a938009f8449c669ae15d01495889d700a1e20bf"
+LIGHTS_SHA256 = "d080df65600bd3edc317751fb2ce2d5b254e6f99983874135413c7f813fbade4"
 PATTERNS = "/system/vendor/quasar/ledpatterns"
 CACHE = "/data/quasar/data/animations_cache"  # What Quasar has once shown from Yandex's server.
 RING, BUTTON, CLOCK = range(3)
@@ -46,6 +46,7 @@ NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
     "DEGREE", "DH", "DL", "DM"]
 # What she does, the most important first, with what the display shows meanwhile.
 LISTENS, SPEAKS, THINKS, RINGS = "alice_listening", "alice_speaking", "alice_thinking", "timer"
+DOOR = "door"  # Somebody rings there: stock Alice has no light for that.
 OUT = "alice_listening_out"  # Nobody has said anything.
 HERS = "alice"  # What Alice draws by herself meanwhile, but in cyan.
 # What becomes of the home's own music (music.py), told once and for so long at most.
@@ -53,10 +54,10 @@ SIGNS = {"pause": "player_pause", "resume": "player_continue", "next": "player_n
          "previous": "player_previous_track"}
 SIGN_S = 2.5
 HIDDEN_MS = 4000  # Alice answers to a press of the button, too, though she has nothing to play.
-EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: "", HERS: "",
-           **{sign: sign for sign in SIGNS.values()}}
+EFFECTS = {LISTENS: LISTENS, DOOR: "", SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", OUT: "",
+           HERS: "", **{sign: sign for sign in SIGNS.values()}}
 # Numbers of animations: those with a meaning for the station's program, the effects and the skies.
-VOICE, PASSED, FIRST, SKIES, MUSIC, DRAWING = 1, 2, 3, 13, 30, 31
+VOICE, PASSED, FIRST, SKIES, MUSIC, DRAWING, MODE = 1, 2, 3, 14, 30, 31, 32
 LATER = 1 << 24  # Then a scene begins in a moment, unless another one comes.
 NEVER = 0xffff
 ALIVE_S = 2.0  # As in satellite.py.
@@ -103,6 +104,9 @@ QUIET, NORMAL = 3000, 10000  # Samples: between them a syllable is soft.
 # there, how much of each the next LED on either side has, and for how long it has one colour.
 PLACES = ((0, 5, 11), (2, 6, 12), (4, 10, 14))
 STAYS, WANDERS, SHARE, COLOURED = 5000, 3500, (0.05, 0.55), 10000
+
+# Of the doorbell: how much blue, green and red, how often it strikes twice, and when again.
+GOLD, STRIKES, SECOND = (0.05, 0.5, 1.0), 1600, 400
 
 # In the hub's words or in Alice's: «Сейчас 4 градуса тепла», «Сегодня в Белграде от +1 до +6».
 WEATHER = re.compile(
@@ -235,6 +239,23 @@ def wandering(leds: int = 16, orange: float = 0.75) -> Animation:
     return 0, frames
 
 
+def welcome(leds: int) -> Animation:
+    """The light of the doorbell: it strikes on one side and on the other, each time bright at once
+    and fading like the sound of a bell."""
+    frames = []
+    for ms in range(0, STRIKES, STEP):
+        levels = bytearray()
+        for led in range(leds):
+            light = 0.0
+            for begins, side in (0, 0.25), (SECOND, 0.75):
+                since = (ms - begins) % STRIKES
+                near = (1 + math.cos(2 * math.pi * ((led + 0.5) / leds - side))) / 2
+                light += near * min((since + STEP) / 100, 1) * math.exp(-since / 330)
+            levels += bytes(round(255 * min(light, 1) * part) for part in GOLD)
+        frames.append((STEP, bytes(levels)))
+    return 0, frames
+
+
 def weather(answer: str) -> Picture | None:
     """The temperature in an answer about the weather, of a whole day the highest. A whole week is
     only told."""
@@ -283,6 +304,8 @@ class Lights:
         self.scene, self.marks = "", [0.0, 0.0]  # What the station was told last.
         self.sky, self.drawn = 0, False  # What belongs to the next answer.
         self.pressed = False  # The next sign is because of the button.
+        # What the ring shows while nothing else does, and whether the display is dark then.
+        self.light, self.blind = _packed(MODE, RING, (0, [])), False
 
     def wish(self, effect: str, item: str, seconds: float) -> None:
         """As satellite.Wishes has it."""
@@ -291,6 +314,18 @@ class Lights:
     def sign(self, order: str) -> None:
         """The home's own music has done this, or the station's button was «pressed» for it."""
         self.tasks.put(partial(self._sign, order))
+
+    def shine(self, ms: int = 0, frames: Iterable[bytes] = ()) -> None:
+        """While the ring would be dark it shows these over and over (modes.py), or none."""
+        self._permitted()
+        self.light = _packed(MODE, RING, (0, [(ms, levels) for levels in frames]))
+        self.tasks.put(lambda: self._learn(self.light))
+
+    def blank(self, on: bool) -> None:
+        """The display is dark while nothing is drawn there."""
+        self._permitted()
+        self.blind = on
+        self.tasks.put(lambda: self._send(b"N", self.blind))
 
     def speaks(self, rate: int, pieces: Iterable[bytes],
                picture: Picture | None) -> Iterable[bytes]:
@@ -402,12 +437,16 @@ class Lights:
     def _learn(self, animation: bytes) -> None:
         self._send(b"A", len(animation), animation)
 
-    def _open(self) -> None:
+    def _permitted(self) -> Station:
         station = self.controller.station(self.station_id)
         for action in ("led.show", "display.show"):
             controls._check_permission(self.controller, station, action)
         if not station.preauthorize_all_actions:
             raise SafetyError("Station has no standing authorization; nothing was shown")
+        return station
+
+    def _open(self) -> None:
+        station = self._permitted()
         self.stock = self.stock or self._stock(station)
         clock, outputs = MODELS[station.model]
         self.process = process = voice_player.loaded(
@@ -419,8 +458,9 @@ class Lights:
             told = process.stdout.readline(256).strip()
         if told != b"ready":
             raise voice_player.refused("The light", told.decode("utf-8", "replace"))
-        for animation in self.stock:
+        for animation in (*self.stock, self.light):
             self._learn(animation)
+        self._send(b"N", self.blind)
         self.scene, self.marks = "", [0.0, 0.0]
 
     def _close(self) -> None:
@@ -440,6 +480,8 @@ class Lights:
             for output, (_, folder, leds) in enumerate(outputs):
                 if effect == HERS:  # Dark until she does.
                     stock.append(_packed(number, output, (0, [(1000, bytes(3 * leds))])))
+                elif effect == DOOR:
+                    stock.append(_packed(number, output, welcome(leds)))
                 elif (text := found.get(f"{folder}/{effect}.led")) is not None:
                     animation = rendered(text.decode(), leds, effect != RINGS)
                     if effect == THINKS and self.pro and output == RING:

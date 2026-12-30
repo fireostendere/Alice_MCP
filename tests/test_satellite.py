@@ -1326,6 +1326,28 @@ def test_the_nearest_station_answers_even_if_only_a_farther_one_is_sure(
     assert device.known is answers  # In the last case the other one listens already.
 
 
+@pytest.mark.parametrize(("text", "ago", "wakes"), [
+    ("Меня зовут Вега.", 0.0, False), ("Меня зовут Вега.", 5.0, True),
+    ("Полвека назад.", 0.0, True)])
+def test_another_station_that_says_her_name_calls_nobody(
+    device: sat.Satellite, monkeypatch: Any, text: str, ago: float, wakes: bool,
+) -> None:
+    device.script = sat._words(text)
+    device.fall_silent()  # Just now: the name may have been the last word.
+    device.ceased -= ago
+    assert device.says_it is not wakes
+    other = SimpleNamespace(says_it=device.says_it)
+    monkeypatch.setitem(device.home, "hall", other)
+    device.script = {"вега"}  # What she says herself is not in her microphone.
+    device.recent += tone(2200, 1000)
+    device.fed = len(device.recent)
+    device.proposed.append(sat.SECOND * 2)
+    device.seen.append(("", Future()))
+    device.seen[-1][1].set_result(1.0)
+    device.answered()
+    assert device.known is wakes
+
+
 @pytest.mark.parametrize("sounds", ["", "an answer", "a ring"])
 def test_whoever_calls_a_station_that_sounds_means_that_one(
     device: sat.Satellite, monkeypatch: Any, sounds: str,

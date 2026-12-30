@@ -88,10 +88,15 @@ def plain(said: str) -> str:
         return _JOKES[words]
     if asks := _REMINDS.match(words):
         return words[asks.end():]
-    if frame := _FRAME.fullmatch(words):
-        for order, forms in _VERBS:
-            if forms.fullmatch(frame["verb"]) and not (frame["own"] and order in THEIRS):
-                return f"{order} {frame['rest']}".strip()
+    frame = _FRAME.fullmatch(words)
+    verb, _, rest = words.partition(" ")  # «Выключить свет» is an order, too.
+    own = frame and frame["own"]
+    if frame:
+        verb, rest = frame["verb"], frame["rest"]
+    for order, forms in _VERBS:
+        if (frame or verb.endswith(("ть", "ти", "чь"))) and forms.fullmatch(verb) and not (
+                own and order in THEIRS):
+            return f"{order} {rest}".strip()
     lead = _CALLS.match(words)
     return words[lead.end():] if lead and lead.end() else said
 

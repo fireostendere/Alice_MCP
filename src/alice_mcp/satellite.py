@@ -156,6 +156,7 @@ ENCORE = re.compile(
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
     r"(?: (?:пожалуйста|еще раз|ответ|последнее|тебя|что (?:ты )?(?:сказала|говорила)))*")
 TOLD_S = 600.0
+SAID_S = 1.5  # So long after her own voice its last word may still be on its way to a model.
 FOLLOWS_S = 90.0  # So long «а завтра?» goes on from the last phrase.
 ALL_OFF = re.compile(r"(?:выключи|отключи|погаси|выруби) все")  # Our own music, too.
 # The timer that ends the music is that of the station's own Alice.
@@ -530,7 +531,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.answer = Answer(0, self.hush)
         self.speech: queue.SimpleQueue[Answer] = queue.SimpleQueue()
         self.talking = threading.Event()  # From the first sound of an answer to its last.
-        self.script: set[str] = set()  # The words that she says herself.
+        self.script: set[str] = set()  # The words that she says herself, and when that was over.
+        self.ceased = -math.inf
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
         self.holding = threading.RLock()
         self.held: float | None = None  # Since when the music is softer or pauses for her.
@@ -911,6 +913,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 answer.over.set_result(spoken)
 
     def fall_silent(self) -> None:
+        self.ceased = time.monotonic()
         self.talking.clear()
         self.mouth.put("off")
         self.mind.put("off")  # A failed answer never sounded.
@@ -2074,11 +2077,19 @@ class Satellite(socketserver.ThreadingTCPServer):
                    for station, (then, louder) in list(self.calls.items())
                    if station != self.station_id)
 
+    @property
+    def says_it(self) -> bool:
+        """Whether she says her own name here, or has just done so."""
+        return (self.talking.is_set() or time.monotonic() - self.ceased < SAID_S) and any(
+            word.startswith("вег") for word in self.script)
+
     def farther(self) -> bool:
-        """Of all stations that hear one call only the nearest answers, as stock Alice's do."""
+        """Of all stations that hear one call only the nearest answers, as stock Alice's do. And
+        one that says «я Вега» in the next room calls nobody."""
         at, loud = self.calls[self.station_id]
         if not any(abs(then - at) < ONCE_S and louder > loud
-                   for then, louder in list(self.calls.values())):
+                   for then, louder in list(self.calls.values())) and not any(
+                each.says_it for each in self.home.values() if each is not self):
             return False
         self.forget()
         self.light.put("off")

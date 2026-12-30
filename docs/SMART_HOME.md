@@ -609,6 +609,7 @@ a Mini 3 Pro, but not on a Mini 3 or a Mini 1. «Вега» draws her own on the
 | «включи лава-лампу» | clouds of close colours flow through each other, and all of them wander from coral and gold to teal and blue and back |
 | «включи свечу», «зажги свечу», «режим свеча» | the lamps in that room, if they can look like a candle; if there are none, or none answers, a warm flame on the ring that leans, wavers and flutters. «… на колонке» is always the ring |
 | «режим ночник», «включи ночник на колонке» | an even, dim, cool white |
+| «включи гирлянду», «включи новогоднюю подсветку» | red, gold, green and blue lamps that glow up and fade, if nothing at home has that name |
 | «сделай свечу ярче», «лава-лампу потемнее», «сделай ночник на колонке синим», «включи красную лава-лампу» | it goes on in that way; if it was off it begins so |
 | «включи лава-лампу на полчаса» | it ends by itself |
 | «выключи лава-лампу», «выключи режим свеча», «погаси колонку», «хватит» | it goes out softly |

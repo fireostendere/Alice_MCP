@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from alice_mcp import modes
-from alice_mcp.modes import CANDLE, COLOURS, LAVA, NIGHT, SCREEN, Wish
+from alice_mcp.modes import CANDLE, COLOURS, LAVA, NIGHT, SCREEN, STRING, Wish
 
 BLUE, WARM = COLOURS["синий"], COLOURS["теплый"]
 
@@ -30,6 +30,11 @@ BLUE, WARM = COLOURS["синий"], COLOURS["теплый"]
         "режим ночник", "включи режим ночник", "включи режим ночника", "включи ночник на колонке",
         "включи на колонке ночник", "включи ночник на этой колонке", "ночник на станции",
         "включи ночник на станции")),
+    *((said, Wish("on", STRING)) for said in (
+        "включи гирлянду", "зажги гирлянду", "режим гирлянда", "включи новогоднюю гирлянду",
+        "включи новогоднюю подсветку", "зажги праздничные огни", "включи гирлянду на колонке")),
+    ("включи синюю гирлянду на час", Wish("on", STRING, BLUE, seconds=3600)),
+    ("выключи гирлянду", Wish("off", STRING)),
     ("включи лава лампу на полчаса", Wish("on", LAVA, seconds=1800)),
     ("включи на полчаса лава лампу", Wish("on", LAVA, seconds=1800)),
     ("включи свечу на полтора часа", Wish("on", CANDLE, seconds=5400)),
@@ -189,7 +194,8 @@ def test_a_mode_is_on_until_somebody_ends_it() -> None:
 
 def test_a_lamp_is_the_candle_unless_the_ring_is_one_already() -> None:
     ring = Ring()
-    for said in "включи свечу", "режим свеча", "сделай свечу ярче", "зажги свечу на час":
+    for said in ("включи свечу", "режим свеча", "сделай свечу ярче", "зажги свечу на час",
+                 "включи гирлянду", "включи новогоднюю подсветку"):
         assert ring.modes.wish(said) is None and ring.modes.wish(said, lamps=False), said
     assert ring.modes.wish("режим ночник") and ring.modes.wish("включи лава лампу")
     assert (work := ring.modes.wish("включи свечу на колонке")) and work() == "on"
@@ -215,7 +221,8 @@ def test_what_a_change_says_nothing_about_stays() -> None:
 
 
 def test_it_gets_darker_but_never_dark() -> None:
-    for mode, words in (LAVA, "лава лампу"), (CANDLE, "свечу"), (NIGHT, "ночник на колонке"):
+    for mode, words in ((LAVA, "лава лампу"), (CANDLE, "свечу"), (NIGHT, "ночник на колонке"),
+                        (STRING, "гирлянду")):
         ring, steps = Ring(), 0
         while ring.hears(f"сделай {words} темнее") == "on":
             steps += 1
@@ -298,6 +305,17 @@ def test_a_candle_flickers_and_never_blinks(leds: int, green: float, seed: int) 
             assert red > 45 and 0.18 < middle / red < 0.55 and blue < 0.12 * red
 
 
+@pytest.mark.parametrize("leds", [6, 16])
+def test_a_string_of_lights_glows_and_never_blinks(leds: int) -> None:
+    ms, frames = modes.drawn(STRING, None, 6, leds, 1, 7)
+    for before, after in zip(frames, [*frames[1:], frames[0]], strict=True):  # And has no seam.
+        assert max(abs(a - b) for a, b in zip(before, after, strict=True)) <= 12
+    for led in range(leds):  # Each lamp has all four colours: blue, green, red and both of these.
+        most = {max(range(3), key=frame[led * 3:led * 3 + 3].__getitem__) for frame in frames}
+        gold = [frame for frame in frames if frame[led * 3 + 1] > 90 < frame[led * 3 + 2]]
+        assert ms == 100 and most == {0, 1, 2} and gold
+
+
 def test_a_night_light_is_even_and_calm() -> None:
     for leds in 6, 16:
         _, (frame,) = modes.drawn(NIGHT, None, 2, leds, 1, 1)
@@ -308,7 +326,7 @@ def test_a_night_light_is_even_and_calm() -> None:
 def test_every_colour_that_the_home_knows_looks_like_itself() -> None:
     assert COLOURS.keys() == set(modes.router.COLOURS.values())
     for name, first in {"красный": 2, "зеленый": 1, "синий": 0}.items():
-        for mode in LAVA, CANDLE, NIGHT:
+        for mode in LAVA, CANDLE, NIGHT, STRING:
             for frame in modes.drawn(mode, COLOURS[name], 6, 6, 1, 1)[1][::50]:
                 rest = [level for at, level in enumerate(frame[:3]) if at != first]
                 assert frame[first] > 1.5 * max(rest)

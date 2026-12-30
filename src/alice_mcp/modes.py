@@ -1,4 +1,5 @@
-"""The light modes of a station's ring, as stock Alice has them: lava lamp, candle, night light.
+"""The light modes of a station's ring: lava lamp, candle and night light, as stock Alice has them,
+and a string of lights.
 
 «Включи лава-лампу», «сделай свечу темнее», «режим ночник на час» (docs/SMART_HOME.md). What the
 ring shows is drawn here once, for minutes, and the station's own programs go from one of these
@@ -18,13 +19,14 @@ from typing import NamedTuple
 
 from alice_mcp import moments, router, signs
 
-LAVA, CANDLE, NIGHT, SCREEN = "lava", "candle", "night", "screen"
+LAVA, CANDLE, NIGHT, STRING, SCREEN = "lava", "candle", "night", "string", "screen"
 # How bright the brightest lamp gets, each step a fifth more to the eye, and which step a mode has
 # at first and at least: what moves needs enough levels to do so softly.
 BRIGHT = (0.02, 0.035, 0.06, 0.1, 0.18, 0.32, 0.56, 1.0)
-USUAL, LEAST = {LAVA: 6, CANDLE: 6, NIGHT: 2}, {LAVA: 3, CANDLE: 3, NIGHT: 0}
+USUAL = {LAVA: 6, CANDLE: 6, NIGHT: 2, STRING: 6}
+LEAST = {LAVA: 3, CANDLE: 3, NIGHT: 0, STRING: 3}
 # Milliseconds from one frame to the next, and how many there are before it begins anew.
-FRAMES = {LAVA: (500, 1200), CANDLE: (80, 1500), NIGHT: (1000, 1)}
+FRAMES = {LAVA: (500, 1200), CANDLE: (80, 1500), NIGHT: (1000, 1), STRING: (100, 1200)}
 GREEN = 0.77  # The green lamps of a Mini 1 are stronger: so much of them looks like all elsewhere.
 Colour = tuple[float, float]  # Hue in degrees and chroma, both of OKLCH.
 Light = tuple[float, float, float]  # Red, green and blue, 1 at most.
@@ -52,7 +54,9 @@ _NAMED = re.compile(
     r"(?P<mode>(?:в |на )?(?:режим[еа]?|цвет) )?"
     r"(?:(?P<lava>(?:ла[вмб][ауы]|lava) ?(?:ла(?:мп[ауые]|пу)?|lampa?)|лавов\w\w ламп[ауые])"
     r"|(?P<candle>(?P<one>свеч[ау]|свечк[ау])|свечи|свечой|свечки)"
-    r"|(?P<night>ночник(?:а|ом|у)?))(?P<to> на)?")
+    r"|(?P<night>ночник(?:а|ом|у)?)"
+    r"|(?P<string>(?:(?:новогод|празднич|елоч)\w+ )?(?P<some>гирлянд(?:а|у|ы|ой))"
+    r"|(?:новогод|празднич|елоч)\w+ (?:подсветк[ауи]|огоньки|огни)))(?P<to> на)?")
 _ANY = re.compile(r"(?:погаси(?:ть)?|потуши(?:ть)?|гаси|туши) (?:колонку|станцию)")
 _THERE = re.compile(rf"{_OFF} (?:подсветку|свет)")
 _SCREEN = re.compile(rf"(?:(?P<off>{_OFF})|{_ON}|покажи|верни) (?:экран|дисплей|часы"
@@ -85,9 +89,9 @@ def asked(said: str) -> Wish | None:
         return Wish(signs.OFF if screen["off"] else signs.ON, SCREEN)
     found = _NAMED.fullmatch(said)
     if found is None or found["to"] and not dye or not (
-            found["mode"] or here or found["lava"] or found["one"]):
+            found["mode"] or here or found["lava"] or found["one"] or found["string"]):
         return None
-    what = next(mode for mode in (LAVA, CANDLE, NIGHT) if found[mode])
+    what = next(mode for mode in (LAVA, CANDLE, NIGHT, STRING) if found[mode])
     if found["off"]:
         return Wish(signs.OFF, what) if plain else None
     if not (found["on"] or found["mode"] or here or dye or step):
@@ -184,7 +188,29 @@ def night(leds: int, colour: Colour | None, chance: random.Random) -> list[list[
     return [[(red / most, green / most, blue / most)] * leds]
 
 
-DRAWS = {LAVA: lava, CANDLE: candle, NIGHT: night}
+def string(leds: int, colour: Colour | None, chance: random.Random) -> list[list[Light]]:
+    """Red, gold, green and blue lamps between dark ones. Each glows up and fades in a time of its
+    own, and then has the next colour."""
+    dyes = [colour] if colour else [COLOURS[each] for each in ("красный", "желтый", "зеленый",
+                                                               "синий")]
+    each, count = FRAMES[STRING]
+    lamps = []
+    for led in range(leds):
+        turns = len(dyes) * max(1, round(each * count / 1000 / len(dyes) / chance.uniform(4, 6.5)))
+        lamps.append((turns, chance.random(), led))
+    frames = []
+    for at in (number / count for number in range(count)):
+        frame = []
+        for turns, begin, led in lamps:
+            there = turns * at + begin
+            red, green, blue = _light(dyes[(int(there) + led) % len(dyes)])
+            bright = (0.06 + 0.94 * math.sin(math.pi * (there % 1)) ** 2) / max(red, green, blue)
+            frame.append((bright * red, bright * green, bright * blue))
+        frames.append(frame)
+    return frames
+
+
+DRAWS = {LAVA: lava, CANDLE: candle, NIGHT: night, STRING: string}
 
 
 def drawn(mode: str, colour: Colour | None, step: int, leds: int, green: float,
@@ -223,7 +249,7 @@ class Modes:
             return partial(self.show, wish.do == signs.ON) if self.blank is not None and (
                 self.dark or wish.do == signs.OFF) else None
         if wish.do == signs.ON:
-            if lamps and wish.what == CANDLE != self.on and not _HERE.search(said):
+            if lamps and wish.what in {CANDLE, STRING} - {self.on} and not _HERE.search(said):
                 return None
             return partial(self.turn, wish)
         return self.end if self.on and wish.what in {"", self.on} else None

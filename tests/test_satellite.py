@@ -2554,6 +2554,12 @@ def test_a_mode_of_another_room_is_asked_for_and_ended_from_here(
         room.speaks(at + 1)  # It is confirmed here.
         assert room.played[-1] == SIGNS[sound] and len(ring) == at + 1
     assert ring[-1] == () and there.played == []
+    device.modes = sat.modes.Modes(lambda *light: ring.append(light), None, 6)
+    assert device.own("включи гирлянду") is None  # The home may have one.
+    work = device.own("включи гирлянду везде")
+    assert work is not None
+    work()
+    assert device.modes.on == other.modes.on == "string"
 
 
 def known_by(device: sat.Satellite, folder: Path) -> list[bytes]:

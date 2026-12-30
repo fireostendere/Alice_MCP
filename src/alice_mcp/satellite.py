@@ -1239,6 +1239,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         """What all stations are to do at once: play the same, or what each can do by itself."""
         if (left := rooms.everywhere(words)) is None:
             return None
+        if (wish := modes.asked(left)) is not None and wish.what == modes.STRING:
+            left += " на колонке"  # No lamp of the home is everywhere.
         others = [each for each in self.home.values() if each is not self]
         theirs = [each.music for each in others if each.music is not None]
         order = station_commands.understood(left)

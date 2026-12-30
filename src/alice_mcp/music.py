@@ -24,6 +24,7 @@ from alice_mcp import decoder, moments, radio, songs, voice_player
 from alice_mcp.core import SafetyError
 
 SOFTER = 20  # Decibels: as far as stock Alice turns down her own music.
+SILENT = 100
 PIECE = decoder.RATE // 5  # Bytes: a tenth of a second.
 AGAIN_S = 5.0  # After so long «назад» is the beginning of a song and not the one before it.
 # What breaks off begins anew after these pauses, and is given up after the last one, or if it has
@@ -252,6 +253,7 @@ class Music:
         self.behind: dict[str, int] = {}  # Who speaks now, and how much softer this is then.
         self.pressed = self.called = -math.inf
         self.until: float | None = None  # «Выключи музыку через час».
+        self.halted = False  # It waits for the doorbell, not for «продолжи».
 
     def wish(self, said: str) -> Callable[[], str] | None:
         """What to do about these words: it gives what she says then. None if that is not meant
@@ -356,7 +358,7 @@ class Music:
             if self.playing:
                 self.shows("pause")
             self._stop()
-            self.until = None
+            self.until, self.halted = None, False
 
     def resume(self) -> None:
         with self.lock:
@@ -385,6 +387,18 @@ class Music:
             now = max(self.behind.values(), default=0), bool(self.behind)
             if now != (self.voice.softer, self.voice.dark):
                 self.voice.soften(*now)
+
+    def halt(self, on: bool) -> None:
+        """While the doorbell rings a song waits, and what is broadcast is not heard."""
+        with self.lock:
+            self.soften(on, by=SILENT)
+            if on and self.playing and self.item.whole:
+                self._stop()
+                self.halted = True
+            elif not on and self.halted:
+                self.halted = False
+                if self.items and not self.playing:
+                    self._begin()
 
     def run(self) -> None:
         """What the station notes, and what is to be done in time."""

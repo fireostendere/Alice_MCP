@@ -197,6 +197,7 @@ CHIME_S = 150  # Longer than a ring; if that goes on, the light begins anew with
 LOST_S = 5.0  # The rest of an answer is late by then, or will never come.
 KNOWN_S = 10.0  # And a request that the hub has said nothing about has got lost.
 CALM_S = 0.6  # The music goes on so long after the ring went dark: a question may follow.
+DOOR_S = 1.0  # And so long after the doorbell.
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
@@ -238,10 +239,12 @@ class Answer:
 
     def __init__(self, rate: int, hush: threading.Event,
                  loud: Callable[[str, int], int] | None = None,
-                 picture: vl.Picture | None = None, *, sign: bool = False) -> None:
+                 picture: vl.Picture | None = None, *, sign: bool = False,
+                 ring: bool = False) -> None:
         self.rate, self.hush, self.room = rate, hush, rate * 2 * ANSWER_S
         self.sign = sign  # A sound instead of words, as loud as it is.
         self.loud = loud  # How loud the station shall be meanwhile, if not as for any answer.
+        self.ring = ring  # That loud even while something else sounds there.
         self.picture = picture  # What its display shows meanwhile.
         self.pieces: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         # Whether it was spoken, None if some of it may have been.
@@ -502,6 +505,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
         self.holding = threading.RLock()
         self.held: float | None = None  # Since when the music is softer or pauses for her.
+        self.door: object = None  # Whoever has rung last, until the music may go on,
+        self.halted = False  # and whether it pauses for that, and is not only softer.
         self.alarms = alarms.Alarms(state / f"{station_id}.json", self.ring, self.silence,
                              self.attentive, self.overheard, lambda: self.known or self.asking or (
                                  self.hub is not None and not self.free.is_set()),
@@ -595,6 +600,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.run(peer)
         elif kind == "run-satellite":
             self.run(peer)
+        elif kind == "doorbell":  # Rings for a muted hub, too, which has no connection.
+            self.visitor(peer, data["level"])
         elif peer is not self.hub:
             pass  # Only the connection that runs the satellite may use its station.
         elif kind == "pause-satellite":
@@ -705,7 +712,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         softer, as it is for that Alice herself, and so is this program's own."""
         while not self.closing.is_set():
             dark = self.unlit()
-            if dark < 0 or dark >= CALM_S:
+            if dark < 0 or dark >= CALM_S and self.door is None:
                 self.hold(dark < 0)
             if dark >= CALM_S:
                 self.low = lambda: False  # An announcement is no answer to it any more.
@@ -714,19 +721,24 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.hold(False)
 
     def hold(self, on: bool, *, ends: bool = False) -> None:
-        """It becomes softer, or pauses where her voice would be softer, too, and that Alice falls
-        silent. Then it is as it was before, unless it was told to end."""
+        """It becomes softer, or pauses where her voice would be softer, too, or for the doorbell,
+        and that Alice falls silent. Then it is as it was before, unless it was told to end."""
         with self.holding:
             held = self.held
             if on == (held is not None) or on and self.unlit() >= 0:  # It is Alice's turn by now.
                 return
             self.held = time.monotonic() if on else None
+            if on:
+                self.halted = self.door is not None
             try:
                 ducked = self.voice.duck(on)
-                if self.music is not None:
+                if self.music is not None and self.halted:
+                    self.music.halt(on)
+                elif self.music is not None:
                     self.music.soften(on, by=0 if ducked else music.SOFTER)
                 # What is paused of hers stays so if this program's own has taken its place.
-                if not (ducked or ends or self.music is not None and self.music.items):
+                if not (ducked and not self.halted or ends
+                        or self.music is not None and self.music.items):
                     station_commands.music(
                         self.controller, self.station_id, self.relay,
                         None if held is None else time.monotonic() - held + 0.5)
@@ -819,7 +831,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                     answer.rate, answer, answer.picture)
                 result = self.voice.play(
                     answer.rate, whispers.softly(pieces, answer.rate) if low else pieces,
-                    answer.hush, self.told, answer.loud or partial(loudness.answer, room))
+                    answer.hush, self.told, answer.loud or partial(loudness.answer, room),
+                    answer.ring)
                 self.log("spoke", **result)
                 if self.talking.is_set():
                     spoken = True if result["outcome"] == "applied" else None
@@ -1527,6 +1540,30 @@ class Satellite(socketserver.ThreadingTCPServer):
         answer.end()
         self.speech.put(answer)
 
+    def visitor(self, peer: _Connection, level: int) -> None:
+        """Somebody is at the door. That rings at this level of 1 to 10, whatever the station's own
+        volume is, and leaves that alone; music pauses until a second later. If it surely has not
+        sounded the connection ends."""
+        if type(level) is not int or not 1 <= level <= 10:
+            raise ValueError
+        rate, pcm = self.signs["door"]
+        answer = Answer(rate, self.hush, lambda model, _: loudness.SCALE[model][level * 2],
+                        sign=True, ring=True)
+        answer.add(pcm)
+        answer.end()
+        self.door = answer
+        self.mouth.put("on")  # The music does not wait for the first sound.
+        self.speech.put(answer)
+        rang = answer.over.result() is not False
+        if rang:
+            peer.send("played")
+            self.closing.wait(DOOR_S)
+        if self.door is answer:  # Else somebody has rung again.
+            self.door = None
+            self.stirred.set()
+        if not rang:
+            raise OSError
+
     def ask(self, text: str) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None
         if somebody called or silenced her meanwhile."""
@@ -2054,6 +2091,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="Two more such files, instead of «включаю» and «выключаю»: with them "
                              "an order to the home is confirmed by a sound, and a whispered one by "
                              "nothing")
+    parser.add_argument("--doorbell", type=Path, metavar="WAV",
+                        help="One more such file, for the door: Home Assistant asks for it at a "
+                             "volume of its own (docs/SMART_HOME.md)")
     parser.add_argument("--scribe", required=True, type=int, metavar="PORT",
                         help="Port of a Wyoming speech-to-text service for Home Assistant's "
                              "pipeline: it knows what the stations hear before it is asked")
@@ -2108,6 +2148,8 @@ def main(argv: list[str] | None = None) -> int:
         lights = args.lights and read_pinned(args.lights, vl.LIGHTS_SHA256, 64 * 1024)
         chime = _chime(args.ring)
         confirm = dict(zip((signs.ON, signs.OFF), map(_chime, args.signs or ()), strict=False))
+        if args.doorbell:
+            confirm["door"] = _chime(args.doorbell)
         wl.Mww(args.mww, MODEL).close()  # The pinned build is there and starts.
         shows = {alias: partial(vl.Lights, controller, alias, lights) for alias, _ in args.stations
                  if controller.station(alias).model in vl.MODELS and lights}

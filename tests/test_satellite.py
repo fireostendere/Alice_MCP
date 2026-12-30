@@ -1493,6 +1493,50 @@ def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_not
     assert "торшер" not in capfd.readouterr().err
 
 
+def test_the_doorbell_rings_at_its_own_volume_without_a_hub(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    device.signs = {"door": CHIME}
+    for level in (7, 1, 10):  # Louder or softer than the station, over whatever sounds there.
+        hub.send("doorbell", {"level": level})
+        assert hub.read()[0] == "played"
+        assert room.played.pop() == CHIME
+        assert room.loud.pop() == (loudness.SCALE["station-mini3"][level * 2], True)
+    room.outcome = "off"
+    for wrong in (5, 0, 11, -1, True, "5"):  # The first is right, but the station does not play.
+        other = Hub(device.server_address[1])
+        other.send("doorbell", {"level": wrong})
+        assert other.stream.read() == b""  # Then the hub has to ring in another way.
+        other.close()
+    assert not room.played
+
+
+@pytest.mark.parametrize("ducks", [False, True])
+def test_music_pauses_for_the_doorbell_and_a_second_longer(
+    device: sat.Satellite, room: Room, hub: Hub, ducks: bool,
+) -> None:
+    device.signs, room.ducks, room.lasts = {"door": CHIME}, ducks, 0.5
+
+    def rings() -> None:
+        hub.send("doorbell", {"level": 5})
+        room.makes_way(*["softer"] * ducks, "pauses")
+
+    rings()
+    assert hub.read()[0] == "played"
+    ended = time.monotonic()
+    room.makes_way(*["as before"] * ducks, "goes on")
+    assert sat.DOOR_S - 0.1 < time.monotonic() - ended < sat.DOOR_S + 0.6
+    rings()
+    assert hub.read()[0] == "played"
+    again = Hub(device.server_address[1])  # A visitor who does not wait.
+    again.send("doorbell", {"level": 5})
+    assert again.read()[0] == "played"
+    time.sleep(sat.DOOR_S / 2)
+    assert not room.music  # Not after a second from the first ring.
+    room.makes_way(*["as before"] * ducks, "goes on")
+    again.close()
+
+
 def test_the_answer_plays_on_this_station_and_is_reported_played(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:

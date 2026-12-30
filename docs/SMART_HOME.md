@@ -153,6 +153,18 @@ for way in on off; do
 done
 ```
 
+`--doorbell` is one more such WAV file. Home Assistant rings it at a level from 1 to 10 of its own,
+muted or not; the station shows no other volume and has its own back afterwards. Music pauses from
+the beginning until a second after the end. The command ends with the sound, or with the code 1 if
+there was none:
+
+```yaml
+shell_command:
+  doorbell: >-
+    bash -c 'exec 3<>/dev/tcp/localhost/{{ port }} &&
+    echo "{\"type\":\"doorbell\",\"data\":{\"level\":{{ level }}}}" >&3 && read -t 30 -u 3 played'
+```
+
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
 `--state` is a private folder where they and timers outlive a restart. `--ear` is a small
 recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:

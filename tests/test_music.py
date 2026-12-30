@@ -560,6 +560,27 @@ def test_songs_follow_each_other_and_go_on_where_they_were(
     assert not station.failed and station.says("что играет") is None
 
 
+def test_a_song_waits_for_the_doorbell_and_a_broadcast_is_silent(station: Station) -> None:
+    station.says("включи радио маяк")
+    station.sounds(1)
+    station.music.halt(True)
+    assert station.music.playing and station.player.softer == music.SILENT
+    station.music.halt(False)
+    assert station.player.softer == 0
+    station.says("включи песню группа крови")
+    station.sounds(2)
+    station.music.until = later = time.monotonic() + 60  # «Выключи музыку через минуту».
+    station.music.since = 30.0
+    station.music.halt(True)
+    assert not station.music.playing and station.music.until == later
+    station.music.halt(False)
+    assert "30" in " ".join(station.sounds(3).arguments)  # From there on.
+    station.music.halt(True)
+    station.music.pause()  # Now it was told to.
+    station.music.halt(False)
+    assert not station.music.playing and station.music.items
+
+
 def test_alice_makes_it_softer_ends_it_or_takes_its_place(station: Station) -> None:
     station.says("включи радио маяк")
     station.sounds(1)

@@ -85,3 +85,16 @@ def test_a_word_of_its_own_has_silence_around_it(
                 found.append(passed - since // 32)
     assert len(found) == (begins is not None)
     assert begins is None or abs(found[0] - begins) <= 100
+
+
+def test_what_goes_on_rises_like_an_alarm_that_rings_again_and_again() -> None:
+    for model in (MINI1, MINI3, PRO):
+        scale = loudness.SCALE[model]
+        softer = [loudness.below(seconds, model, scale[14]) for seconds in (0, 60, 90, 120, 600)]
+        # Levels 1, 4, 5.5 and 7 of a scale that is known in decibels.
+        assert softer == pytest.approx([29.4, 13.1, 6.35, 0, 0])
+        assert loudness.below(0, model, scale[6]) == pytest.approx(10.9)  # The owner allows 3.
+        assert loudness.below(0, model, 0) == 0
+    pcm = array("h", [20000, -20000, 7]).tobytes()
+    assert array("h", loudness.softer(pcm, 20)).tolist() == [2000, -2000, 1]
+    assert loudness.softer(pcm, 0) == pcm

@@ -336,7 +336,8 @@ them without asking for them again. What another device sends there, like a phon
 - **While something rings the home's recognizer listens, too**, about once a second to the last two.
   Said aloud in ten synthetic voices and three degrees of loudness while a Mini 1 rang, «хватит» was
   heard 30 times of 30 by the small one, but «стоп» only 18 times; the two together heard 58 of the
-  60 words, and none where nobody had spoken in three minutes.
+  60 words, and none where nobody had spoken in three minutes. With all of it running «хватит» ended
+  the ring each time, and one «стоп» was enough only 3 times of 8: say «хватит».
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
   20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
   station. That was compared in files, not by ear. On a Mini 1 the volume is not a part of the
@@ -439,10 +440,11 @@ Home Assistant's.
   by a person yet.
 - **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
   напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing.
-- An alarm that plays music and, unless
-  [this program's own](#radio-and-the-homes-own-music) plays, the timer that ends it, «выключи
-  музыку через час», are the station's own Alice's: with [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these
-  words, and the question about timers, alarms or reminders if none stands here.
+- An alarm may play [radio, music or a sound](#radio-and-the-homes-own-music) instead of its ring.
+  Without `--radio`, `--music` and `--shows` that is the station's own Alice's, and so is, unless
+  this program's own music plays, the timer that ends it, «выключи музыку через час»: with
+  [`--ask-alice`](#what-nobody-at-home-can-answer) she gets these words, and the question about
+  timers, alarms or reminders if none stands here.
 - **What is to be switched later waits here like a reminder**, and goes to Home Assistant at that
   time as if it had been said then, but nothing is spoken. First Home Assistant is asked whether it
   has such a thing ([`vega_devices.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_devices.yaml));
@@ -625,8 +627,8 @@ With «в спальне» all of this is for the station there.
   Quasar draws there without a reason that this program knows, that is drawn over within 0.05 s. So a
   mode hides the red light of switched off microphones for as long as it is on.
 - Not there: «выключи лава-лампу через час», and «выключи всё» does not end a mode.
-- On a Mini 3 and a Mini 3 Pro all of this was on the ring and on the display as it was drawn. How
-  the colours look there nobody has seen yet.
+- All of this was on the rings of the three models and on the display as it was drawn, for 0.7 % of
+  one core on a Mini 1, too. How the colours look there nobody has seen yet.
 
 ### Radio and the home's own music
 
@@ -642,7 +644,11 @@ libraries of ffmpeg.
 | «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning. Without files «включи музыку» is the radio, and a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
 | «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
-| «выключи радио через час», «включи радио на полчаса», «отмени таймер сна» | it ends by itself |
+| «выключи радио через час», «включи радио на полчаса», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
+| «включи радио везде», «музыку везде», «включи джаз на всех колонках», «дальше везде» | all stations play the same at the same moment |
+| «разбуди меня в семь под радио Маяк», «поставь будильник на семь тридцать по будням с джазом», «… с шумом моря», «… под музыку» | that alarm plays this instead of its ring |
+| «поставь на будильник радио Маяк», «какая музыка на будильнике», «верни обычный будильник» | the alarms that stand, or if none does the next ones |
+| «оставь радио», «пусть играет», while an alarm plays it | it goes on after the alarm, as loud as it was |
 
 - **The stations are those of [radio-browser.info](https://www.radio-browser.info)**, a list that
   anybody may use and add to: up to 1000 of each country, the most heard first, fetched once a
@@ -681,9 +687,35 @@ libraries of ffmpeg.
   player took 5–7 % of one of the station's four cores. Three presses of the button of a Mini 3 and
   a Mini 3 Pro paused it, let it go on and paused it, and Alice began nothing of hers. On a Mini 3
   her music took its place, and «включи радио» put this back.
-- Not known: how well «Вега» hears her name over it, and whether Quasar obeys «хватит» or «громче»
-  without a name while only this sounds. Not there: the same on several stations at once, an alarm
-  with music, likes, swipes on the station.
+- **An alarm that plays something is as loud as one that rings**: from level 1 up to 7 in two
+  minutes. «Стоп», «дай поспать», the button and a palm mean the same, and after «стоп» nothing
+  plays any more. It makes way for her voice and for a timer and goes on after them, and one song
+  follows the other. A tale or a podcast wakes nobody, and what is not there is refused with what
+  is: «Такого у меня нет. Могу разбудить под радио, вашу музыку или шум моря.»
+- **It is never silent**: if nothing has come after five seconds, or if it breaks off later or is
+  silent itself for five seconds, the usual ring goes on at once from the level that was reached,
+  until the alarm ends.
+- **A «стоп» that the radio itself says ends no alarm**: before such a word counts without the name,
+  `--ear` listens to what has just been played. A person is not heard as well over a voice or music
+  as between two rings; «Вега, стоп» makes it silent first.
+- **What an alarm plays is kept beside it** in the station's small file. A version of this program
+  from before that reads it, too, and rings as usual.
+- **On all stations at once one decoder feeds all of them.** Each tells when it begins to sound, and
+  within its first second goes to where the others are. Their clocks may run apart by 0.1 s an hour,
+  so each begins anew every twenty to forty minutes, in a quiet moment and not together with another
+  one: that is a gap of less than half a second. Two decoders of the same station were up to 0.9 s
+  apart on a computer. A station that is off is left out, and one that was told «дальше» or
+  something else goes its own way. Expected are some 0.03 s between two rooms, but no station has
+  measured it.
+- **«Громче», «тише», «дальше», «назад», «пауза», «стоп» and «хватит» need no name while it
+  plays.** Quasar notices some of them itself and changes the volume; `--ear` finds a short sound
+  with silence before and after it, and the home's recognizer writes it down. Whatever is more than
+  such a word is left alone. Said by synthetic voices beside a Mini 1 that played the radio, 13 of
+  14 were obeyed, and none of seven sentences that hold one of these words. After a pause «продолжи»
+  needs the name again.
+- A Mini 1 hears nothing of what it plays itself, so the name is heard over it as in silence.
+- Not there: likes, swipes on the station. The alarm, all stations at once and the softer end are
+  tested with imitated stations only.
 
 ### Sounds, tales and podcasts
 
@@ -742,6 +774,7 @@ libraries of ffmpeg.
 | «отправь сообщение в спальню» | she asks «Что передать?» |
 | «спроси в спальне, кто будет чай» | she asks there, listens without her name, and says here «Из спальни ответили: …» or «В спальне никто не ответил.» |
 | «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь» | the station there does it |
+| «сделай потише везде», «выключи музыку на всех колонках», «стоп везде» | all stations do it, and one answers. [Music](#radio-and-the-homes-own-music) is the same on all of them |
 
 - The words that stock Alice knows for it are understood, too. Whom «передай жене» means nobody
   knows: it is said on all the other stations.
@@ -749,9 +782,9 @@ libraries of ffmpeg.
   answer after silence. A station that is off is named: «Не получилось передать в спальню.»
 - In the hours of `--night` she asks first whether to pass it on, for whoever sleeps there would be
   frightened by a mistake.
-- Messages are neither kept nor logged. A lamp «в спальне» stays Home Assistant's, and what is said
-  about a room without a station, too.
-- Tested with imitated stations only.
+- Messages are neither kept nor logged. A lamp «в спальне» or «везде» stays Home Assistant's, and
+  what is said about a room without a station, too.
+- Tried aloud from one room to two others, in an empty home.
 
 ### What she is to remember
 
@@ -777,7 +810,7 @@ libraries of ffmpeg.
   «запомни мой голос» teaches her [a voice](#whose-voice-it-is), and «напомни …» is a reminder.
 - With twenty notes made up for this she took 7 of the 9,334 phrases in `scripts/router.txt`, all
   of which ask where one of those things is.
-- Tested with imitated stations only.
+- Tried aloud on one station.
 
 ### What is near
 
@@ -826,7 +859,8 @@ shops, parks, playgrounds, and the stops of buses and trams.
   it anew every few months and restart. Belgrade on 2026-12-30: one request, 21 s, 840 kB and 9,151
   places. There are opening hours for 391 of 546 chemists, 671 of 1,012 food shops, 590 of 1,028
   cafés and 147 of 149 post offices.
-- Tested with imitated stations only. Nobody has heard yet how the voice says these names.
+- Tried aloud on one station: she answers within a second. How well the voice says these names
+  nobody has judged yet.
 
 ### Games, riddles and jokes
 
@@ -858,7 +892,8 @@ shops, parks, playgrounds, and the stops of buses and trams.
   started anew.
 - Whatever has a subject stays with Home Assistant or Alice, like «загадай загадку про зиму» or
   «анекдот про медведя», and so do other games.
-- The words of players are not logged. Tested with imitated stations only.
+- The words of players are not logged. Tried aloud on one station: a riddle, a joke, the quiz,
+  cities and the multiplication table, with replies that need no name.
 
 ### In other words
 

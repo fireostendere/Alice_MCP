@@ -289,13 +289,21 @@ class Voice:
     def _volume(self, station: Station, loud: Callable[[str, int], int],
                 ring: bool) -> int | None:
         """What a V says, None if this shall be as loud as the station is."""
-        value, most = self.level, self._most(station)
-        if value is None or most is None:
+        value, wanted = self.level, self._within(station, loud)
+        if value is None or wanted is None:
             return None
-        wanted = min(loud(station.model, value), max(most, value))
         if ring:  # Told in any case: on a Mini 1 a palm that turns it down ends a ring.
             return ANY << 16 | wanted
         return None if wanted == value else value << 16 | wanted
+
+    def within(self, loud: Callable[[str, int], int]) -> int | None:
+        """The mixer's value for what is to be so loud, None if that is not to be changed."""
+        return self._within(self.controller.station(self.station_id), loud)
+
+    def _within(self, station: Station, loud: Callable[[str, int], int]) -> int | None:
+        value, most = self.level, self._most(station)
+        return None if value is None or most is None else min(
+            loud(station.model, value), max(most, value))
 
     def _most(self, station: Station) -> int | None:
         """The loudest that the owner allows, None if this may not change the volume at all."""

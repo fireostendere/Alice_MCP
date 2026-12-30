@@ -26,6 +26,10 @@ _SAID = re.compile(
     rf"|(?P<who>{_FAMILY}))\b(?:\W*\b(?:о том\W+)?(?P<that>что|чтобы)\b)?\W*(?P<words>.*?)\W*",
     re.IGNORECASE)
 _THERE = re.compile(r" ?\b(?:в|во|на) (\w+)\b")
+_EVERYWHERE = re.compile(
+    r" ?\b(?:(?:сразу|одновременно) )?(?:везде|всюду|повсюду|по всему дому|во всем доме"
+    r"|(?:по|во) всей квартире|во всех комнатах|на (?:всех|обеих|обоих) (?:колонк|станци)\w+)"
+    r"(?: (?:сразу|одновременно))?\b")
 _NA = re.compile("кухн|балкон|веранд|двор|улиц|чердак|дач")
 
 
@@ -70,6 +74,12 @@ def elsewhere(words: str, rooms: Iterable[str]) -> tuple[str, str] | None:
         if room := known(found[1], rooms):
             return room, " ".join(f"{words[:found.start()]} {words[found.end():]}".split())
     return None
+
+
+def everywhere(words: str) -> str | None:
+    """What is left without «везде», None if that is not there, or is all."""
+    left, there = _EVERYWHERE.subn("", words)
+    return left.strip() or None if there == 1 else None
 
 
 def passed(room: str, what: Message) -> str:

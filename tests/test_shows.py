@@ -514,3 +514,16 @@ def test_the_decoder_goes_on_with_a_file_from_its_beginning_and_makes_noise(
     (tmp_path / "no.mp3").write_bytes(b"nothing of music")
     with pytest.raises(Exception):  # noqa: B017  (Whatever: it ends.)
         next(decoder.sound(str(tmp_path / "no.mp3"), 0, again=True))
+
+
+@pytest.mark.parametrize("words, says", [
+    ("шумом моря", "Включаю шум моря."), ("шум моря", "Включаю шум моря."),
+    ("пением птиц", "Включаю пение птиц."), ("звуками природы", "Включаю звуки природы."),
+    ("звуком дождя", "Включаю шум дождя."), ("белым шумом", "Включаю белый шум."),
+    ("треском костра", "Включаю треск костра."), ("колыбельной", "Включаю колыбельную."),
+    ("сказкой", None), ("сказку", None), ("подкастом", None), ("подкаст", None)])
+def test_an_alarm_may_be_a_sound_but_no_tale(
+    station: Station, words: str, says: str | None,
+) -> None:
+    choice = station.music.wakes(words, False)
+    assert (choice and choice[0]) == says

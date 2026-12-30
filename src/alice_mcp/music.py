@@ -13,9 +13,11 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from array import array
+from collections import deque
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from http.client import HTTPException
 from typing import TYPE_CHECKING, Any
@@ -28,7 +30,8 @@ if TYPE_CHECKING:
 
 SOFTER = 20  # Decibels: as far as stock Alice turns down her own music.
 SILENT = 100
-PIECE = decoder.RATE // 5  # Bytes: a tenth of a second.
+PIECE = decoder.RATE // 5  # Bytes: a tenth of a second,
+SAMPLES = PIECE // 2  # and so many samples.
 AGAIN_S = 5.0  # After so long «назад» is the beginning of a song and not the one before it.
 # What breaks off begins anew after these pauses, and is given up after the last one, or if it has
 # not begun at all so long after it was asked for.
@@ -39,6 +42,14 @@ SPOKEN = {"tale", "part", "episode"}
 PRESSED_S = 3.0  # What Alice plays because of the button has begun by then,
 CALLED_S = 10.0  # and what she was told after her name is known.
 KEEP_S, TICK_S = 30.0, 0.5
+# What several stations play is read so many pieces before anybody needs them, and the last ones are
+# kept for whoever joins in later. It begins with some in reserve, if they come in that time.
+EARLY, KEPT_PIECES, RESERVE, RESERVE_S = 30, 150, 20, 3.0
+SOON_S = 0.1  # So long a station takes to begin; by how much that was wrong is made good after it.
+# Their clocks differ by up to 0.1 s an hour: after so long each begins anew, at a moment as quiet
+# as this if there is one soon, and so long after another one at the earliest.
+RENEW_S, QUIET, TURN_S = 1200.0, 1000, 10.0
+FADE_S, FADED = 60.0, 40  # Before a timer ends it: over so long it gets softer by so many decibels.
 EVENTS = re.compile(
     rb"onAliceStateChanged: (?P<state>[A-Z]+)|(?P<called>onPhraseSpotted: )"
     rb"|(?P<stopped>Parsed frames=\[personal_assistant\.scenarios\.player\.(?:pause|stop))"
@@ -111,6 +122,35 @@ _STYLE = re.compile(
     r"|ретро|рэп\w?|реп\w?|rap|хип хоп|метал|блюз\w?|рок\w?|rock|поп|pop|попс\w|хиты|новинки"
     r"|баллады|клубняк|релакс|лаунд?ж|чил\w*|эмбиент|фолк|кантри|регги|звуки природы)\b")
 LASTS = re.compile(r" на (?:\w+ ){0,4}(?:час|минут|полчас)\w*$")
+# «С джазом», «с шумом моря», «песней»: as they are after «включи».
+_WITH = [(re.compile(rf"\b(?:{said})\b"), plain) for said, plain in (
+    ("музыкальн(?:ый|ым)", "музыку"), ("нашим", "наше"), (r"(\w+[кгх])им(?= радио)", r"\1ое"),
+    (r"(\w+)ым(?= радио)", r"\1ое"), (r"(\w+)ым", r"\1ый"), (r"(\w+)ием", r"\1ие"),
+    (r"(\w+(?:льн|ск|н|л|в|д|р)(?=ой \w+(?:ой|ей)\b)|\w+льн)ой", r"\1ую"),
+    (r"(\w{3,})ой", r"\1у"), (r"(\w{3,})ей", r"\1ю"), (r"(\w+[кгхн])[ая]ми", r"\1и"),
+    (r"(\w+)ами", r"\1ы"), (r"(\w{3,})(?<!альб)ом", r"\1"))]
+# «Поставь другую мелодию на будильник» does not say which.
+_UNNAMED = re.compile(r"друг\w+ \w+|(?:нов\w+ )?(?:звук|сигнал)|нов\w+ (?:музык|мелоди|песн)\w+")
+# When it shall end. The time itself is cut out of these first.
+HOW_LONG = "На сколько?"
+_TIMER = r"таймер\w* (?:для )?сна"
+_IT = (r"(?:(?:эту|это|всю|нашу|мою) )?(?:музык[ауи]|радио|(?:радио)?станци[юя]|песн[июя]|все|ее"
+       r"|его|звуки?(?: \w+)?|(?:\w+ )?шум(?: \w+)?|пение птиц|треск костра|колонк[ау]|сказк[аиу]"
+       r"|подкаст|колыбельн\w+|(?:аудио)?книг[ау]|воспроизведение)")
+_STOP = (r"(?:(?:выключи|отключи|останови|выруби)(?:ть)?(?:сь|ся)?|заглуши|замолчи|засни|усни"
+         r"|засыпай)")
+SLEEP = re.compile(rf"{_POLITE}(?:(?:поставь|включи|заведи|установи|сделай) )?{_POLITE}{_TIMER}")
+LASTING = re.compile(rf"{_POLITE}(?:{_STOP}(?: {_IT})?|(?:(?:пусть|пускай) )?(?:{_IT} )?(?:еще )?"
+                     rf"(?:по)?игра(?:й|ет)(?: {_IT})?(?: еще)?)")
+LONGER = re.compile(rf"{_POLITE}(?:продли|увеличь|добавь|прибавь)(?: еще)? (?:к )?{_TIMER}")
+AWAKE = re.compile(rf"{_POLITE}(?:(?:отмени|убери|удали|сбрось|выключи|отключи|сними) {_TIMER}"
+                   r"|не (?:(?:надо|нужно) )?(?:выключа|отключа|останавлива|засыпа)"
+                   rf"(?:йся|ться|й {_IT}|ть {_IT}))")
+LEFT = re.compile(
+    rf"{_POLITE}(?:сколько (?:(?:еще|времени) )*осталось (?:времени )?(?:до (?:вы|от)ключения"
+    rf"(?: {_IT})?|(?:на |у )?{_TIMER})|когда (?:ты )?(?:сама )?(?:вы|от)ключ(?:ишься|ится {_IT})"
+    rf"|сколько (?:ты )?еще (?:будешь|будет) играть(?: {_IT})?)")
+_MINUTES = re.compile(rf"({_TIMER}(?: на)? (?:{moments.COUNT}))$")
 # What this is, is known elsewhere.
 KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напомн|разбуди)")
 
@@ -175,6 +215,16 @@ def wound(said: str) -> int:
     return (lasts[0] if lasts else WIND_S) * (-1 if re.search("назад|отмота", rest) else 1)
 
 
+def sleepy(said: str, now: datetime) -> bool:
+    """Whether these plain words in small letters are about when it shall end."""
+    said = _MINUTES.sub(r"\1 минут", said)
+    if any(way.fullmatch(said) for way in (SLEEP, AWAKE, LEFT)):
+        return True
+    cut = moments.until(said, now) or moments.duration(said)
+    left, at = (cut[1], now) if cut else moments.understood(said, now)[:2]
+    return at is not None and any(way.fullmatch(left) for way in (SLEEP, LASTING, LONGER))
+
+
 class Library:
     """All that can be played here, the same for every station of this program."""
 
@@ -222,6 +272,14 @@ class Library:
         return (f"Включаю{':' * (chosen[0].said == said)} {said}.",
                 [Item(each.said, (each.path,), True) for each in chosen], 0) if chosen else None
 
+    def possible(self) -> str:
+        """What there is to be woken by: «радио, вашу музыку или шум моря»."""
+        some = [said for said, there in (
+            ("радио", self.stations is not None and self.stations.known),
+            ("вашу музыку", self.files is not None and self.files.all),
+            ("шум моря", self.shows is not None)) if there]
+        return " или ".join(filter(None, (", ".join(some[:-1]), *some[-1:])))
+
     def names(self) -> str:
         """Some of the stations, nothing if there are none."""
         known = self.stations.known[:6] if self.stations is not None else []
@@ -257,6 +315,162 @@ class _Sound:
         self.process.wait()
 
 
+class Feed:
+    """A sound for whoever cannot wait for it: several stations, which hear the same at the same
+    moment, or an alarm. What has not come when it is to be heard ends it."""
+
+    def __init__(self, item: Item, source: str, seconds: float) -> None:
+        self.item, self.sound = item, _Sound(item, source, seconds)
+        self.news = threading.Condition()
+        self.pieces: deque[bytes] = deque(maxlen=KEPT_PIECES)
+        self.count = self.wanted = 0  # So many have come, and which one was asked for.
+        self.zero: float | None = None  # When the first of them was heard, wherever that was.
+        self.over = False
+        self.hearers: set[Share] = set()
+        self.renewed = -math.inf  # When one of them has last begun anew.
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        try:
+            for piece in self.sound:
+                with self.news:
+                    self.pieces.append(piece)
+                    self.count += 1
+                    self.news.notify_all()
+                    while not self.over and self.count >= self.wanted + EARLY:
+                        self.news.wait()
+                    if self.over:
+                        break
+        finally:
+            with self.news:
+                self.over = True
+                self.news.notify_all()
+            self.sound.close()
+
+    def end(self) -> None:
+        with self.news:
+            self.over = True
+            self.news.notify_all()
+        self.sound.end()
+
+    def piece(self, number: int, hush: threading.Event, late: float) -> bytes:
+        """That one, nothing if it has not come when it is to be heard, or by `late` as long as
+        nothing is."""
+        with self.news:
+            self.wanted = max(self.wanted, number)
+            self.news.notify_all()
+            while self.count <= number and not (self.over or hush.is_set()):
+                due = late if self.zero is None else self.zero + number * SAMPLES / decoder.RATE
+                if (left := due - time.monotonic()) <= 0:
+                    break
+                self.news.wait(min(left, 0.1))  # Nobody tells it of `hush`.
+            back = self.count - number
+            return self.pieces[-back] if 0 < back <= len(self.pieces) and not hush.is_set() else b""
+
+    def place(self, moment: float) -> int:
+        """Which sample is heard then."""
+        return 0 if self.zero is None else max(0, round((moment - self.zero) * decoder.RATE))
+
+    def behind(self, began: float) -> int:
+        """How many samples a station that `began` then is behind the others. The first one sets the
+        time for all."""
+        with self.news:
+            if self.zero is None:
+                self.zero = began
+            return round((began - self.zero) * decoder.RATE)
+
+    def renews(self) -> bool:
+        """Whether one of several hearers may begin anew. If all of them did at the same time,
+        nobody would be left and the source would end."""
+        with self.news:
+            free = len(self.hearers) > 1 and time.monotonic() > self.renewed + TURN_S
+            if free:
+                self.renewed = time.monotonic()
+            return free
+
+
+class Share:
+    """What one station plays of a feed. `began` tells when that was heard there first."""
+
+    def __init__(self, feed: Feed, hush: threading.Event,
+                 began: Callable[[], float | None]) -> None:
+        self.feed, self.hush, self.began = feed, hush, began
+        self.broke = True  # Unless it comes to its end.
+        with feed.news:
+            feed.hearers.add(self)
+
+    def __iter__(self) -> Iterator[bytes]:
+        feed, apart = self.feed, None
+        if feed.zero is None:
+            feed.piece(0, self.hush, math.inf)  # Its source is given up by itself.
+            feed.piece(RESERVE, self.hush, time.monotonic() + RESERVE_S)
+        late = time.monotonic() + BEGINS_S
+        first = at = feed.place(time.monotonic() + SOON_S)
+        while piece := feed.piece(at // SAMPLES, self.hush, late):
+            yield piece[at % SAMPLES * 2:]
+            at += SAMPLES - at % SAMPLES
+            if apart is None and at - first >= decoder.RATE:  # A second of it is on its way.
+                while (began := self.began()) is None:
+                    if self.hush.wait(0.01) or time.monotonic() > late:
+                        return
+                apart = feed.behind(began - first / decoder.RATE)
+                at += max(apart, 0)
+                if apart < 0:
+                    yield bytes(-apart * 2)
+            if feed.zero is not None and time.monotonic() > feed.zero + at / decoder.RATE:
+                return  # Only here it is late, as after a gap in the connection.
+            old = (at - first) / decoder.RATE - RENEW_S
+            if old > 0 and (old > RENEW_S or max(map(abs, array("h", piece))) < QUIET) and (
+                    feed.renews()):
+                return
+        if not self.hush.is_set():
+            self.broke = not feed.over or feed.sound.broke
+            feed.end()
+
+    def close(self) -> None:
+        with self.feed.news:
+            self.feed.hearers.discard(self)
+            alone = not self.feed.hearers
+        if alone:
+            self.feed.end()
+
+    end = close
+
+    def lately(self, seconds: float) -> bytes:
+        """The last of what has been heard, for a recognizer."""
+        feed = self.feed
+        with feed.news:
+            now = 0 if feed.zero is None else (
+                feed.place(time.monotonic()) // SAMPLES + 1 - feed.count + len(feed.pieces))
+            pieces = list(feed.pieces)[max(now - round(seconds * 10) - 1, 0):max(now, 0)]
+        samples = array("h", b"".join(pieces))
+        return array("h", map(lambda *three: sum(three) // 3,
+                              samples[::3], samples[1::3], samples[2::3])).tobytes()
+
+
+def begun(item: Item, hush: threading.Event) -> Feed | None:
+    """What it sounds like, from the first of its addresses that says anything soon. Nothing if none
+    does."""
+    late = time.monotonic() + BEGINS_S
+    for source in item.sources:
+        feed = Feed(item, source, 0)
+        if feed.piece(0, hush, late):
+            return feed
+        feed.end()
+        if hush.is_set() or time.monotonic() > late:
+            break
+    return None
+
+
+class Group:
+    """Stations that play the same, and what that is now. It was asked for at the `first`."""
+
+    def __init__(self, first: Music) -> None:
+        self.first, self.lock = first, threading.Lock()
+        self.feed: Feed | None = None
+        self.at = 0
+
+
 class Music:
     """What one station plays, or has paused.
 
@@ -277,10 +491,12 @@ class Music:
         self.hush: threading.Event | None = None  # Belongs to what plays now.
         self.began: float | None = None  # When it was first heard.
         self.wanted, self.heard = 0.0, False  # Since when, and whether it has ever been heard.
-        self.source: _Sound | None = None
+        self.source: _Sound | Share | None = None
+        self.group: Group | None = None  # Who plays the same.
         self.behind: dict[str, int] = {}  # Who speaks now, and how much softer this is then.
         self.pressed = self.called = -math.inf
         self.until: float | None = None  # «Выключи музыку через час».
+        self.fades, self.fading = FADE_S, 0  # How long it gets softer before, and by how much now.
         self.halted = False  # It waits for the doorbell, not for «продолжи».
 
     def wish(self, said: str) -> Work | None:
@@ -319,20 +535,47 @@ class Music:
         choice = self.library.found(said[ordered.end():], False) if ordered else None
         return choice and partial(self.begin, choice)
 
-    def fetch(self, show: Callable[[], Choice | str], seconds: int) -> str | Callable[[], str]:
+    def wakes(self, words: str, sure: bool) -> Choice | None:
+        """What an alarm plays by these plain words: what they are after «включи», or a bare name if
+        it is `sure` that something to be played is meant."""
+        plainly = words
+        for way, plain in _WITH:
+            plainly = way.sub(plain, plainly)
+        choice: Choice | None = None
+        for said in dict.fromkeys((plainly, words)):
+            work = self.wish(f"включи {said}")
+            if isinstance(work, partial) and work.func == self.begin and not work.args[1]:
+                choice = work.args[0]
+            elif sure and not _UNNAMED.fullmatch(said):
+                choice = self.library.found(said) or self.library.tuned(said)
+            if choice and choice[1][choice[2]].kind not in SPOKEN:
+                return choice
+        return None
+
+    def fetch(self, show: Callable[[], Choice | str], seconds: int,
+              others: Sequence[Music] = ()) -> str | Callable[[], str]:
         """What is not at home takes a while, and may not be wanted any more after that."""
         choice = show()
-        return choice if isinstance(choice, str) else partial(self.begin, choice, seconds)
+        return choice if isinstance(choice, str) else partial(self.begin, choice, seconds, others)
 
-    def begin(self, choice: Choice, seconds: int = 0) -> str:
+    def begin(self, choice: Choice, seconds: int = 0, others: Sequence[Music] = (),
+              group: Group | None = None) -> str:
+        """At the same moment on the stations of these `others`, if there are any."""
         said, items, at = choice
-        threading.Thread(target=self.ends_hers, args=(False,), daemon=True).start()
+        if others:
+            group = Group(self)
+        # Where nobody has called «Вега» stock Alice has not paused.
+        threading.Thread(target=self.ends_hers, daemon=True,
+                         args=(group is not None and group.first is not self,)).start()
         with self.lock:
-            self.play(items, at)
+            self.play(items, at, group)
             if seconds:
-                self.until = time.monotonic() + seconds
+                self._ends(seconds)
         self._tuned()
-        return f"{said[:-1]} на {moments.length(seconds)}." if seconds else said
+        for each in others:
+            each.begin(choice, seconds, group=group)
+        more = " везде" * bool(others) + (f" на {moments.length(seconds)}" if seconds else "")
+        return f"{said[:-1]}{more}." if said and more else said
 
     def obey(self, order: str) -> str:
         """«Пауза», «дальше» and the like."""
@@ -359,9 +602,19 @@ class Music:
                 return "Это нельзя перемотать."
             self.shows("next" if seconds > 0 else "previous")
             self._stop()
+            if (group := self.group) is not None and group.feed is not None:
+                self.since = group.feed.place(time.monotonic()) / decoder.RATE
+            self.group = None  # The others go on.
             self.since = max(self.since + seconds, 0.0)
             self._begin()
             return ""
+
+    def lead(self, order: str, others: Sequence[Music]) -> str:
+        """«Дальше везде»: what it is here is the same there."""
+        with self.lock:
+            choice = self.obey(order), self.items, self.at
+            self._stop()  # Before it was opened for this station alone.
+        return self.begin(choice, 0, others)
 
     def means(self, order: str) -> bool:
         """Whether such an order is meant for this and not for Alice."""
@@ -385,19 +638,36 @@ class Music:
             return ""
 
     def sleeps(self, said: str, now: datetime) -> str:
-        """«Выключи радио через час», «таймер сна на полчаса» and the end of that."""
-        if re.match(r"(?:отмени|убери|удали|сбрось|выключи|отключи) таймер", said):
+        """«Выключи радио через час», «таймер сна на полчаса», «играй ещё час» and the end of that.
+        After a question the phrase may be said again with the reply behind it."""
+        said, left = _MINUTES.sub(r"\1 минут", said), 0.0
+        if self.until is not None:
+            left = max(self.until - time.monotonic(), 0)
+        if AWAKE.fullmatch(said):
             self.until = None
-            return "Таймер сна отменён."
-        span = moments.duration(said)
-        at = None if span else moments.understood(said, now)[1]
-        if span is None and at is None:
+            return "Таймер сна отменён." if "таймер" in said else "Хорошо, не выключу."
+        if LEFT.fullmatch(said):
+            return (f"Выключу через {moments.length(round(left))}." if left
+                    else "Таймер сна не стоит.")
+        if SLEEP.fullmatch(said):
+            return HOW_LONG
+        at, cut = None, moments.duration(said)
+        if until := moments.until(said, now):
+            at = (now + timedelta(seconds=until[0] + 30)).replace(second=0, microsecond=0)
+        elif cut is None:
+            at = moments.understood(said, now)[1]
+        if cut is None and at is None:
             return "Не поняла, когда выключить."
-        self.until = time.monotonic() + (span[0] if at is None and span else (
-            (at or now) - now).total_seconds())
-        return ("Хорошо, выключу "
-                + (moments.spoken(at, "", now) if at else f"через {moments.length(span[0])}" if span
-                   else "") + ".")
+        seconds = (at - now).total_seconds() if at else cut[0] if cut else 0
+        if cut and LONGER.fullmatch(cut[1]):
+            seconds = round(seconds + left)
+        self._ends(seconds)
+        return ("Хорошо, выключу " + (moments.spoken(at, "", now) if at
+                                      else f"через {moments.length(round(seconds))}") + ".")
+
+    def _ends(self, seconds: float) -> None:
+        """So long from now on, and the last of it softer and softer."""
+        self.until, self.fades = time.monotonic() + seconds, min(FADE_S, seconds)
 
     @property
     def playing(self) -> bool:
@@ -407,10 +677,10 @@ class Music:
     def item(self) -> Item:
         return self.items[self.at]
 
-    def play(self, items: list[Item], at: int = 0) -> None:
+    def play(self, items: list[Item], at: int = 0, group: Group | None = None) -> None:
         with self.lock:
             self._stop()
-            self.items, self.at, self.since = items, at, 0.0
+            self.items, self.at, self.since, self.group = items, at, 0.0, group
             self._begin()
 
     def pause(self) -> None:
@@ -444,9 +714,12 @@ class Music:
             self.behind.pop(who, None)
             if on:
                 self.behind[who] = by
-            now = max(self.behind.values(), default=0), bool(self.behind)
-            if now != (self.voice.softer, self.voice.dark):
-                self.voice.soften(*now)
+            self._settle()
+
+    def _settle(self) -> None:
+        now = max([self.fading, *self.behind.values()]), bool(self.behind)
+        if now != (self.voice.softer, self.voice.dark):
+            self.voice.soften(*now)
 
     def halt(self, on: bool) -> None:
         """While the doorbell rings a song waits, and what is broadcast is not heard."""
@@ -471,9 +744,14 @@ class Music:
                 if event := EVENTS.search(line):
                     self._noticed(event)
             now = time.monotonic()
-            if self.until is not None and now > self.until:
+            left = math.inf if self.until is None else self.until - now
+            if left < 0:
                 self.log("music ends", why="timer")
                 self.pause()
+            with self.lock:
+                fades = 0 <= left < self.fades
+                self.fading = round(FADED * (1 - left / self.fades)) if fades else 0
+                self._settle()
             if (self.items or self.voice.mode[1]) and not self.playing and now > late:
                 late = now + KEEP_S
                 # Without it only the button does nothing, or the ring of a Mini 1 is dark.
@@ -539,6 +817,21 @@ class Music:
             elif note == "hushed":  # «Стоп» without a name, which Quasar has heard.
                 self.pause()
 
+    def _opened(self, tries: int, hush: threading.Event) -> _Sound | Share:
+        """What is to be played now: what the others of the group do already, if there are any."""
+        def new(kind: Callable[[Item, str, float], Any]) -> Any:
+            item = self.item
+            return kind(item, item.sources[tries % len(item.sources)],
+                        self.since if item.whole else 0)
+
+        if (group := self.group) is None:
+            return new(_Sound)  # type: ignore[no-any-return]
+        with group.lock:
+            if group.feed is None or group.feed.over:
+                group.feed, group.at = new(Feed), self.at
+            self.at = group.at
+            return Share(group.feed, hush, lambda: self.began)
+
     def _sound(self, hush: threading.Event) -> None:
         """One after the other, until something else is wanted."""
         tries = 0
@@ -548,12 +841,11 @@ class Music:
                 with self.lock:
                     if self.hush is not hush:
                         return
-                    item = self.item
-                    self.source = source = _Sound(item, item.sources[tries % len(item.sources)],
-                                                  self.since if item.whole else 0)
+                    self.source = source = self._opened(tries, hush)
+                    item, first = self.item, self if self.group is None else self.group.first
                 try:
                     # Nobody hears the first words of a tale behind hers.
-                    while item.kind in SPOKEN and self.behind and not hush.wait(0.05):
+                    while item.kind in SPOKEN and first.behind and not hush.wait(0.05):
                         self.wanted = time.monotonic()
                     result = self.voice.play(decoder.RATE, source, hush, partial(self._told, hush))
                 finally:
@@ -581,5 +873,5 @@ class Music:
                     self.hush, self.items = None, []
                     break
             hush.wait(0 if item.whole and not item.kind else WAITS[tries])
-        if not self.heard:
+        if not self.heard and (self.group is None or self.group.first is self):
             self.failed(item)

@@ -1125,7 +1125,7 @@ def allow(voice: voice_player.Voice, **policy: Any) -> None:
 def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
     voice: voice_player.Voice, card: Card, monkeypatch: Any,
 ) -> None:
-    volume = card.folder / "volume"
+    volume, within = card.folder / "volume", list[int | None]()
     volume.write_text(str(SCALE[6]))
     monkeypatch.setenv("LD_PRELOAD", str(card.library))
 
@@ -1134,6 +1134,7 @@ def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
             assert (model, value) == ("station-mini3", SCALE[6])
             return SCALE[half]
 
+        within.append(voice.within(loud))
         result = voice.play(22050, [tone(0.3)], threading.Event(), lambda note: None, loud, ring)
         assert result["outcome"] == "applied" and int(volume.read_text()) == SCALE[6]
         return SCALE.index(result["mixer"])
@@ -1147,8 +1148,9 @@ def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
     assert [said(half, ring=True) for half in (10, 2)] == [8, 2]
     allow(voice, max_volume=20)  # The station is above that already, and not by her doing.
     assert said(10, ring=True) == 6
+    assert [half and SCALE.index(half) for half in within] == [10, 4, 6, 10, 10, 8, 2, 6]
     allow(voice, allowed_actions=["speech.say"])
-    assert said(2, ring=True) == 6
+    assert said(2, ring=True) == 6 and within.pop() is None
 
 
 def test_a_step_during_an_answer_is_from_its_own_volume(

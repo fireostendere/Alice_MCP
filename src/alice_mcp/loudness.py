@@ -149,3 +149,19 @@ def least(model: str, value: int) -> int:
 def rising(seconds: float, most: int, model: str, value: int) -> int:
     """An alarm that has rung for so long, however loud the station is."""
     return SCALE[model][min(FIRST * 2 + round(seconds / RISE_S), most * 2)]
+
+
+def below(seconds: float, model: str, value: int) -> float:
+    """The same for what goes on without an end: so many decibels softer than this value of the
+    mixer, to which it rises."""
+    def decibels(half: float) -> float:
+        whole = min(int(half / 2), 9)
+        return _DECIBELS[whole] + (_DECIBELS[whole + 1] - _DECIBELS[whole]) * (half / 2 - whole)
+
+    top = bisect_left(SCALE[model], value)
+    return decibels(top) - decibels(min(FIRST * 2 + seconds / RISE_S, top))
+
+
+def softer(pcm: bytes, decibels: float) -> bytes:
+    much = 10 ** (-decibels / 20)
+    return array("h", (round(each * much) for each in array("h", pcm))).tobytes()

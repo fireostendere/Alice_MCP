@@ -55,6 +55,7 @@ from alice_mcp import (
     alarms,
     answers,
     claude,
+    decoder,
     encyclopedia,
     games,
     herself,
@@ -174,6 +175,12 @@ SLEEPS = re.compile(
     r"|колонку|станцию|книгу|аудиокнигу|подкаст|воспроизведение|все|колыбельн\w+|пение птиц"
     r"|звуки(?: \w+)?|(?:\w+ )?шум(?: \w+)?|треск костра) (?:через|после|когда"
     rf"|во? (?:{moments.COUNT}|час|пол(?:ночь|день|ови\w+|\w*ого)?))\b")  # Not «в спальне».
+# What an alarm plays is to go on after it.
+KEEPS = re.compile(
+    r"(?:(?:а|да|нет|пожалуйста) )*(?:(?:оставь|не (?:надо )?выключа(?:й|ть))(?: (?:эту|это))?"
+    r"(?: (?:музыку|радио|песню|станцию|ее|его|так))?|пусть (?:(?:музыка|радио|песня|она|оно) )?"
+    r"(?:по)?играет(?: (?:дальше|еще))?)(?: пожалуйста)?")
+STILL_S, STILL = 5, 200  # So long nothing louder than this: it is silent, whatever it says.
 # Whatever else is to wait would be forgotten: Home Assistant says yes to any words before that.
 WAITS = re.compile(r"\bчерез (?:\w+ ){0,3}(?:секунд|минут|час|полчаса)")
 # How Home Assistant says that it knows no such request or no such thing: Alice may.
@@ -554,10 +561,17 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.door: object = None  # Whoever has rung last, until the music may go on,
         self.halted = False  # and whether it pauses for that, and is not only softer.
         self.rung: set[str] = set()  # What the last ring was for.
+        # What the alarm that rings plays, what of it is heard now, how long the alarm had rung when
+        # that ended last, and when that was. It makes way for whoever wants the voice.
+        self.waking: tuple[list[music.Item], int] | None = None
+        self.stream: music.Share | None = None
+        self.risen, self.streamed = 0.0, -math.inf
+        self.wanted: list[None] = []
         self.alarms = alarms.Alarms(state / f"{station_id}.json", self.ring, self.silence,
                              self.attentive, self.overheard, lambda: self.known or self.asking or (
                                  self.hub is not None and self.owes),
-                             self.log, self.closing)
+                             self.log, self.closing,
+                             finds=None if library is None else self.wakes)
         self.reminders = reminders.Reminders(state / f"{station_id}.reminders.json",
                                    partial(self.tell, loud=loudness.least),
                                    lambda: self.known or self.asking, self.log, self.closing)
@@ -924,10 +938,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                     continue
                 pieces = answer if self.lights is None else self.lights.speaks(
                     answer.rate, answer, answer.picture)
-                result = self.voice.play(
-                    answer.rate, whispers.softly(pieces, answer.rate) if low else pieces,
-                    answer.hush, self.told, answer.loud or partial(loudness.answer, room),
-                    answer.ring)
+                with self.wants():
+                    result = self.voice.play(
+                        answer.rate, whispers.softly(pieces, answer.rate) if low else pieces,
+                        answer.hush, self.told, answer.loud or partial(loudness.answer, room),
+                        answer.ring)
                 self.log("spoke", **result)
                 if self.talking.is_set():
                     spoken = True if result["outcome"] == "applied" else None
@@ -1048,7 +1063,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                 none = now
             elif now - none >= (DOUBT if any(_alike(word, mine) for mine in own) else 0):
                 since, none = now, math.inf  # The rest of this word is not the next one.
-                if QUICK[word] == "stop":
+                if ringing and self.says(self.plays(), word):
+                    self.log("not hushed", by="alarm")
+                elif QUICK[word] == "stop":
                     self.log("hushed", by="recognizer")
                     if ringing:
                         self.alarms.hush("stopped")
@@ -1091,7 +1108,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.notes is not None and (wish := self.notes.wish(said)) is not None:
             return partial(self.attune, partial(wish, self.ask), self.hush)  # It is told nobody.
         words = " ".join(_spoken(said))
-        if (other := self.elsewhere(said, words)) is not None:
+        if self.waking and self.alarms.ringing and KEEPS.fullmatch(words):
+            return partial(self.stay, *self.waking)
+        if (other := self.elsewhere(said, words) or self.everywhere(words)) is not None:
             return other
         if which := routines.meant(words):
             return partial(self.day, which, self.hush)
@@ -1198,6 +1217,47 @@ class Satellite(socketserver.ThreadingTCPServer):
             else:
                 self.mind.put("off")
 
+    def everywhere(self, words: str) -> partial[None] | None:
+        """What all stations are to do at once: play the same, or what each can do by itself."""
+        if (left := rooms.everywhere(words)) is None:
+            return None
+        others = [each for each in self.home.values() if each is not self]
+        theirs = [each.music for each in others if each.music is not None]
+        order = station_commands.understood(left)
+        if self.music is not None and not WAITS.search(left):
+            ways = [work for wish in (left, f"включи {left}")
+                    if isinstance(work := self.music.wish(wish), partial)]
+            for work in ways:
+                if work.func in (self.music.begin, self.music.fetch):
+                    return partial(self.attune, partial(work, others=theirs), self.hush)
+            step = order[0] if order else ways[0].args[0] if ways else ""
+            if step in {"next", "previous"} and self.music.means(step) and (
+                    self.music.item.kind != "episode"):  # After the newest one there is none.
+                return partial(self.attune, partial(self.music.lead, step, theirs), self.hush)
+        if order is None and not any(each.sounds(left) for each in (self, *others)):
+            return None
+        return partial(self.attune, partial(self.together, left, order, [self, *others]), self.hush)
+
+    def together(self, words: str, order: tuple[str, int | None] | None,
+                 stations: list[Satellite]) -> str:
+        """Each of these does it by itself, and one answer is enough."""
+        def does(each: Satellite) -> str:
+            if order and order[0] in {"stop", "pause"}:
+                each.silence()
+            if each.alarms.ringing and each.kept(words) is not None:
+                return ""
+            if order:
+                each.obey(*order)
+                return ""
+            said = work() if (work := each.sounds(words)) else ""
+            return said if isinstance(said, str) else said()
+
+        with ThreadPoolExecutor(len(stations)) as pool:
+            said = next(filter(None, [*pool.map(does, stations)]), "")
+        if not said and (sign := self.signs.get(signs.ON)):
+            self.confirm(sign, self.hush)
+        return said
+
     def pass_on(self, what: rooms.Message | str, hush: threading.Event) -> None:
         """Somebody speaks to other rooms from here, or asks something there."""
         if isinstance(what, str):
@@ -1255,7 +1315,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return work
         if self.music is None:
             return None
-        if SLEEPS.search(words):
+        if SLEEPS.search(words) or self.music.items and music.sleepy(words, datetime.now()):
             return partial(self.music.sleeps, words, datetime.now()) if self.music.items else None
         return None if WAITS.search(words) else self.music.wish(words)
 
@@ -1272,6 +1332,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if hush.is_set():
                     return  # Somebody has called or silenced her while it was fetched.
                 words = words()
+            if words == music.HOW_LONG and isinstance(work, partial):
+                if (reply := self.ask(words)) is None or not reply[0]:
+                    self.mind.put("off")
+                    return
+                said, hush = " ".join(_spoken(reply[0])), self.hush
+                words = "Хорошо." if NEVER.search(said) else str(
+                    work.func(f"таймер сна {said}", *work.args[1:]))
         except Exception as error:
             self.log("fault", error=type(error).__name__)
             words = "Не получилось."
@@ -1305,7 +1372,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.request, two, words = said, later.parts(said), " ".join(_spoken(said))
         self.previous = said, time.monotonic()
         try:
-            if two and (not later.AND.search(said) and self.sounds(words)
+            if two and (not later.AND.search(said) and (
+                    self.sounds(words) or self.everywhere(words))
                         or self.places is not None and places.asked(words)):
                 two = []  # «Включи джаз на полчаса», «где аптека и когда она закроется»: one wish.
             elif self.music is not None and ALL_OFF.fullmatch(words) and self.music.means("stop"):
@@ -1614,7 +1682,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
         try:
             self.dye(ALONE_S)
-            with self.voice.alone(ALONE_S) as journal:
+            with self.wants(), self.voice.alone(ALONE_S) as journal:
                 if music:
                     self.mind.until = 0.0  # The light stays, but it must play for that.
                     self.hold(False)
@@ -1834,6 +1902,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         try:
             yield
         finally:
+            self.rung = set()  # One that comes every day is new on the next one.
             self.bell.put("away")
             if self.hub is None:
                 self.idle.set()
@@ -1960,31 +2029,154 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.replies, self.prompted = None, ""
 
     def ring(self, seconds: float | None) -> None:
-        """Once. An alarm that has rung for so long gets louder and louder, a timer is loud."""
+        """Once, or on and on if the alarm plays something. One that has rung for so long gets
+        louder and louder, a timer is loud."""
         def told(note: str) -> None:
             if note == "playing":  # Something else sounded before, or the last one was cut.
                 self.bell.put("on")
-            elif note in {"hushed", "pressed"}:
+            elif note == "pressed" or note == "hushed" and not self.says(
+                    self.plays(), "стоп", "хватит", "пауза"):
                 self.alarms.hush("stopped")
                 self.pressed(note)
 
-        if (ringing := self.alarms.ringing) - self.rung:  # Something has just come due.
+        ringing = self.alarms.ringing
+        new, self.rung = ringing - self.rung, ringing
+        if new:  # Something has just come due.
             self.make_way()
-        self.rung = ringing
+            self.waking = None
+            self.waking = self.chosen()
         self.bell.put("on")  # It takes as long as the sound to begin.
+        began = time.monotonic()
+        if seconds is not None and self.waking and not self.alarms.busy() and (
+                self.wake(*self.waking, seconds, told)):
+            return
         rate, pcm = self.chime
         result = self.voice.play(
             rate, [pcm], self.hush, told, ring=True,
             loud=loudness.least if seconds is None else partial(
-                loudness.rising, seconds, self.alarms.loudest))
+                loudness.rising, seconds + time.monotonic() - began, self.alarms.loudest))
         self.log("rang", **result)
         if not result.get("playback_completed"):  # Her name was called: the ring is hers now.
             self.bell.put("off")
 
+    def chosen(self) -> tuple[list[music.Item], int] | None:
+        """What the alarm plays that has just come due, nothing if that is not there any more."""
+        sound = self.alarms.wakes
+        if sound is None or self.music is None or not (
+                choice := self.music.wakes(sound[0], True)):
+            return None
+        self.music.forget()  # Nor does the button bring back what somebody fell asleep with.
+        return choice[1:]
+
+    def wake(self, items: list[music.Item], at: int, seconds: float,
+             told: Callable[[str], None]) -> bool:
+        """The alarm plays this, until something else needs the voice. False if it is not, or no
+        longer, heard: then the alarm rings, for it must never be silent."""
+        hush, began, heard = self.hush, time.monotonic(), list[float]()
+
+        def noted(note: str) -> None:
+            if note == "playing":
+                heard.append(time.monotonic())
+            told(note)
+
+        try:
+            if (feed := music.begun(items[at], hush)) is not None:
+                self.stream = share = music.Share(feed, hush, lambda: heard[0] if heard else None)
+                try:
+                    result = self.voice.play(
+                        decoder.RATE, self.rising(share, seconds, hush), hush, noted, ring=True,
+                        loud=partial(loudness.rising, alarms.RING_S, self.alarms.loudest))
+                finally:
+                    self.stream, self.streamed = None, time.monotonic()
+                    self.risen = seconds + self.streamed - began
+                    share.close()
+                self.log("rang", music=True, **result)
+                if not result.get("playback_completed", True):  # As below.
+                    self.bell.put("off")
+                    return bool(heard) or hush.is_set()
+                if result["outcome"] == "applied" and items[at].whole and not share.broke:
+                    self.waking = items, (at + 1) % len(items)
+                    return True
+        except Exception as error:
+            self.log("no music", error=_reason(error))
+        if hush.is_set():
+            return True
+        self.waking = None  # What has failed once is not waited for again.
+        return False
+
+    def rising(self, share: music.Share, seconds: float, hush: threading.Event) -> Iterator[bytes]:
+        """As loud as an alarm that has rung for so long and rings on. It is cut off if the voice is
+        wanted for something else, and ends if it is silent itself."""
+        loudest = self.voice.within(partial(
+            loudness.rising, alarms.RING_S, self.alarms.loudest))
+        began, still = time.monotonic(), 0
+        for number, piece in enumerate(share):
+            if (self.wanted or not self.speech.empty() or self.closing.is_set()
+                    or self.alarms.ringing != self.rung
+                    or seconds + time.monotonic() - began > alarms.RING_S):
+                self.voice.cut(hush)
+                return
+            still = 0 if max(map(abs, array("h", piece))) > STILL else still + 1
+            if still > STILL_S * 10:
+                return
+            if not number % 100:
+                self.bell.put("on")  # Else the light would think that the ring has ended.
+            yield piece if loudest is None else loudness.softer(
+                piece, loudness.below(seconds + number / 10, self.model, loudest))
+
+    @contextlib.contextmanager
+    def wants(self) -> Iterator[None]:
+        """Somebody waits for the voice, or has it: what an alarm plays makes way."""
+        self.wanted.append(None)
+        try:
+            yield
+        finally:
+            self.wanted.pop()
+
+    def wakes(self, words: str, sure: bool) -> alarms.Sound | str | None:
+        """What an alarm can play by these words, as alarms.Alarms asks for it."""
+        if self.music is None:
+            return None
+        if (choice := self.music.wakes(words, sure)) is None:
+            some = self.music.library.possible()
+            return (f"Такого у меня нет.{f' Могу разбудить под {some}.' * bool(some)}"
+                    if sure else None)
+        said, items, at = choice
+        return (words if items[at].whole or items[at].kind else " ".join(_spoken(items[at].said)),
+                " ".join(said.removeprefix("Включаю").strip(" :.").split()))
+
+    def plays(self) -> bytes:
+        """The last three seconds of what an alarm plays now."""
+        return b"" if (stream := self.stream) is None else stream.lately(3)
+
+    def says(self, pcm: bytes, *words: str) -> bool:
+        """Whether what an alarm has just played says one of these, and nobody in the room."""
+        try:
+            heard = _spoken(self.quick(pcm)[0]) if len(pcm) >= SHORTEST else []
+        except Exception as error:  # Then somebody in the room is believed.
+            self.log("small recognizer failed", error=type(error).__name__)
+            heard = []
+        return any(_alike(word, each) for word in words for each in heard)
+
+    def stay(self, items: list[music.Item], at: int) -> None:
+        """«Оставь радио»: what has woken somebody goes on like any other music, as loud as it
+        was."""
+        loud = self.voice.within(partial(loudness.rising, self.risen, self.alarms.loudest))
+        self.alarms.hush("kept")
+        if self.music is not None:
+            if loud is not None:
+                self.turn(loudness.level(self.model, loud))
+            self.music.begin(("", items, at))
+
     def overheard(self, seconds: float) -> str:
-        """What was said so lately: nothing while the microphone is closed."""
-        pcm = bytes(self.recent[-round(seconds * wl.RATE) * 2:])
-        return _ends(self.recognized(pcm)) if pcm else ""
+        """What was said so lately: nothing while the microphone is closed, and nothing that an
+        alarm has played then."""
+        pcm = b"" if time.monotonic() - self.streamed < seconds + 1 else bytes(
+            self.recent[-round(seconds * wl.RATE) * 2:])
+        plays = self.plays()  # The recognizer takes its time.
+        said = _ends(self.recognized(pcm)) if pcm else ""
+        stop = alarms.STOP.search(" ".join(_spoken(said)))
+        return "" if stop and self.says(plays, *stop[0].split()) else said
 
     def listen(self) -> None:
         """The microphone while a hub wants it. Every opening is a fresh, inspected plan."""

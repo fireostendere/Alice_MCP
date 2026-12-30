@@ -42,7 +42,8 @@ KEEP_S, TICK_S = 30.0, 0.5
 EVENTS = re.compile(
     rb"onAliceStateChanged: (?P<state>[A-Z]+)|(?P<called>onPhraseSpotted: )"
     rb"|(?P<stopped>Parsed frames=\[personal_assistant\.scenarios\.player\.(?:pause|stop))"
-    rb"|(?P<pressed>Button click: activate\b)|(?P<hers>Music session changed to player_start)")
+    rb"|(?P<pressed>Button click: activate\b)|(?P<hers>Music session changed to player_start)"
+    rb"|Command phrase spotted: (?P<spotted>.+)")
 
 _POLITE = r"(?:(?:а|ну|и|вега|пожалуйста|мне|нам|сейчас|просто|тогда|лучше) )*"
 _ORDER = (r"(?:включи(?:ть)?|включай|вруби|врубай|запусти|поставь|заведи|сыграй|проиграй"
@@ -83,6 +84,9 @@ FIRST = re.compile(
     r"(?:(?:эту песню|этот трек|ее|его|песню|трек) )?"
     r"(?:еще раз|заново|сначала|с (?:самого )?начала)(?: (?:эту песню|этот трек|песню|трек))?"
     r"|повтори(?:ть)? (?:эту |этот )?(?:песню|трек)")
+WIND_S = 30
+WIND = re.compile(rf"{_POLITE}(?:(?:пере|про|от)мота(?:й(?:те)?|ть)(?: (?:еще|немного|чуть чуть))*"
+                  r"(?: (?:вперед|назад))?|(?:вперед|назад))")
 ALL = re.compile(
     r"(?:(?:мою|мои|свою|нашу|наши|домашнюю|любую|какую ?нибудь|всю|все) )*"
     r"(?:музыку|песни|треки|песню|музон|плейлист|мелодию)"
@@ -159,6 +163,16 @@ def _kind(said: str, plays: bool) -> str | None:
         left = each.sub("", left)
     told = re.search(_MUSIC, said) or _STYLE.search(kind) or plays and re.search(_SOME_OF_IT, said)
     return kind if told and not left.strip() else None
+
+
+def wound(said: str) -> int:
+    """By how many seconds what plays is to be wound, 0 if these words do not mean that. «Назад»
+    alone is the song before this one."""
+    lasts = moments.duration(said)
+    rest = lasts[1] if lasts else said
+    if not WIND.fullmatch(rest) or not (lasts or "мота" in rest):
+        return 0
+    return (lasts[0] if lasts else WIND_S) * (-1 if re.search("назад|отмота", rest) else 1)
 
 
 class Library:
@@ -247,14 +261,15 @@ class Music:
     """What one station plays, or has paused.
 
     `ends_hers` ends what stock Alice plays, or is about to because of the button, if that was
-    pressed. `failed` hears of what could not be played, and `shows` of «pause», «resume», «next»,
-    «previous» and, before the first two, «pressed»."""
+    pressed. `failed` hears of what could not be played, `shows` of «pause», «resume», «next»,
+    «previous» and, before the first two, «pressed», and `heeds` of the words without a name that
+    the station has noticed while this plays."""
 
     def __init__(self, voice: voice_player.Background, library: Library,
                  ends_hers: Callable[[bool], object], failed: Callable[[Item], object],
                  shows: Callable[[str], object], log: Callable[..., None],
-                 closing: threading.Event) -> None:
-        self.voice, self.library, self.ends_hers = voice, library, ends_hers
+                 closing: threading.Event, heeds: Callable[[str], object] = str) -> None:
+        self.voice, self.library, self.ends_hers, self.heeds = voice, library, ends_hers, heeds
         self.failed, self.shows, self.log, self.closing = failed, shows, log, closing
         self.lock = threading.RLock()
         self.items: list[Item] = []  # Nothing: whatever is said of music is meant for Alice.
@@ -287,6 +302,8 @@ class Music:
             return choice and partial(self.begin, choice, lasts[0] if lasts else 0)
         if what == "names":
             return self.library.names if self.library.names() else None
+        if self.items and (seconds := wound(said)):
+            return partial(self.wind, seconds)
         if not self.items or what == "first" and not self.item.whole:
             return None
         ways: dict[str, Callable[[], str]] = {
@@ -334,6 +351,16 @@ class Music:
                 if self.item.kind or not self.item.whole:
                     self._tuned()
                     return f"{self.item.said[0].upper()}{self.item.said[1:]}."
+            return ""
+
+    def wind(self, seconds: int) -> str:
+        with self.lock:
+            if not self.item.whole:
+                return "Это нельзя перемотать."
+            self.shows("next" if seconds > 0 else "previous")
+            self._stop()
+            self.since = max(self.since + seconds, 0.0)
+            self._begin()
             return ""
 
     def means(self, order: str) -> bool:
@@ -462,6 +489,8 @@ class Music:
             self.called = now
         elif not self.items:
             pass
+        elif event["spotted"]:
+            self.heeds(event["spotted"].decode(errors="replace").strip())
         elif event["stopped"]:
             # «Алиса, стоп». What this program types for itself comes without her name.
             if now - self.called < CALLED_S:

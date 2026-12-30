@@ -65,3 +65,23 @@ def test_an_alarm_rises_as_hers_and_a_timer_is_loud_at_once() -> None:
             for seconds in (0, 9.6, 19.4, 60, 117, 600)] == [1, 1.5, 2, 4, 7, 7]
     assert [loudness.least(MINI3, scale[half]) for half in (0, 6, 14, 18)] == [
         scale[14], scale[14], scale[14], scale[18]]
+
+
+@pytest.mark.parametrize("room", [5, 40])
+@pytest.mark.parametrize("sounds, begins", [
+    (((400, 1000), (600, 0)), 2000), (((1300, 1000), (600, 0)), 2000),
+    (((200, 1000), (100, 0), (300, 1000), (600, 0)), 2000),  # «Да-льше».
+    (((60, 1000), (600, 0)), None), (((2500, 1000), (600, 0)), None),  # A knock, and talk.
+    (((400, 1000), (200, 0)), None),  # Nobody knows yet whether that was all.
+    (((2500, 1000), (200, 0), (400, 1000), (600, 0)), None)])  # The last word of a sentence.
+def test_a_word_of_its_own_has_silence_around_it(
+    sounds: tuple[tuple[int, int], ...], begins: int | None, room: int,
+) -> None:
+    apart, passed, found = loudness.Apart(), 0, []
+    for milliseconds, level in ((2000, room), *sounds):
+        for _ in range(milliseconds // 10):
+            passed += 10
+            if since := apart.heard(array("h", [level or room, -(level or room)] * 80).tobytes()):
+                found.append(passed - since // 32)
+    assert len(found) == (begins is not None)
+    assert begins is None or abs(found[0] - begins) <= 100

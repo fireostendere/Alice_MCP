@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import importlib
 import importlib.util
 import json
@@ -112,6 +113,7 @@ WAIT = AFTER + SECOND // 5  # Until the detector is as sure as it gets of a name
 JUDGES, JUDGED = (0, SECOND // 10, SECOND * 3 // 10, SECOND // 2), SECOND * 8 // 5
 CERTAIN = 0.977
 LIKELY = 0.1  # So much is enough where another station is sure of the call that is louder here.
+HOPELESS = 0.003  # What is no call mostly has less. What follows it is not listened to.
 ASK_S = 3.0  # The microphone's backlog holds far more than a recognizer that hangs this long.
 # From this much before the detection on, a command said in the same breath is whole and the
 # name is gone.
@@ -208,6 +210,8 @@ ALL = {"stop": SECOND * 3 // 10, "louder": SECOND // 2, "quieter": SECOND // 2,
 _QUICK = rf"(?:(?:сделай|поставь|ещ[её]|чуть|немного) ?)*({'|'.join(QUICK)})"
 ALONE = re.compile(rf"(?:\w{{1,4}} ?)?{_QUICK}")
 CALLED = re.compile(rf"\w*[еэ][гк][ао] ?{_QUICK}")
+# While her own music plays these need no name if they stand alone, as with stock Alice's.
+UNCALLED = {"stop", "pause", "next", "previous", "louder", "quieter"}
 STEP_S = 2.0  # A step that Quasar has just taken by itself is not taken again,
 FIRST_S = 0.5  # and it has this long for it.
 ANSWER_S = 120  # The rest of a longer answer is not kept.
@@ -534,6 +538,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.script: set[str] = set()  # The words that she says herself, and when that was over.
         self.ceased = -math.inf
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
+        self.apart = loudness.Apart()  # Finds words that stand alone; when one was last obeyed.
+        self.heeded = -math.inf
         self.holding = threading.RLock()
         self.held: float | None = None  # Since when the music is softer or pauses for her.
         self.owed: float | None = None  # The same of one that the hub could not let go on yet.
@@ -555,7 +561,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             colours for _, colours in vl.wandering(6, 0.58)[1])
         self.music = None if library is None else music.Music(
             voice_player.Background(controller, station_id, voice.player, ring), library,
-            self.end_hers, self.unplayed, self.sign, self.log, self.closing)
+            self.end_hers, self.unplayed, self.sign, self.log, self.closing,
+            partial(self.heeds, by="station"))
         self.tuner = threading.Thread(target=self.music.run if self.music else str, daemon=True)
         self.lights = lights and lights(
             self.alarms, lambda error: self.log("no light", error=_reason(error)))
@@ -976,7 +983,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         while not self.closing.wait(EAR_S / 4 if self.asking else EAR_S):
             now, name = self.fed, self.name
             ringing, awake = self.alarms.ringing, self.known or self.asking
-            called = bool(self.proposed) or self.asking and not self.replying
+            called = (self.asking and not self.replying or bool(self.proposed) and (
+                self.judge is None or self.proof >= HOPELESS))
             free = (ringing or self.talking.is_set()) and not awake
             if not free or now < since:
                 since = now  # What was said before she began is not meant for this.
@@ -1030,6 +1038,28 @@ class Satellite(socketserver.ThreadingTCPServer):
                         self.silence()
                 else:
                     threading.Thread(target=self.step, args=(QUICK[word],), daemon=True).start()
+
+    def aside(self, began: int, words: Future[str]) -> None:
+        """What was said on its own while her music plays, unless her name was in that."""
+        if self.over < began and not (self.known or self.asking) and words.exception() is None:
+            self.heeds(words.result())
+
+    def heeds(self, said: str, by: str = "recognizer") -> None:
+        """A word without her name while her music plays. Quasar notices some of them itself, and
+        changes the volume then."""
+        order, level = station_commands.understood(said) or ("", None)
+        now = time.monotonic()
+        if (order not in UNCALLED or level is not None or now - self.heeded < STEP_S
+                or self.music is None or not self.music.playing):
+            return
+        self.heeded = now
+        self.log("no name needed", by=by)
+        loud = order in {"louder", "quieter"}
+        if loud and by == "station":
+            self.stepped = now
+            return
+        work = partial(self.step, order) if loud else partial(self.obey, order, None)
+        threading.Thread(target=self.guarded, args=(work,), daemon=True).start()
 
     def step(self, way: str) -> None:
         """The volume, unless Quasar has heard the word, too, and was the first."""
@@ -1898,9 +1928,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         if not result.get("playback_completed"):  # Her name was called: the ring is hers now.
             self.bell.put("off")
 
-    def overheard(self) -> str:
-        """What was said in the last seconds: nothing while the microphone is closed."""
-        pcm = bytes(self.recent[-4 * SECOND:])
+    def overheard(self, seconds: float) -> str:
+        """What was said so lately: nothing while the microphone is closed."""
+        pcm = bytes(self.recent[-round(seconds * wl.RATE) * 2:])
         return _ends(self.recognized(pcm)) if pcm else ""
 
     def listen(self) -> None:
@@ -2007,12 +2037,16 @@ class Satellite(socketserver.ThreadingTCPServer):
             lambda: any(self.named(cut) for cut in cuts if len(cut) > LEAD))
         self.answered()
 
+    @property
+    def proof(self) -> float:
+        """How much of her name the judge has seen by now, 1 being enough."""
+        return sum(look.result() for hint, look in list(self.seen) if not hint and look.done())
+
     def answered(self) -> None:
         """If one of them does, the ring lights now: the sound that follows is kept, whenever
         the phrase begins."""
-        seen = [(hint, glimpse.result()) for hint, glimpse in self.seen if glimpse.done()]
-        proof = sum(sure for hint, sure in seen if not hint)
-        heard = sum(sure > 0 for hint, sure in seen if hint)
+        proof = self.proof
+        heard = sum(look.result() > 0 for hint, look in self.seen if hint and look.done())
         own = self.talking.is_set()  # She may have said something like it herself.
         if heard and not (self.guessed or proof >= 1):
             self.guessed = self.fed
@@ -2178,6 +2212,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fed += len(pcm)
         self.recent += pcm
         del self.recent[:-KEPT]
+        if (self.music is None or not self.music.playing or self.known or self.asking
+                or self.talking.is_set() or self.alarms.ringing):
+            if self.apart.power:
+                self.apart = loudness.Apart()
+        elif since := self.apart.heard(pcm):
+            self.asker.submit(self.recognized, bytes(self.recent[-since - SECOND // 5:])
+                              ).add_done_callback(partial(self.aside, self.fed - since))
         for event in self.mww.poll():
             if event[:2] == ("p", MODEL):
                 self.claims.append((event[2] * SECOND // 1000, event[3]))
@@ -2500,6 +2541,9 @@ def main(argv: list[str] | None = None) -> int:
                  if controller.station(alias).model in vl.MODELS and lights}
     except (SafetyError, OSError) as error:
         parser.error(_reason(error))
+    libc = ctypes.CDLL(None)
+    with contextlib.suppress(AttributeError):  # glibc has a heap for almost each of 77 threads.
+        libc.mallopt(-8, 4)  # M_ARENA_MAX
     try:
         quick = small_recognizer(args.ear)
         judge = args.judge and trained_judge(args.judge)
@@ -2512,6 +2556,8 @@ def main(argv: list[str] | None = None) -> int:
             knows.meant("свет")
     except Exception:
         parser.error("A speech model cannot be used; all need alice-mcp[voices]")
+    with contextlib.suppress(AttributeError):  # Loading took 100 MB more than is needed now.
+        libc.malloc_trim(0)
     library = None if not (args.radio or args.music or args.shows) else music.Library(
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log),

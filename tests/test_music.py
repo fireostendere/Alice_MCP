@@ -427,6 +427,7 @@ class Station:
         self.failed: list[str] = []
         self.signs: list[str] = []  # What the station has shown of all this.
         self.logged: list[tuple[str, dict[str, Any]]] = []
+        self.heard: list[str] = []  # Words without a name.
         self.closing = threading.Event()
         stations = SimpleNamespace(known=KNOWN, last="", chosen=lambda said: setattr(
             stations, "last", said))
@@ -434,7 +435,8 @@ class Station:
         self.music = music.Music(
             self.player, music.Library(stations, files),  # type: ignore[arg-type]
             self.ended.append, lambda item: self.failed.append(item.said), self.signs.append,
-            lambda event, **fields: self.logged.append((event, fields)), self.closing)
+            lambda event, **fields: self.logged.append((event, fields)), self.closing,
+            self.heard.append)
         monkeypatch.setattr(decoder, "started", self.started)
         self.thread = threading.Thread(target=self.music.run)
         self.thread.start()
@@ -560,6 +562,28 @@ def test_songs_follow_each_other_and_go_on_where_they_were(
     assert not station.failed and station.says("что играет") is None
 
 
+@pytest.mark.parametrize("said, place", [
+    ("перемотай на пять минут вперед", 400), ("перемотай назад на минуту", 40),
+    ("вега промотай минут на пять", 400), ("назад на полторы минуты", 10),
+    ("отмотай на час", 0), ("перемотай вперед", 130), ("перемотай еще немного назад", 70),
+    ("на минуту вперед", 160)])
+def test_what_is_a_file_can_be_wound(station: Station, said: str, place: float) -> None:
+    station.says("включи альбом группа крови")
+    station.sounds(1)
+    station.music.pause()
+    station.music.since = 100.0
+    assert station.says("перемотай на джаз") is None and station.says(said) == ""
+    assert float(station.sounds(2).arguments[1]) == pytest.approx(place, abs=0.1)
+
+
+def test_a_broadcast_cannot_be_wound(station: Station) -> None:
+    assert station.says("перемотай на минуту вперед") is None  # It may be meant for Alice.
+    station.says("включи радио джаз")
+    station.sounds(1)
+    assert station.says("перемотай на минуту вперед") == "Это нельзя перемотать."
+    assert len(station.sources) == 1
+
+
 def test_a_song_waits_for_the_doorbell_and_a_broadcast_is_silent(station: Station) -> None:
     station.says("включи радио маяк")
     station.sounds(1)
@@ -627,6 +651,15 @@ def test_the_button_is_for_what_was_played_last(station: Station) -> None:
     assert station.music.playing
     station.player.told("hushed")  # «Хватит» without a name, which Quasar has heard.
     assert not station.music.playing and station.music.items
+
+
+def test_what_the_station_has_heard_without_a_name_is_passed_on(station: Station) -> None:
+    station.notes("Command phrase spotted: громче")  # Nothing plays here: that is all hers.
+    station.says("включи радио маяк")
+    station.sounds(1)
+    station.notes("[info] [x.cpp:300] Command phrase spotted: дальше")
+    until(lambda: station.heard)
+    assert station.heard == ["дальше"] and station.music.playing
 
 
 def test_it_ends_by_itself_when_it_was_told_to(station: Station) -> None:

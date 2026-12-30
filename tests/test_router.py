@@ -116,6 +116,7 @@ def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> No
             # Of these it is sure, and wrong: nobody asks for that.
             ("vacuum_on", "я убрался", None), ("vacuum_on", "пылесос грязный", None),
             ("cool_off", "закрой холодильник", None), ("timer", "подожди пять минут", None),
+            ("timer", "перемотай на пять минут вперед", None),
             ("time", "сколько можно", None), ("news", "что случилось", None),
             ("alarm_ask", "во сколько поезд", None), ("timer_left", "сколько ждать", None),
             ("alarm_ask", "во сколько подъем", "какие у меня будильники"),

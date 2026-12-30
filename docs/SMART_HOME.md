@@ -330,8 +330,12 @@ them without asking for them again. What another device sends there, like a phon
   answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
   be heard for 0.2 s. So of 34 minutes of her voice, full of such words, one answer ended itself
   («сто подарков»), and 13 minutes of the alarm never did; in 44 minutes of other people's speech it
-  heard 14 such words, and 12 of them had been said. Nobody has tried this version aloud yet, and how
-  much of her voice a station's microphone still hears is not measured.
+  heard 14 such words, and 12 of them had been said. How much of her voice a station's microphone
+  still hears is not measured.
+- **While something rings the home's recognizer listens, too**, about once a second to the last two.
+  Said aloud in ten synthetic voices and three degrees of loudness while a Mini 1 rang, «хватит» was
+  heard 30 times of 30 by the small one, but «стоп» only 18 times; the two together heard 58 of the
+  60 words, and none where nobody had spoken in three minutes.
 - **She is as loud as stock Alice at the same level**: a voice whose usual sentence peaks at
   20,000 of 32,767 is sent at 26,000, then −19 LUFS like the phrases of Alice that lie on the
   station. That was compared in files, not by ear. On a Mini 1 the volume is not a part of the
@@ -583,6 +587,7 @@ libraries of ffmpeg.
 | «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
 | «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning. Without files «включи музыку» is the radio, and a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
+| «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
 | «выключи радио через час», «включи радио на полчаса», «отмени таймер сна» | it ends by itself |
 
 - **The stations are those of [radio-browser.info](https://www.radio-browser.info)**, a list that

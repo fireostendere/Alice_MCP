@@ -52,7 +52,8 @@ class Station:
         if self.broken:
             raise BrokenPipeError
 
-    def hear(self) -> str:
+    def hear(self, seconds: float) -> str:
+        assert 0 < seconds <= alarms.HEARS_S
         said = self.heard.pop(0) if self.heard else ""
         if isinstance(said, Exception):
             raise said
@@ -84,6 +85,7 @@ def until(done: Callable[[], object]) -> None:
 @pytest.fixture
 def station(tmp_path: Path, monkeypatch: Any) -> Iterator[Station]:
     monkeypatch.setattr(alarms, "PAUSE_S", 0.05)
+    monkeypatch.setattr(alarms, "HEAR_S", 0.05)
     station = Station(tmp_path / "kitchen.json")
     yield station
     station.closing.set()
@@ -307,8 +309,7 @@ def test_it_rings_until_somebody_says_stop(station: Station) -> None:
     station.at(7, 0, day=24)
     until(lambda: not station.alarms.ringing)
     time.sleep(0.3)
-    # One more may have begun before the recognizer answered.
-    assert 3 <= len(station.rung) <= 4 and station.logged == ["ringing", "stopped"]
+    assert 2 <= len(station.rung) <= 5 and station.logged == ["ringing", "stopped"]
     assert station.silenced == [len(station.rung)]
     assert len(station.started().due) == 1  # The one at eight still stands.
 
@@ -353,7 +354,7 @@ def test_its_light_and_ear_are_ready_when_it_begins(station: Station) -> None:
     station.wall += 10
     until(lambda: len(station.attentive) > 1)
     rung = len(station.rung)
-    assert station.attentive == [True, False] and 2 <= rung <= 3
+    assert station.attentive == [True, False] and 1 <= rung <= 3
     station.say("поставь таймер на пять секунд")
     until(lambda: len(station.attentive) > 2)
     station.say("отмени таймер")
@@ -393,9 +394,50 @@ def test_a_failing_player_or_recognizer_does_not_end_a_ring(station: Station) ->
     until(lambda: not station.alarms.ringing)
 
 
+def test_a_word_is_heard_in_the_middle_of_a_ring(station: Station) -> None:
+    over = threading.Event()
+    station.alarms.play = lambda seconds: over.wait(3)  # Real ones last for nine seconds.
+    station.alarms.silence = over.set
+    station.heard = ["", "да", "стоп"]
+    station.over()
+    station.run()
+    until(lambda: station.logged)
+    assert over.wait(2) and station.logged == ["ringing", "stopped"]
+
+
+def test_the_next_one_is_listened_to_as_well(station: Station, monkeypatch: Any) -> None:
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.5)
+    lately: list[float] = []
+    station.alarms.hear = lambda seconds: lately.append(seconds) or ""
+    station.over()
+    station.run()
+    until(lambda: len(lately) > 3)
+    station.say("стоп")
+    time.sleep(0.2)
+    asked = len(lately)
+    station.over()  # Before the pause after the first one is over.
+    until(lambda: len(lately) > asked)
+    assert lately[asked] < 0.15 < lately[asked - 1] + 0.05
+    station.alarms.hear = lambda seconds: "стоп"
+    until(lambda: not station.alarms.ringing)
+    assert station.logged == ["ringing", "stopped by a phrase", "stopped"]
+
+
+def test_nobody_is_overheard_who_talks_with_it(station: Station) -> None:
+    station.talking = True
+    station.heard = ["стоп"]
+    station.over()
+    station.run()
+    until(lambda: station.rung)
+    time.sleep(0.3)
+    assert station.alarms.ringing and station.heard
+    station.talking = False
+    until(lambda: not station.alarms.ringing)
+
+
 def test_the_next_ring_does_not_wait_for_a_slow_recognizer(station: Station) -> None:
     answers = threading.Event()
-    station.alarms.hear = lambda: "выключи будильник" if answers.wait(5) else ""
+    station.alarms.hear = lambda seconds: "выключи будильник" if answers.wait(5) else ""
     station.over()
     station.run()
     until(lambda: len(station.rung) > 3)

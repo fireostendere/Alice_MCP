@@ -1245,6 +1245,20 @@ def test_a_call_is_heard_only_once(
     assert hub.quiet()
 
 
+@pytest.mark.parametrize("proof", [0.0005, 0.002])
+def test_what_follows_a_sound_that_is_nothing_like_her_name_is_not_listened_to(
+    room: Room, device: sat.Satellite, hub: Hub, proof: float,
+) -> None:
+    words: list[bytes] = []  # What the small recognizer is asked about.
+    device.judge, device.quick = lambda pcm: proof, lambda pcm, hint="": words.append(pcm) or (
+        "", 0.0)
+    room.fires = [1300]
+    heard, _ = listening(room, hub)
+    spoken(heard, (1600, 500))
+    aloud(heard, (1200, 500))
+    assert bool(words) is (4 * proof > sat.HOPELESS) and not device.proposed
+
+
 def test_a_judge_must_be_sure_of_the_last_sound(monkeypatch: Any) -> None:
     numpy = pytest.importorskip("numpy")
     given: list[Any] = []
@@ -3890,6 +3904,77 @@ def soon(done: Any, seconds: float = 5) -> bool:
     while not done() and time.monotonic() < late:
         time.sleep(0.01)
     return bool(done())
+
+
+class Playing:
+    """Radio of our own that is on."""
+
+    playing, items = True, [1]
+
+    def __init__(self) -> None:
+        self.orders: list[str] = []
+
+    def means(self, order: str) -> bool:
+        return order in {"stop", "pause", "next", "previous", "resume"}
+
+    def obey(self, order: str) -> str:
+        self.orders.append(order)
+        return ""
+
+
+@pytest.mark.parametrize("words, sounds, orders", [
+    ("Дальше.", ((400, 800), (600, 100)), ["next"]),
+    ("стоп", ((400, 800), (600, 100)), ["stop"]),
+    ("Сделай погромче", ((900, 800), (600, 100)), [("kitchen", "louder")]),
+    ("дальше по улице", ((900, 800), (600, 100)), []),
+    ("громкость десять", ((900, 800), (600, 100)), []),  # Only what is quickly put right again.
+    ("Дальше.", ((2500, 800), (600, 100)), None),  # Somebody talks: that is not even asked about.
+    ("Дальше.", ((400, 800), (200, 100)), None)])
+def test_a_word_that_stands_alone_needs_no_name_while_her_music_plays(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, words: str,
+    sounds: tuple[tuple[int, int], ...], orders: list[Any] | None,
+) -> None:
+    monkeypatch.setattr(sat, "FIRST_S", 0)
+    turned: list[Any] = []
+    monkeypatch.setattr(device, "turn", lambda way: turned.append(("kitchen", way)))
+    device.music = playing = Playing()  # type: ignore[assignment]
+    room.words = words
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), *sounds)
+    assert soon(lambda: playing.orders + turned, 0.3) is bool(orders)
+    assert playing.orders + turned == (orders or []) and room.commands == (orders is not None)
+
+
+def test_a_word_without_a_name_counts_once(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "FIRST_S", 0)
+    device.music = playing = Playing()  # type: ignore[assignment]
+    room.fires, room.sounds, room.words = [], {}, "дальше"
+    heard, _ = listening(room, hub)
+    device.heeds("дальше", "station")  # Quasar has heard it, too, and was faster.
+    spoken(heard, (1500, 100), (400, 800), (600, 100))
+    time.sleep(0.2)
+    assert playing.orders == ["next"]
+    device.heeded = -math.inf
+    turned: list[str] = []
+    monkeypatch.setattr(device, "turn", turned.append)
+    device.heeds("громче", "station")  # And has done that already.
+    device.heeded = -math.inf
+    device.heeds("громче")
+    time.sleep(0.2)
+    assert not turned
+    device.heeded = -math.inf
+    device.over = device.fed  # She was called, and that was the order.
+    spoken(heard, (1500, 100), (400, 800), (100, 100))
+    device.over = device.fed
+    spoken(heard, (500, 100))
+    time.sleep(0.2)
+    assert playing.orders == ["next"]
+    playing.playing = False
+    commands = room.commands
+    spoken(heard, (1500, 100), (400, 800), (600, 100))
+    assert room.commands == commands
 
 
 @pytest.mark.parametrize("words", [

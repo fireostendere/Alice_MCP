@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from array import array
 from bisect import bisect_left
+from collections import deque
 
 from alice_mcp.station_commands import KEYED, MINI1
 
@@ -76,6 +77,43 @@ def loudest(pcm: bytes | bytearray) -> float:
     """The power of the loudest 0.1 s in it, 1 being full scale."""
     power = _power(pcm)
     return max(sum(power[at:at + 6]) for at in range(max(1, len(power) - 5))) / 6 / WINDOW / 2**30
+
+
+class Apart:
+    """Notices a word of its own in what a microphone hears: a short sound with silence before it
+    and after it."""
+
+    BEFORE, AFTER = 25, 19  # So many windows of 16 ms are these silences at least,
+    LEAST, MOST = 14, 94  # and so many such a word itself.
+
+    def __init__(self) -> None:
+        self.power: deque[float] = deque(maxlen=375)  # Of the last six seconds.
+        self.rest = b""
+        self.silent = self.since = 0  # For how long now, and since when it is no longer.
+        self.after = False  # Whether there was silence before that.
+
+    def heard(self, pcm: bytes) -> int:
+        """How many bytes ago such a sound began, if it is known just now, else 0."""
+        self.rest += pcm
+        whole = len(self.rest) // (2 * WINDOW) * 2 * WINDOW
+        began = 0
+        for power in _power(self.rest[:whole]):
+            self.power.append(power)
+            loud = sum(list(self.power)[-6:]) / 6 > RISE * sorted(self.power)[
+                int(len(self.power) * QUIETEST)]
+            self.since += bool(self.since or loud)
+            if loud:
+                if self.since == 1:
+                    self.after = self.silent >= self.BEFORE
+                self.silent = 0
+                continue
+            self.silent += 1
+            if self.since and self.silent == self.AFTER:
+                if self.after and self.LEAST <= self.since - self.AFTER <= self.MOST:
+                    began = self.since * 2 * WINDOW
+                self.since = 0
+        self.rest = self.rest[whole:]
+        return began and began + len(self.rest)
 
 
 def called(model: str, peak: int) -> float:

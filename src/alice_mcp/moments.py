@@ -41,7 +41,8 @@ PARTS = {"утром": "утра", "днем": "дня", "вечером": "ве
 # When only a part of the day is said, or only the day.
 HOUR = {"утра": 9, "дня": 13, "вечера": 19, "ночи": 23, "": 9}
 LEAST_M, REST_M = 5, 180  # Minutes: nothing comes more often, and less often also at night.
-_ONCE = r"(?<!еще )(?:один )?раз в"
+_ONCE = r"(?<!еще )(?<!еще один )(?:один )?раз в"
+_AS_ONE = {"1d": "day", "7d": "week", "1M": "month", "12M": "year"}
 FILLERS = r"(?:(?:мне|нам|пожалуйста|что|чтобы|чтоб|о том что|про то что|нужно|надо) )*"
 
 
@@ -122,8 +123,8 @@ def _clock(words: list[str]) -> tuple[int, int, bool] | None:
 def understood(phrase: str, now: datetime, *, alarm: bool = False,
                ) -> tuple[str, datetime | None, str]:
     """What to say, when (None if no time was named) and how often: "", day, week, month, year,
-    so many minutes or days («90m», «3d») or the days of the week as digits, Monday is 0. The hour
-    of an alarm is the one that a clock shows, and it has no usual one."""
+    so many minutes, days or months («90m», «3d», «6M») or the days of the week as digits, Monday
+    is 0. The hour of an alarm is the one that a clock shows, and it has no usual one."""
     def cut(pattern: str) -> re.Match[str] | None:
         nonlocal phrase
         if match := re.search(rf"\b(?:{pattern})(?!\w)", phrase):
@@ -151,18 +152,28 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
                       rf"|кажд\w+ (?:{_any(DAYS)})(?: (?:и )?(?:кажд\w+ )?(?:{_any(DAYS)}))+"):
         every = "".join(str(number) for number, names in enumerate(zip(ON, DAYS, strict=True))
                         if not set(names).isdisjoint(match[0].split()))
-    elif not alarm and (match := cut(rf"(?:кажд\w+|{_ONCE}) (?:"
-                                     rf"({COUNT}) (?:дн(?:я|ей)|(недел[ьи]))"
-                                     rf"|(?:({COUNT}) )?(?:(полчаса|минуту?ы?)|час(?:а|ов)?))")):
-        count = float(NUMBERS.get(said := match[1] or match[3], said or 1))
-        if match[1]:
-            every = f"{round(count * (7 if match[2] else 1))}d"
+    elif re.search(rf"\b(?!один )(?:{COUNT}) раза? в (?:час|день|неделю|месяц|год)\b", phrase):
+        return whole, None, ""  # «Три раза в день», but when?
+    elif not alarm and (match := cut(
+            rf"(?:(?:через )?кажд\w+|{_ONCE}) (?:({COUNT}) (?:дн(?:я|ей)|(недел[ьи])"
+            rf"|(месяц(?:а|ев))|(года|лет))|(полгода|квартал)"
+            rf"|(?:({COUNT}) )?(?:(полчаса|минуту?ы?)|час(?:а|ов)?))")):
+        count = float(NUMBERS.get(said := match[1] or match[6], said or 1))
+        if not 0 < count < 1000:
+            return whole, None, ""
+        if match[3] or match[4] or match[5]:  # The first time after so long, not tomorrow.
+            count = round(count * 12 if match[4] else count if match[3]
+                          else 6 if match[5] == "полгода" else 3)
+            every, day = f"{count}M", _later(now, count)
+        elif match[1]:
+            every = f"{max(round(count * (7 if match[2] else 1)), 1)}d"
         else:
-            count *= 60 if not match[4] else 30 if match[4] == "полчаса" else 1
+            count *= 60 if not match[7] else 30 if match[7] == "полчаса" else 1
             if count < LEAST_M:
                 return whole, None, ""
             every = f"{round(count)}m"
             return _what(phrase), following(now + timedelta(minutes=count), every, now), every
+        every = _AS_ONE.get(every, every)
     elif match := cut(rf"кажд\w+ (день|утро|вечер|неделю|месяц|год|{_any(DAYS)})|ежедневно"
                       rf"|{_ONCE} (день|неделю|месяц|год)"):
         unit = match[1] or match[2] or "день"
@@ -262,10 +273,10 @@ def following(first: datetime, every: str, now: datetime) -> datetime:
             at += step
         return at
     at, count = first, 0
+    months = int(every[:-1]) if every[-1:] == "M" else {"month": 1, "year": 12}.get(every, 0)
     while at <= now or every.isdigit() and str(at.weekday()) not in every:
-        count += {"week": 7, "year": 12}.get(every, 1)
-        at = (_later(first, count) if every in {"month", "year"}
-              else first + timedelta(days=count))
+        count += months or (7 if every == "week" else 1)
+        at = _later(first, count) if months else first + timedelta(days=count)
     return at
 
 
@@ -276,10 +287,13 @@ def spoken(at: datetime, every: str, now: datetime) -> str:
         size = {"час": "каждый час", "час тридцать минут": "каждые полтора часа"}.get(
             size := length(60 * int(every[:-1])), f"каждые {size}")
         return size + ", кроме ночи" * (int(every[:-1]) < REST_M)
-    if every[-1:] == "d":
-        weeks, days = divmod(int(every[:-1]), 7)
-        size = (_counted(int(every[:-1]), "день дня дней", False) if days
-                else _counted(weeks, "неделю недели недель", True))
+    if every[-1:] in {"d", "M"}:
+        count, small, large = int(every[:-1]), "день дня дней", "неделю недели недель"
+        if every[-1] == "M":
+            small, large = "месяц месяца месяцев", "год года лет"
+        many, rest = divmod(count, 7 if every[-1] == "d" else 12)
+        size = "полгода" if every == "6M" else (
+            _counted(count, small, False) if rest else _counted(many, large, large[0] == "н"))
         return f"каждые {size}, в следующий раз {spoken(at, '', now)}"
     if every.isdigit():
         names = {WEEKDAYS: ["будням"], WEEKEND: ["выходным"]}.get(
@@ -294,7 +308,8 @@ def spoken(at: datetime, every: str, now: datetime) -> str:
            "year": f"каждый год {date}",
            "week": f"кажд{'ое' if name[-1] == 'е' else 'ую' if name[-1] == 'у' else 'ый'} {name}",
            "": ("сегодня", "завтра", "послезавтра")[days] if days < near
-           else f"{'во' if name[0] == 'в' and name[1] == 'т' else 'в'} {name}, {date},"}[every]
+           else f"{'во' if name[0] == 'в' and name[1] == 'т' else 'в'} {name}, {date}"
+                f"{f' {night.year} года' * (days > 360)},"}[every]
     return f"{day} в {hours(at)}"
 
 

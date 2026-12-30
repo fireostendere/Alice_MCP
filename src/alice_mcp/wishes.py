@@ -116,7 +116,8 @@ _BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:оде[тв]|наде[тв]|со
 # The hub knows the weather of a week, but its days only by their names.
 _DATE = re.compile(
     rf"\b(?:(?P<eve>(?:в|на) (?:новогоднюю ночь|ночь на (?:новый год|первое января)))"
-    rf"|(?:на |в )?(?P<date>{_NTH}|новый год|через (?:день|\w+ дн(?:я|ей))))(?!\w)")
+    rf"|(?:на |во? )?(?P<date>{_NTH}|новый год|через (?:день|\w+ дн(?:я|ей))"
+    rf"|(?P<named>(?:эт|ближайш|следующ)\w+ (?:{'|'.join(moments.DAYS)}))))(?!\w)")
 _KEEPS = re.compile(r"\b(?:напомин|напомн|запомн|запиши|добавь|разбуди|будильник)")
 _BY_ROOM = re.compile(
     r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
@@ -142,7 +143,7 @@ def _dated(words: str, now: datetime | None = None) -> str:
 
     def named(date: re.Match[str]) -> str:
         said = "первого января" if date["eve"] or date["date"] == "новый год" else date["date"]
-        said += " числа" * (said in moments.NTH)
+        said = "в " * bool(date["named"]) + said + " числа" * (said in moments.NTH)
         at = moments.understood(said, now.replace(hour=0, minute=0))[1]
         ahead = (at.date() - now.date()).days if at else -1
         night = " ночью" if date["eve"] else ""  # «Завтра ночью» is the night after that day.

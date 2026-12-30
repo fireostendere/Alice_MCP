@@ -702,7 +702,10 @@ def test_the_button_is_for_what_was_played_last(station: Station) -> None:
 
 
 def test_what_the_station_has_heard_without_a_name_is_passed_on(station: Station) -> None:
+    called = station.music.called
     station.notes("Command phrase spotted: громче")  # Nothing plays here: that is all hers.
+    station.notes("onPhraseSpotted: x")
+    until(lambda: station.music.called != called)  # Both have been read by now.
     station.says("включи радио маяк")
     station.sounds(1)
     station.notes("[info] [x.cpp:300] Command phrase spotted: дальше")

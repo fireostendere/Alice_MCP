@@ -230,7 +230,7 @@ class Room:
         self.mind: list[str] = []  # to that of thinking,
         self.bell: list[str] = []  # and to that of a timer.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
-        self.cyan = "#00ffff"  # In which colour they shall be.
+        self.cyan = {"#00ffff"}  # In which colour they may be.
         self.glows: list[bytes] = []  # In which colours a Mini 1 shows what it plays.
         self.player = b"player"
 
@@ -370,7 +370,8 @@ class Room:
 
     def light(self, controller: Any, station_id: str, color: str, seconds: int,
               effect: str) -> Light:
-        assert (station_id, color) == ("kitchen", "purple" if effect == "timer" else self.cyan)
+        assert station_id == "kitchen"
+        assert color in ({"purple"} if effect == "timer" else self.cyan)
         if effect == "alice_speaking":
             assert seconds >= sat.ANSWER_S
             return Light(self.mouth)
@@ -1152,7 +1153,7 @@ def test_at_night_a_dim_light_waits_but_none_goes_out_for_that(
     device.asking = True
     device.light.put("on")
     room.shows("on")
-    room.cyan = "#002020"
+    room.cyan = {"#002020"}
     monkeypatch.setattr(sat.Satellite, "asleep", True)
     room.shows("renew")
     device.light.put("off")
@@ -3645,6 +3646,7 @@ def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
     aloud(heard, (400, 900), (400, 100))
     begun("почему темно", "почему темно и сыро")
     assert claude.hard == ["почему темно и сыро"]
+    room.cyan |= {"#002020"}
     device.night = (0, 23) if datetime.now().hour < 23 else (23, 9)
     aloud(heard, (400, 800), (400, 100))
     assert len(claude.begun) == 2
@@ -3660,6 +3662,7 @@ def test_at_night_only_orders_are_worth_a_word(
             return datetime(2026, 12, 28, hour, 30)
 
     monkeypatch.setattr(sat, "datetime", Clock)
+    room.cyan |= {"#002020"}
     device.night, device.refers = (23, 9), True
     room.answers = {"включи торшер": "Нет такого.", "вызови такси": "Куда едем?"}
     device.claude = claude = Claude(  # type: ignore[assignment]
@@ -4691,6 +4694,7 @@ def test_an_order_for_alice_is_carried_out_at_night_too(
     room: Room, device: sat.Satellite, said: str,
 ) -> None:
     hour = datetime.now().hour
+    room.cyan |= {"#002020"}
     device.night, device.refers = (hour, (hour + 2) % 24), True
     room.answers = {said: "Хорошо."}
     device.claude = Claude({}, {said: [said]})  # type: ignore[assignment]

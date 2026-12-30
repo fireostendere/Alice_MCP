@@ -965,8 +965,12 @@ The voice is always that of «Вега».
 - «Дальше», «лайк», «включи блютуз» and the like go the same way on a Mini 3 and a Mini 3 Pro, for
   Alice may have something to say to them, and so do «стоп», «хватит» and «пауза»: at the end of a
   game she has a last word. On a Mini 1 they are typed, and she says nothing to that.
-- It needs `alice.ask` and the right to change the volume. Without them, or without an answer within
-  15 s, «Вега» speaks Home Assistant's sentence.
+- It needs `alice.ask` and the right to change the volume. Without them «Вега» speaks Home
+  Assistant's sentence. If no answer comes within 15 s, or the station's log tells before that it
+  cannot connect, she says «Яндекс сейчас не отвечает.»
+- **Without the internet a station goes on being «Вега»**, for all of it is done on the home's
+  computer. A Mini 1 was cut off for five minutes: it woke, told the time and the weather, played
+  radio, rang for a timer and obeyed «стоп» without a name as before; only Alice did not answer.
 - Give the stations an Assist pipeline of their own whose conversation agent is *Home Assistant*:
   it says within 0.05 s that it does not understand. A language model has something to say about
   everything, so with one as the agent nothing reaches Alice.

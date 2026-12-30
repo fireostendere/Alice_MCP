@@ -187,6 +187,7 @@ WRITTEN = re.compile(
     r"|откуда|когда|почему|зачем|чем|чей|чья|как|как(?:ой|ая|ое|ие|ую)|сколько"
     r"|(?:расскажи|объясни)(?: мне)?(?: \w+)? (?:про|об?|обо|что|как|почему|зачем))\b")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
+NOBODY = "Яндекс сейчас не отвечает."
 ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew:
 LINK_S = 0.8  # Home Assistant knows by then what plays there.
 AFTER_S = 2.0  # Her light after «стоп» begins 0.1-0.5 s later and goes on for 1.1 s.
@@ -1565,10 +1566,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             # What has not reached a Mini 1 yet cannot be ended there.
             if answer.wait(lambda: answer.arrived or answer.refused,
                            seconds if here else ARRIVES_S) and not answer.refused:
-                answer.wait(lambda: answer.told() or hush.is_set() and bool(
+                answer.wait(lambda: answer.told() or answer.lost or hush.is_set() and bool(
                     answer.names or not (here or music)), seconds)
             self.log("alice answered" if answer.told() else "no answer from alice",
                      does=answer.names, hidden=answer.hidden, refused=answer.refused,
+                     lost=answer.lost,
                      after_s=round(time.monotonic() - began, 1))
             if twice or not answer.refused:
                 return answer
@@ -1602,6 +1604,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 elif answer.told():
                     text = "" if answer.plays else answer.text or (
                         signs.DONE if answer.whole and answers.WORDS in answer.names else "")
+                else:
+                    text = regret and NOBODY
                 if not answer.plays:
                     words.put(text)
                 # Elsewhere she ends with «стоп», and so would the music. But that is what she was

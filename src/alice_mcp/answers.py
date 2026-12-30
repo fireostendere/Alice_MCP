@@ -32,6 +32,9 @@ LOCAL = re.compile(rb"Response directives=\[[^\]\n]*\]; outputSpeech=([^\n]*)\n"
 # the link begins anew by itself.
 REFUSED = re.compile(rb"Wrong client: Invalid token.*WebSocket Connection [^\n]*HomeAssistant",
                      re.DOTALL)
+# The station cannot reach Yandex, and gives a request up only after 15 s. Now and then, about once
+# an hour, one of its connections breaks while all is well.
+FAILED = b"onConnectionFailure "
 WORDS, STREAM = "tts_play_placeholder", "response_stream_start"
 AFTER_WORDS = {"response_stream_placeholder", "listen"}  # Nothing that has to be waited for.
 # She is idle for a moment between two requests, too, and before her words.
@@ -106,6 +109,11 @@ class Answer:
     def refused(self) -> bool:
         """It has never come to Alice, and may be asked again."""
         return not self.arrived and REFUSED.search(self.log) is not None
+
+    @property
+    def lost(self) -> bool:
+        """It has not come to Yandex, and most likely never will."""
+        return not self.names and FAILED in self.log.partition(b"alice_request.TEXT_INPUT")[2]
 
     @property
     def plays(self) -> bool:

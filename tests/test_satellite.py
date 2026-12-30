@@ -3053,7 +3053,7 @@ def test_a_request_that_the_station_has_refused_is_asked_again(
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(2)
     assert room.music.count("сколько будет") == 2 and time.monotonic() - began < 5
-    assert len(room.played[1][1]) == len("Нет.") * 320
+    assert len(room.played[1][1]) == len(sat.NOBODY) * 320
 
 
 def test_at_the_end_of_a_game_alices_last_word_is_said_here(
@@ -3120,7 +3120,7 @@ def test_a_question_is_typed_on_a_mini_1_and_the_cloud_asked_only_for_what_that_
     room.written["Кто там?"] = "…"
     device.refer("Кто там?", "Нет.", device.hush)
     room.speaks(5)
-    assert len(room.played[4][1]) // 320 == len("Нет.") and room.orders[-1][2] == ""
+    assert len(room.played[4][1]) // 320 == len(sat.NOBODY) and room.orders[-1][2] == ""
     room.types = False  # Then the cloud is asked at once.
     device.refer("Как мычит корова?", "Нет.", device.hush)
     room.speaks(6)
@@ -3379,7 +3379,7 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     monkeypatch.setattr(sat, "ALICE_S", 0.2)  # And if she never answers:
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(1)
-    assert len(room.played[0][1]) == len("Нет.") * 320
+    assert len(room.played[0][1]) == len(sat.NOBODY) * 320
 
 
 def test_a_pause_that_may_have_been_refused_is_ordered_once_more(

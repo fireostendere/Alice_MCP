@@ -34,6 +34,7 @@ from test_music import KNOWN, Player, Source
 from alice_mcp import (
     alarms,
     answers,
+    countdown,
     decoder,
     loudness,
     music,
@@ -861,6 +862,30 @@ def test_a_request_goes_on_while_its_last_words_are_said_more_quietly(
     assert device.asking  # The small recognizer does not hear that somebody goes on.
     aloud(heard, (500, 100))
     assert 800 <= silence_before_its_end(device, hub, 800) <= 1200 + 250
+
+
+@pytest.mark.parametrize("left, numbers", [(1.3, 1), (-5, 0)])  # Too late, she only wishes well.
+def test_the_last_seconds_are_counted_on_time(
+    room: Room, device: sat.Satellite, monkeypatch: Any, left: float, numbers: int,
+) -> None:
+    said, began, end = list[str](), list[float](), sat.Answer.end
+
+    def synthesized(text: str) -> list[tuple[int, bytes]]:
+        said.append(text)
+        return [(8000, tone(300, 1000, 8000))]
+
+    def ends(answer: sat.Answer) -> None:
+        began.append(time.time())
+        end(answer)
+
+    device.synthesized = synthesized
+    monkeypatch.setattr(sat.Answer, "end", ends)
+    until = time.time() + left
+    assert device.count(until, "С Новым годом!", device.hush)
+    assert said == [*countdown.COUNT, "С Новым годом!"]
+    ((rate, pcm),) = room.played
+    assert (rate, len(pcm)) == (8000, 2 * (8000 * numbers + 2400))
+    assert left < 0 or 0 <= began[0] - (until - numbers) < 0.2
 
 
 @pytest.mark.parametrize("words", ["включи свет", ""])

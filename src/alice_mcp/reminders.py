@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from alice_mcp import alarms, moments
+from alice_mcp import alarms, countdown, moments
 
 RETRY_S = 30.0  # Before a reminder that the station could not speak is tried again.
 TRIES = 3  # Of one that has sounded, but whose end the station did not confirm.
@@ -30,16 +30,18 @@ POLITE = {"а", "ну", "и", "пожалуйста", "ты", "мне"}
 
 class Reminders(alarms.Kept):
     """What one station has to remind of. `tell` says it there: whether it was said, None if it
-    may have been. `busy` tells whether somebody talks to the station right now."""
+    may have been, and so does `count`, which counts the last seconds before a time. `busy` tells
+    whether somebody talks to the station right now."""
 
     says, done = "Напоминаю: {}.", "reminded"
     late = math.inf  # It is still said.
 
     def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
                  log: Callable[..., None], closing: threading.Event,
-                 now: Callable[[], float] = time.time) -> None:
+                 now: Callable[[], float] = time.time,
+                 count: Callable[[float], bool | None] | None = None) -> None:
         super().__init__(path, log, now, self.late)
-        self.tell, self.busy, self.closing = tell, busy, closing
+        self.tell, self.busy, self.closing, self.count = tell, busy, closing, count
 
     def said(self, text: str) -> str | None:
         """The answer to a phrase, None if it is not about reminders."""
@@ -73,6 +75,13 @@ class Reminders(alarms.Kept):
             return f"Хорошо, напомню {moments.spoken(at, every, now)}: {what}."
         self.change({key})
         return "Не могу сохранить напоминание, оно не поставлено."
+
+    def counts(self, wanted: bool) -> bool:
+        """Whether it is on disk that the last seconds of this year are to be counted, or not."""
+        year = datetime(datetime.fromtimestamp(self.now()).year + 1, 1, 1)
+        return self.change({key for key in self.due if self.what(key) == countdown.WHAT}, {
+            f"{year.isoformat()} once {countdown.WHAT}": year.timestamp() - countdown.EARLY_S
+        } if wanted else None)
 
     def standing(self) -> str:
         return self.told() or NONE
@@ -140,7 +149,10 @@ class Reminders(alarms.Kept):
                 if due > self.now() or self.busy() or self.closing.is_set():
                     break
                 try:
-                    said = self.tell(self.says.format(self.what(key)))
+                    what = self.what(key)
+                    said = (self.count(datetime.fromisoformat(key.split()[0]).timestamp())
+                            if what == countdown.WHAT and self.count else
+                            self.tell(self.says.format(what)))
                 except Exception as error:  # Whatever failed, it is tried again.
                     self.log(f"not {self.done}", error=type(error).__name__)
                     said = False

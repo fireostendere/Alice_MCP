@@ -486,6 +486,10 @@ Home Assistant's.
   confirmed end is repeated twice. It is spoken at level 7 or at the station's own if that is
   higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
   was set, listed and spoken in its minute; none has been heard on a loudspeaker yet.
+- **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
+  she counts the last ten seconds of the year by the clock of the computer, one number in each, and
+  at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
+  once. «Отмени обратный отсчёт» takes it back.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
   Assistant restarts, until its Yandex integration has fetched the station's token once.
 - Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and
@@ -925,6 +929,8 @@ This program and Home Assistant know fixed sentences, and «в зале темн
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
   Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
+- **The weather of a date is asked by the name of its day**, for the hub knows only those: «погода
+  первого января», «на Новый год» or «через три дня» is «в пятницу» if it is one of the next six.
 - **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
   or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
   субботу?» – «а в Белграде?»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».

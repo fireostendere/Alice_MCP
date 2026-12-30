@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from alice_mcp import wishes
@@ -116,6 +118,26 @@ def test_what_is_no_slip_of_the_recognizer(said: str) -> None:
 ])
 def test_what_goes_on_from_the_last_phrase(before: str, said: str, means: str) -> None:
     assert wishes.follow(before, said) == means
+
+
+@pytest.mark.parametrize(("day", "said", "means"), [
+    (30, "какая погода на новый год", "какая погода послезавтра"),
+    (30, "погода первого января в москве", "погода послезавтра в москве"),
+    (30, "будет ли снег тридцать первого", "будет ли снег завтра"),
+    (30, "погода на тридцатое декабря", "погода сегодня"),
+    (30, "какая температура через два дня", "какая температура послезавтра"),
+    (30, "погода через три дня", "погода в субботу"),
+    (30, "погода пятого числа", "погода во вторник"),
+    (30, "погода седьмого января", "погода седьмого января"),  # Nobody knows that yet.
+    (30, "погода через неделю", "погода через неделю"),
+    (30, "какая погода в новогоднюю ночь", "какая погода завтра ночью"),
+    (31, "какая погода в новогоднюю ночь", "какая погода сегодня ночью"),
+    (28, "какая погода в новогоднюю ночь", "какая погода в пятницу ночью"),
+    (30, "напомни первого января посмотреть погоду", "напомни первого января посмотреть погоду"),
+    (30, "когда новый год", "когда новый год"),
+])
+def test_the_weather_of_a_date_is_that_of_its_day(day: int, said: str, means: str) -> None:
+    assert wishes._dated(said, datetime(2026, 12, day, 20, 5)) == means
 
 
 @pytest.mark.parametrize(("before", "said"), [

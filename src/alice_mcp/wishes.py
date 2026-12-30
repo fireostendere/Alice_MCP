@@ -9,6 +9,7 @@ last phrase: «а в спальне?», «а завтра?».
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 from alice_mcp import later, moments, places, router
 
@@ -87,9 +88,11 @@ _REMINDS = re.compile(
     r"|сколько|кто|где|почему|зачем|чей|котор\w+)\b)")
 _JOKES = {"включи тишину": "выключи звук", "включи темноту": "выключи свет"}
 
+_NTH = rf"(?:{moments._any(moments.NTH)})(?: (?:числа|{moments._any(moments.MONTHS)}))?"
 _ANYWHERE = rf"(?:во?|на) \w*(?:{'|'.join(router.ROOMS)})\w{{0,3}}|на улице|дома"
 _DAY = (rf"(?:на )?(?:сегодня|завтра|послезавтра)|утром|днем|вечером|ночью|{moments._ON}"
-        rf"(?:{'|'.join(moments.DAYS)})|на (?:следующей )?недел[юе]|(?:на|в) выходны[ех]")
+        rf"(?:{'|'.join(moments.DAYS)})|на (?:следующей )?недел[юе]|(?:на|в) выходны[ех]"
+        rf"|(?:на )?(?:{_NTH}|новый год)")
 _AND = r"(?:(?:а|и|ну|лучше|тогда|теперь|тоже|также|еще|что|как) )*"
 _ALSO = r"(?: (?:тоже|также|пожалуйста|лучше))*"
 _GOES_ON = re.compile(rf"(?P<no>(?:нет|ой|не (?:там|здесь|тут|в \w+)) )?{_AND}"
@@ -100,8 +103,15 @@ _BACK = re.compile(rf"(?:(?:а|и|ну|теперь|потом|все|пожал
 # After a place near by: another one.
 _MORE = re.compile(r"(?:(?:а|и|ну|есть|какие|какая|какой|какое) )*еще"
                    r"(?: (?:есть|какие|какая|какой|какое|один|одна|одно|одну|рядом))*")
-_BY_DAY = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко|зонт"
-                     r"|оде[тв]|наде[тв]|солн|осадк|гололед|праздник|рассвет|закат|восход)")
+_WEATHER = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко"
+                      r"|зонт|осадк|гололед)")
+_BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:оде[тв]|наде[тв]|солн|праздник|рассвет|закат"
+                     r"|восход)")
+# The hub knows the weather of a week, but its days only by their names.
+_DATE = re.compile(
+    rf"\b(?:(?P<eve>(?:в|на) (?:новогоднюю ночь|ночь на (?:новый год|первое января)))"
+    rf"|(?:на |в )?(?P<date>{_NTH}|новый год|через (?:день|\w+ дн(?:я|ей))))(?!\w)")
+_KEEPS = re.compile(r"\b(?:напомин|напомн|запомн|запиши|добавь|разбуди|будильник)")
 _BY_ROOM = re.compile(
     r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
     r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише)")
@@ -114,7 +124,31 @@ def plain(said: str) -> str:
     meant = _order(_corrected(words, _MISHEARD))
     if played := _PLAYS.match(meant):
         meant = played[0] + _corrected(meant[played.end():], _STATION)
+    meant = _dated(meant)
     return said if meant == words else meant
+
+
+def _dated(words: str, now: datetime | None = None) -> str:
+    """«Погода первого января» is «погода в пятницу» if that is one of the next six days."""
+    if not _WEATHER.search(words) or _KEEPS.search(words):
+        return words
+    now = now or datetime.now()
+
+    def named(date: re.Match[str]) -> str:
+        said = "первого января" if date["eve"] or date["date"] == "новый год" else date["date"]
+        said += " числа" * (said in moments.NTH)
+        at = moments.understood(said, now.replace(hour=0, minute=0))[1]
+        ahead = (at.date() - now.date()).days if at else -1
+        night = " ночью" if date["eve"] else ""  # «Завтра ночью» is the night after that day.
+        if night and 0 < ahead < 4:
+            ahead -= 1
+        if at is None or not 0 <= ahead < 7:
+            return date[0]
+        day = ("сегодня", "завтра", "послезавтра")[ahead:ahead + 1] or (
+            f"{'во' if at.weekday() == 1 else 'в'} {moments.DAYS[at.weekday()]}",)
+        return day[0] + night
+
+    return _DATE.sub(named, words)
 
 
 def _corrected(words: str, slips: list[tuple[re.Pattern[str], str]]) -> str:
@@ -156,7 +190,7 @@ def follow(before: str, said: str) -> str:
     if more is None:
         return ""
     if more["day"]:
-        return f"{_without(_DAY, before)} {more['day']}" if _BY_DAY.search(before) else ""
+        return _dated(f"{_without(_DAY, before)} {more['day']}") if _BY_DAY.search(before) else ""
     if more["city"]:
         if not _BY_CITY.search(before):
             return ""

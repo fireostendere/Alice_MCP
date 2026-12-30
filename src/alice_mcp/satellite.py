@@ -55,6 +55,7 @@ from alice_mcp import (
     alarms,
     answers,
     claude,
+    countdown,
     decoder,
     encyclopedia,
     games,
@@ -585,7 +586,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                              finds=None if library is None else self.wakes)
         self.reminders = reminders.Reminders(state / f"{station_id}.reminders.json",
                                    partial(self.tell, loud=loudness.least),
-                                   lambda: self.known or self.asking, self.log, self.closing)
+                                   lambda: self.known or self.asking, self.log, self.closing,
+                                   count=lambda at: self.count(at, countdown.WISH, self.hush))
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.hub is None, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
@@ -1129,6 +1131,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.day, which, self.hush)
         if (game := self.games.begun(said)) is not None:
             return partial(self.play, game, self.hush)
+        if (counts := countdown.asked(words)) is not None:
+            return partial(self.attune, partial(self.counted, *counts, self.hush), self.hush)
         if (work := self.sounds(words)) is not None:
             return partial(self.attune, work, self.hush)
         if self.refers and SLEEPS.search(words):
@@ -2031,6 +2035,40 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.stirred.set()
         if not rang:
             raise OSError
+
+    def counted(self, wish: str, everywhere: bool, hush: threading.Event) -> str:
+        """«Начни обратный отсчёт»: now, or at the end of the year."""
+        stations = list(self.home.values()) if everywhere and self.home else [self]
+        if wish == countdown.NOW:
+            at = time.time() + len(countdown.COUNT) + ASK_S
+            with ThreadPoolExecutor(len(stations)) as pool:
+                list(pool.map(lambda each: each.count(
+                    at, countdown.GO, hush if each is self else each.hush), stations))
+            return ""
+        kept = [each.reminders.counts(wish == countdown.YEAR) for each in stations]
+        return (countdown.UNSAVED if not all(kept) else
+                countdown.SET if wish == countdown.YEAR else countdown.NONE)
+
+    def count(self, until: float, then: str, hush: threading.Event) -> bool | None:
+        """The last ten seconds before that time, a number in each, and these words at it in the
+        light of the doorbell. Whether that was spoken, None if some of it may have been."""
+        made = [list(self.synthesized(word)) for word in (*countdown.COUNT, then)]
+        rate, sounds = made[0][0][0], [b"".join(pcm for _, pcm in word) for word in made]
+        left = until - time.time()  # What is over already is not said any more.
+        over = min(max(math.ceil(len(countdown.COUNT) - left), 0), len(countdown.COUNT))
+        if hush.wait(max(left - len(countdown.COUNT) + over, 0)):
+            return False
+        answer = Answer(rate, hush, loudness.least)
+        answer.add(b"".join(each[:rate * 2].ljust(rate * 2, b"\0") for each in sounds[over:-1])
+                   + sounds[-1])
+        answer.end()
+        self.speech.put(answer)
+        if not hush.wait(max(until - time.time(), 0)):
+            self.welcome(True)
+        told = answer.over.result()
+        self.welcome(False)
+        self.stirred.set()
+        return told
 
     def welcome(self, on: bool) -> None:
         """The light of the doorbell. A Mini 1 shows its sound in the same colour."""

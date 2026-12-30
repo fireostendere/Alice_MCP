@@ -77,11 +77,17 @@ class Reminders(alarms.Kept):
         now = datetime.fromtimestamp(self.now())
         if again:
             phrase = re.sub(r"\bчерез день\b", "каждые два дня", phrase)
-        times, due = [], {}
-        for each in moments.apart(phrase):
-            what, at, every = moments.understood(each, now)
-            if again and at and not every and not ONCE.search(each):
-                what, at, every = moments.understood(f"каждый день {each}", now)
+
+        def read(said: str) -> tuple[str, datetime | None, str]:
+            what, at, every = moments.understood(said, now)
+            return (moments.understood(f"каждый день {said}", now)
+                    if again and at and not every and not ONCE.search(said) else
+                    (what, at, every))
+
+        times, due, rows = [], {}, [read(each) for each in moments.apart(phrase)]
+        if len({what for what, _, _ in rows}) > 1:  # «Завтра в шесть: поезд в семь и в восемь.»
+            rows = [read(phrase)]
+        for what, at, every in rows:
             if at is None or not what:
                 return WHEN if at is None else WHAT
             times.append(moments.spoken(at, every, now))

@@ -143,6 +143,11 @@ def _pieces(words: list[str]) -> list[tuple[str, int, int]]:
     return pieces
 
 
+def _that(words: list[str], pieces: list[tuple[str, int, int]]) -> int:
+    """Where «что» begins what the reminder is about, behind a day or a time, else 0."""
+    return words.index("что", pieces[0][2]) if pieces and "что" in words[pieces[0][2]:] else 0
+
+
 def apart(phrase: str) -> list[str]:
     """The phrase once for each of the times or days that it names in a row: «каждый день в восемь
     утра и в восемь вечера выпить таблетку», «по будням в семь, а по выходным в десять»."""
@@ -153,6 +158,8 @@ def apart(phrase: str) -> list[str]:
                                     for end in range(at + 2, min(len(words), at + 6) + 1)):
             words.insert(at + 1, "в")
     pieces = _pieces(words)
+    if behind := _that(words, pieces):
+        pieces = [each for each in pieces if each[2] <= behind]
     for number in range(1, len(pieces)):
         (left, _, end), (right, begin, stop) = pieces[number - 1:number + 1]
         if words[end:begin] not in (["и"], ["а"]) and not (end == begin and (
@@ -217,7 +224,10 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
         return match
 
     phrase, every, part = _NTH_ALONE.sub(r"\g<0> числа", _straight(phrase)), "", ""
-    whole = phrase
+    whole, words = phrase, phrase.split()
+    if behind := _that(words, _pieces(words)):  # «Вечером, что завтра экзамен» is today.
+        what, moment, every = understood(" ".join(words[:behind]), now, alarm=alarm)
+        return _what(" ".join([what, *words[behind:]]).strip()), moment, every
     if (start := re.search(r"\bчерез ", phrase)) and (lasts := duration(
             phrase[start.start():])) and not lasts[1].startswith("через "):
         # Also in the night in which the clocks are changed.

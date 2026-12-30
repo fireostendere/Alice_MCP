@@ -146,8 +146,8 @@ intent_script:
       # shortcut: tomorrow's time is today's, at most two minutes off
       text: >-
         {% set at = state_attr('sun.sun', 'next_rising' if event == 'rise' else 'next_setting') | as_datetime | as_local %}
-        {% set at = at + timedelta(days=1) if day | default(0) | int == 1 and at.date() == now().date() else at %}
-        {{ 'Рассвет' if event == 'rise' else 'Закат' }} {{ 'сегодня' if at.date() == now().date() else 'завтра' }} в {{ at.strftime('%-H:%M') }}
+        {% set at = at + timedelta(days=((now() + timedelta(days=day | int)).date() - at.date()).days) if day is defined else at %}
+        {{ 'Рассвет' if event == 'rise' else 'Закат' }} {{ {-1: 'вчера', 0: 'сегодня', 1: 'завтра', 2: 'послезавтра'}[(at.date() - now().date()).days] }} в {{ at.strftime('%-H:%M') }}
 
   VegaWeather:
     action: *elsewhere
@@ -169,6 +169,10 @@ intent_script:
       text: >-
         {% from 'vega.jinja' import outside %}
         {{ outside(what, action_response | default(none)) }}
+
+  VegaWind:
+    speech:
+      text: "{% from 'vega.jinja' import wind, outside %}{{ wind(when) if when != '0' else outside('wind') }}"
 
   VegaStorm:
     speech:
@@ -208,7 +212,7 @@ intent_script:
             {% set ns.said = ns.said + [(sentence(MONEY[c][0]) if n == 1 else n ~ ' ' ~ MONEY[c][2]) ~ ': ' ~ [in_roubles, in_dinars] | select | join(', или ')] %}
           {% endif %}
         {% endfor %}
-        {{ ns.said | join('. ') if ns.said else 'Курсы валют пока не загрузились' }}
+        {{ ns.said | join('. ') if ns.said else 'Не знаю: курсы валют пока не загрузились' }}
 
   VegaBitcoin:
     speech:

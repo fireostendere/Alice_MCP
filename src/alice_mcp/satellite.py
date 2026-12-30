@@ -635,7 +635,10 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.free.set()  # The hub only had to write it down.
                     replies.put((str(data["text"]) if kind == "transcript" else "", self.clip))
             elif kind == "transcript" and not (self.taken or self.replying):
-                self.do(peer, str(data["text"]))
+                try:
+                    self.do(peer, str(data["text"]))
+                except Exception as error:  # Not worth the connection: the hub answers it.
+                    self.log("fault", error=type(error).__name__)
         elif kind == "synthesize":
             answer = str(data["text"])
             self.script, self.picture = _words(answer), vl.weather(answer)

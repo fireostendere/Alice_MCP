@@ -440,7 +440,8 @@ def _date(name: str, now: datetime) -> datetime | None:
     if name in OF_DAYS:
         return today + timedelta(days=(OF_DAYS.index(name) - now.weekday() - 1) % 7 + 1)
     what, at, every = moments.understood(name, now)
-    if what or every or at is None or re.search(r"\b(?:утр|днем|вечер|ноч|час|минут)", name) or (
+    if what or every or at is None or at.date() == now.date() or (
+            re.search(r"\b(?:утр|днем|вечер|ноч|час|минут)", name)) or (
             moments.clock(name.split()) is not None):
         return None
     return at.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -454,7 +455,7 @@ def _days(phrase: str, now: datetime) -> str | None:
                 return f"в {month[1]}е {amount(Fraction(monthrange(now.year, number)[1]), DAY)}"
         return None
     if left := re.fullmatch(r"сколько (?:еще )?(?:осталось )?"
-                            r"(?:(дней|суток|недель|часов|времени) )?"
+                            r"(?:(дней|суток|недель|часов|минут|времени) )?"
                             r"(?:еще )?(?:осталось )?до (.+?)(?: осталось)?", phrase):
         if (at := _date(left[2], now)) is None:
             return None
@@ -463,10 +464,14 @@ def _days(phrase: str, now: datetime) -> str | None:
         weeks, more = divmod(days, 7) if left[1] == "недель" else (0, days)
         told = [amount(Fraction(weeks), "неделя|недели|недель")] * bool(weeks) + [
             amount(Fraction(more), DAY)] * bool(more)
-        if left[1] == "часов" or not days:
-            told = [amount(Fraction((at - now) // timedelta(hours=1)), "час|часа|часов")]
-        stays = {"1 неделя": "осталась", "1 день": "остался", "1 час": "остался"}
-        return f"до {left[2]} {stays.get(told[0], 'осталось')} {' и '.join(told)}"
+        if left[1] in {"часов", "минут"} or not days:
+            minutes = -((now - at) // timedelta(minutes=1))
+            hours, minutes = (0, minutes) if left[1] == "минут" else divmod(minutes, 60)
+            told = [amount(Fraction(hours), "час|часа|часов")] * bool(hours) + [
+                amount(Fraction(minutes), "минута|минуты|минут")] * bool(minutes and hours < 2)
+        ending = {"день": "ся", "час": "ся", "неделя": "ась", "минута": "ась"}.get(
+            told[0].split()[-1], "ось")
+        return f"до {left[2]} остал{ending} {' и '.join(told)}"
     if ahead := re.fullmatch(r"(?:(через сколько)(?: дней)?|когда)(?: будет| наступит)? (.+)",
                              phrase):
         if re.match("через|во? |сегодня|завтра|послезавтра", ahead[2]) or (

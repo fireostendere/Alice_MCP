@@ -60,7 +60,7 @@ def clock(words: list[str]) -> tuple[int, int] | None:
         words = [word for word in words if not re.fullmatch("час(а|ов)?|минут[аы]?", word)]
     half = re.fullmatch(r"(?:половин[ауе]|пол) ?(\w+)", " ".join(words))
     if half and half[1] in HALF:
-        words = [*_spell(HALF.index(half[1])).split(), "тридцать"]
+        words = [*_spell(HALF.index(half[1]) or 12).split(), "тридцать"]
     for size in (2, 1):  # «Двадцать два» is one hour, «двадцать тридцать» is not.
         rest = words[size:]
         if len(rest) > 1 and rest[0] == "ноль":
@@ -72,12 +72,15 @@ def clock(words: list[str]) -> tuple[int, int] | None:
             hour += 12
         elif part in {"вечера", "ночи"} and hour == 12:
             hour = 0
+        elif early and hour == 1 and not part:  # «Без четверти час», as «в двенадцать»: by day.
+            hour = 13
         return divmod((hour * 60 + minute - early) % 1440, 60)
     return None
 
 
 def _spell(number: int) -> str:
-    return NAMES.get(number) or f"{NAMES[number // 10 * 10]} {NAMES[number % 10]}"
+    return NAMES.get(number) or (f"{NAMES[number // 10 * 10]} {NAMES[number % 10]}"
+                                 if number < 100 else str(number))
 
 
 def hours(at: datetime) -> str:
@@ -125,12 +128,18 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
             phrase = f"{phrase[:match.start()].rstrip()} {phrase[match.end():].lstrip()}".strip()
         return match
 
-    phrase, every, part = _straight(phrase), "", ""
+    phrase, every, part = _NTH_ALONE.sub(r"\g<0> числа", _straight(phrase)), "", ""
+    if (start := re.search(r"\bчерез ", phrase)) and (lasts := duration(
+            phrase[start.start():])) and not lasts[1].startswith("через "):
+        # Also in the night in which the clocks are changed.
+        due = datetime.fromtimestamp(now.timestamp() + lasts[0])
+        return _what(f"{phrase[:start.start()]}{lasts[1]}"), due, ""
     # At night «завтра» is still this morning.
     today = (now - timedelta(hours=4)).replace(hour=0, minute=0, second=0, microsecond=0)
     day: datetime | None = None
     period = timedelta(days=7)  # Until the next such day, when the time has passed on this one.
     same = False  # «Через два дня» is at this time of day.
+    eve = False  # «Первого января в двенадцать ночи» is when that day begins.
     if cut(r"(?:по|каждый) (?:будн\w+|рабочи\w+)(?: (?:дням|день))?"):
         every = WEEKDAYS
     elif cut(r"по выходным(?: дням)?|каждые выходные"):
@@ -146,23 +155,12 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
         part = {"утро": "утра", "вечер": "вечера"}.get(unit, "")
         if unit in DAYS:
             day = now + timedelta(days=(DAYS.index(unit) - now.weekday()) % 7)
-    if match := cut(rf"через (?:({_any(NUMBERS)}|\d+) )?(минут[уы]?|час(?:а|ов)?|полчаса|день"
-                    rf"|дн(?:я|ей)|недел[юиь]|месяц(?:а|ев)?)"
-                    rf"(?: (?:и )?({_any(NUMBERS)}|\d+) минут[уы]?)?"):
-        count, more = (float(NUMBERS.get(word) or word or 0) for word in (match[1], match[3]))
-        count = count if match[1] else 1
-        if match[2].startswith(("мин", "час", "пол")):
-            minutes = count * {"м": 1, "ч": 60, "п": 30}[match[2][0]] + more
-            return _what(phrase), now + timedelta(minutes=minutes), every
-        same = True
+    if match := cut(rf"через (?:({COUNT}) )?(день|дн(?:я|ей)|недел[юиь]|месяц(?:а|ев)?)"):
+        count, same = float(NUMBERS.get(match[1], match[1] or 1)), True
         day = (_later(now, int(count)) if match[2].startswith("мес")
                else now + timedelta(days=count * (7 if match[2][0] == "н" else 1)))
-    elif match := cut("(?:на )?(сегодня|завтра|послезавтра)"):
-        after = ("сегодня", "завтра", "послезавтра").index(match[1])
-        day = today + timedelta(days=after) if after else None
-    elif match := cut(rf"(?:во?|на) (?:(?:эт|следующ|ближайш)\w+ )?({_any(DAYS)})"):
-        day = now + timedelta(days=(DAYS.index(match[1]) - now.weekday()) % 7)
-    elif match := cut(rf"(?:на )?({_any(NTH)}|\d{{1,2}}) (числа|{_any(MONTHS)})"):
+    elif match := cut(rf"(?:{_BESIDE} )?(?:на )?({_any(NTH)}|\d{{1,2}}) (числа|{_any(MONTHS)})"
+                      rf"(?: {_BESIDE})?"):
         number, month = NTH.get(match[1]) or int(match[1]), match[2]
         first = now.replace(day=1)
         if month in MONTHS:
@@ -173,7 +171,13 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
                 day = first.replace(day=number)
                 break
             first = _later(first, 12 if month in MONTHS else 1)
-        period = timedelta(0)
+        period, eve = timedelta(0), (number, month) == (1, "января")
+    elif match := cut("(?:на )?(сегодня|завтра|послезавтра)"):
+        after = ("сегодня", "завтра", "послезавтра").index(match[1])
+        day, period = today + timedelta(days=after) if after else None, timedelta(days=1)
+    elif match := cut(rf"(на следующей неделе )?{_ON}({_any(DAYS)})( на следующей неделе)?"):
+        after = DAYS.index(match[2]) - now.weekday()
+        day = now + timedelta(days=after + 7 if match[1] or match[3] else after % 7)
 
     words = phrase.split()
     hands = None
@@ -186,7 +190,8 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
     phrase = " ".join(words)
     if match := cut(rf"(?:с )?({_any(PARTS)}|утра)"):
         part = PARTS.get(match[1], "утра")
-    if hands is None and (alarm or not (part or day or every)):
+    if hands is None and (alarm or not (part or day or every)) or (
+            day is None and not every and _DAY_OFF.match(phrase)):
         return _what(phrase), None, every
     if hands is None:
         at = [(now.hour, now.minute) if same and not part else (HOUR[part], 0)]
@@ -196,6 +201,8 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
         sure = alarm or bool(told) or hour in {0, *range(13, 24)} or hands[-1] in HOUR
         at = ([(hour, minute)] if sure else [(hour + 12 if hour < 7 else hour, minute)]
               if day or every else [(hour, minute), ((hour + 12) % 24, minute)])
+        if day and at == [(0, 0)] and hands[0] in {"двенадцать", "12"} and not eve:
+            day += timedelta(days=1)  # «Тридцать первого в двенадцать ночи» ends that day.
     coming = [(day or now).replace(hour=hour, minute=minute, second=0, microsecond=0)
               + timedelta(days=days) for days in (0, 1) for hour, minute in at]
     if day is None and not every.isdigit():
@@ -203,6 +210,10 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
     if coming[0] <= now or every.isdigit():
         coming[0] = following(coming[0], every, now) if every else coming[0] + period
     return _what(phrase), coming[0] if coming[0] > now else None, every
+
+
+_ON = r"(?:во?|на) (?:(?:эт|следующ|ближайш)\w+ )?"
+_BESIDE = rf"(?:(?:на )?(?:сегодня|завтра|послезавтра)|{_ON}(?:{_any(DAYS)}))"  # The same day.
 
 
 def _what(phrase: str) -> str:
@@ -231,13 +242,15 @@ def spoken(at: datetime, every: str, now: datetime) -> str:
         names = {WEEKDAYS: ["будням"], WEEKEND: ["выходным"]}.get(
             every, [ON[int(number)] for number in every])
         return f"по {', '.join(names[:-1])}{' и ' * (len(names) > 1)}{names[-1]} в {hours(at)}"
-    date = f"{_NTH[at.day - 1]} {MONTHS[at.month - 1]}"
-    name = DAYS[at.weekday()]
-    days = (at.date() - now.date()).days
-    day = {"day": "каждый день", "month": f"каждый месяц {_NTH[at.day - 1]} числа",
+    night = at - timedelta(minutes=1)  # Midnight ends a day here, too: «сегодня в двенадцать ночи».
+    date = f"{_NTH[night.day - 1]} {MONTHS[night.month - 1]}"
+    name = DAYS[night.weekday()]
+    days = (night.date() - now.date()).days
+    near = 1 if now.hour < 4 else 3  # At night «завтра» would be taken for this morning.
+    day = {"day": "каждый день", "month": f"каждый месяц {_NTH[night.day - 1]} числа",
            "year": f"каждый год {date}",
            "week": f"кажд{'ое' if name[-1] == 'е' else 'ую' if name[-1] == 'у' else 'ый'} {name}",
-           "": ("сегодня", "завтра", "послезавтра")[days] if days < 3
+           "": ("сегодня", "завтра", "послезавтра")[days] if days < near
            else f"{'во' if name[0] == 'в' and name[1] == 'т' else 'в'} {name}, {date},"}[every]
     return f"{day} в {hours(at)}"
 
@@ -246,14 +259,41 @@ COUNT = rf"{_any(NUMBERS)}|\d+"
 _PART = (rf"(?:({COUNT}) )?(с половиной )?(?:(час)(?:а|ов|ик|ок|очек)?"
          r"|(минут|секунд)(?:а|у|ы|ку|ки|ок|очку|очки|очек)?)(?!\w)")
 _UNIT = {"час": 3600, "минут": 60, "секунд": 1}
+# «Час двадцать», but «через час две таблетки».
+_MORE = (rf"(?:{_any(word for word, number in NUMBERS.items() if number > 9)}|\d\d)(?!\w)"
+         rf"|(?:{_any(_UNITS)}|\d)$")
+_TO = ("двенадцати", "часу", "двум", "трем", "четырем", "пяти", "шести", "семи", "восьми", "девяти",
+       "десяти", "одиннадцати")
+_EDGE = r"(?: часам| (?=(?:утра|дня|вечера|ночи)\b)|$)"  # Not «подойти к пяти магазинам».
+_SAME = [(re.compile(rf"\b(?:{said})"), plain) for said, plain in (
+    (r"полночь\b", "двенадцать ночи"), (r"полдень\b", "двенадцать дня"),
+    (r"(без \w+) минут\b", r"\1"), ("ровно в ", "в "),
+    (rf"({_any(NTH)}|\d{{1,2}}) числа каждого месяца\b", r"каждый месяц \1 числа"),
+    (rf"({_any(NTH)}) ({_any(MONTHS)}) каждого года\b", r"каждый год \1 \2"),
+    (rf"кажд\w+ ({_any(NTH)}) числ[оа]\b", r"каждый месяц \1 числа"),
+    *((f"к {hour}{_EDGE}|(?:(?<=^)|(?<=завтра )|(?<=сегодня ))к {hour} ", f"в {word} ")
+      for hour, word in zip(_TO, HOURS, strict=True)))]
+# A day that nobody here can tell: better asked than taken for today.
+_DAY_OFF = re.compile(r"(?:(?:мне|нам) )?(?:в|во|на) (?:\w+ )?"
+                      r"(?:выходн|недел|нов\w+ год|рождеств|пасх|праздник|месяц)")
+# «Тридцать первого в девять», «в понедельник одиннадцатого»: no month, but a day all the same.
+_NTH_ALONE = re.compile(
+    rf"^(?:(?:мне|нам|каждый месяц) )*(?:{_any(NTH)})(?= (?:во?|без|утром|днем|вечером|ночью)\b)"
+    rf"|\b(?:во?|на) (?:{_any(DAYS)}) (?:{_any(NTH)})(?!\w| (?:числа|{_any(MONTHS)}))")
+_PAST = re.compile(rf"\b(?<!через )(?:({COUNT}) минут[уы]?|четверть) ({_any(HALF)})(?!\w)")
 _ABOUT = re.compile(rf"\b(?:({COUNT}|без \w+|половиной) )?(минуты?|часа|часов|секунды?) "
                     rf"((?:на|через) )?({COUNT})(?!\w)")
 
 
 def _straight(phrase: str) -> str:
-    """«Минут через десять» is «через десять минут»."""
+    """«Минут через десять» is «через десять минут», «десять минут восьмого» «семь десять»."""
+    for said, plain in _SAME:
+        phrase = said.sub(plain, phrase)
+    phrase = _PAST.sub(lambda told: (
+        f"{HOURS[HALF.index(told[2])]} {'ноль ' * (told[1] in _UNITS)}{told[1] or 'пятнадцать'}"),
+        phrase)
     return _ABOUT.sub(lambda told: told[0] if told[1] else (
-        f"{told[3] or ''}{told[4]} {told[2]}"), phrase)
+        f"{told[3] or ''}{told[4]} {told[2]}"), phrase.strip())
 
 
 def duration(phrase: str) -> tuple[int, str] | None:
@@ -265,15 +305,16 @@ def duration(phrase: str) -> tuple[int, str] | None:
                         ("(?:одну )?минуту с половиной", "90 секунд")):
         phrase = re.sub(rf"\b(?:{said})(?!\w)", plain, phrase)
     found = re.search(rf"\b(?:на |через )?{_PART}(?: (?:и )?{_PART})*"
-                      rf"(?: (?:и )?(?P<rest>{COUNT})(?!\w))?", phrase)
-    if found is None:
+                      rf"(?: (?:и )?(?P<rest>{_MORE}))?", phrase)
+    # shortcut: no numbers from two hundred on, until somebody sets a timer for so many minutes
+    if found is None or re.search(r"(?:ести|ста|сот|тысяч\w?)(?: \w+)? ?$", phrase[:found.start()]):
         return None
     seconds, unit = 0.0, 0
     for count, half, hours_, less in re.findall(_PART, found[0]):
         unit = _UNIT[hours_ or less]
-        seconds += (float(NUMBERS.get(count) or count or 1) + bool(half) / 2) * unit
+        seconds += (float(NUMBERS.get(count, count or 1)) + bool(half) / 2) * unit
     if (rest := found["rest"]) and unit > 1:
-        seconds += float(NUMBERS.get(rest) or rest) * unit / 60  # «Час двадцать».
+        seconds += float(NUMBERS.get(rest, rest)) * unit / 60  # «Час двадцать».
     left = f"{phrase[:found.start()].rstrip()} {phrase[found.end():].lstrip()}".strip()
     return round(seconds), left
 
@@ -283,7 +324,8 @@ def length(seconds: int, *, within: bool = False) -> str:
     if seconds >= 600:
         seconds = (seconds + 30) // 60 * 60
     said: list[str] = []
-    for size, forms, her in ((3600, "час часа часов", False), (60, "минуту минуты минут", True),
+    for size, forms, her in (*[(86400, "день дня дней", False)] * (seconds >= 100 * 3600),
+                             (3600, "час часа часов", False), (60, "минуту минуты минут", True),
                              (1, "секунду секунды секунд", True)):
         number, seconds = divmod(seconds, size)
         if number:

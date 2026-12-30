@@ -93,8 +93,8 @@ intents:
       - sentences:
           - "как(ой|ая) {vega_day:day} [будет|был] день [недели]"
           - "какое {vega_day:day} [будет|было] число"
-          - "какой [будет|был] день [недели] {vega_day:day}"
-          - "какое [будет|было] число {vega_day:day}"
+          - "какой [будет|был] день [недели] [будет|был] {vega_day:day}"
+          - "какое [будет|было] число [будет|было] {vega_day:day}"
       - sentences: ["какой [сейчас] день недели"]
         slots: {day: 0}
   VegaYear:
@@ -112,10 +112,10 @@ intents:
   VegaSun:
     data:
       - sentences:
-          - "(во сколько|когда|в котором часу) [{vega_day:day}] (закат|заходит солнце|зайд(е|ё)т солнце|солнце зайд(е|ё)т|сядет солнце|стемнеет|темнеет) [{vega_day:day}]"
+          - "(во сколько|когда|в котором часу) [{vega_day:day}] (закат|(заходит|зайд(е|ё)т|садится|сядет) солнце|солнце (заходит|зайд(е|ё)т|садится|сядет)|стемнеет|темнеет) [{vega_day:day}]"
         slots: {event: "set"}
       - sentences:
-          - "(во сколько|когда|в котором часу) [{vega_day:day}] (рассвет|восход [солнца]|взойд(е|ё)т солнце|вста(е|ё)т солнце|рассвет(е|ё)т|светает) [{vega_day:day}]"
+          - "(во сколько|когда|в котором часу) [{vega_day:day}] (рассвет|восход [солнца]|(взойд(е|ё)т|всходит|вста(е|ё)т|встанет) солнце|солнце (взойд(е|ё)т|всходит|вста(е|ё)т|встанет)|рассвет(е|ё)т|светает) [{vega_day:day}]"
         slots: {event: "rise"}
   VegaWeather:
     data:
@@ -127,7 +127,7 @@ intents:
           - "(что|как) [там] [{vega_when:when}] [{vega_part:part}] [будет] (с погодой|по погоде) [{vega_when:when}] <vega_there> [{vega_when:when}] [{vega_part:part}]"
           - "[<vega_tell>] [какая|сколько] [{vega_when:when}] [будет] [{vega_when:when}] (температура [воздуха]|градусов) [будет] <vega_there> {vega_when:when} [{vega_part:part}]"
           - "[<vega_tell>] [какая|сколько] {vega_when:when} [будет] (температура [воздуха]|градусов) [будет] <vega_there>"
-          - "[<vega_tell>] [какая] [будет] температура [воздуха] [<vega_outdoors>] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
+          - "[<vega_tell>] [какая] [будет] температура [воздуха] [будет] [<vega_outdoors>] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
           - "[<vega_tell>] [какая|сколько] [будет] {vega_when:when} [{vega_part:part}] [будет] (температура [воздуха]|градусов) [<vega_outdoors>]"
           - "[скажи] сколько [будет] градусов [будет] {vega_when:when} [{vega_part:part}] [<vega_outdoors>]"
       - sentences:
@@ -159,6 +159,7 @@ intents:
           - "[скажи] [{vega_when:when}] [{vega_part:part}] <vega_rain_will> [ли] [{vega_when:when}] [{vega_part:part}] <vega_rain> [{vega_when:when}] [{vega_part:part}]"
           - "[{vega_when:when}] [{vega_part:part}] <vega_rain> [{vega_when:when}] [{vega_part:part}] <vega_rain_will> [{vega_when:when}] [{vega_part:part}]"
           - "(когда|во сколько) [{vega_when:when}] <vega_rain_will> <vega_rain> [{vega_when:when}]"
+          - "[а|там] [сейчас] <vega_outdoors> [сейчас] <vega_rain>"
           - "[скажи] [{vega_when:when}] <vega_rain_will> [ли] [{vega_when:when}] <vega_rain> [{vega_when:when}] <vega_there> [{vega_when:when}] [{vega_part:part}]"
           - "[скажи] [{vega_when:when}] <vega_rain_will> [ли] <vega_there> [{vega_when:when}] <vega_rain> [{vega_when:when}]"
         slots: {ask: "rain"}
@@ -181,6 +182,11 @@ intents:
         slots: {what: "pressure"}
       - sentences: ["[<vega_tell>] [какая|какова] [<vega_now>] влажность [воздуха] [<vega_now>] [<vega_outdoors>] [<vega_now>]"]
         slots: {what: "humidity"}
+  VegaWind:
+    data:
+      - sentences:
+          - "[скажи] [какой|сильный [ли]] [будет] [ли] [сильный] (ветер|скорость ветра) [будет] {vega_when:when}"
+          - "[скажи] [какой] {vega_when:when} [какой] [будет] [ли] [сильный] (ветер|скорость ветра) [будет]"
   # «Буря» alone is weather.
   VegaStorm:
     data:
@@ -216,6 +222,6 @@ intents:
           - "[какой|скажи|назови|узнай] [сейчас|сегодня] курс {vega_currency:code} (к|в) {vega_currency:into}"
           - "[скажи] (сколько [сейчас] стоит|поч(е|ё)м) {vega_currency:code} (в|во) {vega_currency:into}"
           - "{vega_currency:code} (к|в) {vega_currency:into}"
-          - "[а] сколько [будет] {vega_currency:into} (в|за) {vega_currency:code}"
+          - "[а] сколько [будет] {vega_currency:into} (в|за) [одном|одной|один|одну] {vega_currency:code}"
           - "[а] сколько {vega_currency:into} [сейчас] стоит [один|1] {vega_currency:code}"
         slots: {amount: 1}

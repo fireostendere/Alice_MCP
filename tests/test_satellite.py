@@ -3658,3 +3658,16 @@ def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> No
                      "bpe_vocab": "model/lang/unigram_500.vocab"}]
     hears(tone(100, 50), "вега :4")
     assert hints == [None, None, None, "вега :4"]
+
+
+def test_a_fault_in_what_she_does_herself_leaves_the_phrase_to_the_hub(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    listening(room, hub)
+    monkeypatch.setattr(device.alarms, "said", lambda said: {}[said])
+    device.taken = False
+    device.free.clear()
+    hub.send("transcript", {"text": "сколько осталось до будильника"})
+    hub.send("synthesize", {"text": "Не знаю."})
+    reply(hub, tone(300, 8000, 22050))
+    room.speaks(1)

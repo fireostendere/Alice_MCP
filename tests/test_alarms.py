@@ -142,6 +142,8 @@ def test_an_alarm_is_set_only_if_every_word_was_understood(
 def test_at_night_tomorrow_is_still_this_morning(station: Station) -> None:
     station.at(0, 30, day=24)
     assert station.say("разбуди меня завтра в семь") == "Разбужу сегодня в семь утра."
+    assert station.say("разбуди меня послезавтра в семь") == (
+        "Разбужу в пятницу, двадцать пятого декабря, в семь утра.")
     station.at(5, 0, day=25)
     assert station.say("разбуди меня завтра в семь") == "Разбужу завтра в семь утра."
 
@@ -238,6 +240,27 @@ def test_alarms_are_named_and_cancelled(station: Station) -> None:
     station.say("поставь будильник на восемь")
     assert station.say("отмени будильник все") == "Все будильники отменены."
     assert station.started().due == {}
+
+
+def test_an_alarm_is_cancelled_only_for_the_day_that_was_named(station: Station) -> None:
+    station.say("поставь будильник на девять по выходным")
+    for said in ("отмени будильник на завтра", "отмени все будильники на завтра",
+                 "отмени завтрашний будильник"):
+        assert station.say(said).startswith("Такого будильника нет. ")
+    station.say("поставь будильник на семь по будням")
+    assert station.say("отмени все будильники на завтра") == "Будильник завтра в семь утра отменён."
+    assert station.say("какие будильники стоят") == (
+        "Разбужу по будням в семь утра; по выходным в девять утра.")
+    assert station.say("отмени будильник по будням") == "Будильник по будням в семь утра отменён."
+    assert len(station.alarms.due) == 1
+
+
+def test_it_is_told_how_long_until_an_alarm_after_the_holidays(station: Station) -> None:
+    station.wall = datetime(2026, 12, 31, 20, 0).timestamp()
+    station.say("разбуди меня одиннадцатого января в семь утра")
+    assert station.say("сколько осталось до будильника") == (
+        "До будильника десять дней одиннадцать часов.")
+    assert moments.length(275 * 86400) == "275 дней"
 
 
 @pytest.mark.parametrize("said", [

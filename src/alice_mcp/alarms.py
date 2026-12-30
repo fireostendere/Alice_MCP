@@ -40,6 +40,7 @@ ASK = {"какие", "какой", "сколько", "когда", "есть", "
 PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "установи", "сделай", "создай", "добавь",
          "разбуди", "разбудить", "разбудишь", "меня", "мне", "нас", "еще", "один", "все", "всех",
          "мой", "мои", "пожалуйста", "переведи", "перенеси", "передвинь", "измени"}
+DAY = re.compile(rf"\b(?:завтра|послезавтра|числа|{'|'.join(moments.DAYS + moments.MONTHS)})\b")
 MOVE = {"переведи", "перенеси", "передвинь", "измени"}
 SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b"
                     r"|\bразбуди\w* .*(?:позже|через)\b"
@@ -165,7 +166,10 @@ class Alarms(Kept):
             return "На будильнике стандартный звук."
         what, at, every = moments.understood(rest, now, alarm=True)
         if not CANCEL.isdisjoint(words):
-            return self.cancel(at, "все" in words)
+            rest = re.sub(r"\bзавтрашн\w+", "завтра", rest)
+            day = now if "сегодня" in words else None if every or not DAY.search(
+                rest) else moments.understood(rest, now)[1]
+            return self.cancel(at, "все" in words, day, every)
         stand = self.alarms()
         if "осталось" in words and stand:
             left = round(min(stand.values()).timestamp() - self.now())
@@ -212,19 +216,27 @@ class Alarms(Kept):
         self.change({key}, old)
         return False
 
-    def cancel(self, wanted: datetime | None, every: bool) -> str:
+    def cancel(self, wanted: datetime | None, every: bool, day: datetime | None = None,
+               often: str = "") -> str:
         stand = self.alarms()
         chosen = {key: at for key, at in stand.items()
-                  if wanted is None or (at.hour, at.minute) == (wanted.hour, wanted.minute)}
+                  if (wanted is None or (at.hour, at.minute) == (wanted.hour, wanted.minute))
+                  and (day is None or at.date() == day.date())
+                  and (not often or often == _often(key))}
         if not chosen:
             return ("Такого будильника нет. " if stand else "") + self.standing()
         if len(chosen) > 1 and not every:
             return f"{self.standing()} Какой отменить?"
         now = datetime.fromtimestamp(self.now())
-        names = [moments.spoken(at, _often(key), now) for key, at in chosen.items()]
-        self.change(set(chosen))
-        return ("Все будильники отменены." if len(chosen) > 1
-                else f"Будильник {names[0]} отменён.")
+        names = [moments.spoken(at, _often(key) if day is None else "", now)
+                 for key, at in chosen.items()]
+        # «По будням», but not tomorrow: only that one.
+        self.change(set(chosen), {key: moments.following(at, _often(key), at).timestamp()
+                                  for key, at in chosen.items() if day and _often(key)})
+        if len(names) == 1:
+            return f"Будильник {names[0]} отменён."
+        return ("Все будильники отменены." if len(chosen) == len(stand) and day is None
+                else f"Будильники {' и '.join(names)} отменены.")
 
     @property
     def loudest(self) -> int:

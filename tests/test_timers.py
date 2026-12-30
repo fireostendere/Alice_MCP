@@ -34,7 +34,7 @@ def kept(tmp_path: Path) -> Kept:
     ("минуту", 60, "минуту"), ("двадцать одну минуту", 1260, "двадцать одну минуту"),
     ("пару минуточек", 120, "две минуты"), ("полминуты", 30, "тридцать секунд"),
     ("сто двадцать минут", 7200, "два часа"), ("90 секунд", 90, "минуту тридцать секунд"),
-    ("двадцать один час", 75600, "двадцать один час")])
+    ("двадцать один час", 75600, "двадцать один час"), ("час ноль минут", 3600, "час")])
 def test_a_duration_is_understood_and_said(said: str, seconds: int, spoken: str) -> None:
     assert moments.duration(f"поставь таймер на {said}") == (seconds, "поставь таймер")
     assert moments.length(seconds) == spoken
@@ -53,7 +53,8 @@ def test_about_so_long_is_said_the_other_way_round(said: str, seconds: int) -> N
 
 
 def test_no_duration_is_heard_where_there_is_none() -> None:
-    for said in ("таймер", "который час нет часы", "поставь таймер на пять", "минутный"):
+    for said in ("таймер", "который час нет часы", "поставь таймер на пять", "минутный",
+                 "поставь таймер на двести минут"):
         assert moments.duration(said) is None or "который" in said
 
 

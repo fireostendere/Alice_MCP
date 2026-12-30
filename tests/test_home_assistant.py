@@ -94,10 +94,12 @@ MOSCOW = {"now": "2026-12-27T17:20:00", "called": "в Москве", "village": 
 DUKHOVKA = MOSCOW | {"called": "в Духовке, Курганская область,", "village": True}
 SENSORS = {"living": {"sensor.warm": ("temperature", "26.5"), "sensor.damp": ("humidity", "41")},
            "study": {"sensor.broken": ("temperature", "unavailable")}, "bedroom": {}}
-DAYS = [("27", "2", "7", "0", "3"), ("28", "13", "14", "0.4", "5"), ("29", "-9", "-5", "1", "4"),
-        ("30", "20", "31", "0", "2")]  # Their lowest and highest temperature, rain and K index.
+DAYS = [("27", "2", "7", "0", "3", "4"), ("28", "13", "14", "0.4", "5", "4"),
+        ("29", "-9", "-5", "1", "4", "12"), ("30", "20", "31", "0", "2", None)]
+# Their lowest and highest temperature, rain, K index, here also the lightest wind, and its gusts.
 KNOWN = {"day": [{"@date": f"2026-12-{date}", "@tmin": low, "@tmax": high, "@pr": rain,
-                  "@ws": "2", "@grademax": storm} for date, low, high, rain, storm in DAYS],
+                  "@ws": "2", "@grademax": storm, "@wsmin": storm, "@wsmax": "4",
+                  "@gust_speed": gusts} for date, low, high, rain, storm, gusts in DAYS],
          "rates": [{"code": "EUR", "parity": 1, "exchange_middle": 117.78},
                    {"code": "HUF", "parity": 100, "exchange_middle": 32.1}],
          "Valute": {"EUR": {"Value": 87.6, "Nominal": 1}, "UAH": {"Value": 18.2, "Nominal": 10}}}
@@ -186,6 +188,14 @@ def test_what_to_put_on_follows_from_the_weather(services: Any, when: str, told:
     assert services.clothes(when) == told
 
 
+@pytest.mark.parametrize(("when", "told"), [
+    ("2", "Послезавтра ветер 4 метра в секунду, порывы до 12"),
+    ("w2", "В среду ветер от 2 до 4 метров в секунду"),
+    ("w5", "Не знаю: прогноз погоды пока не загрузился")])
+def test_the_wind_of_another_day(services: Any, when: str, told: str) -> None:
+    assert services.wind(when) == told
+
+
 def test_what_else_is_known_of_another_place(services: Any) -> None:
     there = {"stdout": json.dumps(MOSCOW)}
     assert services.clock(there) == "В Москве сейчас 17:20"
@@ -196,7 +206,7 @@ def test_what_else_is_known_of_another_place(services: Any) -> None:
 @pytest.mark.parametrize(("amount", "code", "into", "worth"), [
     (100, "EUR", "RSD", "11778 динаров"), (100, "EUR", "RUB", "8760 рублей"),
     (1000, "HUF", "RSD", "321 динар"), (2.5, "UAH", "RUB", "4,55 рубля"),
-    (100, "UAH", "EUR", "2,08 евро")])
+    (100, "UAH", "EUR", "2,08 евро"), (1, "HUF", "EUR", "0,0027 евро")])
 def test_an_amount_of_money_is_exchanged_by_a_table_that_has_both(
     services: Any, amount: float, code: str, into: str, worth: str,
 ) -> None:

@@ -148,7 +148,7 @@ class Kept:
         """These have had their time. What comes again is due then."""
         now, again = datetime.fromtimestamp(self.now()), {}
         for key in keys:
-            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d+)\b", key):
+            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d+[md]?)\b", key):
                 first = datetime.fromisoformat(match[1])
                 again[key] = moments.following(first, match[2], now).timestamp()
         return self.change(keys, again)

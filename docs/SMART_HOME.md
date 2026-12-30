@@ -404,7 +404,7 @@ Home Assistant's.
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
 | «поставь таймер на пиццу на десять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
 | «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
-| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «удали напоминание позвонить маме», «отмени напоминание на завтра» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «удали напоминание позвонить маме», «отмени напоминание на завтра» | the satellite's own | the same |
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | «включи лава-лампу», «сделай свечу темнее», «режим ночник», «выключи лава-лампу» | the satellite's own light [on the ring](#lava-lamp-candle-and-night-light), if it has a player for music | the same with `--lights`, and there «погаси экран», «включи экран» |
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
@@ -490,7 +490,10 @@ Home Assistant's.
   until it has spoken, so a reminder comes late rather than never; one that sounds without a
   confirmed end is repeated twice. It is spoken at level 7 or at the station's own if that is
   higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
-  was set, listed and spoken in its minute; none has been heard on a loudspeaker yet.
+  was set, listed and spoken in its minute, and on a Mini 1 some were heard aloud.
+  «Каждый час», «раз в два часа» and all that comes more often than every three hours rests from
+  23 to 9, and she says so; «каждые шесть часов» comes at night, too. «Напоминай в девять» without a
+  day is every day.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at

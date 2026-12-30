@@ -26,6 +26,13 @@ NONE = "На этой станции напоминаний нет."
 MAKE = {"поставь", "создай", "добавь", "сделай", "установи", "запиши"}
 ASKS = {"напомни", "напомните", "напоминай"}
 POLITE = {"а", "ну", "и", "пожалуйста", "ты", "мне"}
+ENOUGH = re.compile(
+    r"(?:(?:больше )?не (?:надо )?напомина(?:й|йте|ть)|(?:хватит|перестань|прекрати) напоминать)"
+    r"(?: больше)?(?: мне| нам)?(?: больше)?(?: (.+))?")
+# «Напоминай в девять» is every day, but not if a day or a time from now is named, too.
+ONCE = re.compile(
+    rf"\b(?:через|сегодня|завтра|послезавтра|числа|недел\w+|{'|'.join(moments.MONTHS)}"
+    rf"|{'|'.join(moments.DAYS)})\b")
 
 
 class Reminders(alarms.Kept):
@@ -50,11 +57,14 @@ class Reminders(alarms.Kept):
         named = next((i for i, word in enumerate(words) if word.startswith("напоминани")), None)
         if "спасибо" in words:
             return None
+        if enough := ENOUGH.fullmatch(" ".join(words)):
+            return self.cancel(enough[1] or "", False)
         asked = next((i for i, word in enumerate(words) if word in ASKS), None)
         if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
             before = [word for word in words[:asked] if word not in POLITE]
             if not before or not moments.understood(" ".join(before), datetime.now())[0]:
-                return self.add(" ".join([*before, *words[asked + 1:]]))
+                return self.add(" ".join([*before, *words[asked + 1:]]),
+                                words[asked] == "напоминай")
         if named is not None and words[0] in MAKE:
             return self.add(" ".join(words[named + 1:]))
         if named is not None and not alarms.MOVE.isdisjoint(words):
@@ -63,9 +73,13 @@ class Reminders(alarms.Kept):
             return self.cancel(" ".join(words[named + 1:]), "все" in words)
         return self.standing() if named is not None or "напомнишь" in words else None
 
-    def add(self, phrase: str) -> str:
+    def add(self, phrase: str, again: bool = False) -> str:
         now = datetime.fromtimestamp(self.now())
+        if again:
+            phrase = re.sub(r"\bчерез день\b", "каждые два дня", phrase)
         what, at, every = moments.understood(phrase, now)
+        if again and at and not every and not ONCE.search(phrase):
+            what, at, every = moments.understood(f"каждый день {phrase}", now)
         if at is None or not what:
             return WHEN if at is None else WHAT
         if len(self.due) >= MOST:
@@ -147,6 +161,9 @@ class Reminders(alarms.Kept):
             self.miss()
             for key, due in sorted(self.due.items(), key=lambda item: item[1]):
                 if due > self.now() or self.busy() or self.closing.is_set():
+                    break
+                if moments.rests(self.often(key), datetime.fromtimestamp(self.now())):
+                    self.over({key})  # It is too late for this one.
                     break
                 try:
                     what = self.what(key)

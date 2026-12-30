@@ -40,6 +40,8 @@ NUMBERS |= {"сто": 100} | {f"сто {word}": 100 + number for word, number in
 PARTS = {"утром": "утра", "днем": "дня", "вечером": "вечера", "ночью": "ночи"}
 # When only a part of the day is said, or only the day.
 HOUR = {"утра": 9, "дня": 13, "вечера": 19, "ночи": 23, "": 9}
+LEAST_M, REST_M = 5, 180  # Minutes: nothing comes more often, and less often also at night.
+_ONCE = r"(?<!еще )(?:один )?раз в"
 FILLERS = r"(?:(?:мне|нам|пожалуйста|что|чтобы|чтоб|о том что|про то что|нужно|надо) )*"
 
 
@@ -119,9 +121,9 @@ def _clock(words: list[str]) -> tuple[int, int, bool] | None:
 
 def understood(phrase: str, now: datetime, *, alarm: bool = False,
                ) -> tuple[str, datetime | None, str]:
-    """What to say, when (None if no time was named) and how often: "", day, week, month, year or
-    the days of the week as digits, Monday is 0. The hour of an alarm is the one that a clock
-    shows, and it has no usual one."""
+    """What to say, when (None if no time was named) and how often: "", day, week, month, year,
+    so many minutes or days («90m», «3d») or the days of the week as digits, Monday is 0. The hour
+    of an alarm is the one that a clock shows, and it has no usual one."""
     def cut(pattern: str) -> re.Match[str] | None:
         nonlocal phrase
         if match := re.search(rf"\b(?:{pattern})(?!\w)", phrase):
@@ -129,6 +131,7 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
         return match
 
     phrase, every, part = _NTH_ALONE.sub(r"\g<0> числа", _straight(phrase)), "", ""
+    whole = phrase
     if (start := re.search(r"\bчерез ", phrase)) and (lasts := duration(
             phrase[start.start():])) and not lasts[1].startswith("через "):
         # Also in the night in which the clocks are changed.
@@ -148,8 +151,21 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
                       rf"|кажд\w+ (?:{_any(DAYS)})(?: (?:и )?(?:кажд\w+ )?(?:{_any(DAYS)}))+"):
         every = "".join(str(number) for number, names in enumerate(zip(ON, DAYS, strict=True))
                         if not set(names).isdisjoint(match[0].split()))
-    elif match := cut(rf"кажд\w+ (день|утро|вечер|неделю|месяц|год|{_any(DAYS)})|ежедневно"):
-        unit = match[1] or "день"
+    elif not alarm and (match := cut(rf"(?:кажд\w+|{_ONCE}) (?:"
+                                     rf"({COUNT}) (?:дн(?:я|ей)|(недел[ьи]))"
+                                     rf"|(?:({COUNT}) )?(?:(полчаса|минуту?ы?)|час(?:а|ов)?))")):
+        count = float(NUMBERS.get(said := match[1] or match[3], said or 1))
+        if match[1]:
+            every = f"{round(count * (7 if match[2] else 1))}d"
+        else:
+            count *= 60 if not match[4] else 30 if match[4] == "полчаса" else 1
+            if count < LEAST_M:
+                return whole, None, ""
+            every = f"{round(count)}m"
+            return _what(phrase), following(now + timedelta(minutes=count), every, now), every
+    elif match := cut(rf"кажд\w+ (день|утро|вечер|неделю|месяц|год|{_any(DAYS)})|ежедневно"
+                      rf"|{_ONCE} (день|неделю|месяц|год)"):
+        unit = match[1] or match[2] or "день"
         every = {"неделю": "week", "месяц": "month", "год": "year"}.get(
             unit, "week" if unit in DAYS else "day")
         part = {"утро": "утра", "вечер": "вечера"}.get(unit, "")
@@ -226,8 +242,19 @@ def _later(at: datetime, months: int) -> datetime:
     return at.replace(year=year, month=month + 1, day=min(at.day, monthrange(year, month + 1)[1]))
 
 
+def rests(every: str, at: datetime) -> bool:
+    """What comes more often than every three hours leaves the night alone."""
+    return every[-1:] == "m" and int(every[:-1]) < REST_M and not 9 <= at.hour < 23
+
+
 def following(first: datetime, every: str, now: datetime) -> datetime:
     """When something that began then and comes this often is due after `now`."""
+    if every[-1:] in {"m", "d"} and every[:-1].isdigit():
+        step = timedelta(**{"minutes" if every[-1] == "m" else "days": int(every[:-1])})
+        at = first + max(0, (now - first) // step + 1) * step
+        while rests(every, at):
+            at += step
+        return at
     at, count = first, 0
     while at <= now or every.isdigit() and str(at.weekday()) not in every:
         count += {"week": 7, "year": 12}.get(every, 1)
@@ -237,7 +264,17 @@ def following(first: datetime, every: str, now: datetime) -> datetime:
 
 
 def spoken(at: datetime, every: str, now: datetime) -> str:
-    """«завтра в девять утра», «каждый понедельник в семь вечера», «по будням в восемь утра»."""
+    """«завтра в девять утра», «каждый понедельник в семь вечера», «по будням в восемь утра»,
+    «каждый час, кроме ночи»."""
+    if every[-1:] == "m":
+        size = {"час": "каждый час", "час тридцать минут": "каждые полтора часа"}.get(
+            size := length(60 * int(every[:-1])), f"каждые {size}")
+        return size + ", кроме ночи" * (int(every[:-1]) < REST_M)
+    if every[-1:] == "d":
+        weeks, days = divmod(int(every[:-1]), 7)
+        size = (_counted(int(every[:-1]), "день дня дней", False) if days
+                else _counted(weeks, "неделю недели недель", True))
+        return f"каждые {size}, в следующий раз {spoken(at, '', now)}"
     if every.isdigit():
         names = {WEEKDAYS: ["будням"], WEEKEND: ["выходным"]}.get(
             every, [ON[int(number)] for number in every])
@@ -336,6 +373,20 @@ def until(phrase: str, now: datetime) -> tuple[int, str] | None:
     return None if at is None else (round((at - now).total_seconds()), left)
 
 
+def _counted(number: int, forms: str, her: bool, *, within: bool = False) -> str:
+    """«Два дня», «двадцать одну минуту»."""
+    last = number % 10 if number // 10 % 10 != 1 else 0
+    name = forms.split()[0 if last == 1 else 1 if 1 < last < 5 else 2]
+    count = _spell(number)  # «Одна», «две»: as the minutes of a clock.
+    if not her:
+        count = re.sub("одна$", "один", re.sub("две$", "два", count))
+    elif last == 1 and within:
+        name = name[:-1] + "а"
+    elif last == 1:
+        count = count[:-1] + "у"
+    return f"{count} {name}"
+
+
 def length(seconds: int, *, within: bool = False) -> str:
     """«час двадцать минут», as after «на» and «через»; `within`, as after «осталось»."""
     if seconds >= 600:
@@ -346,16 +397,8 @@ def length(seconds: int, *, within: bool = False) -> str:
                              (1, "секунду секунды секунд", True)):
         number, seconds = divmod(seconds, size)
         if number:
-            last = number % 10 if number // 10 % 10 != 1 else 0
-            name = forms.split()[0 if last == 1 else 1 if 1 < last < 5 else 2]
-            count = _spell(number)  # «Одна», «две»: as the minutes of a clock.
-            if not her:
-                count = re.sub("одна$", "один", re.sub("две$", "два", count))
-            elif last == 1 and within:
-                name = name[:-1] + "а"
-            elif last == 1:
-                count = count[:-1] + "у"
-            said.append(name if number == 1 and not (said or within) else f"{count} {name}")
+            told = _counted(number, forms, her, within=within)
+            said.append(told.split()[1] if number == 1 and not (said or within) else told)
     return " ".join(said) or "меньше секунды"
 
 

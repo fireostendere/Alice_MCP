@@ -121,6 +121,7 @@ def test_what_is_meant_for_the_player(said: str, wish: tuple[str, str]) -> None:
     ("маяк", "Радио Маяк"), ("мияк", "Радио Маяк"), ("европу плюс", "радио Европа плюс"),
     ("релакс фм", "Relax FM Chillout"), ("ди эф эм", "радио DFM"), ("дфм", "радио DFM"),
     ("d fm", "радио DFM"), ("dfm ф м", "радио DFM"), ("energy", "радио NRJ Russia"),
+    ("ди фм", "радио DFM"), ("relax фм", "Relax FM Chillout"),
     ("модерн токинг", "Modern Talking Radio"),
     ("студия двадцать один", "радио Studio 21"), ("белград двести два", "Radio Beograd 202"),
     ("семь", "Радио 7 на семи холмах"), ("дискотека девяностых", "радио Дискотека 90-Х"),
@@ -920,6 +921,29 @@ def test_whoever_winds_a_song_that_sounds_everywhere_does_so_alone(
     assert one.says("перемотай на минуту вперед") == ""
     assert float(one.sounds(2).arguments[1]) == pytest.approx(160, abs=0.5)
     assert other.music.playing and not one.sources[0].killed
+
+
+def test_a_song_goes_on_from_where_all_of_them_were(
+    two: list[Station], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one, other = two
+    everywhere(two, "включи альбом группа крови")
+    one.sounds(1)
+    until(lambda: other.music.began is not None)
+    one.music.obey("pause")  # The other one goes on meanwhile.
+    one.music.obey("resume")
+    one.sources[0].sound.put(bytes(music.PIECE))
+    until(lambda: one.music.began is not None)
+    for times, more, place in ((2, 100, 100), (3, 20, 120)):
+        assert one.music.group is not None and one.music.group.feed is not None
+        monkeypatch.setattr(
+            one.music.group.feed, "place", lambda now, more=more: more * decoder.RATE)
+        for station in two:
+            station.music.obey("pause")
+        one.music.obey("resume")
+        assert float(one.sounds(times).arguments[1]) == pytest.approx(place, abs=0.5)
+        other.music.obey("resume")
+        until(lambda: other.music.began is not None)
 
 
 def test_a_tale_begins_everywhere_when_she_has_finished_where_it_was_asked_for(

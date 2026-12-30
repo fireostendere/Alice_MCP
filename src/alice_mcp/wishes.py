@@ -58,6 +58,28 @@ _FRAME = re.compile(rf"{_KIND}(?:{_ASKS}|(?P<own>{_OWN})) ?"
                     r"(?P<verb>\w+)(?: ли)?(?: (?:ты|вы))?\b *(?P<rest>.*)")
 _VERBS = [(order, re.compile(f"{order}(?:те)?|{forms}")) for order, forms in ORDERS.items()]
 _CALLS = re.compile(rf"{_KIND}(?=\S)")
+# What the recognizer writes where people have said something else: nobody puts out a tap, and
+# «Вега, сдаюсь» grows together.
+_MISHEARD = [(re.compile(heard), said) for heard, said in (
+    (r"^(?:вегас|vegas) (?=(?:делай|начала?о?|колько|кажи|топ|вет|пой|ледующ\w+|пасибо|даюсь"
+     r"|даемся|покойной|мени)\b)", "с"), (r"^сначало$", "сначала"),
+    (r"^погаси кран\b", "погаси экран"), (r"^(добавь|запиши) в дело ", r"\1 в дела "),
+    (r"^(добавь|запиши) список ", r"\1 в список "), (r"\bзвуки лиса\b", "звуки леса"),
+    (r"^буди (?=меня|нас)", "разбуди "), (r"^напоминаю ", "напоминай "),
+    (r"^тиш(?:ина|[еи]н) (?=один|два|две|три)", "тише на "),
+    (r"^цвет (?=на \w+ процент)", "свет "),
+    (r"^(брать|взять|нужен) [лр][ие]зонт?\b", r"\1 ли зонт"), (r"^(?:в )?сочине ", "сочини "),
+    (r"^играем гордо$", "играем в города"), (r"^игра (?=еще )", "играй "), (r"^мена$", "отмена"),
+    (r"\bbitcoin\b", "биткоин"), (r"\bтемнея\b", "темнее"), (r"\bпод кастом\b", "подкастом"),
+    (r"\bкак дело$", "как дела"),
+)]
+# What it makes of «ФМ» and «радио» belongs to the name beside it: «ретрофэн», «радиокнига».
+_PLAYS = re.compile(r"(?:(?:включи|поставь|запусти|переключи на)|.* под) ")
+_STATION = [(re.compile(heard), said) for heard, said in (
+    (r"\bрадио(?!станц|канал|нян|прием|спектак|постанов|актив)(?=\w{3})", "радио "),
+    (r"(?<=\w\w) ?(?:ф[эе]?[мн]|f[aeu]?[mn]|(?<= )ф)(?=$| на | в | везде)", " фм"),
+    (r"^(?:де|de|дев)(?: фм| радио|$)", "ди фм"), (r"^европ?люс\b", "европа плюс"),
+)]
 # No reminder, but a question: «напомни, какая завтра погода».
 _REMINDS = re.compile(
     r"напомни(?:те)? (?:(?:мне|нам|пожалуйста) )*(?=(?:как(?! только)(?:ой|ая|ое|ие|ую|ого)?"
@@ -88,6 +110,19 @@ _BY_CITY = re.compile(r"\b(?:погод|дожд|снег|вет[ер]|темп�
 def plain(said: str) -> str:
     """The order in these words, or they as they are."""
     words = " ".join(_words(said))
+    meant = _order(_corrected(words, _MISHEARD))
+    if played := _PLAYS.match(meant):
+        meant = played[0] + _corrected(meant[played.end():], _STATION)
+    return said if meant == words else meant
+
+
+def _corrected(words: str, slips: list[tuple[re.Pattern[str], str]]) -> str:
+    for heard, said in slips:
+        words = heard.sub(said, words)
+    return words
+
+
+def _order(words: str) -> str:
     if words in _JOKES:
         return _JOKES[words]
     if asks := _REMINDS.match(words):
@@ -102,7 +137,7 @@ def plain(said: str) -> str:
                 own and order in THEIRS):
             return f"{order} {rest}".strip()
     lead = _CALLS.match(words)
-    return words[lead.end():] if lead and lead.end() else said
+    return words[lead.end():] if lead else words
 
 
 def follow(before: str, said: str) -> str:

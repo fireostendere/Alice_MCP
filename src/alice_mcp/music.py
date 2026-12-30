@@ -320,7 +320,7 @@ class Feed:
     moment, or an alarm. What has not come when it is to be heard ends it."""
 
     def __init__(self, item: Item, source: str, seconds: float) -> None:
-        self.item, self.sound = item, _Sound(item, source, seconds)
+        self.item, self.sound, self.start = item, _Sound(item, source, seconds), seconds
         self.news = threading.Condition()
         self.pieces: deque[bytes] = deque(maxlen=KEPT_PIECES)
         self.count = self.wanted = 0  # So many have come, and which one was asked for.
@@ -602,8 +602,6 @@ class Music:
                 return "Это нельзя перемотать."
             self.shows("next" if seconds > 0 else "previous")
             self._stop()
-            if (group := self.group) is not None and group.feed is not None:
-                self.since = group.feed.place(time.monotonic()) / decoder.RATE
             self.group = None  # The others go on.
             self.since = max(self.since + seconds, 0.0)
             self._begin()
@@ -792,6 +790,9 @@ class Music:
             self.library.stations.chosen(self.item.said)
 
     def _place(self) -> float:
+        if self.began is not None and isinstance(self.source, Share):  # It may have joined in late.
+            feed = self.source.feed
+            return feed.start + feed.place(time.monotonic()) / decoder.RATE
         return self.since + (0 if self.began is None else time.monotonic() - self.began)
 
     def _begin(self) -> None:

@@ -3092,7 +3092,8 @@ def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
 @pytest.mark.parametrize("words, text", [
     ("Да.", ""), ("Да, новость", "новость"), ("Так, ну а какая погода?", "какая погода?"),
     ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома"),
-    ("Не могла бы ты включить свет?", "включи свет"),
+    ("Мега, включи свет", "включи свет"), ("bega какая погода", "какая погода"),
+    ("Вегас, даюсь", "сдаюсь"), ("Не могла бы ты включить свет?", "включи свет"),
     # Home Assistant knows an amount of money only in digits.
     ("Сколько будет сто двадцать евро в динарах?", "сколько будет 120 евро в динарах")])
 def test_the_rest_of_her_name_is_no_part_of_a_request(
@@ -4751,14 +4752,28 @@ def test_after_a_song_the_alarm_plays_the_next_one(
     ended(device, room)
 
 
+def test_whoever_wants_other_music_while_it_rings_is_awake(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source],
+) -> None:
+    listening(room, hub)
+    comes(device, "радио маяк")
+    pours(opened, 1)
+    room.speaks(1)
+    hub.send("transcript", {"text": "включи радио европа плюс"})
+    assert soon(lambda: device.music and device.music.items)
+    assert soon(lambda: not device.alarms.ringing)  # Or both would sound.
+    device.music.pause()  # type: ignore[union-attr]
+
+
 @pytest.mark.parametrize("said", [
     "оставь радио", "оставь музыку", "оставь", "пусть играет", "не выключай радио",
-    "пусть радио играет дальше", "оставь ее пожалуйста"])
+    "пусть радио играет дальше", "оставь ее пожалуйста", "поставь радио"])
 def test_what_has_woken_somebody_may_go_on_as_loud_as_it_was(
     room: Room, device: sat.Satellite, hub: Hub, opened: list[Source], said: str,
 ) -> None:
     listening(room, hub)
-    assert device.known_here(said) is None  # Nothing rings.
+    if said != "поставь радио":  # The recognizer writes that, too.
+        assert device.known_here(said) is None  # Nothing rings.
     comes(device, "радио маяк")
     pours(opened, 1)
     room.speaks(1)

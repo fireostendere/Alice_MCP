@@ -148,7 +148,8 @@ GOES_ON = re.compile(
     r"|включи|выключи|поставь|сделай|установи|напомни|запомни|мне|меня|скажи|расскажи|добавь"
     r"|разбуди|будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
 ECHO = SECOND * 3 // 20  # So long after her name its last sound may still be taken for a word,
-ECHOED = re.compile(r"^\W*(?:в?е?[гк]а|v?e?ga|g)\b\W*", re.IGNORECASE)  # like one of these.
+# like one of these.
+ECHOED = re.compile(r"^\W*(?:[вбм]?е?[гк]а|[vbmp]?e?ga|g)\b\W*", re.IGNORECASE)
 # Before a request these are the rest of it, too, or only a breath: «да новость», «ну а погода».
 LEADS = re.compile(r"^\W*(?:(?:да(?! будет)|так|вау|ну|а)\b\W*)+", re.IGNORECASE)
 NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only cancels.
@@ -177,7 +178,7 @@ SLEEPS = re.compile(
     rf"|во? (?:{moments.COUNT}|час|пол(?:ночь|день|ови\w+|\w*ого)?))\b")  # Not «в спальне».
 # What an alarm plays is to go on after it.
 KEEPS = re.compile(
-    r"(?:(?:а|да|нет|пожалуйста) )*(?:(?:оставь|не (?:надо )?выключа(?:й|ть))(?: (?:эту|это))?"
+    r"(?:(?:а|да|нет|пожалуйста) )*(?:(?:[оп]о?ставь|не (?:надо )?выключа(?:й|ть))(?: (?:эту|это))?"
     r"(?: (?:музыку|радио|песню|станцию|ее|его|так))?|пусть (?:(?:музыка|радио|песня|она|оно) )?"
     r"(?:по)?играет(?: (?:дальше|еще))?)(?: пожалуйста)?")
 STILL_S, STILL = 5, 200  # So long nothing louder than this: it is silent, whatever it says.
@@ -1315,7 +1316,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return work
         if self.music is None:
             return None
-        if SLEEPS.search(words) or self.music.items and music.sleepy(words, datetime.now()):
+        if SLEEPS.search(words) or music.sleepy(words, datetime.now()) and self.music.items:
             return partial(self.music.sleeps, words, datetime.now()) if self.music.items else None
         return None if WAITS.search(words) else self.music.wish(words)
 
@@ -1349,7 +1350,10 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def end_hers(self, pressed: bool) -> None:
         """What the station's own Alice plays makes way for that, or does not begin because its
-        button was `pressed`. Elsewhere than on a Mini 1 it has paused already for «Вега»."""
+        button was `pressed`. Elsewhere than on a Mini 1 it has paused already for «Вега». So does
+        what rings here: whoever wants music is awake."""
+        if self.alarms.ringing:
+            self.alarms.hush("stopped")
         if pressed or self.model == station_commands.MINI1:
             try:
                 self.log("told", order="stop", **station_commands.say(

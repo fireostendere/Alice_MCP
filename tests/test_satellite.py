@@ -1723,7 +1723,7 @@ def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
 
 
 def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
-    monkeypatch: Any,
+    monkeypatch: Any, tmp_path: Path, capfd: Any,
 ) -> None:
     monkeypatch.setenv("ALICE_MCP_INVENTORY", "/PRIVATE/inventory.json")
     monkeypatch.setenv("ALICE_MCP_ALLOW_WRITES", "1")
@@ -1736,10 +1736,10 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat, "trained_judge", lambda model: str)
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
-    made, about, where = list[Any](), list[dict[str, str]](), list[Any]()
+    made, about, where, own = list[Any](), list[dict[str, str]](), list[Any](), list[Any]()
     monkeypatch.setattr(sat, "Satellite", lambda *args: (
-        made.append(args[-11:-3]) or about.append(args[-3]) or where.append(args[-2:])
-        or SimpleNamespace(
+        made.append(args[-13:-5]) or about.append(args[-5]) or where.append(args[-4:-2])
+        or own.append(args[-2:]) or SimpleNamespace(
             start=lambda: None, stop=lambda: None, join=lambda: None)))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
@@ -1789,6 +1789,18 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     assert "ANTHROPIC_API_KEY" not in sat.os.environ and about[-1]["works"] in told
     assert "Клод" not in about[0]["works"] and "Клод" in about[-1]["works"]
     assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
+    assert own[0] == own[1] and own[0][0].path == Path("/x/notes.json") and own[0][1] is None
+    city = tmp_path / "city.json"
+    city.write_text('{"places": {"atm": [[10, 20, "", "", ""]]}}')
+    for wrong in ("", "20.25,10.5", "somewhere"):  # That is hundreds of kilometres from there.
+        monkeypatch.setenv("ALICE_HOME_POSITION", wrong)
+        with pytest.raises(SystemExit):
+            sat.main(["--places", str(city), *common])
+    assert "10.5" not in (told := capfd.readouterr().err) and "ALICE_HOME_POSITION=" in told
+    monkeypatch.setenv("ALICE_HOME_POSITION", "10,20")
+    assert sat.main(["--places", str(city), *common]) == 0
+    assert own[-1][1] is own[-2][1] and own[-1][1].places["atm"][0].way == 0
+    assert "ALICE_HOME_POSITION" not in sat.os.environ
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
@@ -2134,6 +2146,39 @@ def bedroom(device: sat.Satellite, room: Room, tmp_path: Path) -> Iterator[tuple
     yield other, there
     other.stop()
     other.join()
+
+
+def test_what_she_is_to_remember_she_knows_in_every_room_and_tells_nobody_else(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], tmp_path: Path,
+    capfd: Any,
+) -> None:
+    other, there = bedroom
+    device.notes = other.notes = sat.notes.Notes(tmp_path / "notes.json", sat._log)
+    device.refers = other.refers = True
+    heard, _ = listening(room, hub)
+
+    def forgotten() -> None:
+        """By the hub, which need not hear of it."""
+        while hub.read()[1] != sat.NOTHING:
+            pass
+
+    with sounding(heard):
+        hub.send("transcript", {"text": "Запомни, что ключи от гаража в синей коробке."})
+        forgotten()
+        room.speaks(1)
+        assert device.script == {"запомнила"}
+        assert other.do(device.hub, "Где ключи от гаража?")
+        forgotten()
+        there.speaks(1)
+        assert other.script == {"ключи", "от", "гаража", "в", "синей", "коробке"}
+        assert device.known_here("Где ключи от машины?") is None  # Others may know that.
+        hub.send("transcript", {"text": "Забудь всё, что я просил запомнить."})
+        forgotten()
+        replies(hub, "Да.")
+        room.speaks(3)
+    assert device.script == {"всё", "забыла"} and device.notes.kept == []
+    asked = " ".join(map(str, [*room.music, *there.music, *room.orders]))  # Of Alice.
+    assert "ключ" not in f"{asked} {capfd.readouterr().err}"
 
 
 def test_words_for_another_room_are_said_there_and_confirmed_here(
@@ -2899,6 +2944,28 @@ def test_what_goes_on_from_the_last_phrase_is_heard_as_a_whole_one(
         device.do(device.hub, said)
     device.previous = device.previous[0], -math.inf  # Nobody remembers that now.
     assert device.asks(command) == "в субботу?"
+
+
+def test_what_is_near_and_what_comes_after_that(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, capfd: Any,
+) -> None:
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    city = tmp_path / "city.json"
+    city.write_text(json.dumps({"places": {"park": [
+        [0, 0.001, "Парк мира", "", ""], [0, 0.002, "Парк роз", "", ""]]}}))
+    device.places = sat.places.Places(city, (0.0, 0.0))
+    listening(room, hub)
+    device.called = True
+    for words in ("Где ближайший парк и когда он закрывается?", "А ещё?", "Ещё."):
+        command: sat.Future[str] = sat.Future()
+        command.set_result(words)
+        assert device.do(device.hub, device.asks(command))  # The hub never hears of it.
+        room.speaks(len(said) or 1)
+    assert said == ["Ближайший парк: Парк мира, примерно сто метров.",
+                    "Ещё: Парк роз, примерно двести метров.", "Больше ничего не нашла."]
+    assert device.own("Где ближайший парк в Москве?") is None
+    assert "арк" not in capfd.readouterr().err
 
 
 def test_everything_that_is_switched_off_is_also_our_own_music(

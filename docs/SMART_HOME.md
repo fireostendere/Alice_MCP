@@ -120,8 +120,8 @@ After the port stands the station's room, in Russian: with it people can speak
 [from one room to another](#from-one-room-to-another).
 
 `--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
-and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)) and `--shows`
-([below](#sounds-tales-and-podcasts)).
+and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)), `--shows`
+([below](#sounds-tales-and-podcasts)) and `--places` ([below](#what-is-near)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
 loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
@@ -392,6 +392,8 @@ Home Assistant's.
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
 | «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «запомни, что ключи от гаража в синей коробке», «где ключи от гаража», «забудь про ключи» | the satellite's own [notes](#what-she-is-to-remember) | the same |
+| «где ближайшая аптека», «какая аптека сейчас работает», «какие кафе рядом» | the satellite's own, from a [file about the city](#what-is-near) | the same |
 | «какая температура в комнате», «какая здесь влажность», «сколько углекислого газа», «душно ли в комнате» | Home Assistant's thermometers | on a Mini 3 Pro its [climate module](#climate-module-and-ring-on-the-mini-3-pro), read in the station's own log; without one as on a Mini 1 |
 
 - **The volume changes as with stock Alice: one jump, one number, one click**, because Quasar gets
@@ -699,6 +701,81 @@ libraries of ffmpeg.
   about a room without a station, too.
 - Tested with imitated stations only.
 
+### What she is to remember
+
+| Say | What happens |
+|---|---|
+| «запомни, что ключи от гаража в синей коробке», «запомни код от двери сорок пять» | «Запомнила.» |
+| «где ключи от гаража», «куда я положил паспорт», «напомни, где ключи» | «Ключи от гаража в синей коробке.» or «Вы просили запомнить: я положил паспорт в сейф.» |
+| «что ты помнишь про гараж», «что я просил запомнить» | the notes that have these words, or all of them, the last one first |
+| «забудь про ключи» | «Забыла: ключи от гаража в синей коробке.» If there are several, or if the note is rather about something else, she tells them and asks first |
+| «забудь всё, что я просил запомнить» | «Точно забыть всё, что вы просили запомнить?», and only then |
+
+- **The notes belong to the home**, not to a station, and outlive a restart: they are in
+  `notes.json` of the `--state` folder. Only the user of this program can read it, like whatever
+  else is saved there from now on. There is room for 100.
+- **No word of them leaves the home**: neither Claude nor Alice ever gets the note, the question or
+  the answer, and nothing of it is logged. But she tells them to whoever asks, so a password is
+  better kept elsewhere.
+- **«Где …» is answered from here only if a note tells where that very thing is.** With the note
+  above «где гараж» and «где ключи от машины» are still questions for others. Of two notes about
+  the place of the same thing the newer one counts. Instead of «завтра» she keeps the date.
+- Without «что» only a plain statement is a note: one that says «лежит», «положил» or the like, or
+  a code, a password, a number or an address with a number in it. «Запомни этот день» is none,
+  «запомни мой голос» teaches her [a voice](#whose-voice-it-is), and «напомни …» is a reminder.
+- With twenty notes made up for this she took 7 of the 9,334 phrases in `scripts/router.txt`, all
+  of which ask where one of those things is.
+- Tested with imitated stations only.
+
+### What is near
+
+| Say | What she says |
+|---|---|
+| «где ближайшая аптека» | «Ближайшая аптека: Бену, примерно четыреста метров, улица Войводе Степе. Открыта, закроется в девять вечера.» If it is closed, when it opens, and the nearest one that is open |
+| «какая аптека сейчас работает», «есть ли рядом круглосуточная аптека» | the nearest of these |
+| «до скольки работает ближайший супермаркет», «во сколько откроется почта» | the same as to the first |
+| «какие кафе рядом» | the three nearest |
+| «а ещё?», up to a minute and a half later | the next one, or the next three |
+
+She knows chemists, supermarkets, food shops, cash machines, cafés, restaurants, bakeries, post
+offices, polyclinics, hospitals, filling stations, hairdressers, vets, pet shops, florists, hardware
+shops, parks, playgrounds, and the stops of buses and trams.
+
+- **`--places FILE`** is made of [OpenStreetMap](https://www.openstreetmap.org) by a script, and
+  `ALICE_HOME_POSITION=LATITUDE,LONGITUDE` tells how far everything is from the home. That belongs
+  into the private file with the other variables: the options of a program can be read by everybody
+  on its computer.
+
+  ```sh
+  python scripts/places.py Београд /PRIVATE/belgrade.json
+  ```
+
+- **Nobody learns where the home is.** The script asks a public
+  [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) server once for the whole city.
+  Never ask such a server for the surroundings of a home: that would tell where it is. Later nobody
+  is asked anything, and neither the position nor a question is logged.
+- **The data are © OpenStreetMap contributors**, under the
+  [Open Database License](https://www.openstreetmap.org/copyright) 1.0. So is the file, which begins
+  with these words and is not in this repository: whoever passes it on has to leave them there.
+- The distance is a straight line, rounded, so the way is longer. The street is that of the address
+  or, after «рядом», the nearest one within 60 m. Serbian names are said in Russian letters, those
+  in Latin letters by rules that are sometimes wrong: «T Cuts» is «Т Кутс».
+- **Whether it is open** is told from the common forms of
+  [`opening_hours`](https://wiki.openstreetmap.org/wiki/Key:opening_hours): days, several spans,
+  «24/7», «off», public holidays. Whatever else is in there, like seasons, makes it «Часы работы не
+  указаны.» On a public holiday of Serbia the usual hours are not told either, unless the entry
+  says something about holidays or the place never closes.
+- **Two shops of one chain**: if the nearest is closed, and another one that is open is less than a
+  kilometre farther, she names only that.
+- Only a whole phrase counts. «Ближайшая станция метро», «ближайшая аптека в Москве», a chain by
+  its name, «ночью» and «завтра» stay with the others. Of the phrases in `scripts/router.txt` none
+  is taken.
+- She knows what somebody has entered on the map, as it was on the day when the file was made; make
+  it anew every few months and restart. Belgrade on 2026-12-30: one request, 21 s, 840 kB and 9,151
+  places. There are opening hours for 391 of 546 chemists, 671 of 1,012 food shops, 590 of 1,028
+  cafés and 147 of 149 post offices.
+- Tested with imitated stations only. Nobody has heard yet how the voice says these names.
+
 ### Games, riddles and jokes
 
 | Say | What happens |
@@ -741,7 +818,7 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   завтра погода» is a question.
 - **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
   or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
-  субботу?» – «а в Белграде?»; «а теперь выключи».
+  субботу?» – «а в Белграде?»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».
 
 What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.

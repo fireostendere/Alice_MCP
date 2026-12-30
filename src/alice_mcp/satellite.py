@@ -63,7 +63,9 @@ from alice_mcp import (
     loudness,
     moments,
     music,
+    notes,
     owners,
+    places,
     radio,
     reminders,
     rooms,
@@ -141,8 +143,8 @@ KEPT = SECOND * 6  # Of the last sound: the name is still there when that has pa
 PAUSE, OVER, OPEN = SECOND // 4, SECOND * 3 // 5, SECOND * 6 // 5
 GOES_ON = re.compile(
     r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
-    r"|включи|выключи|поставь|сделай|установи|напомни|мне|меня|скажи|расскажи|добавь|разбуди"
-    r"|будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
+    r"|включи|выключи|поставь|сделай|установи|напомни|запомни|мне|меня|скажи|расскажи|добавь"
+    r"|разбуди|будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
 ECHO = SECOND * 3 // 20  # So long after her name its last sound may still be taken for a word,
 ECHOED = re.compile(r"^\W*(?:в?е?[гк]а|v?e?ga|g)\b\W*", re.IGNORECASE)  # like one of these.
 # Before a request these are the rest of it, too, or only a breath: «да новость», «ну а погода».
@@ -447,7 +449,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                  claude: claude.Claude | None = None, router: router.Router | None = None,
                  night: tuple[int, int] | None = None,
                  about: dict[str, str] | None = None, room: str = "",
-                 home: dict[str, Satellite] | None = None) -> None:
+                 home: dict[str, Satellite] | None = None, notes: notes.Notes | None = None,
+                 places: places.Places | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -464,6 +467,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.room, self.home = room, {} if home is None else home  # And who is in which room.
         if room:
             self.home[room] = self
+        self.notes, self.places = notes, places  # What she is to remember, and what is near.
         # And whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
@@ -1070,6 +1074,8 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def known_here(self, said: str) -> partial[None] | None:
         """The part of `own` that only needs the words: to look at it does nothing yet."""
+        if self.notes is not None and (wish := self.notes.wish(said)) is not None:
+            return partial(self.attune, partial(wish, self.ask), self.hush)  # It is told nobody.
         words = " ".join(_spoken(said))
         if (other := self.elsewhere(said, words)) is not None:
             return other
@@ -1083,6 +1089,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.refer, said, "Не получилось.", self.hush)
         if ENCORE.fullmatch(words) and time.monotonic() - self.uttered[1] < TOLD_S:
             return partial(self.say, self.uttered[0], self.hush)
+        if self.places is not None and (asked := places.asked(words)) is not None:
+            return partial(self.attune, partial(self.places.answer, asked, datetime.now()),
+                           self.hush)
         told = self.about.get(herself.asked(words)) or sums.answer(words, datetime.now())
         return None if told is None else partial(self.say, told, self.hush)
 
@@ -1231,7 +1240,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         return None if WAITS.search(words) else self.music.wish(words)
 
     def attune(self, work: music.Work, hush: threading.Event) -> None:
-        """Something about radio or the home's own music, and what she says to that."""
+        """What takes a while, such as radio or the home's own music, and what she says to that."""
         try:
             words = work()
             if not isinstance(words, str):
@@ -1268,8 +1277,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.request, two, words = said, later.parts(said), " ".join(_spoken(said))
         self.previous = said, time.monotonic()
         try:
-            if two and not later.AND.search(said) and self.sounds(words):
-                two = []  # «Включи джаз на полчаса»: that is one wish.
+            if two and (not later.AND.search(said) and self.sounds(words)
+                        or self.places is not None and places.asked(words)):
+                two = []  # «Включи джаз на полчаса», «где аптека и когда она закроется»: one wish.
             elif self.music is not None and ALL_OFF.fullmatch(words) and self.music.means("stop"):
                 two = ["стоп", said]
             work = partial(self.both, said, two, self.hush, True) if two else self.own(said)
@@ -2487,6 +2497,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--encyclopedia", type=Path, metavar="FILE",
                         help="Made by scripts/encyclopedia.py: what Home Assistant does not know "
                              "is looked up there, without the internet")
+    parser.add_argument("--places", type=Path, metavar="FILE",
+                        help="Made by scripts/places.py: the chemists, shops, cafés and the like "
+                             "of a city; needs ALICE_HOME_POSITION")
     parser.add_argument("--radio", type=_countries, metavar="COUNTRY[,COUNTRY]",
                         help="Internet radio without Yandex: the stations that radio-browser.info "
                              "knows in these countries, such as RU,RS; needs alice-mcp[music]")
@@ -2515,7 +2528,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="What nobody at home understands is asked of the station's own Alice: "
                              "the words of such a request go to Yandex")
     parser.epilog = ("ALICE_HUB_COMMANDS is Home Assistant's webhook that passes the volume, "
-                     "«пауза» and the like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md)")
+                     "«пауза» and the like on to a Mini 3 or Mini 3 Pro (docs/SMART_HOME.md). "
+                     "ALICE_HOME_POSITION=LATITUDE,LONGITUDE is where the home is, for --places")
     args = parser.parse_args(argv)
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory or os.environ.get("ALICE_MCP_ALLOW_WRITES") != "1":
@@ -2525,6 +2539,12 @@ def main(argv: list[str] | None = None) -> int:
     key = os.environ.pop("ANTHROPIC_API_KEY", "")  # No process that this one starts needs it.
     if args.claude and not (key and importlib.util.find_spec("anthropic")):
         parser.error("Claude needs ANTHROPIC_API_KEY and alice-mcp[claude]")
+    position = os.environ.pop("ALICE_HOME_POSITION", "")
+    try:
+        nearby = args.places and places.Places(args.places, places.position(position))
+    except (OSError, ValueError, KeyError, TypeError):
+        parser.error("--places needs a file of scripts/places.py and, in that city, "
+                     "ALICE_HOME_POSITION=LATITUDE,LONGITUDE")
     shared = tempfile.TemporaryDirectory()
     controller = Controller(Path(inventory), writes=True,
                             runner=partial(run_ssh, shared=shared.name))
@@ -2562,6 +2582,7 @@ def main(argv: list[str] | None = None) -> int:
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log),
         args.shows and Shows(args.shows, _log))
+    kept = notes.Notes(args.state / "notes.json", _log)
     about = herself.facts(bool(args.claude), args.ask_alice)
     thinker = claude.Claude(key, args.claude, _log, herself.told(about)) if args.claude else None
     home: dict[str, Satellite] = {}
@@ -2572,7 +2593,7 @@ def main(argv: list[str] | None = None) -> int:
                          quick, partial(synthesized, args.voice), chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
                          shows.get(alias), judge, args.encyclopedia, confirm, library, thinker,
-                         knows, args.night, about, room, home)
+                         knows, args.night, about, room, home, kept, nearby)
                for alias, port, room in args.stations]
     scribe = Scribe((args.listen, args.scribe), partial(recognized, args.recognizer), devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

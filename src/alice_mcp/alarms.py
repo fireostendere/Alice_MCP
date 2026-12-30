@@ -65,6 +65,7 @@ def saved(path: Path, content: object) -> bool:
     draft = path.with_suffix(".new")
     try:
         with draft.open("w") as file:
+            draft.chmod(0o600)  # Nobody else's to read.
             json.dump(content, file)
             file.flush()
             os.fsync(file.fileno())

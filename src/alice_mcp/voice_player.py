@@ -36,6 +36,7 @@ OPEN_S = 15.0  # Until the station has checked and loaded the player: mostly 1 s
 LATE_S = 5.0  # A station that is silent for so long after the last sound is lost.
 STUCK_S = 0.2
 SILENT_S = 2.0  # Until the station says that nobody else is heard: mostly 0.02 s.
+SOON_S, RETRY_S = 1.0, 30.0  # Before a station that has failed is tried again.
 # The sound library, where it is not the system's own, and the player's route to the card.
 OWN = {"station-mini": ("/system/vendor/quasar/libs/libasound.so.2", "own")}
 NOTES = frozenset({"playing", "hushed", "louder", "quieter"})
@@ -116,6 +117,21 @@ def finished(process: subprocess.Popen[bytes] | None) -> None:
 
 def playable(rate: int) -> bool:
     return 16000 <= rate <= 48000 and 48000 // math.gcd(48000, rate) <= 320
+
+
+class Tries:
+    """For how long a station that has failed is left alone: most are back in a moment, but one that
+    is not is tried less and less often."""
+
+    def __init__(self) -> None:
+        self.wait, self.last = 0.0, -math.inf
+
+    def again(self) -> float:
+        now = time.monotonic()
+        if now - self.last > self.wait + RETRY_S:  # It has been there since.
+            self.wait = 0.0
+        self.wait, self.last = min(RETRY_S, max(SOON_S, 2 * self.wait)), now
+        return self.wait
 
 
 class Voice:

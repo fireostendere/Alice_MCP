@@ -113,8 +113,11 @@ ALICE_MCP_INVENTORY=/PRIVATE/inventory.json ALICE_MCP_ALLOW_WRITES=1 \
   --judge /PRIVATE/vega.onnx \
   --ear /PRIVATE/vosk-model-small-ru --voice localhost=10200 --scribe 10710 \
   --ring /PRIVATE/timer.wav --signs /PRIVATE/turn-on.wav /PRIVATE/turn-off.wav \
-  --state /PRIVATE/satellite kitchen=10701 bedroom=10702
+  --state /PRIVATE/satellite kitchen=10701=кухня bedroom=10702=спальня
 ```
+
+After the port stands the station's room, in Russian: with it people can speak
+[from one room to another](#from-one-room-to-another).
 
 `--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
 and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)).
@@ -239,9 +242,11 @@ them without asking for them again. What another device sends there, like a phon
   and 16 times of 30, before all this. How often a real voice is missed has not been measured.
 - **Of several stations that hear one call only the nearest answers, as stock Alice's do.** Each
   notes how loud it was called (`loud` in the log), and one that was called softer than another
-  within the same second goes dark as soon as both know the name. Home Assistant hears
-  nothing of it, for a phrase begins only 0.9 s after the detector's proposal. Without this the
-  first to propose answered, by some 20 ms, wherever it stood. How much softer each model hears
+  within the same second goes dark as soon as both know the name. One that heard it louder and is
+  a tenth as sure as it has to be takes the call over from one that is quite sure, for the nearest
+  station is often in doubt. Home Assistant hears nothing of all this, for a phrase begins only
+  0.9 s after the detector's proposal. Without this the first to propose answered, by some 20 ms,
+  wherever it stood. How much softer each model hears
   the same voice (`CALLED` in `loudness.py`) comes from recordings of stations that spoke to each
   other; it is good to some 5 dB, which is enough between rooms but may choose either of two
   stations in one room. One that speaks or rings itself counts as 20 dB louder: it hears a voice
@@ -618,6 +623,25 @@ libraries of ffmpeg.
 - Not known: how well «Вега» hears her name over it, and whether Quasar obeys «хватит» or «громче»
   without a name while only this sounds. Not there: the same on several stations at once, an alarm
   with music, likes, swipes on the station.
+
+### From one room to another
+
+| Say | What happens |
+|---|---|
+| «передай в спальню, что чай готов», «скажи всем, что я ушёл», «передай детям, чтобы шли ужинать» | a sound there, then «Сообщение с кухни: чай готов.» or «С кухни просят, чтобы шли ужинать.»; here «Передала.», once it was said |
+| «отправь сообщение в спальню» | she asks «Что передать?» |
+| «спроси в спальне, кто будет чай» | she asks there, listens without her name, and says here «Из спальни ответили: …» or «В спальне никто не ответил.» |
+| «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь» | the station there does it |
+
+- The words that stock Alice knows for it are understood, too. Whom «передай жене» means nobody
+  knows: it is said on all the other stations.
+- While somebody talks to her there it waits, at most 20 s. A message is never softer than an
+  answer after silence. A station that is off is named: «Не получилось передать в спальню.»
+- In the hours of `--night` she asks first whether to pass it on, for whoever sleeps there would be
+  frightened by a mistake.
+- Messages are neither kept nor logged. A lamp «в спальне» stays Home Assistant's, and what is said
+  about a room without a station, too.
+- Tested with imitated stations only.
 
 ### In other words
 

@@ -460,7 +460,7 @@ def _session(ssh: Station, station: Station, item: Stream, known: str,
 
 def apply(controller: Controller, plan_id: str, expected: str, item: Stream,
           sink: Callable[[bytes], None], *, stop: threading.Event | None = None,
-          max_chunks: int | None = None, backoff_s: float = 5.0,
+          max_chunks: int | None = None, backoff_s: float = 1.0,
           live: dict[str, Any] | None = None) -> dict[str, Any]:
     """Runs until `stop`, Ctrl+C, `max_chunks`, a Quasar change or repeated failures.
 

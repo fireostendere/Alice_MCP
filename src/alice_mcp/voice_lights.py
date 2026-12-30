@@ -59,7 +59,7 @@ EFFECTS = {LISTENS: LISTENS, SPEAKS: SPEAKS, THINKS: THINKS, RINGS: "ringing", O
 VOICE, PASSED, FIRST, SKIES, MUSIC, DRAWING = 1, 2, 3, 13, 30, 31
 LATER = 1 << 24  # Then a scene begins in a moment, unless another one comes.
 NEVER = 0xffff
-ALIVE_S, RETRY_S = 2.0, 30.0  # As in satellite.py.
+ALIVE_S = 2.0  # As in satellite.py.
 STEP = 20  # Milliseconds of a frame.
 Animation = tuple[int, list[tuple[int, bytes]]]  # Where it begins anew; milliseconds and levels.
 Picture = tuple[str, str]  # What the display shows during an answer, and the sky on the ring.
@@ -305,7 +305,7 @@ class Lights:
         return (new[0], "") if new else None
 
     def run(self) -> None:
-        late = 0.0
+        late, tries = 0.0, voice_player.Tries()
         while True:
             task: Callable[[], None] | None = partial(self._send, b"K")
             with contextlib.suppress(queue.Empty):
@@ -315,7 +315,7 @@ class Lights:
             for _ in range(2):  # One that broke while it waited is replaced at once.
                 try:
                     if self.process is None and time.monotonic() >= late:
-                        late = time.monotonic() + RETRY_S
+                        late = time.monotonic() + tries.again()
                         self._open()
                     task()
                     self._show()

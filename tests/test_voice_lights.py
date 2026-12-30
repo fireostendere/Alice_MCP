@@ -871,7 +871,7 @@ def test_timers_and_alarms_stand_on_the_display(home: Home) -> None:
 def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     home: Home, monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(vl, "RETRY_S", 0)
+    monkeypatch.setattr(vl.voice_player, "RETRY_S", 0)
     home.wishes((vl.THINKS, "on"))
     home.station.shows(home.output, cyan(0x40, home.leds))
     home.process.kill()
@@ -879,7 +879,7 @@ def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     home.wishes((vl.LISTENS, "on"))
     home.station.shows(home.output, cyan(0x80, home.leds))
     assert (home.opened, len(home.failed)) == (2, 1)
-    monkeypatch.setattr(vl, "RETRY_S", 30)
+    monkeypatch.setattr(vl.voice_player, "RETRY_S", 30)
     home.device.preauthorize_all_actions = False
     home.process.kill()
     home.process.wait()

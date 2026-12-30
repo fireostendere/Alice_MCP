@@ -7,6 +7,7 @@ import email
 import email.message
 import io
 import json
+import math
 import os
 import queue
 import socket
@@ -28,7 +29,7 @@ from typing import Any
 import pytest
 import test_answers as log
 
-from alice_mcp import answers, loudness, owners, reminders, whispers
+from alice_mcp import answers, loudness, owners, reminders, voice_player, whispers
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 from scripts import encyclopedia as builder
@@ -992,7 +993,7 @@ def test_a_waiting_light_that_was_lost_is_replaced_before_anybody_calls(
     heard(tone(100, 500))
     room.shows("ready")
     room.lights = [SafetyError("synthetic")] * 2  # Its station is away for a moment.
-    monkeypatch.setattr(sat, "RETRY_S", 0.3)
+    monkeypatch.setattr(voice_player, "RETRY_S", 0.3)
     room.lamp.lost = True
     room.shows("dark", "none", "none")
     room.shows("ready")
@@ -1292,6 +1293,22 @@ def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
     assert device.asking is answers
     assert answers or hub.quiet()  # Home Assistant hears nothing of it.
     assert capfd.readouterr().err.count("another station answers") == (not answers)
+
+
+@pytest.mark.parametrize("proof, loud, ago, answers", [
+    (0.2, -35, 0.2, True), (0.2, -25, 0.2, False), (0.02, -35, 0.2, False), (0.2, -35, 1.1, False)])
+def test_the_nearest_station_answers_even_if_only_a_farther_one_is_sure(
+    device: sat.Satellite, monkeypatch: Any, proof: float, loud: int, ago: float, answers: bool,
+) -> None:
+    device.recent += tone(2200, 1000)
+    device.fed = len(device.recent)
+    device.proposed.append(sat.SECOND * 2)
+    monkeypatch.setattr(sat, "ONCE_S", 2)
+    monkeypatch.setattr(sat.Satellite, "calls", {"hall": (time.monotonic() - ago, loud)})
+    device.seen.append(("", Future()))
+    device.seen[-1][1].set_result(proof)
+    device.answered()
+    assert device.known is answers  # In the last case the other one listens already.
 
 
 @pytest.mark.parametrize("sounds", ["", "an answer", "a ring"])
@@ -1668,19 +1685,21 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat, "trained_judge", lambda model: str)
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
-    made, about = list[Any](), list[dict[str, str]]()
+    made, about, where = list[Any](), list[dict[str, str]](), list[Any]()
     monkeypatch.setattr(sat, "Satellite", lambda *args: (
-        made.append(args[-9:-1]) or about.append(args[-1]) or SimpleNamespace(
+        made.append(args[-11:-3]) or about.append(args[-3]) or where.append(args[-2:])
+        or SimpleNamespace(
             start=lambda: None, stop=lambda: None, join=lambda: None)))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
-              "--ring", "/x", "kitchen=10701", "study=10702"]
+              "--ring", "/x", "kitchen=10701=Кухня", "study=10702"]
     assert sat.main(common) == 0 and made == [(None, None, None, {}, *[None] * 4)] * 2
     assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", "--signs", "/on",
                      "/off", *common]) == 0
     assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, *[None] * 4)
+    assert [room for room, _ in where[:2]] == ["кухня", ""] and where[0][1] is where[1][1]
     assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
     monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: None)
@@ -2028,6 +2047,100 @@ def replies(hub: Hub, text: str) -> None:
     hub.send("voice-started", {"timestamp": 1})
     hub.send("voice-stopped", {"timestamp": 2})
     hub.send("transcript", {"text": text})
+
+
+@pytest.fixture
+def bedroom(device: sat.Satellite, room: Room, tmp_path: Path) -> Iterator[tuple[Any, Room]]:
+    """Another station, and what it plays; the first one is in the kitchen."""
+    there, state = Room(), tmp_path / "bedroom"
+    state.mkdir()
+    device.room, device.home["кухня"] = "кухня", device
+    other = sat.Satellite(("localhost", 0), device.controller, "kitchen", b"client",
+                          there, room.detector, room.named, room.recognized,  # type: ignore[arg-type]
+                          room.quick, voice, (CHIME[0], bytes(CHIME[1])), state,
+                          "http://hub/webhook", room="спальня", home=device.home)
+    other.asker = AtOnce()
+    other.start()
+    yield other, there
+    other.stop()
+    other.join()
+
+
+def test_words_for_another_room_are_said_there_and_confirmed_here(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    listening(room, hub)
+    other.signs = {sat.signs.ON: CHIME}
+    hub.send("transcript", {"text": "Передай в спальню, что чай готов."})
+    assert hub.read()[1] == sat.NOTHING  # The hub need not think about it.
+    there.speaks(2)
+    assert there.played[0] == CHIME and other.script == {
+        "сообщение", "с", "кухни", "чай", "готов"}
+    assert there.loud[1][0] == loudness.least("station-mini3", 0)
+    room.speaks(1)
+    assert device.script == {"передала"}
+    there.outcome = "off"
+    hub.send("error", {"code": "validation-error", "text": "synthetic"})
+    device.pass_on(sat.rooms.Message([], "чай готов"), device.hush)
+    room.speaks(2)
+    assert device.script == {"не", "получилось", "передать", "в", "спальню"}
+    monkeypatch.setattr(sat, "BRINGS_S", 0.3)
+    there.outcome = "applied"
+    other.free.clear()  # Somebody is talking to her there: then it waits, though not for ever.
+    began = time.monotonic()
+    assert other.bring("Чай готов.", False) == "" and time.monotonic() - began > 0.3
+
+
+def test_a_question_to_another_room_brings_its_answer_back(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room],
+) -> None:
+    other, there = bedroom
+    hub_there = Hub(other.server_address[1])
+    heard, _ = listening(room, hub_there)
+    with sounding(heard):
+        asks = threading.Thread(target=device.own("спроси в спальне кто будет чай"))
+        asks.start()
+        replies(hub_there, "я буду")
+        room.speaks(1)
+        assert device.script == {"из", "спальни", "ответили", "я", "буду"}
+        assert other.script == {"с", "кухни", "спрашивают", "кто", "будет", "чай"}
+        asks.join()
+    hub_there.close()
+
+
+def test_at_night_words_for_another_room_have_to_be_confirmed(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    answers: list[Any] = [("нет", b""), None, ("да передавай", b"")]
+    monkeypatch.setattr(sat.Satellite, "asleep", True)
+    monkeypatch.setattr(device, "ask", lambda text: answers.pop(0))
+    for said in range(1, 4):
+        device.pass_on(sat.rooms.Message(["спальня"], "чай готов"), device.hush)
+        room.speaks(said)
+        assert len(there.played) == (said == 3) and ("передаю" in device.script) == (said < 3)
+    answers += [("ужин готов", b""), ("да", b"")]  # What is missing is asked for, too.
+    device.pass_on(sat.rooms.Message(["спальня"], ""), device.hush)
+    assert "ужин" in other.script and answers == []
+
+
+def test_another_station_does_there_what_it_is_told_from_here(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
+) -> None:
+    other, there = bedroom
+    device.signs = {sat.signs.ON: CHIME}
+    for said, here in (("сделай тише в спальне", False), ("сделай громче на кухне", True)):
+        work = device.own(said)
+        assert work is not None
+        work()
+        room.obeys(("kitchen", "louder" if here else "quieter"))
+    room.speaks(1)  # Whoever tells another station something hears here that it was done.
+    work = device.own("поставь будильник в спальне на семь утра")
+    assert work is not None
+    work()
+    assert len(other.alarms.due) == 1 and not device.alarms.due
+    assert device.own("включи свет в спальне") is None  # The hub knows which one that is.
 
 
 def known_by(device: sat.Satellite, folder: Path) -> list[bytes]:
@@ -2831,7 +2944,7 @@ def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
 
 @pytest.mark.parametrize("hour, night", [(22, False), (23, True), (3, True), (9, False)])
 def test_at_night_only_orders_are_worth_a_word(
-    room: Room, device: sat.Satellite, monkeypatch: Any, hour: int, night: bool,
+    room: Room, device: sat.Satellite, monkeypatch: Any, capfd: Any, hour: int, night: bool,
 ) -> None:
     class Clock(datetime):
         @classmethod
@@ -2864,6 +2977,8 @@ def test_at_night_only_orders_are_worth_a_word(
     device.refer("какие у меня будильники", "Их нет.", device.hush)  # The home knew that kind.
     assert [order for _, order, _ in room.orders] == ["включи торшер", "какие у меня будильники"]
     assert device.further
+    told = capfd.readouterr().err
+    assert ('"keeps silent", "why": "night"' in told) == night and "темно" not in told
 
 
 def test_a_connection_to_claude_is_there_as_soon_as_she_is_called(
@@ -3393,13 +3508,32 @@ def test_microphone_failures_are_waited_out_and_logged_without_repeats(
         calls.append(time.monotonic())
         raise SafetyError("SSH unavailable or failed; inspect locally")
 
-    monkeypatch.setattr(sat, "RETRY_S", 0.2)
+    monkeypatch.setattr(voice_player, "RETRY_S", 0.2)
     monkeypatch.setattr(sat.ws, "preview", preview)
     hub.send("run-satellite")
     while len(calls) < 4:
         time.sleep(0.05)
     assert all(b - a >= 0.19 for a, b in zip(calls, calls[1:], strict=False))
     assert capfd.readouterr().err.count("SSH unavailable") == 1
+
+
+def test_a_station_that_was_away_for_a_moment_is_tried_again_soon_and_then_ever_later(
+    room: Room, hub: Hub, monkeypatch: Any,
+) -> None:
+    calls: list[float] = []
+
+    def preview(controller: Any, station_id: str, item: Any) -> dict[str, Any]:
+        calls.append(time.monotonic())
+        raise SafetyError("synthetic")
+
+    monkeypatch.setattr(voice_player, "SOON_S", 0.1)  # Of the 30 s that it is left alone at last.
+    monkeypatch.setattr(sat.ws, "preview", preview)
+    hub.send("run-satellite")
+    deadline = time.monotonic() + 5
+    while len(calls) < 5 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    waits = [b - a for a, b in zip(calls, calls[1:], strict=False)]
+    assert [round(math.log2(wait / 0.1)) for wait in waits] == [0, 1, 2, 3]
 
 
 def test_the_command_line_names_stations_and_ports(monkeypatch: Any, tmp_path: Path) -> None:

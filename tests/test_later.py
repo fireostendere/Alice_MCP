@@ -120,3 +120,12 @@ def test_a_command_that_cannot_be_saved_is_not_promised(kept: Any, monkeypatch: 
     waiting = kept()
     assert waiting.said("выключи свет через час") == "Не могу сохранить команду, она не отложена."
     assert not waiting.due
+
+
+@pytest.mark.parametrize("phrase, second", [
+    ("включи свет в спальне и детской", "включи свет в детской"),
+    ("выключи свет в детской и кухне", "выключи свет на кухне"),
+    ("выключи обогреватель в зале и спальне", "выключи обогреватель в спальне"),
+])
+def test_the_second_room_needs_no_preposition_of_its_own(phrase: str, second: str) -> None:
+    assert later.parts(phrase) == [phrase.partition(" и ")[0], second]

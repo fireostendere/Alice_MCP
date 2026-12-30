@@ -62,9 +62,14 @@ def noise(model: str, pcm: bytes) -> float:
     return MICROPHONE[model] + 10 * math.log10(max(_quiet(pcm), 1 / WINDOW / 2**30))
 
 
+def hum(pcm: bytes | bytearray) -> float:
+    """Up to there it is only the room that sounded so lately: see `loudest`."""
+    return _quiet(pcm) * RISE
+
+
 def silence(model: str, pcm: bytes | bytearray) -> float:
-    """Up to there a microphone that heard this lately hears nothing: see `loudest`."""
-    return min(10 ** ((SILENCE - CALLED[model]) / 10), _quiet(pcm) * RISE)
+    """Up to there a microphone that heard this lately hears nothing."""
+    return min(10 ** ((SILENCE - CALLED[model]) / 10), hum(pcm))
 
 
 def loudest(pcm: bytes | bytearray) -> float:

@@ -59,6 +59,7 @@ from alice_mcp import (
     later,
     local_tts,
     loudness,
+    moments,
     music,
     owners,
     radio,
@@ -121,6 +122,7 @@ PHRASE_S = 20  # Home Assistant ends a phrase within 15 s; one it never ends sto
 # Called, but asked for nothing, it goes back to sleep as stock Alice does, 5.2 s after the ring
 # lit. If something sounds in the room just then, there is time to notice that it is speech.
 QUIET, NOISY = SECOND * 26 // 5, SECOND * 31 // 5
+LAST = SECOND * 7 // 10  # Whoever has sounded in that time may not have finished.
 REPLY = QUIET  # The same for a question of her own,
 TAIL_S = 0.3  # which is answered once the last of her own voice is gone.
 # So often in a row she listens after a question without her name: a television may answer, too.
@@ -149,7 +151,8 @@ NEVER = re.compile(r"^(?:нет|не надо|никак\w+|ничего|отм�
 SLEEPS = re.compile(
     r"\bтаймер\w* (?:для )?сна\b|\bвыключись (?:через|в|во|после|когда)\b|^через .* выключись$"
     r"|\b(?:выключи|останови|отключи|выруби|заглуши) (?:музык\w+|радио|песн\w+|сказк\w+|звук"
-    r"|колонку|станцию|книгу|аудиокнигу|подкаст|воспроизведение|все) (?:через|в|во|после|когда)\b")
+    r"|колонку|станцию|книгу|аудиокнигу|подкаст|воспроизведение|все) (?:через|после|когда"
+    rf"|во? (?:{moments.COUNT}|час|пол(?:ночь|день|ови\w+|\w*ого)?))\b")  # Not «в спальне».
 # Whatever else is to wait would be forgotten: Home Assistant says yes to any words before that.
 WAITS = re.compile(r"\bчерез (?:\w+ ){0,3}(?:секунд|минут|час|полчаса)")
 # How Home Assistant says that it knows no such request or no such thing: Alice may.
@@ -201,6 +204,7 @@ LOST_S = 5.0  # The rest of an answer is late by then, or will never come.
 KNOWN_S = 10.0  # And a request that the hub has said nothing about has got lost.
 CALM_S = 0.6  # The music goes on so long after the ring went dark: a question may follow.
 DOOR_S = 1.0  # And so long after the doorbell.
+WORDS_S = 2.0  # So long what rings waits for the end of what she says.
 BRINGS_S = 20.0  # So long somebody else's words wait until nobody talks to a station.
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff"  # Stock Alice is purple.
@@ -513,11 +517,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.stepped = -STEP_S  # When Quasar last changed the volume by itself.
         self.holding = threading.RLock()
         self.held: float | None = None  # Since when the music is softer or pauses for her.
+        self.owed: float | None = None  # The same of one that the hub could not let go on yet.
         self.door: object = None  # Whoever has rung last, until the music may go on,
         self.halted = False  # and whether it pauses for that, and is not only softer.
+        self.rung: set[str] = set()  # What the last ring was for.
         self.alarms = alarms.Alarms(state / f"{station_id}.json", self.ring, self.silence,
                              self.attentive, self.overheard, lambda: self.known or self.asking or (
-                                 self.hub is not None and not self.free.is_set()),
+                                 self.hub is not None and self.owes),
                              self.log, self.closing)
         self.reminders = reminders.Reminders(state / f"{station_id}.reminders.json",
                                    partial(self.tell, loud=loudness.least),
@@ -612,6 +618,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             pass  # Only the connection that runs the satellite may use its station.
         elif kind == "pause-satellite":
             self.enough()
+            if not self.free.is_set():
+                self.mind.put("off")  # Home Assistant drops its run without a word.
+            self.free.set()
             self.pings = 0
             self.idle.set()
             peer.connection.settimeout(None)  # No pings until unmuted, but timers still ring.
@@ -676,10 +685,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.answer.add(payload)
         elif kind == "audio-stop":
             spoken = self.answer
+            question, self.question = self.question, False
             if self.answering == self.given:
                 self.free.set()  # Else the next question has begun, and waits for its own.
             spoken.end()
-            spoken.over.add_done_callback(partial(self.played, peer, self.question, spoken.hush))
+            spoken.over.add_done_callback(partial(self.played, peer, question, spoken.hush))
 
     def played(self, hub: _Connection, question: bool, hush: threading.Event,
                over: Future[bool | None]) -> None:
@@ -701,6 +711,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         if peer is self.hub:
             self.hub = None
             self.enough()
+            if not self.free.is_set():
+                self.mind.put("off")  # Nobody will answer that any more.
             if not self.alarms.soon:  # «Стоп» ends a ring without a hub, too.
                 self.idle.set()
             self.log("disconnected")
@@ -739,7 +751,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             held = self.held
             if on == (held is not None) or on and self.unlit() >= 0:  # It is Alice's turn by now.
                 return
-            self.held = time.monotonic() if on else None
+            self.held, self.owed = (self.owed or time.monotonic()) if on else None, None
             if on:
                 self.halted = self.door is not None
             try:
@@ -751,10 +763,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                 # What is paused of hers stays so if this program's own has taken its place.
                 if not (ducked and not self.halted or ends
                         or self.music is not None and self.music.items):
-                    station_commands.music(
-                        self.controller, self.station_id, self.relay,
-                        None if held is None else time.monotonic() - held + 0.5)
-                    if on:
+                    if held is not None:
+                        self.owed = held
+                        self.resume(held)
+                    else:
+                        station_commands.music(self.controller, self.station_id, self.relay)
                         again = threading.Timer(LINK_S, self.pause, (self.held,))
                         again.daemon = True
                         again.start()
@@ -764,11 +777,34 @@ class Satellite(socketserver.ThreadingTCPServer):
             except Exception as error:
                 self.log("music not changed", error=_reason(error))
 
+    def resume(self, held: float, tries: int = 9) -> None:
+        """What has paused for her goes on, also if the hub is away for some minutes."""
+        with self.holding:
+            if self.owed != held:  # She is asked something again, or it was told to end.
+                return
+            try:
+                station_commands.music(self.controller, self.station_id, self.relay,
+                                       time.monotonic() - held + 0.5)
+                self.owed = None
+            except Exception as error:
+                self.log("music not changed", error=_reason(error))
+                if tries:
+                    again = threading.Timer(
+                        voice_player.RETRY_S, self.resume, (held, tries - 1))
+                    again.daemon = True
+                    again.start()
+
     def pause(self, held: float) -> None:
         """Once more, for the first order may have been refused. What has paused stays so."""
         with self.holding, contextlib.suppress(Exception):
             if self.held == held:
                 station_commands.music(self.controller, self.station_id, self.relay)
+
+    @property
+    def owes(self) -> bool:
+        """Whether the hub has not answered yet. It may never do: that is not waited for longer
+        than the light lasts."""
+        return not self.free.is_set() and self.mind.until > time.monotonic()
 
     def unlit(self) -> float:
         """For how long no effect of the ring has been on, less than 0 while one is."""
@@ -934,8 +970,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if awake:
                 at = start + int(last * wl.RATE) * 2
                 # It hears words in the noise of a room, too: those do not count.
-                heard = words and (not self.level
-                                   or self.loud(5, at - SECOND // 10, at + SECOND // 5))
+                heard = words and (self.stands_out if self.replying else self.near)(
+                    at - SECOND // 10, at + SECOND // 5)
                 if not heard or at < name + ECHO:
                     blank = now - BLANK  # Nothing was said up to there.
                 self.words = (at, now, words[-1]) if heard else (self.words[0], now, self.words[2])
@@ -1116,7 +1152,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def busy(self) -> bool:
         """Whether somebody talks to her, or she to somebody."""
         return bool(self.known or self.asking or self.talking.is_set()
-                    or self.hub is not None and not self.free.is_set())
+                    or self.hub is not None and self.owes)
 
     def sounds(self, words: str) -> Callable[[], str] | None:
         """What these words want of radio or the home's own music, None if nothing."""
@@ -1158,12 +1194,25 @@ class Satellite(socketserver.ThreadingTCPServer):
     def do(self, hub: _Connection, said: str) -> bool:
         """Whether it is done here; else it is the hub's."""
         self.request, two = said, later.parts(said)
-        if (work := partial(self.both, said, two, self.hush) if two else self.own(said)) is None:
+        try:
+            work = partial(self.both, said, two, self.hush) if two else self.own(said)
+        except Exception as error:  # The hub may still know what to do.
+            self.log("fault", error=type(error).__name__)
+            return False
+        if work is None:
             return False
         hub.send("run-pipeline", NOTHING)  # The hub need not think about it.
         # In a thread: what the hub says to that must be read before the next phrase.
-        threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=self.guarded, args=(work,), daemon=True).start()
         return True
+
+    def guarded(self, work: Callable[[], object]) -> None:
+        """Whatever fails in it, the light goes out."""
+        try:
+            work()
+        except Exception as error:
+            self.log("fault", error=type(error).__name__)
+            self.mind.put("off")
 
     def both(self, said: str, two: list[str], hush: threading.Event) -> None:
         """Two requests in one phrase, one after the other. What only Alice can do comes last: it
@@ -1534,17 +1583,26 @@ class Satellite(socketserver.ThreadingTCPServer):
     def write_down(self) -> None:
         """The words of a phrase that is over: mostly they were asked for in its last pause."""
         self.mind.put("on")
-        command = self.command
+        command, whole = self.command, bytes(self.whole)
+        if self.replying and command is None and not self.stands_out(self.name, self.fed):
+            with contextlib.suppress(InvalidStateError):
+                self.text.set_result("")  # The recognizer has words for the noise of a room, too.
+            return
         if (command is None or self.words[0] > self.asked - SECOND // 10
                 or self.fed - self.asked > SECOND * 3 // 2):
-            command = self.asker.submit(self.recognized, bytes(self.whole))
+            command = self.asker.submit(self.recognized, whole)
         command.add_done_callback(partial(
-            self.settle, self.text, None if self.replying else self.hub))
+            self.settle, self.text, None if self.replying else self.hub, whole))
 
-    def settle(self, text: Future[str], hub: _Connection | None, command: Future[str]) -> None:
+    def settle(self, text: Future[str], hub: _Connection | None, whole: bytes,
+               command: Future[str]) -> None:
         """What this program does about a phrase by itself the hub never hears of: it would set a
-        timer, too. A recognizer that fails has heard nothing; nor is the last sound of her name
-        a word."""
+        timer, too. A recognizer that fails is asked once more, and has heard nothing if it fails
+        again; nor is the last sound of her name a word."""
+        if command.exception() and whole:
+            self.asker.submit(self.recognized, whole).add_done_callback(
+                partial(self.settle, text, hub, b""))
+            return
         said = "" if command.exception() else self.asks(command)
         if said and hub is not None and self.text is text and not text.done():
             self.taken = True
@@ -1682,6 +1740,14 @@ class Satellite(socketserver.ThreadingTCPServer):
         answer.end()
         self.speech.put(answer)
 
+    def make_way(self) -> None:
+        """What rings waits for the end of a few words of hers, but not for that of a tale."""
+        late = time.monotonic() + WORDS_S
+        while self.talking.is_set() and time.monotonic() < late:
+            self.closing.wait(0.05)
+        if self.talking.is_set():
+            self.silence()
+
     def visitor(self, peer: _Connection, level: int) -> None:
         """Somebody is at the door. That rings at this level of 1 to 10, whatever the station's own
         volume is, and leaves that alone; music pauses until a second later. If it surely has not
@@ -1689,6 +1755,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if type(level) is not int or not 1 <= level <= 10:
             raise ValueError
         rate, pcm = self.signs["door"]
+        self.make_way()
         answer = Answer(rate, self.hush, lambda model, _: loudness.SCALE[model][level * 2],
                         sign=True, ring=True)
         answer.add(pcm)
@@ -1733,6 +1800,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             elif note == "hushed":
                 self.alarms.hush("stopped")
 
+        if (ringing := self.alarms.ringing) - self.rung:  # Something has just come due.
+            self.make_way()
+        self.rung = ringing
         self.bell.put("on")  # It takes as long as the sound to begin.
         rate, pcm = self.chime
         result = self.voice.play(
@@ -1948,6 +2018,14 @@ class Satellite(socketserver.ThreadingTCPServer):
         return self.level > 0 and sum(
             peak * part > self.level for peak in peaks(self.memory(start, end))) > 2
 
+    def near(self, start: int, end: int) -> bool:
+        """Whether whoever has called her may have said that."""
+        return not self.level or self.loud(5, start, end)
+
+    def stands_out(self, start: int, end: int) -> bool:
+        """Whether something there was more than the sound of the room itself."""
+        return loudness.loudest(self.memory(start, end)) > loudness.hum(self.recent)
+
     def propose(self, at: int) -> None:
         """Her name may have been said there: it is to be looked at."""
         self.slip = -KEPT
@@ -2039,6 +2117,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             del self.looks[:len(due)]
             self.look(self.since(due[-1] - SECOND, self.fed))
         ended, self.ended = self.ended, ""
+        if ended and self.proposed and not self.known:
+            self.calls[self.station_id] = self.call()[1:]
+            ended = "" if self.farther() else ended  # Else both rooms fall silent.
         if ended and (self.proposed or self.asking and not self.replying):
             self.silence()
             if not self.enough(take=True):
@@ -2078,12 +2159,15 @@ class Satellite(socketserver.ThreadingTCPServer):
                 and (self.command is None or self.command.done())
                 and self.fed - self.lit >= self.patience):
             after = self.name + SECOND // 5  # The name's own echo does not count.
-            if self.replying:
+            if (self.replying and self.fed - self.lit < 2 * REPLY
+                    and self.stands_out(self.fed - LAST, self.fed)):
+                self.patience += LAST  # Cut off here, «нет» would be written down as «да».
+            elif self.replying:
                 self.end_phrase()  # The hub writes down what it did not notice, too.
             elif self.patience == QUIET and self.loud(5, after, self.fed):
                 self.patience = NOISY
             elif (self.patience == NOISY and self.loud(3, after, self.fed)
-                    and not self.loud(5, self.fed - SECOND * 7 // 10, self.fed)):
+                    and not self.loud(5, self.fed - LAST, self.fed)):
                 self.end_phrase()  # A word that neither recognizer noticed.
             else:
                 # Finished, the hub would answer the last sound of the name.

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from alice_mcp import alarms, moments, reminders
+from alice_mcp import alarms, moments, reminders, router
 
 NONE = "Отложенных команд нет."
 KNOWS = "знаком ли тебе"  # So the hub is asked whether it has this thing (vega_devices.yaml).
@@ -56,6 +56,8 @@ def parts(phrase: str) -> list[str]:
         if (verb in DO and not OTHER.search(said) and len(more.split()) <= LONGEST
                 and moments.duration(more) is None and _moment(more, datetime.now())[1] is None
                 and re.match(r"\d", more) is None):
+            if router._ROOM.fullmatch(more) and re.search(r" (?:во?|на) ", said):
+                more = str(router._only(router._ROOM, router.ROOMS, more))  # «В спальне и детской».
             if re.match(r"(?:во?|на) ", more):  # «В спальне и на кухне» is one thing in two places.
                 return [first, f"{re.sub(' (?:во?|на) .*', '', said)} {more}"]
             return [first, f"{verb} {more}"]

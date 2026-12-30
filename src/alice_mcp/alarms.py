@@ -287,13 +287,15 @@ class Alarms(Kept):
     def ring(self) -> None:
         """Over and over, until somebody says «стоп», but never for ever."""
         self.log("ringing")
-        began = time.monotonic()
+        came, began = time.monotonic(), None
         while (ringing := self.ringing) and not self.closing.is_set():
-            elapsed = time.monotonic() - began
-            if elapsed > RING_S:
+            now = time.monotonic()
+            elapsed = 0.0 if began is None else now - began  # A station that is off has not rung.
+            if elapsed > RING_S or began is None and now - came > LATE_S:
                 return self.hush("nobody stopped it")
             try:
                 self.play(elapsed if all(key.startswith(ALARM) for key in ringing) else None)
+                began = now if began is None else began
                 threading.Thread(target=self.listen, daemon=True).start()
                 spoken = time.monotonic()
                 while self.ringing and self.busy() and time.monotonic() - spoken < PHRASE_S:
@@ -301,7 +303,7 @@ class Alarms(Kept):
                         return
             except Exception as error:  # Whatever failed, the next ring may be heard.
                 self.log("ring failed", error=type(error).__name__)
-            self.closing.wait(began + elapsed + PAUSE_S - time.monotonic())
+            self.closing.wait(now + PAUSE_S - time.monotonic())
 
     def listen(self) -> None:
         """What was said over the last ring: the ear beside it knows fewer words. The next one

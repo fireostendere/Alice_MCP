@@ -108,7 +108,7 @@ OTHERS = [
     "включи сказку три поросенка", "включи сказку царевна лягушка", "расскажи короткую сказку",
     "сочини сказку", "придумай сказку про лису", "расскажи страшную сказку", "сказка",
     "какая сказка самая длинная", "расскажи историю", "включи аудиокнигу русалочка",
-    "включи подкаст", "включи мой любимый подкаст", "включи подкаст про космос", "дальше",
+    "включи мой любимый подкаст", "включи подкаст про космос", "дальше",
     "включи последний выпуск новостей", "следующий выпуск", "предыдущий выпуск",
     "что такое подкаст"]
 
@@ -364,6 +364,22 @@ def test_what_comes_too_late_is_not_begun() -> None:
 def test_some_podcasts_are_named(station: Station) -> None:
     for said in ("какие подкасты ты знаешь", "какие есть подкасты", "список подкастов"):
         assert played(station, said).startswith("Например, Радио-Т, ")
+
+
+def test_a_podcast_without_a_name_is_asked_about(known: shows.Shows) -> None:
+    for said in ("включи подкаст", "хочу послушать подкаст", "поставь подкасты"):
+        asks: Any = known.wish(said)
+        assert asks().startswith("Есть Радио-Т, ") and asks().endswith(shows.WHICH_PODCAST)
+
+
+def test_any_podcast_is_one_of_the_list(known: shows.Shows) -> None:
+    there = {*known.podcasts.values()}
+    for said in ("включи любой подкаст", "включи какой нибудь подкаст", "другой подкаст",
+                 "включи подкаст какой нибудь", "включи подкаст на твой выбор",
+                 "включи подкаст все равно"):
+        found: Any = known.wish(said)
+        assert found.func == known.podcast and found.args in there, said
+    assert known.wish("включи подкаст любовь") is None  # Somebody else may know one.
 
 
 @pytest.mark.parametrize("raw, many", [

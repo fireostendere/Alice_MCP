@@ -88,7 +88,7 @@ from alice_mcp import voice_lights as vl
 from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
 from alice_mcp.core import Controller, SafetyError, run_ssh
-from alice_mcp.shows import Shows
+from alice_mcp.shows import WHICH_PODCAST, Shows
 from alice_mcp.wake_simulate import read_pinned
 
 WORD, MODEL = "вега", "vega"
@@ -1333,13 +1333,22 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if hush.is_set():
                     return  # Somebody has called or silenced her while it was fetched.
                 words = words()
-            if words == music.HOW_LONG and isinstance(work, partial):
+            if words == music.HOW_LONG or words.endswith(WHICH_PODCAST):
                 if (reply := self.ask(words)) is None or not reply[0]:
                     self.mind.put("off")
                     return
                 said, hush = " ".join(_spoken(reply[0])), self.hush
-                words = "Хорошо." if NEVER.search(said) else str(
-                    work.func(f"таймер сна {said}", *work.args[1:]))
+                if NEVER.search(said):
+                    words = "Хорошо."
+                elif words == music.HOW_LONG and isinstance(work, partial):
+                    words = str(work.func(f"таймер сна {said}", *work.args[1:]))
+                else:
+                    said = f"включи подкаст {said}"
+                    if isinstance(work, partial):  # Whatever else was wanted.
+                        said += f" на {moments.length(work.args[1])}" if work.args[1] else ""
+                        said += " везде" if "others" in work.keywords else ""
+                    self.both(said, [said], hush)
+                    return
         except Exception as error:
             self.log("fault", error=type(error).__name__)
             words = "Не получилось."
@@ -1767,10 +1776,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                 or self.people is not None and self.people.wish(said) is not None):
             if self.enough(take=True):
                 self.do(hub, said)
-        elif (now - last >= (OPEN if said and GOES_ON.search(said) else OVER)
-                and not self.loud(2, self.fed - PAUSE, self.fed)):
-            self.asked = self.fed  # Nothing was said since.
-            self.end_phrase()
+        else:
+            # The small one may not hear last words that are said more quietly than her name.
+            pause = self.fed - PAUSE, self.fed
+            more = said and GOES_ON.search(said) or self.loud(3, *pause) and self.stands_out(*pause)
+            if now - last >= (OPEN if more else OVER) and not self.loud(2, *pause):
+                self.asked = self.fed  # Nothing was said since.
+                self.end_phrase()
 
     def foresee(self, command: Future[str]) -> None:
         """An answer from Claude takes longer than what is left of this pause. If this is a question

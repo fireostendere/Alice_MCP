@@ -58,6 +58,10 @@ PODCAST = re.compile(
 NAMES = re.compile(
     rf"{music._POLITE}(?:(?:назови|перечисли|скажи) )?(?:какие (?:(?:есть|ты|у тебя|знаешь) )*"
     r"подкасты(?: (?:есть|ты|знаешь|у тебя|можешь|включить))*|(?:список )?подкастов)")
+_ANY = (r"(?:люб|друг|интересн)(?:ой|ый|ого|ую|[ыи]е)|как\w+ ?нибудь|(?:сам\w? )?выбери(?: сам\w?)?"
+        r"|на твой (?:выбор|вкус)|все равно")
+SOME = re.compile(rf"{_BEGINS}(?:(?P<any>{_ANY}) )*подкаст\w?(?: (?P<rather>{_ANY}))?")
+WHICH_PODCAST = "Какой включить?"
 EPISODE = re.compile(rf"(?:{music._PLAY.pattern})?(?:(?P<back>предыдущ|прошл)|следующ)\w+ "
                      r"(?:выпуск|эпизод)(?: подкаста)?")
 ORDERS = {"stop": "выключи|останови|выруби|отключи|заглуши|убери", "resume": "продолж(?:и|ай)"}
@@ -182,6 +186,9 @@ class Shows:
         said = _straight(said)
         if NAMES.fullmatch(said):
             return self.names
+        if some := SOME.fullmatch(said):
+            return (partial(self.podcast, *random.choice([*self.podcasts.values()]))
+                    if some["any"] or some["rather"] else self.which)
         asked = PODCAST.fullmatch(said)
         if asked and (asked["podcast"] or asked["newest"]):
             name = _called(asked["name"], self.podcasts)
@@ -207,8 +214,13 @@ class Shows:
         return next((order for order, way in self.orders if way.fullmatch(said)), "")
 
     def names(self) -> str:
-        some = [*dict.fromkeys(name for name, _ in self.podcasts.values())][:6]
-        return f"Например, {', '.join(some)}."
+        return f"Например, {self._some(6)}."
+
+    def which(self) -> str:
+        return f"Есть {self._some(3)} и другие. {WHICH_PODCAST}"
+
+    def _some(self, many: int) -> str:
+        return ", ".join([*dict.fromkeys(name for name, _ in self.podcasts.values())][:many])
 
     def podcast(self, name: str, feed: str) -> music.Choice:
         """Its episodes, beginning with the newest."""

@@ -19,6 +19,7 @@ from array import array
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
+from functools import partial
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import groupby
@@ -38,6 +39,7 @@ from alice_mcp import (
     music,
     owners,
     reminders,
+    shows,
     voice_player,
     whispers,
 )
@@ -846,6 +848,19 @@ def test_a_request_goes_on_after_a_pause_and_ends_only_where_it_is_quiet(
     assert device.asking
     aloud(heard, (500, 10))
     assert 1200 - 64 <= silence_before_its_end(device, hub, 900) <= 1650
+
+
+def test_a_request_goes_on_while_its_last_words_are_said_more_quietly(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.sounds = [2500], {1000: "вега", 800: "какая завтра погода"}
+    device.recognized = lambda pcm: device.quick(pcm)[0]
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (700, 800), (800, 450))
+    assert device.asking  # The small recognizer does not hear that somebody goes on.
+    aloud(heard, (500, 100))
+    assert 800 <= silence_before_its_end(device, hub, 800) <= 1200 + 250
 
 
 @pytest.mark.parametrize("level, asked", [(150, 0), (800, 1)])
@@ -4884,3 +4899,20 @@ def test_a_sleep_timer_without_a_time_is_asked_about(
         replies(hub, reply)
         assert soon(lambda: device.uttered[0] == says), device.uttered[0]
     assert bool(device.music.until) == (says != "Хорошо.")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("reply, seconds, others, wanted", [
+    ("полка", 0, {}, ["включи подкаст полка"]), ("не надо", 0, {}, []),
+    ("полка", 1800, {"others": []}, ["включи подкаст полка на тридцать минут везде"])])
+def test_a_podcast_without_a_name_is_asked_about(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: pytest.MonkeyPatch, reply: str,
+    seconds: int, others: dict[str, Any], wanted: list[str],
+) -> None:
+    done: list[str] = []
+    monkeypatch.setattr(device, "both", lambda said, two, hush: done.extend(two))
+    heard, _ = listening(room, hub)
+    asks = partial(lambda *_, **__: f"Есть Полка. {shows.WHICH_PODCAST}", None, seconds, **others)
+    threading.Thread(target=device.attune, args=(asks, threading.Event()), daemon=True).start()
+    with sounding(heard):
+        replies(hub, reply)
+        assert soon(lambda: done == wanted and (wanted or device.uttered[0] == "Хорошо."))

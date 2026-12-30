@@ -34,7 +34,7 @@ SOCKET = f"alice-lights-{os.getpid()}"  # Several of these tests may run at once
 # The driver of the ring and the button: their LEDs get what is in the memory when that is sent.
 # Here they are a file beside it, which one of both programs at a time can send to, and if there is
 # another one what was sent before ends later. (To write or to read the real one sends what was
-# there before.)
+# there before.) As often as a file `.fails` is long nothing gets through.
 DRIVER = r"""
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -42,14 +42,19 @@ DRIVER = r"""
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 ssize_t readlink(const char *name, char *path, size_t size);
 ssize_t pread(int file, void *data, size_t size, off_t at);
+int truncate(const char *path, off_t size);
 int ioctl(int file, unsigned long request, ...) {
     char name[64], path[512] = "", busy[520], levels[48];
     if (request != FBIOPAN_DISPLAY) return 0;
     snprintf(name, sizeof name, "/proc/self/fd/%d", file);
     if (readlink(name, path, sizeof path - 6) < 0) return -1;
+    snprintf(busy, sizeof busy, "%s.fails", path);
+    struct stat fails;
+    if (!stat(busy, &fails) && fails.st_size) return truncate(busy, fails.st_size - 1) - 1;
     snprintf(busy, sizeof busy, "%s.busy", path);
     if (!unlink(busy)) return 0;
     const int leds = open(strcat(path, ".leds"), O_WRONLY);
@@ -164,6 +169,10 @@ class Station:
             assert time.monotonic() < late, (there.hex(), wanted.hex())
             time.sleep(0.002)
         return time.monotonic()
+
+    def fails(self, output: int) -> None:
+        """The next frame does not get through to the lights."""
+        Path(f"{(self.ring, self.button)[output]}.fails").write_text("1")
 
     def sees(self, output: int) -> bytes:
         """What shines there, whatever is in the memory."""
@@ -1019,3 +1028,30 @@ def test_the_weather_has_a_temperature_and_a_sky(answer: str, picture: Any) -> N
 def test_praise_has_eyes_for_an_answer(said: str, eyes: str) -> None:
     smiles = [smile for _ in range(100) if (smile := vl.smile(said))]
     assert {picture[0] for _, picture in smiles} == set(eyes.split())
+
+
+def test_a_frame_that_did_not_get_through_leaves_no_light_on(station: Station) -> None:
+    station.learns(3, RING, [(1000, b"\x07" * 48)])
+    station.learns(3, BUTTON, [(1000, b"\x07" * 18)])
+    station.learns(30, RING, [(1000, b"\xff" * 48)])
+    for output, size in (RING, 48), (BUTTON, 18):
+        station.hears("S", 3 << 8 * output)
+        station.shows(output, b"\x07" * size)
+        station.fails(output)
+        station.hears("S", 0)
+        for _ in range(4):  # The host says so every 2 s.
+            time.sleep(0.6)
+            station.hears("K")
+        station.shows(output, bytes(size))
+    with station.plays(0, 0, 0, 0, 255):
+        station.shows(RING, b"\xff" * 48)
+    while station.ring.read_bytes() == b"\xff" * 48:  # It falls.
+        time.sleep(0.001)
+    station.fails(RING)
+    station.shows(RING, bytes(48), 3)  # It goes on falling.
+    station.hears("S", 3)
+    station.shows(RING, b"\x07" * 48)
+    station.fails(RING)
+    assert station.process.stdin is not None
+    station.process.stdin.close()  # And at the end nobody comes back to it.
+    assert station.process.wait(timeout=2) == 0 and station.sees(RING) == bytes(48)

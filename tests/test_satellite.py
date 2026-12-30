@@ -1774,7 +1774,7 @@ def test_a_reminder_in_the_middle_of_a_phrase_leaves_the_ring_to_listening(
     room.shows()
 
 
-@pytest.mark.parametrize("ear", ["station", "recognizer"])
+@pytest.mark.parametrize("ear", ["station", "button", "recognizer"])
 def test_enough_needs_no_name_while_she_speaks(
     room: Room, device: sat.Satellite, hub: Hub, ear: str, capfd: Any,
 ) -> None:
@@ -1782,8 +1782,8 @@ def test_enough_needs_no_name_while_she_speaks(
     heard, _ = listening(room, hub)
     aloud(heard, (300, 500), (200, 10))
     assert room.looks == 0  # Nobody speaks: nothing in the room is listened to.
-    if ear == "station":
-        room.notes = ["hushed"]
+    if ear != "recognizer":
+        room.notes = ["hushed" if ear == "station" else "pressed"]
     hub.send("synthesize", {"text": "Осадков не ожидается", "voice": None})
     reply(hub, tone(40000, 8000, 22050))
     if ear == "recognizer":
@@ -1798,11 +1798,26 @@ def test_enough_needs_no_name_while_she_speaks(
     assert hub.read()[0] == "played"
     room.shows("ready", "on", "again", speaking=True)
     log = capfd.readouterr().err
-    assert log.count(f'"event": "hushed", "by": "{ear}"') == 1
+    by = "recognizer" if ear == "recognizer" else "station"
+    assert log.count(f'"event": "hushed", "by": "{by}"') == 1
     assert ("small recognizer failed" in log) == (ear == "recognizer")
+    # Because of the button stock Alice listens, too: that was not meant for her.
+    assert [order[1] for order in room.orders] == ["stop"] * (ear == "button")
     room.lasts = 0.0
     reply(hub, tone(400, 8000, 22050))  # The next answer is spoken.
     room.speaks(2)
+
+
+def test_the_stations_button_ends_a_ring(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    listening(room, hub)
+    room.notes = ["pressed"]
+    due(device)
+    room.speaks(1)
+    ended(device, room)
+    assert '"event": "stopped"' in capfd.readouterr().err
+    assert [order[1] for order in room.orders] == ["stop"]
 
 
 def test_her_own_words_do_not_end_her_speech(

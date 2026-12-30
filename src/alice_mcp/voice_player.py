@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "6d86b779ae07bd385599e909cfe10cc73636ad0fc08869d34e2af289c29f8ab4"
+PLAYER_SHA256 = "e4573417192e447e22b2d82a712ed05d8019c4072bd75ec5eca8393d8de5a1a3"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -39,7 +39,7 @@ SILENT_S = 2.0  # Until the station says that nobody else is heard: mostly 0.02 
 SOON_S, RETRY_S = 1.0, 30.0  # Before a station that has failed is tried again.
 # The sound library, where it is not the system's own, and the player's route to the card.
 OWN = {"station-mini": ("/system/vendor/quasar/libs/libasound.so.2", "own")}
-NOTES = frozenset({"playing", "hushed", "louder", "quieter"})
+NOTES = frozenset({"playing", "hushed", "pressed", "louder", "quieter"})
 ANY = 0xffff  # In the upper half of a V: whatever the volume is, and whoever else sounds.
 ERRORS = frozenset({"not_owner", "runtime_tools_missing", "firmware_mismatch",
                     "quasar_not_running", "tmpfs_unavailable", "temporary_path_busy",
@@ -178,10 +178,10 @@ class Voice:
              loud: Callable[[str, int], int] = lambda model, value: value,
              ring: bool = False) -> dict[str, Any]:
         """Mono S16 as it comes. `told` hears «playing» when it begins to sound, and what
-        Quasar's own quick words did meanwhile: «hushed» when one of them ended it, «louder» and
-        «quieter» when Quasar changes the volume. `loud` tells how loud it shall be, from the
-        model and the mixer's value; what already sounds there is left as it is, but not for a
-        `ring`. Whoever sets `hush` calls `cut`, too."""
+        Quasar's own quick words did meanwhile: «hushed» when one of them ended it, «pressed» when
+        the station's button did, «louder» and «quieter» when Quasar changes the volume. `loud`
+        tells how loud it shall be, from the model and the mixer's value; what already sounds
+        there is left as it is, but not for a `ring`. Whoever sets `hush` calls `cut`, too."""
         station = self._permitted()
         if not playable(rate):
             raise SafetyError("Unknown sample rate; nothing was played")
@@ -284,7 +284,9 @@ class Voice:
         if value is None or most is None:
             return None
         wanted = min(loud(station.model, value), max(most, value))
-        return None if wanted == value else (ANY if ring else value) << 16 | wanted
+        if ring:  # Told in any case: on a Mini 1 a palm that turns it down ends a ring.
+            return ANY << 16 | wanted
+        return None if wanted == value else value << 16 | wanted
 
     def _most(self, station: Station) -> int | None:
         """The loudest that the owner allows, None if this may not change the volume at all."""

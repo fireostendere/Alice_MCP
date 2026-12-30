@@ -170,8 +170,8 @@ static const unsigned char *frame(struct out *o, int64_t t) {
  * Quasar sends whatever is there; to send it here takes 1 to 2 ms, in which nobody looks. */
 static void emit(struct out *o, bool waits) {
     memcpy(o->memory, o->shown, o->size);
-    o->ours = waits || !ioctl(o->file, FBIOPAN_DISPLAY, &o->mode);
-    o->unsure = false;
+    o->ours = true;
+    o->unsure = !waits && ioctl(o->file, FBIOPAN_DISPLAY, &o->mode); /* Then once more. */
     o->waits = waits;
 }
 
@@ -246,7 +246,7 @@ static void dark(struct out *o, int64_t t) {
     static const unsigned char none[WIDE];
     unsigned char there[WIDE];
     if (t < hidden || (o->ours && alone(o, there))) put(o, none, false);
-    if (t >= hidden) o->ours = false;
+    if (t >= hidden && !(o->unsure && o->ours && t >= hands && alone(o, there))) o->ours = false;
 }
 
 /* The music in steps of TICK, as fast as stock Alice's lights follow hers. */
@@ -659,6 +659,6 @@ int main(int argc, char **argv) {
     dot = late = counting = false;
     due = hands = hidden = back = outs[ONCE].number = 0;
     begin(0, now());
-    draw(now());
+    for (int tries = 0; tries < 3; tries++) draw(now());
     return 0;
 }

@@ -908,9 +908,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.mind.put("off")
             if self.alarms.ringing:
                 self.bell.put("off")
-        elif note == "hushed":
+        elif note in {"hushed", "pressed"}:
             self.log("hushed", by="station")
             self.silence()
+            self.pressed(note)
         else:
             self.stepped = time.monotonic()
             self.blink()
@@ -920,6 +921,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                 order = threading.Timer(FIRST_S, self.turn, (level,))
                 order.daemon = True
                 order.start()
+
+    def pressed(self, note: str) -> None:
+        """If that was the button, stock Alice listens now: she was not meant."""
+        if note == "pressed":
+            threading.Thread(target=self.end_hers, args=(True,), daemon=True).start()
 
     def blink(self) -> None:
         """For a moment the ring is Quasar's, which shows the new volume there."""
@@ -1819,8 +1825,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         def told(note: str) -> None:
             if note == "playing":  # Something else sounded before, or the last one was cut.
                 self.bell.put("on")
-            elif note == "hushed":
+            elif note in {"hushed", "pressed"}:
                 self.alarms.hush("stopped")
+                self.pressed(note)
 
         if (ringing := self.alarms.ringing) - self.rung:  # Something has just come due.
             self.make_way()

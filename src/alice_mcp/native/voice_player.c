@@ -21,10 +21,11 @@
  *              each, every 40 ms another 18, over and over
  *     K 0      the host is still there
  * Output, one a line: ready, then for every utterance playing and done, cut or failed, and
- * between them what Quasar's own quick words did: hushed, louder, quieter. Besides, level and
- * the mixer's value at first and whenever somebody else has changed it, and loud and its value
- * when that of V is in force. After S it says silent, and until the end of that everything that
- * Quasar writes into LOG: log, the number of bytes and, on the next line, these.
+ * between them what Quasar's own quick words did: hushed, louder, quieter, and pressed for its
+ * button, which ends the sound, too, unless W tells of it. Besides, level and the mixer's value at
+ * first and whenever somebody else has changed it, and loud and its value when that of V is in
+ * force. After S it says silent, and until the end of that everything that Quasar writes into
+ * LOG: log, the number of bytes and, on the next line, these.
  *
  * The card is open only while something sounds. The end of the input ends the sound. It must
  * never be killed with the card open: the next sound of the station would not begin (see
@@ -111,7 +112,7 @@ static size_t coloured; /* Bytes of them. */
 static int bus = -1; /* The ring's chip. */
 static bool lit; /* By this program. */
 static double foreign; /* Until then the ring is Quasar's. */
-static long shown; /* The volume at the last look. */
+static long shown, first; /* The volume at the last look, and when this utterance began. */
 
 static int mixer = -1;
 static struct snd_ctl_elem_value volume; /* By its name. */
@@ -202,6 +203,7 @@ static void settle(void) {
     const long value = level();
     if (value < 0) return;
     low = alone > 0 ? 0 : softer && own && value > 11 ? value - 11 : value;
+    if (low != value && low > 9) low -= low % 3; /* No level is 12, 15 or 18: is it still ours? */
     if (volume.value.integer.value[0] != low) set(low);
     turned = low == value ? -1 : value;
 }
@@ -224,8 +226,9 @@ static ssize_t news(int *file, char *part, size_t size) {
 }
 
 static void tell(void) {
-    static char part[8192];
-    for (ssize_t got; (got = news(&tap, part, sizeof part)) > 0;) {
+    static char part[4000]; /* A pipe that can be written to has room for 4096 bytes. */
+    struct pollfd room = {STDOUT_FILENO, POLLOUT, 0};
+    for (ssize_t got; poll(&room, 1, 0) > 0 && (got = news(&tap, part, sizeof part)) > 0;) {
         dprintf(STDOUT_FILENO, "log %zd\n", got);
         for (ssize_t at = 0, put; at < got; at += put)
             if ((put = write(STDOUT_FILENO, part + at, (size_t)(got - at))) <= 0) return;
@@ -247,9 +250,13 @@ static void silence(unsigned seconds) {
     if (on && level() >= 0 && !volume.value.integer.value[0]) say("silent");
 }
 
-/* A driver that never answers ends this program. The volume must not stay as it is. */
+static void paint(const unsigned char *colour, int light);
+
+/* A driver that never answers ends this program. Volume and light must not stay as they are. */
 static void stuck(int number) {
     if (turned >= 0) set(turned);
+    else if (!own && mine >= 0 && level() == mine) set(before);
+    if (lit) paint(colours, 0);
     _exit(number);
 }
 
@@ -346,9 +353,9 @@ static bool begin(uint32_t wanted) {
     out = shone = 0;
     phase = 0;
     enough = rate / 5;
-    gain = aim;
     speaks = true;
-    shown = level();
+    shown = first = level();
+    instead = 0;
     return true;
 }
 
@@ -359,8 +366,9 @@ static void glow(int wanted) {
     if (value != shown) foreign = now() + 2;
     shown = value;
     at = (at + LAMPS) % coloured;
+    if (!lit) light = 0;
     if (now() < foreign) {
-        light = lit = 0; /* It stays as it is: Quasar may have drawn already. */
+        light = 0; /* It stays as it is: Quasar may have drawn already. */
         return;
     }
     light += wanted > light + 32 ? 32 : wanted < light - 16 ? -16 : wanted - light;
@@ -508,14 +516,15 @@ static void play(void) {
         moved = now();
         if (wish >= 0) loud();
     }
-    float full = share();
+    const float full = share();
+    if (!heard) gain = aim * full;
     for (; (code = alsa.avail(pcm)) > 0; moved = now()) {
         int16_t part[PART * 2] = {0};
         for (count = 0; count < PART && count < code && in / 2 - out >= TAPS; count++) {
             float sum = up > 1 ? 0 : ring.at[(out + TAPS / 2 - 1) % RING]; /* As the card has it. */
             for (size_t k = 0; up > 1 && k < TAPS; k++)
                 sum += filter[phase][k] * ring.at[(out + k) % RING];
-            sum *= full * (gain += (aim - gain) / (OUT / 20));
+            sum *= gain += (aim * full - gain) / (OUT / 20);
             sum = sum > 32767 ? 32767 : sum < -32767 ? -32767 : sum;
             part[count * 2] = part[count * 2 + 1] = (int16_t)lrintf(sum);
             for (phase += down; phase >= up; phase -= up) out++;
@@ -526,7 +535,8 @@ static void play(void) {
             silent += count;
         }
         if (!count) return;
-        if ((code = alsa.writei(pcm, part, (unsigned long)count)) != count) {
+        if ((code = alsa.writei(pcm, part, (unsigned long)count)) == -EPIPE) break;
+        if (code != count) {
             fail("write", code);
             return;
         }
@@ -540,8 +550,13 @@ static void play(void) {
             follow(&ear, true);
             length = 0;
         }
+        if (count < PART) { /* A slow card has room for one more by now, and so for ever. */
+            moved = now();
+            return;
+        }
     }
     if (code == -EPIPE) { /* Its next words are late. Better one long gap than many. */
+        if (lit) paint(colours, 0);
         if ((code = alsa.prepare(pcm)) < 0) fail("prepare", code);
         flows = false;
         enough = rate;
@@ -556,8 +571,11 @@ static void play(void) {
  * itself, but its «хватит» ends no sound except its own. */
 static void quick(const char *text) {
     const char *word = strstr(text, "spotted");
-    if (!word) return;
-    if (strstr(word, "стоп") || strstr(word, "хватит") || strstr(word, "пауза")) {
+    if (tap < 0 && strstr(text, "Button click: activate")) {
+        say("pressed");
+        finish("cut");
+    } else if (!word) return;
+    else if (strstr(word, "стоп") || strstr(word, "хватит") || strstr(word, "пауза")) {
         say("hushed");
         finish("cut");
     } else if (strstr(word, "громче")) say("louder");
@@ -605,6 +623,7 @@ int main(int argc, char **argv) {
         }
     }
     say("ready");
+    int wrong = 0;
     for (double seen = now(); !over;) {
         struct pollfd input[2] = {{STDIN_FILENO, POLLIN, 0}, {mixer, POLLIN, 0}};
         char events[1024];
@@ -621,17 +640,23 @@ int main(int argc, char **argv) {
             if (got <= 0) break; /* The host is gone, */
             seen = now();
             if (!take(buffer, (size_t)got)) {
-                say("failed input 0");
-                return 2;
+                fail("input", 0);
+                wrong = 2;
+                break;
             }
         } else if (now() - seen > 120) break; /* or its connection. */
         if (speaks) play();
         if (speaks && shines) shine();
         if (speaks) attend();
+        const long value = level();
+        if (speaks && own && instead == ANY && value >= 0 && value < first - 5) {
+            say("hushed"); /* A palm comes down on a Mini 1: so stock Alice's alarms end, too. */
+            finish("cut");
+        }
         if (mine >= 0 && now() < held && level() != mine) set(mine);
     }
     if (speaks) finish("cut");
     softer = false;
     silence(0);
-    return 0;
+    return wrong;
 }

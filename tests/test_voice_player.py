@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -29,7 +30,8 @@ SOURCE = Path(voice_player.__file__).parent / "native/voice_player.c"
 SCALE = voice_player.loudness.SCALE["station-mini3"]
 SOCKET = f"alice-lights-player-{os.getpid()}"  # Several of these tests may run at once.
 # A card with about 0.1 s of memory that begins to sound, in real time, only when this is full,
-# as a Mini 1's does: what it was told and what it sounded.
+# as a Mini 1's does: what it was told and what it sounded. Once it may be late in the middle of a
+# write, or never answer.
 CARD = r'''
 #define _GNU_SOURCE
 #include <errno.h>
@@ -88,6 +90,9 @@ long snd_pcm_avail_update(void *pcm) {
 }
 long snd_pcm_writei(void *pcm, const void *data, unsigned long frames) {
     (void)pcm;
+    if (!access(getenv("CARD_HANGS"), F_OK)) for (;;) pause();
+    if (!unlink(getenv("CARD_LATE"))) { written = 0; began = 1e-9; return -EPIPE; }
+    for (double until = now() + atof(getenv("CARD_SLOW")); now() < until;) {}
     fwrite(data, 4, frames, sound); fflush(sound);
     written += frames;
     if (began <= 0 && written >= MEMORY) began = now();
@@ -151,6 +156,8 @@ class Card:
         self.library, self.log = folder / "libasound.so", folder / "maind.log"
         self.log.write_text("spotted стоп, long ago\n")
         self.environment = {**os.environ, "CARD_BUSY": str(folder / "busy"),
+                            "CARD_HANGS": str(folder / "hangs"),
+                            "CARD_LATE": str(folder / "late"), "CARD_SLOW": "0",
                             "CARD_NOTES": str(folder / "notes"),
                             "CARD_SOUND": str(folder / "sound"),
                             "CARD_RING": str(folder / "ring"),
@@ -209,6 +216,14 @@ class Player:
     def sound(self, pcm: bytes) -> None:
         for at in range(0, len(pcm), 2048):
             self.hears("A", len(pcm[at:at + 2048]), pcm[at:at + 2048])
+
+    def floods(self) -> None:
+        """More than may wait there: the host's clock is ahead, or the link was away."""
+        with contextlib.suppress(BrokenPipeError):
+            self.sound(tone(14, 48000))
+        while (said := self.says()) != "failed input 0":
+            assert said in {"playing", "loud 27"}
+        assert self.process.wait(timeout=5) == 2
 
     def passes_on(self, text: str) -> None:
         """Exactly this from the station's log comes next, in one piece or more."""
@@ -329,7 +344,7 @@ def test_on_a_mini_1_she_and_the_others_have_a_volume_each(card: Card) -> None:
         assert [player.says() for _ in range(2 + len(says))] == [*says, "playing", "done"]
         # She is as loud as softvol would make her, whatever the others are meanwhile.
         assert max(card.sound()) == pytest.approx(8000 * 10 ** ((level - 32) * 1.875 / 20), rel=.02)
-        assert volume.read_text() == ("13  " if turn else "24  ")
+        assert volume.read_text() == ("12  " if turn else "24  ")
     player.hears("D", 0)
     player.hears("K")
     time.sleep(0.1)
@@ -498,6 +513,25 @@ def test_quasars_own_quick_words_are_told_and_a_stop_ends_the_sound(
     assert [player.says() for _ in range(4)] == ["louder", "quieter", "hushed", "cut"]
 
 
+def test_the_stations_button_ends_the_sound_unless_the_host_sees_that_itself(
+    card: Card, player: Player,
+) -> None:
+    pressed = "x y Button click: activate\n"
+    for music in 0, 1:
+        player.hears("W", music)
+        player.hears("B", 48000)
+        player.sound(tone(3, 48000))
+        assert player.says() == "playing"
+        with card.log.open("a") as log:
+            log.write(pressed)
+        if music:
+            player.passes_on(pressed)
+            player.hears("F")
+        else:
+            assert player.says() == "pressed"
+        assert player.says() == "cut"
+
+
 def test_its_log_may_begin_anew_while_she_speaks(card: Card, player: Player) -> None:
     player.hears("B", 22050)
     player.sound(tone(5))
@@ -638,6 +672,107 @@ def test_that_ring_makes_way_for_a_voice_and_for_a_new_volume(card: Card, mini: 
     assert len(news()) > 5
 
 
+def test_a_palm_that_turns_a_mini_1_down_ends_a_ring_and_no_answer(
+    card: Card, mini: Player,
+) -> None:
+    volume = card.folder / "volume"
+    for instead, ends in (20, False), (0xffff, True), (None, False):
+        volume.write_text("20  ")
+        mini.hears("B", 48000)
+        if instead is not None:
+            mini.hears("V", instead << 16 | 27)
+        mini.sound(tone(1, 48000))
+        while (said := mini.says()) != "playing":
+            assert said in {"loud 27", "level 9", "level 20"}
+        volume.write_text("18  ")  # One step less is no palm.
+        time.sleep(0.1)
+        volume.write_text("9   ")
+        if ends:
+            assert mini.says() == "hushed"
+        else:
+            mini.hears("F")
+        while (said := mini.says()) != "cut":
+            assert said == "level 9"
+
+
+def test_that_ring_never_stays_lit(card: Card, mini: Player) -> None:
+    volume = card.folder / "volume"
+    for turn, happens in enumerate(("next", "next", "stands still", "turned down", "new volume")):
+        before = len(shown(card))
+        mini.hears("B", 48000)
+        mini.sound(tone(1.2 if happens == "stands still" else 6, 48000, 16000))
+        while mini.says() != "playing":  # Else a level.
+            pass
+        time.sleep(0.5)
+        assert max(shown(card)[before]) == 32, turn  # Each time it rises from the dark.
+        if happens == "stands still":  # The network or the station does.
+            time.sleep(1.5)
+        elif happens == "turned down":  # By the other player, just before that is told here.
+            volume.write_text("9   ")
+            time.sleep(0.05)
+            mini.hears("L", 0)
+            time.sleep(0.2)
+            assert not any(shown(card)[-1])
+            time.sleep(1.9)  # So long the ring is Quasar's.
+            mini.hears("L", 1)
+        elif happens == "new volume":
+            volume.write_text("18  ")
+            time.sleep(0.1)
+        assert happens != "stands still" or not any(shown(card)[-1])
+        mini.hears("F")
+        while mini.says() != "cut":
+            pass
+        time.sleep(0.05)
+        assert not any(shown(card)[-1]), happens
+
+
+def test_more_sound_than_may_wait_leaves_the_station_as_it_was(card: Card, mini: Player) -> None:
+    mini.hears("D", 1)
+    mini.hears("B", 48000)
+    mini.sound(tone(1, 48000, 16000))
+    assert mini.says() == "playing"
+    time.sleep(0.3)
+    mini.floods()
+    assert not any(shown(card)[-1]) and card.notes()[-1] == "volume=20"
+    assert card.notes()[-2] == "closed"
+
+
+def test_the_others_get_softer_on_a_mini_1_without_a_click(card: Card, mini: Player) -> None:
+    def steps() -> int:
+        heard = card.sound()
+        return max(abs(a - b) for a, b in zip(heard, heard[1:], strict=False))
+
+    volume = card.folder / "volume"
+    volume.write_text("32  ")
+    mini.hears("B", 48000)
+    mini.sound(tone(3, 48000, 16000))
+    assert [mini.says(), mini.says()] == ["level 32", "playing"]
+    time.sleep(0.5)
+    calm = steps()
+    for value in "21  ", "32  ", "21  ", "32  ":  # The other player does that.
+        volume.write_text(value)
+        time.sleep(0.31)
+    assert steps() < 1.5 * calm
+
+
+def test_a_level_that_somebody_sets_while_the_others_are_soft_stays(
+    card: Card, mini: Player,
+) -> None:
+    volume = card.folder / "volume"
+    levels = voice_player.loudness.SCALE[voice_player.loudness.MINI1][::2]
+    for level in levels:
+        for wanted in levels:
+            volume.write_text(f"{level:<4}")
+            mini.hears("D", 1)
+            time.sleep(0.03)
+            softer = int(volume.read_text())
+            assert softer == level or softer not in levels, (level, softer)
+            volume.write_text(f"{wanted:<4}")
+            mini.hears("D", 0)
+            time.sleep(0.03)
+            assert int(volume.read_text()) == wanted, (level, wanted)
+
+
 def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
     voice: voice_player.Voice, card: Card, monkeypatch: Any,
 ) -> None:
@@ -698,6 +833,69 @@ def test_the_sound_ends_with_the_host_and_nonsense_ends_the_program(card: Card) 
     player.hears("B", 48000)
     with pytest.raises(BrokenPipeError):  # More than a host may send ahead.
         player.sound(tone(30, 48000))
+
+
+def test_more_sound_than_may_wait_gives_the_volume_back(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    player.hears("B", 48000)
+    player.hears("V", 32 << 16 | 27)
+    player.floods()
+    assert (card.notes()[-2:], volume.read_text()) == (["closed", "volume=32"], "32  ")
+
+
+def test_a_driver_that_never_answers_does_not_keep_her_volume(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    player.hears("B", 48000)
+    player.hears("V", 0xffff << 16 | 60)
+    player.sound(tone(4, 48000))
+    assert [player.says(), player.says()] == ["loud 60", "playing"]
+    (card.folder / "hangs").touch()
+    time.sleep(0.1)
+    player.process.send_signal(signal.SIGALRM)  # As the kernel does after 30 s.
+    assert player.process.wait(timeout=5) == 14 and volume.read_text() == "32  "
+
+
+def test_a_gap_that_shows_only_in_the_write_is_no_end(card: Card, player: Player) -> None:
+    player.hears("B", 48000)
+    player.sound(tone(2, 48000))
+    player.hears("E")
+    assert player.says() == "playing"
+    time.sleep(0.2)
+    (card.folder / "late").touch()
+    assert player.says() == "done" and "late" in card.notes()
+
+
+def test_a_slow_card_does_not_keep_it_from_what_it_is_told(card: Card) -> None:
+    card.environment["CARD_SLOW"] = "60e-6"  # Longer than a sample lasts: there is always room.
+    player = Player(card)
+    player.hears("B", 48000)
+    threading.Thread(target=lambda: (player.sound(tone(4, 48000)), player.hears("F"))).start()
+    began = time.monotonic()
+    assert [player.says(), player.says()] == ["playing", "cut"]
+    assert time.monotonic() - began < 1
+    player.process.kill()
+    player.process.wait()
+
+
+def test_a_host_that_reads_no_more_stops_neither_the_sound_nor_its_end(
+    card: Card, player: Player,
+) -> None:
+    player.hears("W", 1)
+    player.hears("B", 48000)
+    player.sound(tone(6, 48000))
+    assert player.says() == "playing"
+    with card.log.open("a") as log:
+        log.write(("x" * 99 + "\n") * 2400)  # More than a pipe holds.
+    time.sleep(0.5)
+    before = len(card.sound())
+    time.sleep(0.5)
+    assert len(card.sound()) - before > 10000
+    player.process.terminate()
+    assert player.process.wait(timeout=2) == 0 and card.notes()[-1] == "closed"
 
 
 @pytest.fixture

@@ -24,6 +24,8 @@ MOST = 100
 WHEN, WHAT = "Когда напомнить?", "О чём напомнить?"
 NONE = "На этой станции напоминаний нет."
 MAKE = {"поставь", "создай", "добавь", "сделай", "установи", "запиши"}
+ASKS = {"напомни", "напомните", "напоминай"}
+POLITE = {"а", "ну", "и", "пожалуйста", "ты", "мне"}
 
 
 class Reminders(alarms.Kept):
@@ -44,8 +46,11 @@ class Reminders(alarms.Kept):
         words = alarms._words(text)
         words = words[words[:1] in (["вега"], ["vega"]):]
         named = next((i for i, word in enumerate(words) if word.startswith("напоминани")), None)
-        if words[:1] in (["напомни"], ["напомните"], ["напоминай"]):
-            return self.add(" ".join(words[1:]))
+        asked = next((i for i, word in enumerate(words) if word in ASKS), None)
+        if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
+            before = [word for word in words[:asked] if word not in POLITE]
+            if not before or not moments.understood(" ".join(before), datetime.now())[0]:
+                return self.add(" ".join([*before, *words[asked + 1:]]))
         if named is not None and words[0] in MAKE:
             return self.add(" ".join(words[named + 1:]))
         if named is not None and not alarms.CANCEL.isdisjoint(words):

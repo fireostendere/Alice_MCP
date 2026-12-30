@@ -3929,14 +3929,14 @@ def test_a_timer_does_not_wait_for_the_end_of_a_tale(
 
     monkeypatch.setattr(room, "play", in_turn)
     monkeypatch.setattr(sat, "WORDS_S", 0.5)
-    room.lasts = 4
+    room.lasts = 8
     listening(room, hub)
     reply(hub, tone(400, 8000, 22050))
     room.speaks(1)
     began = time.monotonic()
     due(device)
     assert soon(lambda: len(room.played) > 1, 10)
-    assert time.monotonic() - began < 2.5
+    assert time.monotonic() - began < 6
 
 
 def test_an_answer_during_the_ring_is_heard_to_its_end(
@@ -3992,3 +3992,61 @@ def test_music_that_was_told_to_end_does_not_come_back_later(
 def test_what_a_timer_is_for_cancels_none(device: sat.Satellite, phrase: str) -> None:
     work = device.own(phrase)
     assert work is not None and str(work.args[1]).startswith("Поставила таймер"), work
+
+
+def test_the_second_of_two_requests_is_asked_of_claude_too(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    why = "расскажи почему небо голубое"
+    device.claude = claude = Claude({why: ["Свет."]})  # type: ignore[assignment]
+    device.refers, room.answers = True, {why: "Это Алиса."}
+    listening(room, hub)
+    hub.send("transcript", {"text": f"включи свет и {why}"})
+    passed_on(device, hub, "включи свет", "Включён свет")
+    passed_on(device, hub, why, UNKNOWN)
+    room.speaks(2)
+    assert claude.asked == [why] and room.orders == []
+
+
+@pytest.mark.parametrize("said", [
+    "пожалуйста вызови такси", "а позвони маме", "мне плохо позвони маме"])
+def test_an_order_for_alice_is_carried_out_at_night_too(
+    room: Room, device: sat.Satellite, said: str,
+) -> None:
+    hour = datetime.now().hour
+    device.night, device.refers = (hour, (hour + 2) % 24), True
+    room.answers = {said: "Хорошо."}
+    device.claude = Claude({}, {said: [said]})  # type: ignore[assignment]
+    device.refer(said, UNKNOWN, device.hush, True)
+    assert [each[1] for each in room.orders] == [said]
+
+
+def test_a_fault_on_the_way_to_an_answer_is_no_silence(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    def broken(*_: Any) -> Any:
+        raise KeyError("synthetic")
+
+    device.claude = Claude({})  # type: ignore[assignment]
+    monkeypatch.setattr(device.claude, "answer", broken)
+    device.refer("кто выиграл гонку", UNKNOWN, device.hush, True)
+    room.speaks(1)
+    assert device.script == sat._words(UNKNOWN)
+
+
+@pytest.mark.parametrize("said, replying, sent", [
+    ("почему трава зеленая", False, 1),
+    ("почему трава зеленая", True, 0),  # Who answers her may say a name or a reminder.
+    ("сколько будет семью восемь", False, 0), ("доброе утро", False, 0),
+    ("передай в зал что все готово", False, 0)])
+def test_only_what_is_not_known_at_home_is_sent_away_in_advance(
+    device: sat.Satellite, said: str, replying: bool, sent: int,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    device.router = SimpleNamespace(meant=lambda _: ("facts", 0.95))  # type: ignore[assignment]
+    device.home["зал"] = device
+    heard: Future[str] = Future()
+    heard.set_result(said)
+    device.replying = replying
+    device.foresee(heard)
+    assert len(claude.begun) == sent

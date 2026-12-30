@@ -252,7 +252,7 @@ class Alarms(Kept):
             said = found[0].removeprefix("по")
             level = {"громче": min(self.loudest + 1, 10), "тише": max(self.loudest - 1, 1),
                      "минимум": 1}.get(said) or (10 if said.startswith("макс") else int(
-                         moments.NUMBERS.get(said) or said))
+                         moments.NUMBERS.get(said, said)))
             if not 1 <= level <= 10:
                 return "Громкость будильника бывает от одного до десяти."
             self.change({key for key in self.due if key.startswith(LOUDEST)},

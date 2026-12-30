@@ -33,13 +33,18 @@ START = re.compile(
     rf"(?:{_DO}|{SETS}|выруби|сделай|выставь|засеки|напомни|разбуди|запиши|удали|убери|отмени|сбрось"
     r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
     r"|увеличь|уменьши|позвони|начни|сыграй|переведи|как(?:ая|ой|ое|ие|ого)|сколько|кто|что|где"
-    r"|когда)\b", re.IGNORECASE)
+    r"|когда|(?:в|вы)ключай|(?:от|за)крывай|запускай|потуши|вруби|приглуши|оставь|закажи|вызови"
+    r"|(?:по)?(?:громче|тише))\b", re.IGNORECASE)
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
 _HOW = (rf" на (?:(?:{moments.COUNT}) (?:градус|процент)\w*|\w+ режим\w*|(?:охлажд|обогрев|нагрев"
         r"|тепл|холод|осушен|сушк|вентил|проветр|макс|мин|полную)\w*)")
 LONGEST = 4  # Words of a second thing without a verb of its own: «и телевизор на кухне».
+# But this is no thing: «выключи свет и всё» does not want everything switched off.
+NOTHING = re.compile(
+    r"(?:все$|не\b|ничего|спасибо|пожалуйста|хватит|спать|спокойной|доброй|(?:по)?быстр|скорее"
+    r"|пусть|пускай|давай|можешь|иди|иду|пошли|пойдем|только|почему|зачем|как|(?:я|мы|ты)\b)")
 
 
 def parts(phrase: str) -> list[str]:
@@ -53,7 +58,8 @@ def parts(phrase: str) -> list[str]:
             return [first, second]
         said, more = _plain(first), _plain(second)
         verb = said.split()[0]
-        if (verb in DO and not OTHER.search(said) and len(more.split()) <= LONGEST
+        if (verb in DO and not OTHER.search(said) and not NOTHING.match(more)
+                and len(more.split()) <= LONGEST
                 and moments.duration(more) is None and _moment(more, datetime.now())[1] is None
                 and re.match(r"\d", more) is None):
             if router._ROOM.fullmatch(more) and re.search(r" (?:во?|на) ", said):

@@ -119,3 +119,17 @@ def test_there_is_an_end_to_them(kept: Kept, monkeypatch: Any) -> None:
     kept.say("таймер на пять минут")
     kept.wall += 1
     assert kept.say("таймер на пять минут") == "Таймеров уже слишком много."
+
+
+@pytest.mark.parametrize("said", [
+    "не выключай таймер", "не отменяй таймер", "не надо сбрасывать таймер", "не трогай таймер"])
+def test_a_timer_that_is_not_to_end_goes_on(kept: Kept, said: str) -> None:
+    kept.say("поставь таймер на десять минут")
+    assert "десять минут" in str(kept.say(said)) and len(timers.standing(kept)) == 1
+
+
+@pytest.mark.parametrize("said, left", [
+    ("таймер не нужен", 0), ("таймер отбой", 0), ("стоп таймер", 1)])
+def test_a_timer_ends_in_fewer_words(kept: Kept, said: str, left: int) -> None:
+    kept.say("поставь таймер на десять минут")
+    assert "На сколько" not in str(kept.say(said)) and len(timers.standing(kept)) == left

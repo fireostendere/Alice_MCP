@@ -1010,9 +1010,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.blink()
             self.turn(way)
 
-    def own(self, said: str) -> partial[None] | None:
-        """What this program does about a phrase by itself, without the hub or the internet."""
-        hers = partial(self.refer, said, "Не получилось.", self.hush)
+    def known_here(self, said: str) -> partial[None] | None:
+        """The part of `own` that only needs the words: to look at it does nothing yet."""
         words = " ".join(_spoken(said))
         if (other := self.elsewhere(said, words)) is not None:
             return other
@@ -1021,10 +1020,15 @@ class Satellite(socketserver.ThreadingTCPServer):
         if (work := self.sounds(words)) is not None:
             return partial(self.attune, work, self.hush)
         if self.refers and SLEEPS.search(words):
-            return hers
+            return partial(self.refer, said, "Не получилось.", self.hush)
         told = self.about.get(herself.asked(words)) or sums.answer(words, datetime.now())
-        if told is not None:
-            return partial(self.say, told, self.hush)
+        return None if told is None else partial(self.say, told, self.hush)
+
+    def own(self, said: str) -> partial[None] | None:
+        """What this program does about a phrase by itself, without the hub or the internet."""
+        words = " ".join(_spoken(said))
+        if (work := self.known_here(said)) is not None:
+            return work
         if self.model == loudness.PRO and (kind := air.asked(words)) is not None:
             return partial(self.breathe, said, kind, self.hush)
         if self.refers and (thing := self.later.thing(said)):
@@ -1039,7 +1043,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.say, smile[0], self.hush, smile[1])
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
-        return hers if self.refers and WAITS.search(words) else None
+        # The hub must not hear of it, but others may know: «какая погода через час».
+        return (partial(self.refer, said, "Не получилось.", self.hush, True)
+                if self.refers and WAITS.search(words) else None)
 
     def day(self, which: str, hush: threading.Event) -> None:
         """«Доброе утро», «спокойной ночи» or «я ухожу»: all that is worth knowing then in one go,
@@ -1195,7 +1201,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Whether it is done here; else it is the hub's."""
         self.request, two = said, later.parts(said)
         try:
-            work = partial(self.both, said, two, self.hush) if two else self.own(said)
+            work = partial(self.both, said, two, self.hush, True) if two else self.own(said)
         except Exception as error:  # The hub may still know what to do.
             self.log("fault", error=type(error).__name__)
             return False
@@ -1214,9 +1220,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.log("fault", error=type(error).__name__)
             self.mind.put("off")
 
-    def both(self, said: str, two: list[str], hush: threading.Event) -> None:
+    def both(self, said: str, two: list[str], hush: threading.Event,
+             unknown: bool = False) -> None:
         """Two requests in one phrase, one after the other. What only Alice can do comes last: it
-        takes longest."""
+        takes longest. `unknown` as in `refer`: only the hub was asked for them before."""
         hers = []
         for each in two:
             self.mind.put("on")
@@ -1233,7 +1240,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 return
         if hers:
             self.refer(hers[0] if len(hers) == 1 and later.AND.search(said) else said,
-                       "Не получилось.", hush)
+                       "Не получилось.", hush, unknown)
 
     def calm(self, hush: threading.Event) -> bool:
         """Once she has said all that. Not if somebody has called or silenced her before."""
@@ -1367,10 +1374,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         orders = None
         if self.claude is not None and not (night and name in router.QUESTIONS):
             orders = self.claude.meant(self.station_id, request, hush, name == "think", not night)
-            if orders and router.garbles(words, orders):
+            if orders and (orders == [request] or router.garbles(words, orders)):
                 return [words]
         if night and orders is None:  # Not a word, unless it is an order for Alice.
-            if words.partition(" ")[0] in claude.HERS:
+            if claude.hers(words):
                 return [words]
             self.log("keeps silent", why="night")
             return []
@@ -1378,6 +1385,15 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def refer(self, request: str, regret: str, hush: threading.Event,
               unknown: bool = False) -> None:
+        """As `_refer`, but whatever fails in there is no silence."""
+        try:
+            self._refer(request, regret, hush, unknown)
+        except Exception as error:
+            self.log("fault", error=type(error).__name__)
+            if not hush.is_set():
+                self.say(regret, hush)
+
+    def _refer(self, request: str, regret: str, hush: threading.Event, unknown: bool) -> None:
         """What the encyclopedia here does not know may be a command in other words, or a question
         for Claude, if the hub did not know it (`unknown`). What is left is asked of the station's
         own Alice, whom nobody hears: the words of either are said here. If they are a question,
@@ -1385,12 +1401,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.music is not None and (work := self.music.bare(" ".join(_spoken(request)))):
             self.attune(work, hush)
             return
-        known = None
-        try:
-            known = self.book and encyclopedia.answer(
-                self.book, " ".join(_spoken(request)), datetime.now())
-        except sqlite3.Error as error:
-            self.log("fault", error=type(error).__name__)
+        known = self.looked_up(request)
         orders = self.meant(request, hush) if unknown and not known else None
         # Commands, or nothing to do. The hub has just refused these very words, if it is they.
         if orders is not None and orders != [" ".join(_spoken(request))]:
@@ -1561,15 +1572,26 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def foresee(self, command: Future[str]) -> None:
         """An answer from Claude takes longer than what is left of this pause. If this is a question
-        for sure, it is begun now, and in vain if somebody goes on."""
-        if None in (self.claude, self.router) or self.asleep or command.exception():
+        for sure, it is begun now, and in vain if somebody goes on. Not what is known at home, nor
+        what replies to her: that may be a name or a reminder."""
+        if (None in (self.claude, self.router) or self.asleep or self.replying
+                or command.exception()):
             return
         assert self.claude and self.router
         if said := _written(self.asks(command)):
             name, sure = self.router.meant(said)
-            if sure >= router.SURE and name in router.QUESTIONS and not routines.meant(
-                    " ".join(_spoken(said))):
+            if sure >= router.SURE and name in router.QUESTIONS and not (
+                    self.known_here(said) or later.parts(said) or self.looked_up(said)):
                 self.claude.begin(self.station_id, said, name == "think")
+
+    def looked_up(self, said: str) -> str | None:
+        """What the encyclopedia here has to say to that."""
+        try:
+            return encyclopedia.answer(
+                self.book, " ".join(_spoken(said)), datetime.now()) if self.book else None
+        except sqlite3.Error as error:
+            self.log("fault", error=type(error).__name__)
+            return None
 
     def asks(self, command: Future[str]) -> str:
         """What was said after her name. The rest of that alone, like «да», asks for nothing. What

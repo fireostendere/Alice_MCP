@@ -183,6 +183,8 @@ def station(tmp_path: Path, monkeypatch: Any) -> Iterator[Station]:
      "Хорошо, напомню каждую субботу в семь вечера: полить цветы."),
     ("напоминай каждый месяц первого числа в десять платить",
      "Хорошо, напомню каждый месяц первого числа в десять утра: платить."),
+    ("Пожалуйста, завтра в девять напомни мне позвонить маме.",
+     "Хорошо, напомню завтра в девять утра: позвонить маме."),
     ("напомни позвонить маме", reminders.WHEN), ("напомни через час", reminders.WHAT),
     ("какие у меня напоминания", NONE), ("удали все напоминания", NONE)])
 def test_it_says_what_it_has_understood(station: Station, said: str, answer: str) -> None:
@@ -190,7 +192,16 @@ def test_it_says_what_it_has_understood(station: Station, said: str, answer: str
     assert len(station.reminders.due) == answer.startswith("Хорошо")
 
 
-@pytest.mark.parametrize("said", ["поставь будильник на семь", "какая погода", "стоп", "", "вега"])
+def test_the_time_may_come_first(station: Station) -> None:
+    said = [station.say(said) for said in (
+        "напомни через час выключить духовку", "через час напомни выключить духовку",
+        "ну напомни мне через час выключить духовку")]
+    assert said[0].endswith(": выключить духовку.") and len({*said}) == 1
+
+
+@pytest.mark.parametrize("said", [
+    "поставь будильник на семь", "какая погода", "стоп", "", "вега",
+    "найди песню напомни мне о лете"])
 def test_everything_else_is_left_to_others(station: Station, said: str) -> None:
     assert station.reminders.said(said) is None
 

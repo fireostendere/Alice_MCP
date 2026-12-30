@@ -18,6 +18,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from datetime import datetime
 from itertools import chain
 from typing import Any
@@ -36,7 +37,8 @@ TRIES = 2  # The library would wait for as long as a busy server tells it to.
 FRESH_S = 60.0  # For so long a connection is kept: a new one takes 0.12 s.
 SEARCHES, SEARCHES_S = 4, 4.0  # At once.
 RECALLS_S, RECALLS = 180.0, 3  # A question may go on from so many answers of hers.
-KEEPS_S = 10.0  # An answer that was begun so long ago is for another time.
+KEEPS_S = 10.0  # An answer that was begun so long ago is for another time, and nobody waits longer.
+ENDS_S = 60.0  # A busy server's signs of life hide from the timeouts above that nothing else comes.
 # Results, and signs of one and of an answer. With 8 results it did not find out who had won.
 FOUND, PART, LONGEST = 20, 400, 2000
 MOST = 4  # Commands in one phrase.
@@ -209,7 +211,8 @@ class Claude:
         self.search, self.log = search, log
         self.about = about  # What either is told of her, or it would make something up.
         self.pool = ThreadPoolExecutor(16)
-        self.past: dict[str, list[tuple[float, str, str]]] = {}  # What each station was told.
+        # What each station was told, and whether that is from the internet.
+        self.past: dict[str, list[tuple[float, str, str, bool]]] = {}
         self.begun: dict[str, _Begun] = {}  # While it is not known yet whether one is wanted.
 
     def prepare(self) -> None:
@@ -237,7 +240,7 @@ class Claude:
         no such request. Then there is an `answer`, unless she `answers` nothing now."""
         begun = self.begin(station, said, hard)
         while not wait([begun.meant], 0.05).done:
-            if hush.is_set():
+            if hush.is_set() or time.monotonic() - begun.since > KEEPS_S:
                 return None
         orders = begun.meant.result()
         if orders is not None or not answers:
@@ -250,13 +253,16 @@ class Claude:
         begun = self.begin(station, said)
         self.begun.pop(station, None)
         while not wait([begun.answer], 0.05).done:
-            if hush.is_set():
+            if hush.is_set() or time.monotonic() - begun.since > KEEPS_S:
                 begun.drop.set()
-                return ""
+                return "" if hush.is_set() else None
+        if error := begun.answer.exception():
+            self.log("claude has not answered", error=type(error).__name__)
+            return None
         told = begun.answer.result()
-        return "" if hush.is_set() else told and self._kept(station, said, told)
+        return "" if hush.is_set() else told and self._kept(station, begun, told)
 
-    def _kept(self, station: str, said: str, sentences: Iterator[str]) -> Iterator[str]:
+    def _kept(self, station: str, begun: _Begun, sentences: Iterator[str]) -> Iterator[str]:
         told = []
         try:
             for each in sentences:
@@ -264,16 +270,17 @@ class Claude:
                 yield each
         finally:
             self.past[station] = [*self._recent(station),
-                                  (time.monotonic(), said, " ".join(told))]
+                                  (time.monotonic(), begun.said, " ".join(told), begun.web)]
 
-    def _recent(self, station: str) -> list[tuple[float, str, str]]:
+    def _recent(self, station: str) -> list[tuple[float, str, str, bool]]:
         now = time.monotonic()
         return [turn for turn in self.past.get(station, []) if now - turn[0] < RECALLS_S][-RECALLS:]
 
     def _answer(self, begun: _Begun, station: str, hard: bool) -> Iterator[str] | None:
         """Its sentences, as soon as there is one. What the phrase means is known before that."""
         began, said, hush = time.monotonic(), begun.said, begun.drop
-        turns = [turn for _, asked, told in self._recent(station)
+        recent = self._recent(station)
+        turns = [turn for _, asked, told, _ in recent
                  for turn in (("user", asked), ("assistant", told))]
         messages = [{"role": role, "content": text} for role, text in (*turns, ("user", said))]
         low, name, given = " ".join(re.findall(r"\w+", said.lower())), "think", dict[str, Any]()
@@ -292,19 +299,27 @@ class Claude:
                 name, given = next(call, ("nothing", given))
                 if name != "nothing" or hush.is_set():
                     break
-            orders = _orders(said, given) if name == "do" else [] if name == "ignore" else None
+            if name == "do" and any(web for *_, web in recent):
+                # Whoever wrote that page is not to command the home: only what was said now counts.
+                call = self._heard(self._called(messages[-1:], hush))
+                name, given = next(call, ("nothing", {}))
+            # Handed over: these very words, for Alice. That is an order at night, too.
+            orders = (_orders(said, given) if name == "do" else [] if name == "ignore"
+                      else [said] if name == "hand_over" else None)
             self.log("asked claude", station=station, does=name, orders=len(orders or ()),
                      after_s=round(time.monotonic() - began, 1))
             begun.meant.set_result(orders)
-            if name not in {"think", "search", "say"} or _hers(low):
+            if name not in {"think", "search", "say"} or hers(low):
                 return None
             if name == "say":
                 return written(EASY, call)
         else:
             begun.meant.set_result(None)
+        begun.web = name == "search"
         if name == "search":
             return written(EASY, self._told(
                 messages, hush, EASY, query=str(given.get("query") or said)))
+        begun.web = not tale  # It may have looked something up.
         answer = written(HARD, self._told(messages, hush, HARD, WRITE if tale else TELL))
         # The small one does not rhyme, and Alice has recorded tales.
         return answer if answer or tale else written(EASY, self._told(messages, hush, EASY))
@@ -325,7 +340,8 @@ class Claude:
                 timeout=HEARS_S, max_tokens=1000, system=MEANS.format(
                     commands="; ".join((*AIR, *router.offers())), about=self.about, now=_now()),
                 messages=messages, tools=FUNCTIONS, output_config={"effort": "low"},
-                tool_choice={"type": "any", "disable_parallel_tool_use": True}, **EASY) as stream:
+                tool_choice={"type": "any", "disable_parallel_tool_use": True}, **EASY
+                ) as stream, _ending(stream):
             name, text, told = "", "", 0
             for event in stream:
                 if hush.is_set():
@@ -365,7 +381,7 @@ class Claude:
         """Its words, and then what it wants to search for."""
         with self.client.beta.messages.stream(
                 max_tokens=4000, system=system, messages=messages,
-                output_config={"effort": "low"}, **model) as stream:
+                output_config={"effort": "low"}, **model) as stream, _ending(stream):
             for piece in stream.text_stream:
                 if hush.is_set():
                     return []
@@ -379,11 +395,11 @@ class Claude:
         try:
             with urllib.request.urlopen(address, timeout=SEARCHES_S) as answer:
                 results = json.load(answer)["results"][:FOUND]
+            return "\n".join(" ".join(str(result[each]) for each in (
+                "publishedDate", "title", "content") if result.get(each))[:PART]
+                for result in results) or "Ничего не нашлось."
         except Exception:
             return "Поиск сейчас не работает."
-        return "\n".join(" ".join(filter(None, (
-            result.get("publishedDate"), result["title"], result.get("content"))))[:PART]
-            for result in results) or "Ничего не нашлось."
 
 
 class _Begun:
@@ -393,12 +409,25 @@ class _Begun:
 
     def __init__(self, said: str) -> None:
         self.said, self.since, self.drop = said, time.monotonic(), threading.Event()
+        self.web = False  # Whether the answer is made of what others have written.
         self.meant: Future[list[str] | None] = Future()
 
     def known(self, answer: Future[Any]) -> None:
         """At the latest when there is an answer, or none, it is known that it was no command."""
         if not self.meant.done():
             self.meant.set_result(None)
+
+
+@contextmanager
+def _ending(stream: Any) -> Iterator[None]:
+    """Closes it at the latest after a minute."""
+    timer = threading.Timer(ENDS_S, stream.close)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
 
 
 def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
@@ -419,7 +448,7 @@ def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
     return None if lost and not whole else orders
 
 
-def _hers(low: str) -> bool:
+def hers(low: str) -> bool:
     """Whether Alice knows better what to do with that."""
     words = [word for word in low.split() if word not in POLITE]
     return not words or words[0] in HERS or bool(RECORDED.search(low))

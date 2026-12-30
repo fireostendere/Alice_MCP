@@ -881,8 +881,9 @@ def test_the_last_seconds_are_counted_on_time(
     device.synthesized = synthesized
     monkeypatch.setattr(sat.Answer, "end", ends)
     until = time.time() + left
-    assert device.count(until, "С Новым годом!", device.hush)
-    assert said == [*countdown.COUNT, "С Новым годом!"]
+    assert device.reminders.count and device.reminders.count(until)
+    assert said == [*countdown.COUNT, countdown.WISH]
+    assert room.loud[0][0] == loudness.least("station-mini3", 0)
     ((rate, pcm),) = room.played
     assert (rate, len(pcm)) == (8000, 2 * (8000 * numbers + 2400))
     assert left < 0 or 0 <= began[0] - (until - numbers) < 0.2

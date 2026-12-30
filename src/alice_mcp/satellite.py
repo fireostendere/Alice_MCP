@@ -587,7 +587,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.reminders = reminders.Reminders(state / f"{station_id}.reminders.json",
                                    partial(self.tell, loud=loudness.least),
                                    lambda: self.known or self.asking, self.log, self.closing,
-                                   count=lambda at: self.count(at, countdown.WISH, self.hush))
+                                   count=lambda at: self.count(at, countdown.WISH, self.hush,
+                                                               loudness.least))
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.hub is None, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
@@ -2049,7 +2050,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         return (countdown.UNSAVED if not all(kept) else
                 countdown.SET if wish == countdown.YEAR else countdown.NONE)
 
-    def count(self, until: float, then: str, hush: threading.Event) -> bool | None:
+    def count(self, until: float, then: str, hush: threading.Event,
+              loud: Callable[[str, int], int] | None = None) -> bool | None:
         """The last ten seconds before that time, a number in each, and these words at it in the
         light of the doorbell. Whether that was spoken, None if some of it may have been."""
         made = [list(self.synthesized(word)) for word in (*countdown.COUNT, then)]
@@ -2058,7 +2060,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         over = min(max(math.ceil(len(countdown.COUNT) - left), 0), len(countdown.COUNT))
         if hush.wait(max(left - len(countdown.COUNT) + over, 0)):
             return False
-        answer = Answer(rate, hush, loudness.least)
+        answer = Answer(rate, hush, loud)
         answer.add(b"".join(each[:rate * 2].ljust(rate * 2, b"\0") for each in sounds[over:-1])
                    + sounds[-1])
         answer.end()

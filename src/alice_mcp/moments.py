@@ -43,7 +43,8 @@ HOUR = {"утра": 9, "дня": 13, "вечера": 19, "ночи": 23, "": 9}
 LEAST_M, REST_M = 5, 180  # Minutes: nothing comes more often, and less often also at night.
 _ONCE = r"(?<!еще )(?<!еще один )(?:один )?раз в"
 _AS_ONE = {"1d": "day", "7d": "week", "1M": "month", "12M": "year"}
-FILLERS = r"(?:(?:мне|нам|пожалуйста|что|чтобы|чтоб|о том что|про то что|нужно|надо) )*"
+FILLERS = (r"(?:(?:мне|нам|пожалуйста|что(?! (?:нибудь|либо|то)\b)|чтобы|чтоб|о том что|про то что"
+           r"|нужно|надо) )*")
 
 
 def clock(words: list[str]) -> tuple[int, int] | None:

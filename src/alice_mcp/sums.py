@@ -1,18 +1,21 @@
-"""What «Вега» works out by herself: sums, shares, powers, units and the days until a date.
+"""What «Вега» works out by herself: sums, shares, powers, units, the calendar and the days until a
+date.
 
 «Сколько будет семью восемь», «двадцать процентов от трёх тысяч», «сколько сантиметров в пяти
-дюймах», «сколько дней до Нового года». The words are the recognizer's: no digits, no commas, any
-case. Whatever is not understood to its last word is somebody else's question.
+дюймах», «сколько дней до Нового года», «год какого животного наступает». The words are the
+recognizer's: no digits, no commas, any case. Whatever is not understood to its last word is
+somebody else's question.
 """
 
 from __future__ import annotations
 
 import re
-from calendar import monthrange
+from calendar import isleap, monthrange
 from datetime import datetime, timedelta
 from fractions import Fraction
 from math import factorial
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
 from alice_mcp import moments
 
@@ -416,27 +419,52 @@ def easter(year: int) -> datetime:
     return datetime(year, day // 31, day % 31 + 1) + timedelta(days=13)
 
 
+# The first day of a year there. shortcut: until 2037, then these questions go on to others.
+EASTERN = {2026: (2, 17), 2027: (2, 6), 2028: (1, 26), 2029: (2, 13), 2030: (2, 3), 2031: (1, 23),
+           2032: (2, 11), 2033: (1, 31), 2034: (2, 19), 2035: (2, 8), 2036: (1, 28), 2037: (2, 15)}
+ANIMALS = ("крысы", "быка", "тигра", "кролика", "дракона", "змеи", "лошади", "козы", "обезьяны",
+           "петуха", "собаки", "свиньи")
+ELEMENTS = ("зелён деревянн", "красн огненн", "жёлт землян", "бел металлическ", "чёрн водян")
+# Month and day, or so many days after Easter.
+HOLIDAYS: tuple[tuple[re.Pattern[str], tuple[int, int] | int | dict[int, tuple[int, int]]], ...]
 HOLIDAYS = tuple((re.compile(name), date) for name, date in (
     (r"стар\w+ нов\w+ год\w*", (1, 14)), (r"(?:нов\w+ год\w*|конца года)", (1, 1)),
+    (r"(?:китайск|восточн|лунн)\w+ нов\w+ год\w*"
+     r"|нов\w+ год\w* по (?:китайск|восточн|лунн)ому календарю", EASTERN),
     (r"католическ\w+ рождеств\w+", (12, 25)), (r"(?:православн\w+ )?рождеств\w+", (1, 7)),
+    (r"крещени[ея](?: господн[ея])?", (1, 19)), (r"татьянин\w* (?:ден\w+|дня)", (1, 25)),
     (r"(?:ден\w+|дня) (?:святого )?(?:валентина|всех влюбленных|влюбленных)", (2, 14)),
+    (r"сретени[ея](?: господн[ея])?", (2, 15)),
     (r"(?:ден\w+|дня) (?:защитника|защитников) отечества", (2, 23)),
     (r"(?:международн\w+ )?женск\w+ (?:ден\w+|дня)", (3, 8)),
+    (r"(?:ден\w+|дня) (?:смеха|дурака)", (4, 1)), (r"благовещени[ея]", (4, 7)),
     (r"(?:ден\w+|дня) космонавтики", (4, 12)), (r"(?:ден\w+|дня) победы", (5, 9)),
-    (r"(?:ден\w+|дня) россии", (6, 12)), (r"(?:ден\w+|дня) знаний", (9, 1)),
-    (r"х[эе]лл?оуин\w*", (10, 31)), (r"весн[аы]", (3, 1)), (r"лет[оа]", (6, 1)),
-    (r"осен[ьи]", (9, 1)), (r"зим[аы]", (12, 1))))
+    (r"(?:ден\w+|дня) защиты детей", (6, 1)), (r"(?:ден\w+|дня) россии", (6, 12)),
+    (r"видовдана?", (6, 28)), (r"ивана купал[ыа]|(?:ден\w+|дня) ивана купал[ыа]", (7, 7)),
+    (r"медов\w+ спаса?", (8, 14)), (r"яблочн\w+ спаса?", (8, 19)),
+    (r"орехов\w+ спаса?", (8, 29)), (r"(?:ден\w+|дня) знаний", (9, 1)),
+    (r"(?:ден\w+|дня) учителя", (10, 5)), (r"покрова?", (10, 14)), (r"х[эе]лл?оуин\w*", (10, 31)),
+    (r"(?:ден\w+|дня) народного единства", (11, 4)),
+    (r"маслениц[аы]", -55), (r"(?:великого|великий) поста?", -48),
+    (r"вербно\w+ воскресень[ея]", -7), (r"(?:православн\w+ )?пасх[аи]", 0),
+    (r"вознесени[ея](?: господн[ея])?", 39), (r"троиц[аы]", 49),
+    (r"весн[аы]", (3, 1)), (r"лет[оа]", (6, 1)), (r"осен[ьи]", (9, 1)), (r"зим[аы]", (12, 1))))
+
+
+def _in(date: tuple[int, int] | int | dict[int, tuple[int, int]], year: int) -> datetime | None:
+    if isinstance(date, int):
+        return easter(year) + timedelta(days=date)
+    day = date.get(year) if isinstance(date, dict) else date
+    return None if day is None else datetime(year, *day)
 
 
 def _date(name: str, now: datetime) -> datetime | None:
-    """The next day that is called so."""
+    """The next day that is called so; a feast may be today, but not the New Year."""
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    if re.fullmatch("(?:православн\\w+ )?пасх[аи]", name):
-        return next(at for at in map(easter, (now.year, now.year + 1)) if at > today)
-    for pattern, (month, day) in HOLIDAYS:
+    for pattern, date in HOLIDAYS:
         if pattern.fullmatch(name):
-            this = datetime(now.year, month, day)
-            return this if this > today else this.replace(year=now.year + 1)
+            return next((at for year in (now.year, now.year + 1) if (at := _in(date, year)) and (
+                at > today or at == today and date != (1, 1))), None)
     if name in OF_DAYS:
         return today + timedelta(days=(OF_DAYS.index(name) - now.weekday() - 1) % 7 + 1)
     what, at, every = moments.understood(name, now)
@@ -459,6 +487,8 @@ def _days(phrase: str, now: datetime) -> str | None:
                             r"(?:еще )?(?:осталось )?до (.+?)(?: осталось)?", phrase):
         if (at := _date(left[2], now)) is None:
             return None
+        if at.date() == now.date():
+            return "сегодня"
         # The new year comes in the night of the thirty-first: Alice counts the days until then.
         days = (at.date() - now.date()).days - bool(re.fullmatch(r"нов\w+ год\w*", left[2]))
         weeks, more = divmod(days, 7) if left[1] == "недель" else (0, days)
@@ -472,22 +502,89 @@ def _days(phrase: str, now: datetime) -> str | None:
         ending = {"день": "ся", "час": "ся", "неделя": "ась", "минута": "ась"}.get(
             told[0].split()[-1], "ось")
         return f"до {left[2]} остал{ending} {' и '.join(told)}"
-    if ahead := re.fullmatch(r"(?:(через сколько)(?: дней)?|когда)(?: будет| наступит)? (.+)",
-                             phrase):
+    if ahead := re.fullmatch(r"(?:(через сколько)(?: дней)?|когда|какого числа)(?: у нас| будет"
+                             r"| наступ(?:ит|ает)| нач(?:нется|инается)| празднуют| отмечают)*"
+                             r" (.+)", phrase):
         if re.match("через|во? |сегодня|завтра|послезавтра", ahead[2]) or (
                 at := _date(ahead[2], now)) is None:
             return None
+        if at.date() == now.date():
+            return "сегодня"
         waits = f"через {amount(Fraction((at.date() - now.date()).days), DAY)}"
         name = moments.DAYS[at.weekday()]
         on = f"{'во' if name.startswith('вт') else 'в'} {name}"
-        return waits if ahead[1] else f"{at.day} {moments.MONTHS[at.month - 1]}, {on}, {waits}"
-    if which := re.fullmatch(r"как(?:ое|ой) (?:будет )?(?:число|день)(?: недели)?(?: будет)? (.+)",
-                             phrase):
+        begins = "начинается " * bool(re.search("маслениц|пост", ahead[2]))
+        on = f"{at.day} {moments.MONTHS[at.month - 1]}, {on}"
+        if waits == "через 1 день" and not ahead[1]:
+            return f"{begins}завтра, {on}"
+        return waits if ahead[1] else f"{begins}{on}, {waits}"
+    if which := re.fullmatch(r"(?:на )?как(?:ое|ой) (?:будет )?(?:число|день)(?: недели)?"
+                             r"(?: будет| выпада\w+| выпадет| приходится)? (.+)", phrase):
         if re.fullmatch("(?:на )?(?:сегодня|завтра|послезавтра|недели|будет)", which[1]) or (
                 at := _date(which[1], now)) is None:
             return None  # The hub knows these.
         return f"{at.day} {moments.MONTHS[at.month - 1]}, {DAY_NAMES[at.weekday()]}"
     return None
+
+
+def _year(words: str, now: datetime) -> int | None:
+    """«Две тысячи двадцать восьмой», «этот», «следующем»."""
+    for name, ahead in ("эт|текущ|нынешн", 0), ("следующ|наступающ|будущ", 1), ("прошл", -1):
+        if re.fullmatch(rf"(?:{name})\w+", words):
+            return now.year + ahead
+    rest, _, last = words.rpartition(" ")
+    reader = _Reader(rest)
+    since = reader.whole()
+    nth = moments.NTH.get(re.sub("(?:[ыо]й|ом)$", "ого", re.sub("(?:ий|ьем)$", "ьего", last)))
+    return None if since is None or since < 1000 or nth is None or reader.left else since + nth
+
+
+_NOW = frozenset("сейчас этот этого идет".split())
+_SOON = frozenset("наступает наступит наступающий наступающего следующий следующего следующим "
+                  "новый нового начинается".split())
+_WHOSE = frozenset("животное животного зверь зверя чей кого символ символом календарю".split())
+_EASTERN = _NOW | _SOON | _WHOSE | frozenset(
+    "какой какого какое кто год года это будет был у по китайскому восточному лунному".split())
+_BELLS = frozenset("во сколько когда у нас здесь будет будут наступит наступает бьют пробьют бить "
+                   "бой курантов куранты кремлевские кремлевских новый год в москве".split())
+
+
+def _animal(year: int) -> str:
+    """«Красной огненной козы»."""
+    animal = ANIMALS[(year - 4) % 12]
+    ending = "ого" if animal[-1] == "а" else "ой"
+    return " ".join([*(f"{each}{ending}" for each in ELEMENTS[(year - 4) % 10 // 2].split()),
+                     animal])
+
+
+def _years(phrase: str, now: datetime) -> str | None:
+    """«Год какого животного наступает», «високосный ли этот год», «во сколько бой курантов»."""
+    if asked := re.fullmatch("сколько (?:будет )?дней (?:будет )?в (.+) году", phrase):
+        if (year := _year(asked[1], now)) is None:
+            return None
+        return f"в {year} году {amount(Fraction(365 + isleap(year)), DAY)}"
+    if re.fullmatch("когда (?:будет )?(?:(?:следующий|ближайший) )?високосный год", phrase):
+        return f"следующий високосный год — {next(filter(isleap, range(now.year + 1, 9999)))}"
+    if asked := re.fullmatch("(?=.*високосный)(?:високосный (?:ли )?)?(?:был |будет )?(.+?) год"
+                             "(?: был| будет)?(?: високосный)?(?: или нет)?", phrase):
+        if (year := _year(asked[1], now)) is None:
+            return None
+        return f"да, {year} год високосный" if isleap(year) else f"нет, {year} год не високосный"
+    words = frozenset(phrase.split())
+    if words <= _BELLS and (words & {"куранты", "курантов"} or {"новый", "год", "москве"} <= words):
+        bells = datetime(now.year + 1, 1, 1, tzinfo=ZoneInfo("Europe/Moscow"))
+        return f"в {moments.hours(bells.astimezone())}"
+    if not words <= _EASTERN or words.isdisjoint({"год", "года"}) or not (
+            words & _WHOSE or "какой" in words and words & _SOON - {"новый"}):
+        return None
+    begins = next((at for year in (now.year, now.year + 1)
+                   if (at := _in(EASTERN, year)) and at > now), None)
+    if begins is None:
+        return None
+    on, animal = f"{begins.day} {moments.MONTHS[begins.month - 1]}", _animal(begins.year)
+    if words & _NOW or not words & _SOON and now.month < 10:
+        return f"год {_animal(begins.year - 1)}, {on} начнётся год {animal}"
+    return f"наступает год {animal}. По восточному календарю он начнётся {on} {begins.year} года"
 
 
 def _shares(phrase: str) -> Fraction | None:
@@ -511,7 +608,7 @@ def answer(said: str, now: datetime) -> str | None:
     if not phrase:
         return None
     try:
-        if (told := _days(phrase, now)) is None:
+        if (told := _days(phrase, now) or _years(phrase, now)) is None:
             asked = ASKED.match(f"{phrase} ")
             rest = f"{phrase} "[asked.end():].strip() if asked else phrase
             told = _converted(phrase) or _converted(rest)

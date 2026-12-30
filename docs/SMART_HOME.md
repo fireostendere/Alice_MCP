@@ -410,6 +410,7 @@ Home Assistant's.
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
 | «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «когда крещение», «когда начинается масленица», «сколько дней до троицы» and some 30 more feasts; «год какого животного наступает», «этот год високосный», «во сколько бой курантов» (at Moscow's midnight, by the clock here) | the satellite knows, with the eastern years until 2037 | the same |
 | «какая сейчас луна», «луна растёт или убывает», «какая луна на Новый год», «когда полнолуние», «сколько дней до новолуния» | the satellite reckons, to six minutes (compared with [NASA's table](https://eclipse.gsfc.nasa.gov/phase/phase2001gmt.html) of the 1,237 phases from 2001 to 2025) | the same |
 | «запомни, что ключи от гаража в синей коробке», «где ключи от гаража», «забудь про ключи» | the satellite's own [notes](#what-she-is-to-remember) | the same |
 | «где ближайшая аптека», «какая аптека сейчас работает», «какие кафе рядом» | the satellite's own, from a [file about the city](#what-is-near) | the same |

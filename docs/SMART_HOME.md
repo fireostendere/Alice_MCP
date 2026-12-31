@@ -402,9 +402,9 @@ Home Assistant's.
 |---|---|---|
 | «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
-| «поставь таймер на пиццу на десять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
-| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «отмени будильник»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
-| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «удали напоминание позвонить маме», «отмени напоминание на завтра» | the satellite's own | the same |
+| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
+| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | «включи лава-лампу», «сделай свечу темнее», «режим ночник», «выключи лава-лампу» | the satellite's own light [on the ring](#lava-lamp-candle-and-night-light), if it has a player for music | the same with `--lights`, and there «погаси экран», «включи экран» |
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
@@ -492,11 +492,18 @@ Home Assistant's.
   higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
   was set, listed and spoken in its minute, and on a Mini 1 some were heard aloud.
   «Каждый час», «раз в два часа» and all that comes more often than every three hours rests from
-  23 to 9, and she says so; «каждые шесть часов» comes at night, too. «Напоминай в девять» without a
-  day is every day. «Раз в полгода» begins after that time and not tomorrow. Several times or days
-  in a row are as many reminders: «в девять утра и в девять вечера», «утром и вечером», «в субботу
-  и воскресенье»; the same holds for alarms, «по будням в семь, а по выходным в десять». Only «три
+  23 to 9, and she says so; «каждые шесть часов» comes at night, too. It may have hours and days:
+  «каждый час по будням с девяти до шести», «в рабочее время». «Каждую вторую пятницу» and «каждые
+  две недели по пятницам» begin on the next one. «Напоминай в девять» without a day is every day.
+  «Раз в полгода» begins after that time and not tomorrow. Several times or days in a row are as
+  many reminders: «в девять утра и в девять вечера», «через час и через два», «утром и вечером»,
+  «в субботу и воскресенье»; the same holds for alarms, «по будням в семь, а по выходным в десять».
+  So are two things with a time each: «завтра в девять позвонить маме и в десять папе». Only «три
   раза в день» makes her ask when.
+- **An alarm or a reminder that is moved keeps what was not said**: «на воскресенье» its hour, «на
+  восемь» its day, and that hour of the two that is nearer to the old one. «На час раньше» and «на
+  полчаса» go from its own time. A day of one that comes again, «перенеси завтрашний будильник на
+  девять», changes only that day. If several may be meant she lists them and asks which one.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at

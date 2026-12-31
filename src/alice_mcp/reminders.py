@@ -35,6 +35,55 @@ ONCE = re.compile(
     rf"|{'|'.join(moments.DAYS)})\b")
 
 
+# What she has just reminded of is meant by «напомни ещё раз через час», «отложи на десять минут».
+AGAIN_S, SOON_S = 600.0, 600
+PART = re.compile(r"\b(?:утр|дн[яе]|вечер|ноч)")
+IT = re.compile(r"\b(?:об этом|про это|это|его|еще раз|еще|снова|опять)(?!\w) ?")
+SOON = re.compile(r"\b(?:потом|(?:(?:чуть|немного|немножко) )?(?:по)?позже)(?!\w) ?")
+VERB = re.compile(r"\w+(?:ть|ти|чь|ться|тись|чься)")
+
+
+def halves(phrase: str) -> list[str]:
+    """«Завтра в девять позвонить маме и в десять папе»: two reminders, if either has words of its
+    own and a time, both before them or both behind them. What the second lacks is as in the
+    first."""
+    words = moments._what(moments._straight(phrase)).split()
+
+    def parted(half: list[str]) -> tuple[bool, dict[str, list[str]], list[str]]:
+        """Whether it begins with its time, that by its kinds, and what else there is."""
+        at, end, named = 0, len(half), dict[str, list[str]]()
+        pieces = moments._pieces(half)
+        before = bool(pieces) and pieces[0][1] == 0
+        for kind, start, stop in pieces if before else reversed(pieces):
+            if start != at if before else stop != end:
+                return before, {}, []  # Another one in the midst of it.
+            at, end = (stop, end) if before else (at, start)
+            named[kind] = [*half[start:stop], *named.get(kind, [])]
+        return before, named, half[at:end]
+
+    for at, word in enumerate(words):
+        if word == "что":
+            break
+        if word not in {"и", "а"}:
+            continue
+        (before, first, ours), (then, second, theirs) = map(parted, (words[:at], words[at + 1:]))
+        if (before != then or not (ours and theirs and "clock" in first and "clock" in second)
+                or "через" in second["clock"] and "через" not in first["clock"]
+                or then and re.fullmatch(r"в (?:два|три|четыре) \w+[аяы]", " ".join(  # A number.
+                    words[at + 1:at + 4]))):
+            continue
+        verb = next((each for each in ours if VERB.fullmatch(each)), None)
+        if verb and not any(VERB.fullmatch(each) for each in theirs):
+            if theirs[-1][-1] != ours[-1][-1]:  # Not «позвонить маме и … папе».
+                continue
+            theirs = [verb, *theirs]
+        if "day" not in second:
+            second = {"part": [], **first, **second}
+        return [" ".join(words[:at]), *halves(" ".join(
+            [*second.get("day", []), *second.get("part", []), *second["clock"], *theirs]))]
+    return [phrase]
+
+
 class Reminders(alarms.Kept):
     """What one station has to remind of. `tell` says it there: whether it was said, None if it
     may have been, and so does `count`, which counts the last seconds before a time. `busy` tells
@@ -49,6 +98,7 @@ class Reminders(alarms.Kept):
                  count: Callable[[float], bool | None] | None = None) -> None:
         super().__init__(path, log, now, self.late)
         self.tell, self.busy, self.closing, self.count = tell, busy, closing, count
+        self.last = "", -math.inf  # What she has reminded of, and when.
 
     def said(self, text: str) -> str | None:
         """The answer to a phrase, None if it is not about reminders."""
@@ -59,6 +109,8 @@ class Reminders(alarms.Kept):
             return None
         if enough := ENOUGH.fullmatch(" ".join(words)):
             return self.cancel(enough[1] or "", False)
+        if (once_more := self.put_off(words)) is not None:
+            return once_more
         asked = next((i for i, word in enumerate(words) if word in ASKS), None)
         if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
             before = [word for word in words[:asked] if word not in POLITE]
@@ -84,20 +136,42 @@ class Reminders(alarms.Kept):
                     if again and at and not every and not ONCE.search(said) else
                     (what, at, every))
 
-        times, due, rows = [], {}, [read(each) for each in moments.apart(phrase)]
-        if len({what for what, _, _ in rows}) > 1:  # «Завтра в шесть: поезд в семь и в восемь.»
-            rows = [read(phrase)]
-        for what, at, every in rows:
-            if at is None or not what:
-                return WHEN if at is None else WHAT
-            times.append(moments.spoken(at, every, now))
-            due[f"{at.isoformat()} {every or 'once'} {what}"] = at.timestamp()
+        due, told = dict[str, float](), []
+        for part in halves(phrase):
+            times, rows = [], [read(each) for each in moments.apart(part)]
+            if len({what for what, _, _ in rows}) > 1:  # «Завтра в шесть: поезд в семь и в восемь.»
+                rows = [read(part)]
+            for what, at, every in rows:
+                if at is None or not IT.sub("", what):
+                    return WHEN if at is None else WHAT
+                times.append(moments.spoken(at, every, now))
+                due[f"{at.isoformat()} {every or 'once'} {what}"] = at.timestamp()
+            told.append(f"{moments.together(times)}: {what}")
         if len(self.due) + len(due) > MOST:
             return "Напоминаний уже слишком много."
         if self.change(set(), due):
-            return f"Хорошо, напомню {moments.together(times)}: {what}."
+            return f"Хорошо, напомню {'; '.join(told)}."
         self.change({*due})
         return "Не могу сохранить напоминание, оно не поставлено."
+
+    def put_off(self, words: list[str]) -> str | None:
+        """What she has just reminded of comes once more. None if this is about something else."""
+        now, (what, when) = datetime.fromtimestamp(self.now()), self.last
+        verbs = {*words} & (ASKS | alarms.MOVE)
+        if not verbs or self.now() - when > AGAIN_S:
+            return None
+        phrase = IT.sub("", " ".join(word for word in words if word not in verbs | POLITE
+                                     and not word.startswith("напоминани")))
+        soon, phrase = SOON.search(phrase), SOON.sub("", phrase).strip()
+        shift = alarms._shift(phrase)
+        other, at, every = moments.understood(phrase, now)
+        if shift or not phrase and (soon or verbs <= alarms.MOVE):
+            seconds, other = shift or (SOON_S, "")
+            at = now + timedelta(seconds=seconds)
+        if at is None or other or every:
+            return None
+        self.change(set(), {f"{at.isoformat()} once {what}": at.timestamp()})
+        return f"Хорошо, напомню {moments.spoken(at, '', now)}: {what}."
 
     def counts(self, wanted: bool) -> bool:
         """Whether it is on disk that the last seconds of this year are to be counted, or not."""
@@ -141,15 +215,40 @@ class Reminders(alarms.Kept):
             key for key in there if datetime.fromtimestamp(self.due[key]).date() == at.date()}
 
     def move(self, phrase: str) -> str:
-        now = datetime.fromtimestamp(self.now())
-        what, at, every = moments.understood(phrase, now)
-        chosen = self.chosen(re.sub(r" (?:на|с|со)$", "", what))
+        """To another time, by so much, or from a time to another one. An hour alone is one of its
+        own day, a day alone keeps its hour."""
+        now, shift = datetime.fromtimestamp(self.now()), alarms._shift(phrase)
+        since = None if shift else moments.behind("с", phrase)
+        rest = (shift or since or ("", phrase))[1]
+        what, at, every = moments.understood(rest, now)
+        chosen = self.chosen(re.sub(r" ?\b(?:на|с|со)$", "", what))
+        if since:
+            hour, minute = moments.clock(since[0].split()) or (0, 0)
+            round_ = 24 if since[0].split()[-1] in moments.HOUR else 12
+            chosen = {key for key in chosen if (then := datetime.fromtimestamp(
+                self.due[key])).minute == minute and (then.hour - hour) % round_ == 0}
         if len(chosen) != 1:
             return f"{self.standing()} Какое перенести?" if chosen else self.standing()
-        if at is None:
+        if at is None and not shift:
             return "На какое время перенести?"
         key = chosen.pop()
-        every, words = every or self.often(key), self.what(key)
+        every, words, due = every or self.often(key), self.what(key), datetime.fromtimestamp(
+            self.due[key])
+        clock = moments.understood(rest, now, alarm=True)[1]
+        if shift:
+            at = due + timedelta(seconds=shift[0])
+        elif at and clock is None:
+            at = datetime.combine(at, due.time())
+        elif clock and not (alarms.DAY.search(rest) or re.search(r"\bсегодня\b|\bчерез\b", rest)):
+            sure = clock.hour in {0, *range(13, 24)} or PART.search(rest)
+            at = min((datetime.combine(due, clock.time()).replace(hour=hour) for hour in (
+                {clock.hour} if sure else {clock.hour, (clock.hour + 12) % 24})),
+                key=lambda each: abs(each - due))
+        assert at
+        if at <= now and every:
+            at = moments.following(at, every, now)
+        if at <= now:
+            return "Это время уже прошло."
         self.change({key}, {f"{at.isoformat()} {every or 'once'} {words}": at.timestamp()})
         return f"Хорошо, напомню {moments.spoken(at, every, now)}: {words}."
 
@@ -189,5 +288,7 @@ class Reminders(alarms.Kept):
                     break
                 del unsure[key]
                 self.log(self.done)
+                if not count:
+                    self.last = what, self.now()
                 if key in self.due:  # Not deleted meanwhile.
                     self.over({key})

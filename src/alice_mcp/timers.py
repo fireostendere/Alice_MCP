@@ -42,6 +42,8 @@ SETS = re.compile(r"(?:поставь|заведи|установи|запуст
                   r"|таймер .*(?:отключ|выключ|удал|убра)\w*ть \w")
 LEAVE = re.compile(r"\bне (?:(?:надо|нужно) )?(?:отмен|отключ|выключ|удал|убир|сбрас|сним"
                    r"|останавл|трог)")
+# «Два таймера на пять и на десять минут». Of one timer only «на … и на …» makes several.
+SEVERAL = re.compile(rf"\b(?:({moments.COUNT}) таймер(?:а|ов)|таймеры)\b")
 PAUSED = {"pause": False, "resume": True}  # To which of them these can be done.
 NUMBERS = [re.compile(rf"\b(?:{word}|номер {digit}\b)") for word, digit in (
     ("перв", "(?:1|один)"), ("втор", "(?:2|два)"), ("трет", "(?:3|три)"),
@@ -93,7 +95,7 @@ def said(kept: Kept, phrase: str) -> str | None:
     if kind == "cancel" and length and SETS.match(phrase):
         kind = "set"
     if kind == "set":
-        return _set(kept, len(stand), length, rest)
+        return _set(kept, len(stand), _several(phrase) or [_one(length, rest)])
     if not stand:
         return NONE
     chosen = _chosen(stand, rest, 0 if kind in {"more", "less"} else length)
@@ -130,20 +132,60 @@ def said(kept: Kept, phrase: str) -> str | None:
     return _all(stand, chosen) if len(chosen) > 1 else _state(stand, chosen[0])
 
 
-def _set(kept: Kept, count: int, length: int, rest: str) -> str:
+def _set(kept: Kept, count: int, new: list[tuple[int, str]]) -> str:
+    if not all(length for length, _ in new):
+        return "На сколько поставить таймер?"
+    if max(new)[0] > LONGEST_S:
+        return LONG
+    if count + len(new) > MOST:
+        return "Таймеров уже слишком много."
+    now = kept.now()
+    kept.change(set(), {f"{TIMER}{now + at / 100:.2f} {length} - {name}": now + length
+                        for at, (length, name) in enumerate(new)})
+    told = moments._listed([f"{name}{' ' * bool(name)}на {moments.length(length)}"
+                            for length, name in new])
+    return f"Поставила таймер{'ы' * (len(new) > 1)} {told}."
+
+
+def _one(length: int, rest: str) -> tuple[int, str]:
     if not length and (bare := re.search(rf"\bна ({moments.COUNT})$", rest)):
         length = round(float(moments.NUMBERS.get(bare[1], bare[1])) * 60)  # «Таймер на пять».
         rest = rest[:bare.start()]
-    if not length:
-        return "На сколько поставить таймер?"
-    if length > LONGEST_S:
-        return LONG
-    if count >= MOST:
-        return "Таймеров уже слишком много."
-    name = _name(rest)
-    now = kept.now()
-    kept.change(set(), {f"{TIMER}{now:.2f} {length} - {name}": now + length})
-    return f"Поставила таймер{' ' * bool(name)}{name} на {moments.length(length)}."
+    return length, _name(rest)
+
+
+def _several(phrase: str) -> list[tuple[int, str]]:
+    """The length and the name of each, if there are to be more than one."""
+    many, number = SEVERAL.search(phrase), rf"\b(?:{moments.COUNT})(?!\w)"
+    if many is None and " и на " not in phrase:
+        return []
+    found: list[tuple[float, str, str]] = []  # How long, in which unit if one was said, what for.
+    name = ""
+    parts = re.split(r"\b(и на|и|на)\b", SEVERAL.sub(" ", phrase, count=1))
+    for before, part in zip(["", *parts[1::2]], parts[::2], strict=True):
+        seconds, rest = moments.duration(part) or (0, part)
+        words = _name(re.sub(number, " ", rest))
+        if seconds or not words:
+            found += [(float(moments.NUMBERS.get(each, each)), "", name)
+                      for each in re.findall(number, rest)]
+        if seconds:
+            said = re.search("час|мин|сек", part)
+            found.append((seconds, said[0] if said else "час", name or words))
+        if words and not seconds:
+            name = "на " * before.endswith("на") + words
+        elif seconds or rest != part:
+            name = ""
+    units = [unit for _, unit, _ in found]
+    new = []
+    for at, (length, unit, name) in enumerate(found):
+        if not unit:  # «На пять и на десять минут», «на час и на два».
+            unit = next(filter(None, [*units[at:], *reversed(units[:at])]), "мин")
+            length *= {"час": 3600, "мин": 60, "сек": 1}[unit]
+        new.append((round(length), name))
+    if len(new) == 1:  # «Два таймера на пять минут».
+        count = many[1] if many else None
+        return new * int(moments.NUMBERS.get(count, count)) if count else []
+    return new
 
 
 def _name(rest: str) -> str:

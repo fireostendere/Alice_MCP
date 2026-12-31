@@ -22,6 +22,7 @@ from alice_mcp import loudness, moments, timers
 
 RING_S = 600.0  # As stock Alice's `alarmTimerTimeoutSec`: whoever is there has stopped it by then.
 PAUSE_S = 1.5  # So long after a ring that could not sound comes the next one.
+HEAR_S, HEARS_S = 0.5, 2.0  # So often it is asked what was said so lately.
 SOON_S = 15.0  # So long before it rings its light and the ear for «стоп» get ready.
 PHRASE_S = 20.0  # A ring waits while somebody talks to the station, but never longer.
 ECHO_S = 5.0  # The «стоп» that ended a ring may arrive once more, as a phrase.
@@ -29,22 +30,55 @@ LATE_S = 3600.0  # What came due while this program was down still rings, if not
 MOST = 100  # As stock Alice's `alarmCountLimit`.
 ALARM = "alarm "  # Begins the key of an alarm; then come its time and how often it comes.
 LOUDEST = "loudest "  # An entry that is never due: the level to which an alarm rises.
+# Another one: which alarm, or none for the next ones, what it plays instead of the ring, in the
+# words that find it, and how she calls that.
+SOUND = "sound "
+Sound = tuple[str, str]
 SNOOZE_S = 600  # «Дай поспать».
 
 # A lone «стоп» is often written «сток». «Выключи свет» must not end a ring.
 STOP = re.compile(r"\b(?:сто[пк]|хватит|замолчи|прекрати|остановись|выключись)\b"
                   r"|^(?:вега |vega )?(?:выключи|отключи|останови|отмени|убери)"
                   r"(?: таймер| будильник| звук| сигнал)?$")
+# What one that plays something understands, too.
+OFF = re.compile(r"(?:вега |vega )?(?:выключи|отключи|останови|выруби|убери) (?:это )?"
+                 r"(?:радио|песню|мелодию)")
 CANCEL = {"отмени", "отключи", "выключи", "удали", "убери", "сними", "сбрось"}
 ASK = {"какие", "какой", "сколько", "когда", "есть", "стоит", "стоят", "покажи", "проверь"}
 PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "установи", "сделай", "создай", "добавь",
          "разбуди", "разбудить", "разбудишь", "меня", "мне", "нас", "еще", "один", "все", "всех",
          "мой", "мои", "пожалуйста", "переведи", "перенеси", "передвинь", "измени"}
+DAY = re.compile(rf"\b(?:завтра|послезавтра|числа|{'|'.join(moments.DAYS + moments.MONTHS)})\b")
 MOVE = {"переведи", "перенеси", "передвинь", "измени"}
+LEFT = {"на", "в", "с", "к"}  # What may remain of a phrase that was understood.
 SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b"
                     r"|\bразбуди\w* .*(?:позже|через)\b"
                     r"|^(?:вега |vega )?(?:ну )?(?:дай |давай |можно )?(?:мне )?еще (?:\w+ ){0,3}"
                     r"(?:минут\w*|полчас\w*|час\w*|чуть чуть|немно\w+|чуток)$")
+_ALARM = r"будильник(?:а|е|у|и|ов|ах)?"
+_ITS = r"(?:(?:друг|нов)\w+ )?(?:музык[уа]|мелоди[юя]|звук|сигнал|песн[юя])"
+_SET = rf"(?:(?:{'|'.join(PLAIN)}|{_ALARM}|хочу|можешь) )*"
+_PUT = (r"(?:(?:мне|нам|хочу|можешь|давай|поставь|поставить|включи|установи|сделай|смени|поменяй"
+        r"|измени|замени|верни|пусть|будет) )++")
+_NO = r"(?!громк|врем|таймер|повтор|назван|имя)"
+# How it is said what an alarm shall play, once its time is cut out; whether nothing else can be
+# meant; and whether that is for the alarms that stand already.
+WAYS = [(re.compile(way), sure, stands) for way, sure, stands in (
+    (rf"{_SET}под (?!утро|вечер|ночь|нов\w+ год|рождество|конец|назван|имен)(.+)", True, False),
+    (rf"{_SET}со? ((?:музык|песн|мелоди|радио|звук|сигнал|колыбельн|шум|пени)\w*.*)", True, False),
+    (rf"{_PUT}(?:{_ITS} (?:(?:на|для) )?|(?:на|для) ){_ALARM} (?:на )?{_NO}(.+)", True, True),
+    (rf"{_PUT}({_ITS}) {_ALARM}", True, True),
+    (rf"{_PUT}{_NO}(.+) (?:на|для) {_ALARM}", True, True),
+    (rf"{_PUT}(.+) {_ALARM}", False, False), (rf"{_SET}(?:со? )?(.+)", False, False))]
+USUAL = re.compile(r"(?:обычн|стандартн|прежн|стар)\w+(?: (?:звук|сигнал|музык|мелоди|песн)\w*)?"
+                   r"|без (?:музыки|радио|мелодии|песни)")
+RESET = re.compile(
+    r"(?:убери|сними|удали|выключи|отключи|отмени|сбрось) (?:"
+    rf"(?:музык[уа]|мелоди[юя]|песн[юя]|радио)(?: \w+)*? (?:(?:на|из|для) )?{_ALARM}"
+    rf"|(?!звук|сигнал)(?:\w+ )+со? {_ALARM})")
+AGAIN = re.compile(r"верни (?:обычн|стандартн)\w+ (?:звук|сигнал|мелодию)")
+ASKS = re.compile(r"\bкак(?:ая|ой|ое) (?:\w+ )?(?:музыка|мелодия|песня|звук|сигнал|радио)\b"
+                  r"|\bчто (?:играет|звучит) на\b|\bпод (?:что|какую)\b(?! (?:нибудь|то|либо)\b)")
 NONE = "На этой станции будильников нет."
 UNSAVED = "Не могу сохранить будильник, он не поставлен."
 
@@ -58,11 +92,20 @@ def _often(key: str) -> str:
     return key[len(ALARM):].partition(" ")[2]
 
 
+def _entry(key: str, sound: Sound) -> str:
+    return "\t".join((f"{SOUND}{key}", *sound))
+
+
+def _under(sound: Sound | None) -> str:
+    return f" под {sound[1]}" if sound else ""
+
+
 def saved(path: Path, content: object) -> bool:
     """Whether it is on disk now, whole: a power cut must not leave an empty file."""
     draft = path.with_suffix(".new")
     try:
         with draft.open("w") as file:
+            draft.chmod(0o600)  # Nobody else's to read.
             json.dump(content, file)
             file.flush()
             os.fsync(file.fileno())
@@ -106,7 +149,7 @@ class Kept:
         """These have had their time. What comes again is due then."""
         now, again = datetime.fromtimestamp(self.now()), {}
         for key in keys:
-            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d+)\b", key):
+            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d+[mdM]?)\b", key):
                 first = datetime.fromisoformat(match[1])
                 again[key] = moments.following(first, match[2], now).timestamp()
         return self.change(keys, again)
@@ -117,18 +160,21 @@ class Alarms(Kept):
 
     `play` rings once on that station, and is told for how long an alarm has rung, or None for a
     timer; `silence` ends that sound. `attentive` has its light and its ear ready from shortly
-    before, `hear` tells what was said there in the last seconds, `busy` whether somebody is
-    talking with it right now.
+    before, `hear` tells what was said there in the last so many seconds, `busy` whether somebody
+    is talking with it right now. `finds` knows what an alarm may play: the words to find it by
+    again and how she calls that, None if it is nothing or, if nothing else can be meant, why not.
     """
 
     def __init__(self, path: Path, play: Callable[[float | None], object],
                  silence: Callable[[], None],
-                 attentive: Callable[[], AbstractContextManager[None]], hear: Callable[[], str],
-                 busy: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
-                 now: Callable[[], float] = time.time) -> None:
+                 attentive: Callable[[], AbstractContextManager[None]],
+                 hear: Callable[[float], str], busy: Callable[[], bool],
+                 log: Callable[..., None], closing: threading.Event,
+                 now: Callable[[], float] = time.time,
+                 finds: Callable[[str, bool], Sound | str | None] | None = None) -> None:
         super().__init__(path, log, now, LATE_S)
         self.play, self.silence, self.attentive = play, silence, attentive
-        self.hear, self.busy = hear, busy
+        self.hear, self.busy, self.finds = hear, busy, finds
         self.closing = closing
         self.hushed = -ECHO_S
 
@@ -136,8 +182,8 @@ class Alarms(Kept):
         """The answer to a phrase, "" if it needs none, None if the hub is to answer it. After a
         question the phrase may be said again with the reply behind it."""
         words = _words(text)
-        phrase = " ".join(words)
-        if STOP.search(phrase):
+        phrase, sound = " ".join(words), self.wakes
+        if STOP.search(phrase) or sound and OFF.fullmatch(phrase):
             if self.ringing:
                 self.hush("stopped by a phrase")
                 return ""
@@ -150,10 +196,15 @@ class Alarms(Kept):
             seconds = (moments.duration(phrase) or (SNOOZE_S, ""))[0]
             self.hush("snoozed")
             return (f"Хорошо, разбужу через {moments.length(seconds)}."
-                    if self.add(now + timedelta(seconds=seconds), "") else UNSAVED)
+                    if self.add(now + timedelta(seconds=seconds), "", sound=sound) else UNSAVED)
         named = " ".join(words[words[:1] in (["вега"], ["vega"]):])
         if (answer := timers.said(self, named)) is not None:
             return answer
+        if RESET.fullmatch(named) or AGAIN.fullmatch(named) and self._sounds():
+            if not rings:
+                return self.tune(None)
+            self.hush("stopped by a phrase")
+            return ""
         if not any(word.startswith(("будильник", "разбуд")) for word in words):
             return None
         rest = " ".join(word for word in words if word not in PLAIN | CANCEL
@@ -161,19 +212,37 @@ class Alarms(Kept):
         if re.search(r"громкост\w* (?:(?:у|для|звука) )*будильник|будильник (?:по)?(?:громче|тише)"
                      r"|(?:громче|тише) будильник", phrase):
             return self.volume(rest)
-        if re.search(r"стандартн\w+|как(?:ая|ой) (?:музыка|мелодия|звук|сигнал)", phrase):
-            return "На будильнике стандартный звук."
+        if ASKS.search(phrase):
+            return self.tuned()
         what, at, every = moments.understood(rest, now, alarm=True)
         if not CANCEL.isdisjoint(words):
-            return self.cancel(at, "все" in words)
+            rest = re.sub(r"\bзавтрашн\w+", "завтра", rest)
+            day = now if "сегодня" in words else None if every or not DAY.search(
+                rest) else moments.understood(rest, now)[1]
+            return self.cancel(at, "все" in words, day, every)
         stand = self.alarms()
         if "осталось" in words and stand:
             left = round(min(stand.values()).timestamp() - self.now())
             return f"До будильника {moments.length(left, within=True)}."
         if not ASK.isdisjoint(words):
             return self.standing()
-        if set(what.split()) - {"на", "в", "с", "к"}:
-            return None  # Music, or something else that is not known here.
+        plays = None
+        rows = moments.apart(re.sub("^(?:два|три|пару) ", "", rest))
+        if len(rows) > 1 and not rings and MOVE.isdisjoint(words):
+            times = [(when, often) for left, when, often in (
+                moments.understood(each, now, alarm=True) for each in rows)
+                if when and LEFT.issuperset(left.split())]
+            if len(times) == len(rows):
+                sound = self.sound()
+                if not all(self.add(*each, sound=sound) for each in times):
+                    return UNSAVED
+                told = moments.together(moments.spoken(*each, now) for each in times)
+                return f"Разбужу {told}{_under(sound)}."
+        if not LEFT.issuperset(what.split()):
+            plays = self._musical(re.sub(r" ?\bпожалуйста\b", "", named), now)
+            if plays is None or isinstance(plays, str):
+                return plays
+            sound, at, every = plays
         if at is None:
             return "На какое время поставить будильник?"
         old: set[str] = set()
@@ -184,40 +253,117 @@ class Alarms(Kept):
                 return f"{self.standing()} Отмените ненужный и поставьте новый."
             old = set(stand)
             every = every or _often(*old)
-        if not self.add(at, every, old):
+            sound = sound if plays else self.sound(*old)
+        elif plays is None:
+            sound = self.sound()
+        if not self.add(at, every, old, sound):
             return UNSAVED
-        return f"Разбужу {moments.spoken(at, every, now)}."
+        return f"Разбужу {moments.spoken(at, every, now)}{_under(sound)}."
+
+    def _musical(self, phrase: str,
+                 now: datetime) -> str | tuple[Sound | None, datetime | None, str] | None:
+        """What an alarm is to play, when and how often, or the answer if that is all. None if
+        nobody here knows what is meant."""
+        left, at, every = moments.understood(phrase, now, alarm=True)
+        for way, sure, stands in WAYS:
+            if (found := way.fullmatch(left)) is None:
+                continue
+            sound = None
+            if USUAL.fullmatch(found[1]):
+                stands = True
+            elif self.finds is None or (sound := self.finds(found[1], sure)) is None:
+                continue
+            if isinstance(sound, str):
+                return sound
+            return self.tune(sound) if stands and at is None else (sound, at, every)
+        return None
+
+    def _sounds(self, of: Iterable[str] | None = None) -> set[str]:
+        """The entries of what these alarms play, or any."""
+        return {key for key in self.due if key.startswith(SOUND) and (
+            of is None or key[len(SOUND):].partition("\t")[0] in of)}
+
+    def sound(self, of: str = "") -> Sound | None:
+        """What this alarm plays, or the next ones, None for the usual ring."""
+        for key in self._sounds({of}):
+            _, words, said = key.split("\t", 2)
+            return words, said
+        return None
+
+    @property
+    def wakes(self) -> Sound | None:
+        """What the alarm plays that rings now."""
+        return next(filter(None, map(self.sound, sorted(self.ringing))), None)
+
+    def tune(self, sound: Sound | None) -> str:
+        """The alarms that stand play this from now on, or else the next ones. Without a sound all
+        of them ring as usual."""
+        of = {*self.alarms()} or {""}
+        if self.sound():
+            of.add("")
+        self.change(self._sounds(of if sound else None),
+                    {_entry(key, sound): math.inf for key in of} if sound else None)
+        return self.tuned()
+
+    def tuned(self) -> str:
+        if any(map(self.sound, self.alarms())):
+            return self.standing()
+        return (f"Следующие будильники будут{_under(self.sound())}." if self.sound()
+                else "На будильнике стандартный звук.")
+
+    def change(self, drop: set[str], add: dict[str, float] | None = None) -> bool:
+        """What an alarm plays goes with it."""
+        return super().change(drop | self._sounds(drop - (add or {}).keys()), add)
 
     def standing(self) -> str:
         now = datetime.fromtimestamp(self.now())
-        alarms = [moments.spoken(at, _often(key), now) for key, at in self.alarms().items()]
+        alarms = [f"{moments.spoken(at, _often(key), now)}{_under(self.sound(key))}"
+                  for key, at in self.alarms().items()]
         return f"Разбужу {'; '.join(alarms)}." if alarms else NONE
+
+    def tonight(self) -> str:
+        """When somebody who goes to bed now will be woken, if at all."""
+        now = datetime.fromtimestamp(self.now())
+        at = next(iter(self.alarms().values()), None)
+        return (f"Разбужу {moments.spoken(at, '', now)}."
+                if at is not None and at - now < timedelta(hours=14) else "")
 
     def alarms(self) -> dict[str, datetime]:
         return {key: datetime.fromtimestamp(due) for key, due in
                 sorted(self.due.items(), key=lambda item: item[1]) if key.startswith(ALARM)}
 
-    def add(self, at: datetime, every: str, instead: Iterable[str] = ()) -> bool:
+    def add(self, at: datetime, every: str, instead: Iterable[str] = (),
+            sound: Sound | None = None) -> bool:
         key = f"{ALARM}{at.isoformat()} {every}".rstrip()
-        old = {key: self.due[key] for key in instead}
-        if len(self.due) < MOST and self.change(set(old), {key: at.timestamp()}):
+        gone = {*instead, key} & self.due.keys()
+        old = {key: self.due[key] for key in gone | self._sounds(gone)}
+        plays = {_entry(key, sound): math.inf} if sound else {}
+        if len(self.due) < MOST and self.change(set(old), {key: at.timestamp()} | plays):
             return True
         self.change({key}, old)
         return False
 
-    def cancel(self, wanted: datetime | None, every: bool) -> str:
+    def cancel(self, wanted: datetime | None, every: bool, day: datetime | None = None,
+               often: str = "") -> str:
         stand = self.alarms()
         chosen = {key: at for key, at in stand.items()
-                  if wanted is None or (at.hour, at.minute) == (wanted.hour, wanted.minute)}
+                  if (wanted is None or (at.hour, at.minute) == (wanted.hour, wanted.minute))
+                  and (day is None or at.date() == day.date())
+                  and (not often or often == _often(key))}
         if not chosen:
             return ("Такого будильника нет. " if stand else "") + self.standing()
         if len(chosen) > 1 and not every:
             return f"{self.standing()} Какой отменить?"
         now = datetime.fromtimestamp(self.now())
-        names = [moments.spoken(at, _often(key), now) for key, at in chosen.items()]
-        self.change(set(chosen))
-        return ("Все будильники отменены." if len(chosen) > 1
-                else f"Будильник {names[0]} отменён.")
+        names = [moments.spoken(at, _often(key) if day is None else "", now)
+                 for key, at in chosen.items()]
+        # «По будням», but not tomorrow: only that one.
+        self.change(set(chosen), {key: moments.following(at, _often(key), at).timestamp()
+                                  for key, at in chosen.items() if day and _often(key)})
+        if len(names) == 1:
+            return f"Будильник {names[0]} отменён."
+        return ("Все будильники отменены." if len(chosen) == len(stand) and day is None
+                else f"Будильники {' и '.join(names)} отменены.")
 
     @property
     def loudest(self) -> int:
@@ -233,7 +379,7 @@ class Alarms(Kept):
             said = found[0].removeprefix("по")
             level = {"громче": min(self.loudest + 1, 10), "тише": max(self.loudest - 1, 1),
                      "минимум": 1}.get(said) or (10 if said.startswith("макс") else int(
-                         moments.NUMBERS.get(said) or said))
+                         moments.NUMBERS.get(said, said)))
             if not 1 <= level <= 10:
                 return "Громкость будильника бывает от одного до десяти."
             self.change({key for key in self.due if key.startswith(LOUDEST)},
@@ -263,34 +409,46 @@ class Alarms(Kept):
                 with self.attentive():
                     while self.soon and not self.closing.wait(0.02):
                         if self.ringing:
+                            over = threading.Event()
+                            threading.Thread(target=self.listen, args=(over,), daemon=True).start()
                             self.ring()
+                            over.set()
 
     def ring(self) -> None:
         """Over and over, until somebody says «стоп», but never for ever."""
         self.log("ringing")
-        began = time.monotonic()
+        came, began = time.monotonic(), None
         while (ringing := self.ringing) and not self.closing.is_set():
-            elapsed = time.monotonic() - began
-            if elapsed > RING_S:
+            now = time.monotonic()
+            elapsed = 0.0 if began is None else now - began  # A station that is off has not rung.
+            if elapsed > RING_S or began is None and now - came > LATE_S:
                 return self.hush("nobody stopped it")
             try:
                 self.play(elapsed if all(key.startswith(ALARM) for key in ringing) else None)
-                threading.Thread(target=self.listen, daemon=True).start()
+                began = now if began is None else began
                 spoken = time.monotonic()
                 while self.ringing and self.busy() and time.monotonic() - spoken < PHRASE_S:
                     if self.closing.wait(0.05):
                         return
             except Exception as error:  # Whatever failed, the next ring may be heard.
                 self.log("ring failed", error=type(error).__name__)
-            self.closing.wait(began + elapsed + PAUSE_S - time.monotonic())
+            self.closing.wait(now + PAUSE_S - time.monotonic())
 
-    def listen(self) -> None:
-        """What was said over the last ring: the ear beside it knows fewer words. The next one
-        does not wait for this."""
-        try:
-            stop = STOP.search(" ".join(_words(self.hear())))
-        except Exception as error:
-            self.log("not heard", error=type(error).__name__)
-        else:
-            if stop and self.ringing:
-                self.hush("stopped")
+    def listen(self, over: threading.Event) -> None:
+        """What is said while it rings: the ear beside it knows fewer words, and misses many a
+        «стоп» over that sound."""
+        began, fails = time.monotonic(), False
+        while not over.wait(HEAR_S):
+            if not self.ringing:
+                began = time.monotonic()  # The «стоп» that ended one does not end the next.
+            if not self.ringing or self.busy():
+                continue
+            try:
+                said = self.hear(min(time.monotonic() - began, HEARS_S))
+            except Exception as error:
+                if not fails:
+                    self.log("not heard", error=type(error).__name__)
+                fails = True
+            else:
+                if STOP.search(" ".join(_words(said))) and self.ringing:
+                    self.hush("stopped")

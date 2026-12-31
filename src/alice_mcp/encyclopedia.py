@@ -187,6 +187,14 @@ SURE = {  # Whatever has these is of one kind only: a film, a book, a song, a to
 # «Расскажи про себя», «кто такая Алиса»: that is no question about an article.
 NOBODY = set("себя себе тебя тебе меня мне нас нам вас него нее них нем ней это этого этом что чем"
              " кого ком алиса вега".split())
+# Somebody's own, or a room, unless more is said: «Вася» is no king of Sweden.
+OURS = set("саша саше сашу маша маше машу даша даше паша паше вася васе петя пете коля коле толя"
+           " миша мише гриша гоша женя жене дима диме вова вове володя витя вите митя костя косте"
+           " катя кате катю оля оле олю юля юле юлю таня тане лена лене лену ира ире иру аня ане"
+           " аню настя насте настю света свете люда люба надя наде вера вере галя гале соня соне"
+           " ваня ване сережа сереже леша леше слава славе рома роме влад владу никита никите"
+           " лиза лизе ксюша иван андрей сергей максим артем мама папа бабушка дедушка кухня"
+           " спальня зал ванная гостиная детская кабинет".split())
 # «Расскажи о новостях» asks for today's, «про мои дела» for somebody's own.
 OWN = re.compile("(?:погод|новост|пробк|таймер|будильник|напоминани|покупк)[а-я]*"
                  "|(?:мо|тво|наш|ваш)(?:[йяеию]|его|ему|ей|их|им|ими|а|у)?(?: .*)?")
@@ -353,7 +361,8 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
             return None
     at = name[0] if len(name) > 1 and name[0] in {"у", "в", "во", "на"} and fact else ""
     name = name[bool(at):]
-    if not name or len(name) == 1 and (name[0] in NOBODY or fact and key(name[0]) in KINDS) or (
+    if not name or len(name) == 1 and (
+            name[0] in NOBODY | OURS or fact and key(name[0]) in KINDS) or (
             story and not asks and OWN.fullmatch(" ".join(name))):
         return None
     found = _found(file, name, "где" if asks and asks["where"] else fact,

@@ -24,17 +24,19 @@ import pytest
 from alice_mcp import alarms, voice_player
 from alice_mcp import device_runtime as rt
 from alice_mcp import voice_lights as vl
+from alice_mcp.core import SafetyError
 
 SOURCE = Path(voice_player.__file__).parent / "native/voice_lights.c"
 NODES = [f"{letter}{digit}" for digit in range(4) for letter in "ABCDEFG"] + [
     "DEGREE", "DH", "DL", "DM"]
 RING, BUTTON, CLOCK = range(3)
 NEVER, LATER = 0xffff, 1 << 24
+STILL = b"\x20\x40\xc0" * 16  # A mode that does not move.
 SOCKET = f"alice-lights-{os.getpid()}"  # Several of these tests may run at once.
 # The driver of the ring and the button: their LEDs get what is in the memory when that is sent.
 # Here they are a file beside it, which one of both programs at a time can send to, and if there is
 # another one what was sent before ends later. (To write or to read the real one sends what was
-# there before.)
+# there before.) As often as a file `.fails` is long nothing gets through.
 DRIVER = r"""
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -42,14 +44,19 @@ DRIVER = r"""
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 ssize_t readlink(const char *name, char *path, size_t size);
 ssize_t pread(int file, void *data, size_t size, off_t at);
+int truncate(const char *path, off_t size);
 int ioctl(int file, unsigned long request, ...) {
     char name[64], path[512] = "", busy[520], levels[48];
     if (request != FBIOPAN_DISPLAY) return 0;
     snprintf(name, sizeof name, "/proc/self/fd/%d", file);
     if (readlink(name, path, sizeof path - 6) < 0) return -1;
+    snprintf(busy, sizeof busy, "%s.fails", path);
+    struct stat fails;
+    if (!stat(busy, &fails) && fails.st_size) return truncate(busy, fails.st_size - 1) - 1;
     snprintf(busy, sizeof busy, "%s.busy", path);
     if (!unlink(busy)) return 0;
     const int leds = open(strcat(path, ".leds"), O_WRONLY);
@@ -165,10 +172,23 @@ class Station:
             time.sleep(0.002)
         return time.monotonic()
 
+    def fails(self, output: int) -> None:
+        """The next frame does not get through to the lights."""
+        Path(f"{(self.ring, self.button)[output]}.fails").write_text("1")
+
     def sees(self, output: int) -> bytes:
         """What shines there, whatever is in the memory."""
         return self.clock() if output == CLOCK else Path(
             f"{(self.ring, self.button)[output]}.leds").read_bytes()
+
+    def turns(self, wanted: bytes, within: float = 3.0) -> None:
+        """The ring shows that in the end, and much else on the way there: it is no jump."""
+        seen, late = {self.sees(RING)}, time.monotonic() + within
+        while (there := self.sees(RING)) != wanted:
+            assert time.monotonic() < late, there.hex()
+            seen.add(there)
+            time.sleep(0.002)
+        assert len(seen) > 6  # Of 30, for a busy computer misses some.
 
     def stays(self, output: int, wanted: Callable[[bytes], bool], seconds: float) -> None:
         late = time.monotonic() + seconds
@@ -362,6 +382,101 @@ def test_music_lights_the_ring_as_bright_as_it_is_loud(station: Station) -> None
     station.shows(RING, bytes(48))
 
 
+def test_each_frame_of_a_mode_goes_over_into_the_next(station: Station) -> None:
+    station.learns(32, RING, [(400, b"\0\0\x10" * 16), (400, b"\0\0\xd0" * 16)])
+    station.stays(RING, lambda there: there[2] < 0x60, 0.2)  # It begins softly.
+    time.sleep(1.2)
+    seen: set[int] = set()
+    station.stays(RING, lambda there: there == bytes([0, 0, there[2]]) * 16
+                  and seen.add(there[2]) is None, 1.6)
+    assert min(seen) < 0x30 and max(seen) > 0xb0 and len(seen) > 10
+
+
+def test_a_mode_is_behind_her_lights_and_comes_back_softly(station: Station) -> None:
+    station.learns(32, RING, [(1000, STILL)])
+    station.turns(STILL)
+    station.learns(3, RING, [(1000, b"\xf0\xf0\0" * 16)])
+    station.hears("S", 0x0303)
+    station.shows(RING, b"\xf0\xf0\0" * 16, 0.2)
+    station.hears("S", LATER)
+    while (there := station.sees(RING)) != STILL:
+        assert there[0] and there[1]  # It was never dark between them.
+    assert station.sees(BUTTON) == bytes(18)
+    other = bytes(reversed(STILL))
+    station.learns(32, RING, [(1000, other)])
+    station.turns(other)
+    station.learns(32, RING, [])
+    station.turns(bytes(48))
+    station.stays(RING, bytes(48).__eq__, 0.2)
+
+
+def test_a_mode_makes_way_for_what_quasar_draws(station: Station) -> None:
+    purple, green = b"\xff\x0f\x33" * 16, b"\x01\x89\x14" * 16
+    station.learns(32, RING, [(1000, STILL)])
+    station.turns(STILL)
+    for _ in range(2):  # Alice, whose light may be dark for a moment.
+        station.draws(RING, purple)
+        station.stays(RING, purple.__eq__, 0.3)
+        station.draws(RING, bytes(48))
+        station.stays(RING, bytes(48).__eq__, 0.15)
+    station.turns(STILL)
+    station.draws(RING, bytes(48))  # If only that is put out it is there again at once.
+    station.shows(RING, STILL, 0.2)
+    station.quasar(segments("  40", 90))
+    station.draws(RING, green)
+    station.stays(RING, green.__eq__, 1)
+    station.draws(RING, bytes(48))
+    station.quasar(segments(local(), 90))
+    station.turns(STILL)
+    station.draws(RING, purple)
+    time.sleep(0.1)
+    station.learns(32, RING, [])  # It ends meanwhile.
+    station.stays(RING, purple.__eq__, 0.3)
+    station.draws(RING, bytes(48))
+    station.stays(RING, bytes(48).__eq__, 0.5)
+
+
+def test_music_and_a_timer_go_before_a_mode(station: Station) -> None:
+    station.learns(32, RING, [(1000, STILL)])
+    station.turns(STILL)
+    with station.plays(255, 255, 255, 255, 255):
+        station.stays(RING, STILL.__eq__, 0.3)  # A Mini 3 has no such light on its ring.
+        station.learns(30, RING, [(1000, b"\xff" * 48)])
+        station.shows(RING, b"\xff" * 48)
+    station.turns(STILL)
+    station.learns(2, RING, [(1000, b"\5" * 48)])
+    station.hears("T", 8, struct.pack("<II", 300_000, 600_000))
+    station.shows(RING, b"\5" * 48)
+    station.hears("T", 8, bytes(8))
+    station.turns(STILL)
+
+
+def test_a_dark_display_shows_only_what_is_drawn_there(station: Station) -> None:
+    station.learns(3, CLOCK, [(1000, segments("88:88"))])
+    station.learns(30, CLOCK, [(1000, bars(*[(255, 255, 255)] * 4))])
+    station.hears("N", 1)
+    station.shows(CLOCK, bytes(32), 0.1)
+    station.hears("D", 1)
+    station.hears("T", 8, struct.pack("<II", 65_000, 90_000))
+    with station.plays(255, 255, 255, 255, 255):
+        station.stays(CLOCK, bytes(32).__eq__, 0.4)
+    station.hears("T", 8, bytes(8))
+    station.quasar(segments(local(), 90))  # A new minute is hardly seen.
+    station.shows(CLOCK, bytes(32), 0.1)
+    station.hears("S", 3 << 16)
+    station.shows(CLOCK, segments("88:88", 90))
+    station.hears("S", LATER)
+    station.shows(CLOCK, bytes(32))
+    volume = segments("5   ", 90)
+    station.quasar(volume)
+    station.stays(CLOCK, volume.__eq__, 0.4)
+    station.quasar(segments(local(), 90))
+    station.shows(CLOCK, bytes(32), 0.1)
+    station.stays(CLOCK, bytes(32).__eq__, 1.2)
+    station.hears("N")
+    station.shows(CLOCK, Minute(dot=True))
+
+
 def test_a_drawing_goes_before_a_scene_and_before_the_time(station: Station) -> None:
     station.learns(3, RING, [(1000, b"\x01" * 48)])
     station.learns(3, CLOCK, [(1000, segments("88:88"))])
@@ -481,8 +596,8 @@ def test_alices_light_is_drawn_over_at_once(station: Station) -> None:
 def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
     """As bright as it was and as long: her pulse after «стоп», which stock Alice shows, too."""
     for output, leds in (RING, 16), (BUTTON, 6):
-        station.learns(8, output, [(1000, cyan(1, leds))])
-    station.hears("S", 0x0808)
+        station.learns(9, output, [(1000, cyan(1, leds))])
+    station.hears("S", 0x0909)
     for output, leds in (RING, 16), (BUTTON, 6):
         station.shows(output, cyan(1, leds))  # So it has begun.
     for level in 0x40, 0xf0, 0x05, 0x00:
@@ -502,8 +617,8 @@ def test_what_alice_draws_meanwhile_is_cyan(station: Station) -> None:
 def test_what_alice_draws_on_both_at_once_is_lost_on_neither(station: Station) -> None:
     """Else a light that she puts out after a while stays on."""
     for output, leds in (RING, 16), (BUTTON, 6):
-        station.learns(8, output, [(1000, cyan(1, leds))])
-    station.hears("S", 0x0808)
+        station.learns(9, output, [(1000, cyan(1, leds))])
+    station.hears("S", 0x0909)
     for output, leds in (RING, 16), (BUTTON, 6):
         station.shows(output, cyan(1, leds))  # So it has begun.
     for level in 0x40, 0x00:
@@ -627,6 +742,8 @@ def test_it_leaves_the_station_as_it_was(program: Path, tmp_path: Path, how: str
     station.learns(3, BUTTON, [(20, bytes(18))])  # Not here.
     station.learns(3, RING, [(1000, b"\x07" * 48)])
     station.learns(3, CLOCK, [(1000, segments("88:88"))])
+    station.learns(32, RING, [(1000, STILL)])
+    station.hears("N", 1)
     station.hears("D", 1)
     station.hears("S", 0x030303)
     station.shows(RING, b"\x07" * 48)
@@ -718,8 +835,10 @@ class Home:
         self.kept = alarms.Alarms(
             folder / "alarms.json", lambda seconds: None, lambda: None, contextlib.nullcontext,
             str, lambda: False, lambda *event, **fields: None, threading.Event())
+        self.night = False
         self.lights = vl.Lights(controller, "kitchen", b"program",  # type: ignore[arg-type]
-                                self.kept, lambda error: self.failed.append(str(error)))
+                                self.kept, lambda error: self.failed.append(str(error)),
+                                lambda: self.night)
         self.thread = threading.Thread(target=self.lights.run, daemon=True)
         self.thread.start()
 
@@ -796,6 +915,35 @@ def test_she_shows_what_alice_shows_there_in_cyan(home: Home) -> None:
     assert (home.opened, home.failed) == (1, [])
 
 
+def test_at_night_what_she_shows_is_dim_but_not_what_rings(home: Home, monkeypatch: Any) -> None:
+    monkeypatch.setattr(vl, "ALIVE_S", 0.05)
+    dark, minute = bytes(3 * home.leds), Minute()
+    home.night = True
+    home.wishes((vl.LISTENS, "on"))
+    home.shows(cyan(0x80 // 8, home.leds), minute if home.pro else segments("11:11", 90))
+    home.night = False  # That changes nothing before she is done.
+    home.station.stays(home.output, cyan(0x80 // 8, home.leds).__eq__, 0.3)
+    home.wishes((vl.LISTENS, "off"))
+    home.shows(dark, minute)
+    time.sleep(0.3)
+    home.wishes((vl.THINKS, "on"))
+    home.station.shows(BUTTON, cyan(0x40, 6))
+    home.night = True
+    home.wishes((vl.THINKS, "off"))
+    home.shows(dark, minute)
+    time.sleep(0.3)
+    home.wishes((vl.THINKS, "on"))
+    home.station.shows(BUTTON, cyan(0x40 // 8, 6))
+    home.wishes((vl.THINKS, "off"), (vl.RINGS, "on"))
+    home.shows(bytes([0, 8, 0]) * home.leds, segments("44:44", 90))
+    home.wishes((vl.RINGS, "away"), (vl.DOOR, "on"))
+    late = time.monotonic() + 2
+    while max(home.station.sees(home.output)) < 150:
+        assert time.monotonic() < late
+    home.wishes((vl.DOOR, "off"))
+    assert (home.opened, home.failed) == (1, [])
+
+
 def test_the_homes_own_music_has_alices_signs_and_lights(home: Home) -> None:
     dark, minute = bytes(3 * home.leds), Minute()
     home.wishes((vl.SPEAKS, "ready"))  # Now its program runs.
@@ -830,6 +978,55 @@ def test_the_homes_own_music_has_alices_signs_and_lights(home: Home) -> None:
             home.shows(dark, bars((90, 90, 90), *[(0, 0, 0)] * 3))
     home.shows(dark, minute, 2)
     assert (home.opened, home.failed) == (1, [])
+
+
+def test_somebody_at_the_door_has_a_light_of_their_own(home: Home) -> None:
+    home.wishes((vl.DOOR, "on"), (vl.SPEAKS, "on"))  # The chime is played as her voice is.
+    outputs = {(BUTTON, 6), (home.output, home.leds)}
+    seen, late = set[tuple[int, int]](), time.monotonic() + 1.7
+    while time.monotonic() < late:
+        for output, leds in outputs:
+            there = home.station.sees(output)
+            for blue, green, red in zip(*[iter(there)] * 3, strict=True):  # Gold, nothing else.
+                assert blue <= green <= red and (red < 40 or blue < red / 4 < green)
+            half = 3 * leds // 2
+            sides = sum(there[2:half:3]), sum(there[half:][2::3])
+            if max(there) > 150 and max(sides) > 1.5 * min(sides):
+                seen.add((output, sides.index(max(sides))))
+    # It strikes on one side and on the other.
+    assert seen == {(output, side) for output, _ in outputs for side in range(2)}
+    assert home.station.clock() == Minute()
+    home.wishes((vl.LISTENS, "on"))  # Her name goes before that,
+    home.station.shows(home.output, cyan(0x80, home.leds))
+    home.wishes((vl.LISTENS, "off"), (vl.DOOR, "off"))
+    home.station.shows(BUTTON, cyan(0x60, 6))
+    home.wishes((vl.SPEAKS, "off"))
+
+
+def test_a_mode_and_a_dark_display_come_back_with_a_new_connection(
+    home: Home, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(vl.voice_player, "RETRY_S", 0)
+    still = STILL[:3 * home.leds]
+    home.lights.shine(1000, [still])
+    home.lights.blank(True)
+    for opened in 1, 2:
+        home.shows(still, bytes(32), 4)
+        assert (home.opened, home.station.sees(BUTTON) == bytes(18)) == (opened, home.pro)
+        if opened == 1:
+            home.process.kill()
+            home.process.wait()
+            home.station.draws(home.output, bytes(3 * home.leds))
+            home.station.quasar(segments(local(), 90))
+    home.lights.shine()
+    home.lights.blank(False)
+    home.shows(bytes(3 * home.leds), Minute(), 3)
+    for allowed in ["led.show"], ["display.show"]:  # Without both this station shows nothing:
+        home.device.controls["allowed_actions"] = allowed
+        for refused in lambda: home.lights.shine(1000, [still]), lambda: home.lights.blank(True):
+            with pytest.raises(SafetyError):  # then nobody is told that it does.
+                refused()
+    home.device.controls["allowed_actions"] = "all"
 
 
 def test_the_weather_is_on_the_display_and_on_a_big_ring(home: Home) -> None:
@@ -871,7 +1068,7 @@ def test_timers_and_alarms_stand_on_the_display(home: Home) -> None:
 def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     home: Home, monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(vl, "RETRY_S", 0)
+    monkeypatch.setattr(vl.voice_player, "RETRY_S", 0)
     home.wishes((vl.THINKS, "on"))
     home.station.shows(home.output, cyan(0x40, home.leds))
     home.process.kill()
@@ -879,7 +1076,7 @@ def test_a_broken_connection_is_replaced_at_once_and_a_missing_one_later(
     home.wishes((vl.LISTENS, "on"))
     home.station.shows(home.output, cyan(0x80, home.leds))
     assert (home.opened, len(home.failed)) == (2, 1)
-    monkeypatch.setattr(vl, "RETRY_S", 30)
+    monkeypatch.setattr(vl.voice_player, "RETRY_S", 30)
     home.device.preauthorize_all_actions = False
     home.process.kill()
     home.process.wait()
@@ -1019,3 +1216,30 @@ def test_the_weather_has_a_temperature_and_a_sky(answer: str, picture: Any) -> N
 def test_praise_has_eyes_for_an_answer(said: str, eyes: str) -> None:
     smiles = [smile for _ in range(100) if (smile := vl.smile(said))]
     assert {picture[0] for _, picture in smiles} == set(eyes.split())
+
+
+def test_a_frame_that_did_not_get_through_leaves_no_light_on(station: Station) -> None:
+    station.learns(3, RING, [(1000, b"\x07" * 48)])
+    station.learns(3, BUTTON, [(1000, b"\x07" * 18)])
+    station.learns(30, RING, [(1000, b"\xff" * 48)])
+    for output, size in (RING, 48), (BUTTON, 18):
+        station.hears("S", 3 << 8 * output)
+        station.shows(output, b"\x07" * size)
+        station.fails(output)
+        station.hears("S", 0)
+        for _ in range(4):  # The host says so every 2 s.
+            time.sleep(0.6)
+            station.hears("K")
+        station.shows(output, bytes(size))
+    with station.plays(0, 0, 0, 0, 255):
+        station.shows(RING, b"\xff" * 48)
+    while station.ring.read_bytes() == b"\xff" * 48:  # It falls.
+        time.sleep(0.001)
+    station.fails(RING)
+    station.shows(RING, bytes(48), 3)  # It goes on falling.
+    station.hears("S", 3)
+    station.shows(RING, b"\x07" * 48)
+    station.fails(RING)
+    assert station.process.stdin is not None
+    station.process.stdin.close()  # And at the end nobody comes back to it.
+    assert station.process.wait(timeout=2) == 0 and station.sees(RING) == bytes(48)

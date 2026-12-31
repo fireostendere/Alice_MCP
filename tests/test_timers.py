@@ -34,7 +34,7 @@ def kept(tmp_path: Path) -> Kept:
     ("минуту", 60, "минуту"), ("двадцать одну минуту", 1260, "двадцать одну минуту"),
     ("пару минуточек", 120, "две минуты"), ("полминуты", 30, "тридцать секунд"),
     ("сто двадцать минут", 7200, "два часа"), ("90 секунд", 90, "минуту тридцать секунд"),
-    ("двадцать один час", 75600, "двадцать один час")])
+    ("двадцать один час", 75600, "двадцать один час"), ("час ноль минут", 3600, "час")])
 def test_a_duration_is_understood_and_said(said: str, seconds: int, spoken: str) -> None:
     assert moments.duration(f"поставь таймер на {said}") == (seconds, "поставь таймер")
     assert moments.length(seconds) == spoken
@@ -52,8 +52,21 @@ def test_about_so_long_is_said_the_other_way_round(said: str, seconds: int) -> N
     assert moments.understood("чай часа через два", now)[:2] == ("чай", now + timedelta(hours=2))
 
 
+@pytest.mark.parametrize(("said", "length"), [
+    ("поставь таймер до восьми часов", "сорок семь минут"),
+    ("поставь таймер до восьми вечера", "сорок семь минут"),
+    ("таймер на восемь часов вечера", "сорок семь минут"),
+    ("заведи таймер до семи утра", "одиннадцать часов сорок семь минут"),
+    ("поставь таймер до полуночи", "четыре часа сорок семь минут"),
+    ("поставь таймер на восемь часов", "восемь часов")])
+def test_a_timer_runs_until_the_clock_shows_that(kept: Kept, said: str, length: str) -> None:
+    kept.wall = datetime(2026, 12, 28, 19, 13).timestamp()
+    assert kept.say(said) == f"Поставила таймер на {length}."
+
+
 def test_no_duration_is_heard_where_there_is_none() -> None:
-    for said in ("таймер", "который час нет часы", "поставь таймер на пять", "минутный"):
+    for said in ("таймер", "который час нет часы", "поставь таймер на пять", "минутный",
+                 "поставь таймер на двести минут"):
         assert moments.duration(said) is None or "который" in said
 
 
@@ -118,3 +131,17 @@ def test_there_is_an_end_to_them(kept: Kept, monkeypatch: Any) -> None:
     kept.say("таймер на пять минут")
     kept.wall += 1
     assert kept.say("таймер на пять минут") == "Таймеров уже слишком много."
+
+
+@pytest.mark.parametrize("said", [
+    "не выключай таймер", "не отменяй таймер", "не надо сбрасывать таймер", "не трогай таймер"])
+def test_a_timer_that_is_not_to_end_goes_on(kept: Kept, said: str) -> None:
+    kept.say("поставь таймер на десять минут")
+    assert "десять минут" in str(kept.say(said)) and len(timers.standing(kept)) == 1
+
+
+@pytest.mark.parametrize("said, left", [
+    ("таймер не нужен", 0), ("таймер отбой", 0), ("стоп таймер", 1)])
+def test_a_timer_ends_in_fewer_words(kept: Kept, said: str, left: int) -> None:
+    kept.say("поставь таймер на десять минут")
+    assert "На сколько" not in str(kept.say(said)) and len(timers.standing(kept)) == left

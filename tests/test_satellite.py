@@ -7,6 +7,7 @@ import email
 import email.message
 import io
 import json
+import math
 import os
 import queue
 import socket
@@ -17,7 +18,8 @@ import wave
 from array import array
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
+from functools import partial
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import groupby
@@ -27,8 +29,21 @@ from typing import Any
 
 import pytest
 import test_answers as log
+from test_music import KNOWN, Player, Source
 
-from alice_mcp import answers, loudness, owners, reminders, whispers
+from alice_mcp import (
+    alarms,
+    answers,
+    countdown,
+    decoder,
+    loudness,
+    music,
+    owners,
+    reminders,
+    shows,
+    voice_player,
+    whispers,
+)
 from alice_mcp import satellite as sat
 from alice_mcp.core import SafetyError
 from scripts import encyclopedia as builder
@@ -122,11 +137,14 @@ class Light:
 class Display:
     """voice_lights.Lights's surface, on a station that has one."""
 
-    def __init__(self, kept: Any, failed: Callable[[Exception], None]) -> None:
+    def __init__(self, kept: Any, failed: Callable[[Exception], None],
+                 asleep: Callable[[], bool]) -> None:
         self.did: list[str] = []  # What each effect was to do,
         self.shown: list[Any] = []  # and the picture of every answer.
         self.hers: list[float] = []  # For how long Alice's own light is in cyan.
         self.new: Any = None  # What has been set since the last one.
+        self.light: list[bytes] = []  # The frames of a mode,
+        self.blind = False  # and whether the display is dark.
         self.over = threading.Event()
 
     def wish(self, effect: str, item: str, seconds: float) -> None:
@@ -143,6 +161,12 @@ class Display:
 
     def news(self) -> Any:
         return self.new
+
+    def shine(self, ms: int = 0, frames: Iterable[bytes] = ()) -> None:
+        self.light = list(frames)
+
+    def blank(self, on: bool) -> None:
+        self.blind = on
 
     def run(self) -> None:
         assert self.over.wait(60)
@@ -168,6 +192,7 @@ class Room:
         self.played: list[tuple[int, bytearray]] = []  # Every sound that has begun, by its rate.
         self.hush: Any = None  # What the one that sounds now belongs to,
         self.cuts = threading.Event()  # and whether it was cut short.
+        self.turn = threading.Lock()  # One sound after the other.
         self.kept = 0  # How often the player was asked to wait for the next one.
         self.loud: list[tuple[int, bool]] = []  # How loud each was to be; whether it was a ring.
         self.mine: int | None = None  # The level of the one that sounds now, if it has its own.
@@ -205,6 +230,12 @@ class Room:
         self.mind: list[str] = []  # to that of thinking,
         self.bell: list[str] = []  # and to that of a timer.
         self.lights: list[bool | Exception] = []  # Whether each next listening player works.
+        self.cyan = {"#00ffff"}  # In which colour they may be.
+        self.glows: list[bytes] = []  # In which colours a Mini 1 shows what it plays.
+        self.player = b"player"
+
+    def glow(self, colours: bytes) -> None:
+        self.glows.append(colours)
 
     def keep(self) -> None:
         self.kept += 1
@@ -298,9 +329,18 @@ class Room:
     def beside(self, way: str) -> str | int:
         return way if self.mine is None else self.mine + (1 if way == "louder" else -1)
 
+    def within(self, loud: Callable[[str, int], int]) -> int:
+        return loud("station-mini3", loudness.SCALE["station-mini3"][6])
+
     def play(self, rate: int, pieces: Iterable[bytes], hush: Any, told: Callable[[str], None],
              loud: Callable[[str, int], int], ring: bool = False) -> dict[str, Any]:
-        """voice_player.Voice's surface. It begins with 0.2 s of a sound, or with all of it."""
+        """voice_player.Voice's surface."""
+        with self.turn:
+            return self.sound(rate, pieces, hush, told, loud, ring)
+
+    def sound(self, rate: int, pieces: Iterable[bytes], hush: Any, told: Callable[[str], None],
+              loud: Callable[[str, int], int], ring: bool) -> dict[str, Any]:
+        """It begins with 0.2 s of a sound, or with all of it."""
         if self.outcome == "off":
             self.unheard += 1
             raise SafetyError("synthetic")
@@ -330,7 +370,8 @@ class Room:
 
     def light(self, controller: Any, station_id: str, color: str, seconds: int,
               effect: str) -> Light:
-        assert (station_id, color) == ("kitchen", "purple" if effect == "timer" else "#00ffff")
+        assert station_id == "kitchen"
+        assert color in ({"purple"} if effect == "timer" else self.cyan)
         if effect == "alice_speaking":
             assert seconds >= sat.ANSWER_S
             return Light(self.mouth)
@@ -813,7 +854,115 @@ def test_a_request_goes_on_after_a_pause_and_ends_only_where_it_is_quiet(
     assert 1200 - 64 <= silence_before_its_end(device, hub, 900) <= 1650
 
 
-@pytest.mark.parametrize("level, asked", [(150, 0), (800, 1)])
+def test_a_request_goes_on_while_its_last_words_are_said_more_quietly(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.sounds = [2500], {1000: "вега", 800: "какая завтра погода"}
+    device.recognized = lambda pcm: device.quick(pcm)[0]
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (700, 800), (800, 450))
+    assert device.asking  # The small recognizer does not hear that somebody goes on.
+    aloud(heard, (500, 100))
+    assert 800 <= silence_before_its_end(device, hub, 800) <= 1200 + 250
+
+
+@pytest.mark.parametrize("left, numbers", [(1.3, 1), (-5, 0)])  # Too late, she only wishes well.
+def test_the_last_seconds_are_counted_on_time(
+    room: Room, device: sat.Satellite, monkeypatch: Any, left: float, numbers: int,
+) -> None:
+    said, began, end = list[str](), list[float](), sat.Answer.end
+
+    def synthesized(text: str) -> list[tuple[int, bytes]]:
+        said.append(text)
+        return [(8000, tone(300, 1000, 8000))]
+
+    def ends(answer: sat.Answer) -> None:
+        began.append(time.time())
+        end(answer)
+
+    device.synthesized = synthesized
+    monkeypatch.setattr(sat.Answer, "end", ends)
+    until = time.time() + left
+    assert device.reminders.count and device.reminders.count(until)
+    assert said == [*countdown.COUNT, countdown.WISH]
+    assert room.loud[0][0] == loudness.least("station-mini3", 0)
+    ((rate, pcm),) = room.played
+    assert (rate, len(pcm)) == (8000, 2 * (8000 * numbers + 2400))
+    assert left < 0 or 0 <= began[0] - (until - numbers) < 0.2
+
+
+@pytest.mark.parametrize("words", ["включи свет", ""])
+def test_a_recognizer_that_writes_nothing_is_asked_once_more(words: str) -> None:
+    asked: list[bytes] = []
+
+    def recognized(pcm: bytes) -> str:
+        asked.append(pcm)
+        return words * (len(asked) > 1)
+
+    room, phrase = tone(500, 100), tone(700, 900) + tone(300, 100)
+    assert sat.written(recognized, room + phrase) == words
+    assert asked == [room + phrase, loudness.clear(room + phrase)]
+    assert sat.written(recognized, room) == words and len(asked) == 3  # There was only the room.
+
+
+@pytest.mark.parametrize("said, more, lasts, does", [
+    ("сделай тише", " везде", 400, "сделай тише везде"), ("сделай тише", "", 0, "тише"),
+    ("выключи музыку", " в спальне", 700, "выключи музыку в спальне"),
+    ("громче", "", 0, "громче"), ("стоп", "", 0, "стоп")])
+def test_a_command_waits_for_what_follows_it_without_a_pause(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, said: str, more: str,
+    lasts: int, does: str,
+) -> None:
+    did: list[str] = []
+    room.fires, room.sounds, quick = [2500], {1000: "вега", 800: said}, device.quick
+
+    def noticed(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        words, last = quick(pcm, hint)  # It never hears the rest,
+        return words, last - 0.4 * (said in words)  # and tells where a word begins.
+
+    def do(hub: Any, said: str) -> bool:
+        did.append(said)
+        return True
+
+    device.quick = noticed
+    device.recognized = lambda pcm: said + more * (tone(lasts - 50, 500) in pcm)
+    monkeypatch.setattr(device, "do", do)
+    monkeypatch.setattr(device, "own", did.append)
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (500, 800), (lasts, 500), (300, 100))
+    late = did.copy()
+    aloud(heard, (600, 100))
+    assert did in ([said + more], [does]) and (late or more)
+
+
+@pytest.mark.parametrize("lasts, questions", [(150, 1), (600, 2)])
+def test_a_last_word_is_heard_to_its_end(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, lasts: int, questions: int,
+) -> None:
+    asked, did, quick = list[str](), list[str](), device.quick
+    room.fires, room.sounds = [2500], {1000: "вега", 800: "отмени"}
+
+    def recognized(pcm: bytes) -> str:
+        asked.append("отмени таймер" if tone(lasts - 50, 500) in pcm else "отмени та")
+        return asked[-1]
+
+    def do(hub: Any, said: str) -> bool:
+        did.append(said)
+        return True
+
+    device.quick = lambda pcm, hint="": (  # It places a word where that begins.
+        words := quick(pcm, hint), (words[0], words[1] - 0.3 * ("отмени" in words[0])))[1]
+    device.recognized = recognized
+    monkeypatch.setattr(device, "do", do)
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (400, 800), (lasts, 500), (900, 100))
+    assert did == ["отмени таймер"] and len(asked) == questions
+
+
+@pytest.mark.parametrize("level, asked", [(150, 0), (800, 2)])  # Once more: see `written`.
 def test_the_noise_of_a_room_is_no_request_whatever_the_small_recognizer_makes_of_it(
     room: Room, device: sat.Satellite, hub: Hub, level: int, asked: int,
 ) -> None:
@@ -832,9 +981,11 @@ def test_anything_longer_is_left_to_the_hub_that_hears_all_of_it(
     room.fires, room.words, room.sounds = [1000], words, {800: "слово"}
     heard = called(room, hub, (400, 800), (450, 100), (400, 800), (450, 100))
     assert device.asking and device.alarms.due == {} and room.orders == []
-    assert room.commands == 2  # Once for each pause.
+    assert room.commands == 2  # Once for each pause,
     aloud(heard, (400, 100))
-    assert not device.asking and room.commands == 2
+    assert not device.asking
+    time.sleep(0.2)
+    assert room.commands == 2 + isinstance(words, OSError)  # and once more if that failed.
     hub.send("transcript", {"text": "тише"})
     while hub.read()[1] != {"start_stage": "tts", "end_stage": "tts"}:
         pass
@@ -863,9 +1014,16 @@ def test_a_word_that_is_only_placed_later_is_not_asked_about_again(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
     room.fires, room.words, room.sounds = [1000], "Какое слово?", {1000: "вега", 800: "слово"}
-    heard = called(room, hub, (300, 100), (400, 800), (400, 100), (200, 800), (450, 100))
+    quick = device.quick
+
+    def places(pcm: bytes, hint: str = "") -> tuple[str, float]:
+        words, last = quick(pcm, hint)
+        return words, last - 0.2 * (not room.commands)
+
+    device.quick = places
+    heard = called(room, hub, (300, 100), (400, 800), (450, 100))
     assert device.asking and room.commands == 1
-    aloud(heard, (300, 100))
+    aloud(heard, (400, 100))
     assert not device.asking and room.commands == 1
 
 
@@ -984,6 +1142,26 @@ def test_a_waiting_light_is_renewed_before_the_station_ends_it(
     assert room.ring[:5] == ["ready", "renew", "dark", "ready", "renew"]
 
 
+def test_at_night_a_dim_light_waits_but_none_goes_out_for_that(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "RENEW_S", 0.4)
+    monkeypatch.setattr(sat, "ALIVE_S", 0.05)
+    heard, _ = listening(room, hub)
+    heard(tone(100, 500))
+    room.shows("ready")
+    device.asking = True
+    device.light.put("on")
+    room.shows("on")
+    room.cyan = {"#002020"}
+    monkeypatch.setattr(sat.Satellite, "asleep", True)
+    room.shows("renew")
+    device.light.put("off")
+    room.shows("again")
+    room.shows("dark", "ready")
+    room.shows("renew")
+
+
 def test_a_waiting_light_that_was_lost_is_replaced_before_anybody_calls(
     room: Room, hub: Hub, monkeypatch: Any,
 ) -> None:
@@ -992,7 +1170,7 @@ def test_a_waiting_light_that_was_lost_is_replaced_before_anybody_calls(
     heard(tone(100, 500))
     room.shows("ready")
     room.lights = [SafetyError("synthetic")] * 2  # Its station is away for a moment.
-    monkeypatch.setattr(sat, "RETRY_S", 0.3)
+    monkeypatch.setattr(voice_player, "RETRY_S", 0.3)
     room.lamp.lost = True
     room.shows("dark", "none", "none")
     room.shows("ready")
@@ -1196,6 +1374,17 @@ def test_a_judge_of_her_name_needs_no_recognizer(
     assert sure or hub.quiet()
 
 
+@pytest.mark.parametrize("proof, noted", [(0.012, False), (0.013, True)])  # At each of four looks.
+def test_only_what_was_a_little_like_her_name_is_noted(
+    room: Room, device: sat.Satellite, hub: Hub, proof: float, noted: bool, capfd: Any,
+) -> None:
+    device.judge, room.fires, room.sounds = lambda pcm: proof, [1300], {500: "вега"}
+    heard, _ = listening(room, hub)
+    spoken(heard, (2300, 500))
+    assert device.refused == 1 and not device.proposed
+    assert ('"not confirmed", "count": 1' in capfd.readouterr().err) is noted
+
+
 @pytest.mark.parametrize("judged", [True, False])
 @pytest.mark.parametrize("name, level", [(0, 0), (400, 1000), (400, 10)])  # Softly, too.
 def test_in_silence_the_detector_hears_only_the_microphone(
@@ -1240,6 +1429,20 @@ def test_a_call_is_heard_only_once(
     assert given[2 - judged:][:2] == ([700, 800] if judged else [690, 790])
     assert all(len(pcm) // 32 <= at for pcm, at in zip(room.asked, (850, 1000, 1400), strict=False))
     assert hub.quiet()
+
+
+@pytest.mark.parametrize("proof", [0.0005, 0.002])
+def test_what_follows_a_sound_that_is_nothing_like_her_name_is_not_listened_to(
+    room: Room, device: sat.Satellite, hub: Hub, proof: float,
+) -> None:
+    words: list[bytes] = []  # What the small recognizer is asked about.
+    device.judge, device.quick = lambda pcm: proof, lambda pcm, hint="": words.append(pcm) or (
+        "", 0.0)
+    room.fires = [1300]
+    heard, _ = listening(room, hub)
+    spoken(heard, (1600, 500))
+    aloud(heard, (1200, 500))
+    assert bool(words) is (4 * proof > sat.HOPELESS) and not device.proposed
 
 
 def test_a_judge_must_be_sure_of_the_last_sound(monkeypatch: Any) -> None:
@@ -1292,6 +1495,57 @@ def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
     assert device.asking is answers
     assert answers or hub.quiet()  # Home Assistant hears nothing of it.
     assert capfd.readouterr().err.count("another station answers") == (not answers)
+
+
+def test_how_long_somebody_waited_for_the_first_sound_is_noted(
+    device: sat.Satellite, capfd: Any,
+) -> None:
+    device.fed, device.name, device.asking = sat.SECOND * 10, sat.SECOND * 7, True
+    device.words = sat.SECOND * 9, device.fed, "погода"  # The last word was a second ago.
+    device.enough()
+    for _ in range(2):  # The next sound is no answer to that.
+        device.told("playing")
+    (line,) = [json.loads(line) for line in capfd.readouterr().err.splitlines()
+               if '"answers"' in line]
+    assert 1000 <= line["after_ms"] < 1500
+
+
+@pytest.mark.parametrize("proof, loud, ago, answers", [
+    (0.2, -35, 0.2, True), (0.2, -25, 0.2, False), (0.02, -35, 0.2, False), (0.2, -35, 1.1, False)])
+def test_the_nearest_station_answers_even_if_only_a_farther_one_is_sure(
+    device: sat.Satellite, monkeypatch: Any, proof: float, loud: int, ago: float, answers: bool,
+) -> None:
+    device.recent += tone(2200, 1000)
+    device.fed = len(device.recent)
+    device.proposed.append(sat.SECOND * 2)
+    monkeypatch.setattr(sat, "ONCE_S", 2)
+    monkeypatch.setattr(sat.Satellite, "calls", {"hall": (time.monotonic() - ago, loud)})
+    device.seen.append(("", Future()))
+    device.seen[-1][1].set_result(proof)
+    device.answered()
+    assert device.known is answers  # In the last case the other one listens already.
+
+
+@pytest.mark.parametrize(("text", "ago", "wakes"), [
+    ("Меня зовут Вега.", 0.0, False), ("Меня зовут Вега.", 5.0, True),
+    ("Полвека назад.", 0.0, True)])
+def test_another_station_that_says_her_name_calls_nobody(
+    device: sat.Satellite, monkeypatch: Any, text: str, ago: float, wakes: bool,
+) -> None:
+    device.script = sat._words(text)
+    device.fall_silent()  # Just now: the name may have been the last word.
+    device.ceased -= ago
+    assert device.says_it is not wakes
+    other = SimpleNamespace(says_it=device.says_it)
+    monkeypatch.setitem(device.home, "hall", other)
+    device.script = {"вега"}  # What she says herself is not in her microphone.
+    device.recent += tone(2200, 1000)
+    device.fed = len(device.recent)
+    device.proposed.append(sat.SECOND * 2)
+    device.seen.append(("", Future()))
+    device.seen[-1][1].set_result(1.0)
+    device.answered()
+    assert device.known is wakes
 
 
 @pytest.mark.parametrize("sounds", ["", "an answer", "a ring"])
@@ -1493,6 +1747,85 @@ def test_an_order_to_the_home_is_confirmed_by_a_sound_and_a_whispered_one_by_not
     assert "торшер" not in capfd.readouterr().err
 
 
+def test_the_doorbell_rings_at_its_own_volume_without_a_hub(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    device.signs = {"door": CHIME}
+    for level in (7, 1, 10):  # Louder or softer than the station, over whatever sounds there.
+        hub.send("doorbell", {"level": level})
+        assert hub.read()[0] == "played"
+        assert room.played.pop() == CHIME
+        assert room.loud.pop() == (loudness.SCALE["station-mini3"][level * 2], True)
+    room.outcome = "off"
+    for wrong in (5, 0, 11, -1, True, "5"):  # The first is right, but the station does not play.
+        other = Hub(device.server_address[1])
+        other.send("doorbell", {"level": wrong})
+        assert other.stream.read() == b""  # Then the hub has to ring in another way.
+        other.close()
+    assert not room.played
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_the_doorbell_has_its_own_light_until_the_last_visitor_was_heard(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    lights = device.lights
+    assert isinstance(lights, Display)
+    device.signs, room.lasts = {"door": CHIME}, 0.3
+    lights.did.clear()
+    again = Hub(device.server_address[1])
+    for bell in hub, again:
+        bell.send("doorbell", {"level": 5})
+        assert bell.read()[0] == "played"
+        time.sleep(sat.DOOR_S / 2)
+        assert "door off" not in lights.did
+    assert soon(lambda: "door off" in lights.did)
+    assert lights.did[0] == "door on"  # Before the sound has begun.
+    assert [wish for wish in lights.did if "door" in wish] == ["door on", "door on", "door off"]
+    again.close()
+
+
+@pytest.mark.parametrize("model, golden", [("station-mini", True), ("station-mini3", False)])
+def test_the_doorbell_is_golden_on_a_mini_1_and_elsewhere_as_her_voice(
+    device: sat.Satellite, room: Room, hub: Hub, model: str, golden: bool,
+) -> None:
+    device.signs, device.model, room.lasts = {"door": CHIME}, model, 0.5
+    hub.send("doorbell", {"level": 5})
+    assert hub.read()[0] == "played"
+    assert soon(lambda: device.door is None)
+    assert ("on" in room.mouth) is not golden and len(room.glows) == 2 * golden
+    if golden:
+        gold, dark = room.glows
+        blue, green, red = gold[:3]
+        assert gold == bytes([blue, green, red]) * 6 and blue < green < red == 255 and dark == b""
+
+
+@pytest.mark.parametrize("ducks", [False, True])
+def test_music_pauses_for_the_doorbell_and_a_second_longer(
+    device: sat.Satellite, room: Room, hub: Hub, ducks: bool,
+) -> None:
+    device.signs, room.ducks, room.lasts = {"door": CHIME}, ducks, 0.5
+
+    def rings() -> None:
+        hub.send("doorbell", {"level": 5})
+        room.makes_way(*["softer"] * ducks, "pauses")
+
+    rings()
+    assert hub.read()[0] == "played"
+    ended = time.monotonic()
+    room.makes_way(*["as before"] * ducks, "goes on")
+    assert sat.DOOR_S - 0.1 < time.monotonic() - ended < sat.DOOR_S + 0.6
+    rings()
+    assert hub.read()[0] == "played"
+    again = Hub(device.server_address[1])  # A visitor who does not wait.
+    again.send("doorbell", {"level": 5})
+    assert again.read()[0] == "played"
+    time.sleep(sat.DOOR_S / 2)
+    assert not room.music  # Not after a second from the first ring.
+    room.makes_way(*["as before"] * ducks, "goes on")
+    again.close()
+
+
 def test_the_answer_plays_on_this_station_and_is_reported_played(
     device: sat.Satellite, room: Room, hub: Hub,
 ) -> None:
@@ -1571,6 +1904,121 @@ def test_the_ring_shows_her_voice_from_the_first_sound_to_the_last(
 
 
 @pytest.mark.parametrize("device", [Display], indirect=True)
+def test_a_mode_of_the_ring_is_on_until_somebody_ends_it(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    lights, sounds = device.lights, 0
+    assert isinstance(lights, Display) and device.modes is not None
+    device.signs = SIGNS
+    listening(room, hub)
+    for words, sound, lit in (
+            ("Включи лава-лампу.", "on", True), ("Сделай лава-лампу синей.", "on", True),
+            ("Хватит!", "off", False), ("Режим ночник.", "on", True),
+            ("Погаси колонку.", "off", False), ("Включи свечу на колонке.", "on", True)):
+        assert device.do(device.hub, words)
+        sounds += 1
+        room.speaks(sounds)
+        assert room.played[-1] == SIGNS[sound] and bool(lights.light) is lit, words
+    for words, blind in ("Погаси экран.", True), ("Включи часы на экране.", False):
+        assert device.do(device.hub, words)
+        sounds += 1
+        room.speaks(sounds)
+        assert lights.blind is blind and lights.light
+    # These are a lamp's, or another program's, whatever is on here.
+    for words in "Включи ночник", "Выключи ночник", "Включи свечи", "Включи свет в режиме свеча":
+        assert device.own(words) is None
+    assert device.do(device.hub, "Включи свечу на полчаса")  # One wish, and not two of them.
+    room.speaks(sounds + 1)
+    assert len(room.played[-1][1]) == len("Включаю на тридцать минут.") * 320
+    assert device.modes.ends is not None and device.modes.ends.interval == 1800
+    assert room.orders == [] and device.modes.on == "candle"
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_enough_ends_what_sounds_before_it_ends_a_mode(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    assert device.modes is not None
+    work = device.own("включи лава-лампу")
+    assert work is not None
+    work()
+    plays = SimpleNamespace(means=lambda order: True, wish=lambda said: None)
+    for music_of_ours, words, does in (
+            (plays, "хватит", device.obey), (None, "ну хватит", device.attune),
+            (None, "стоп", device.obey)):  # That is for what Alice plays.
+        device.music = music_of_ours  # type: ignore[assignment]
+        assert device.own(words).func == does, words  # type: ignore[union-attr]
+    assert device.do(device.hub, "Поставь таймер на одну секунду")
+    assert soon(lambda: device.alarms.ringing)
+    assert device.do(device.hub, "Хватит")
+    assert soon(lambda: not device.alarms.ringing) and device.modes.on
+    device.modes.end()
+    device.alarms.hushed = -math.inf
+    assert device.own("хватит").func == device.obey  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+def test_a_mode_that_cannot_be_shown_is_not_confirmed(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    def refuses(ms: int, frames: Any) -> None:
+        raise SafetyError("synthetic")
+
+    assert device.modes is not None
+    monkeypatch.setattr(device.modes, "shine", refuses)
+    work = device.own("включи свечу на колонке")
+    assert work is not None
+    work()
+    room.speaks(1)
+    assert len(room.played[-1][1]) == len("Не получилось.") * 320 and not device.modes.on
+    monkeypatch.undo()
+    work()
+    room.speaks(2)  # Without a sound for that she says it.
+    assert len(room.played[-1][1]) == len("Включаю.") * 320 and device.modes.on == "candle"
+
+
+def test_a_mini_1_has_modes_if_its_music_has_a_player_and_no_display(
+    device: sat.Satellite, room: Room, tmp_path: Path,
+) -> None:
+    assert device.modes is None and device.own("погаси экран") is None  # There are no lights.
+    state = tmp_path / "other"
+    state.mkdir()
+    controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(
+        id="kitchen", model="station-mini"))
+    for library in None, music.Library(None, None):
+        other = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
+                              "kitchen", b"client", room, room.detector, room.named,
+                              room.recognized, room.quick, voice, (CHIME[0], bytes(CHIME[1])),
+                              state, "http://hub/webhook", library=library)
+        other.server_close()
+        assert (other.modes is None) is (library is None)
+    assert other.modes is not None and other.music is not None
+    assert (other.modes.leds, other.modes.green) == (6, sat.modes.GREEN)
+    assert other.modes.shine == other.music.voice.shine
+    assert other.own("погаси экран") is None and other.own("включи лава-лампу") is not None
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
+@pytest.mark.parametrize("said, answer, lit", [
+    ("Включи режим свеча.", "Отсутствует лампа", True),
+    ("Зажги свечу.", "Лампа не отвечает", True), ("Включи свет.", "Лампа не отвечает", False),
+    ("Включи свечу.", "Выполнено", False)])
+def test_the_ring_is_the_candle_where_no_lamp_is(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, answer: str, lit: bool,
+) -> None:
+    device.signs = SIGNS
+    listening(room, hub)
+    hub.send("transcript", {"text": said})  # Not known here: it may be for a lamp.
+    hub.send("synthesize", {"text": answer, "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    assert hub.read()[0] == "played"
+    room.speaks(1)
+    assert device.modes is not None and bool(device.modes.on) is lit
+    assert (room.played[0] == SIGNS["on"]) is (lit or answer == "Выполнено")
+
+
+@pytest.mark.parametrize("device", [Display], indirect=True)
 def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
@@ -1611,7 +2059,7 @@ def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
 
 
 def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
-    monkeypatch: Any,
+    monkeypatch: Any, tmp_path: Path, capfd: Any,
 ) -> None:
     monkeypatch.setenv("ALICE_MCP_INVENTORY", "/PRIVATE/inventory.json")
     monkeypatch.setenv("ALICE_MCP_ALLOW_WRITES", "1")
@@ -1624,24 +2072,26 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat, "trained_judge", lambda model: str)
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
-    made, about = list[Any](), list[dict[str, str]]()
+    made, about, where, own = list[Any](), list[dict[str, str]](), list[Any](), list[Any]()
     monkeypatch.setattr(sat, "Satellite", lambda *args: (
-        made.append(args[-9:-1]) or about.append(args[-1]) or SimpleNamespace(
+        made.append(args[-13:-5]) or about.append(args[-5]) or where.append(args[-4:-2])
+        or own.append(args[-2:]) or SimpleNamespace(
             start=lambda: None, stop=lambda: None, join=lambda: None)))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
               "--ear", "/x", "--voice", "localhost=10201", "--state", "/x", "--scribe", "10710",
-              "--ring", "/x", "kitchen=10701", "study=10702"]
+              "--ring", "/x", "kitchen=10701=Кухня", "study=10702"]
     assert sat.main(common) == 0 and made == [(None, None, None, {}, *[None] * 4)] * 2
     assert sat.main(["--lights", "/x", "--judge", "/x", "--encyclopedia", "/y", "--signs", "/on",
                      "/off", *common]) == 0
     assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, *[None] * 4)
+    assert [room for room, _ in where[:2]] == ["кухня", ""] and where[0][1] is where[1][1]
     assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
     monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: None)
     sounds = ["--radio", "RU,RS", "--music", "/m", "--music", "/n"]
-    for wrong in (sounds, ["--radio", "Russia"]):
+    for wrong in (sounds, ["--shows", "/s"], ["--radio", "Russia"]):
         with pytest.raises(SystemExit):
             sat.main([*wrong, *common])
     there = {"av"}
@@ -1652,6 +2102,10 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     library = made[-1][-4]
     assert library is made[-2][-4] and library.stations.countries == ["RU", "RS"]
     assert library.files.folders == [Path("/m"), Path("/n")] and ran[0].is_set()
+    assert library.shows is None
+    assert sat.main(["--shows", "/s", *common]) == 0
+    library = made[-1][-4]
+    assert library.shows.folder == Path("/s") and library.stations is library.files is None
     monkeypatch.setattr(sat.claude, "Claude", lambda *given: given)
     monkeypatch.setattr(sat.router, "Router", lambda folder: SimpleNamespace(
         folder=folder, meant=lambda said: None))
@@ -1671,6 +2125,18 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     assert "ANTHROPIC_API_KEY" not in sat.os.environ and about[-1]["works"] in told
     assert "Клод" not in about[0]["works"] and "Клод" in about[-1]["works"]
     assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
+    assert own[0] == own[1] and own[0][0].path == Path("/x/notes.json") and own[0][1] is None
+    city = tmp_path / "city.json"
+    city.write_text('{"places": {"atm": [[10, 20, "", "", ""]]}}')
+    for wrong in ("", "20.25,10.5", "somewhere"):  # That is hundreds of kilometres from there.
+        monkeypatch.setenv("ALICE_HOME_POSITION", wrong)
+        with pytest.raises(SystemExit):
+            sat.main(["--places", str(city), *common])
+    assert "10.5" not in (told := capfd.readouterr().err) and "ALICE_HOME_POSITION=" in told
+    monkeypatch.setenv("ALICE_HOME_POSITION", "10,20")
+    assert sat.main(["--places", str(city), *common]) == 0
+    assert own[-1][1] is own[-2][1] and own[-1][1].places["atm"][0].way == 0
+    assert "ALICE_HOME_POSITION" not in sat.os.environ
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
@@ -1696,7 +2162,7 @@ def test_a_reminder_in_the_middle_of_a_phrase_leaves_the_ring_to_listening(
     room.shows()
 
 
-@pytest.mark.parametrize("ear", ["station", "recognizer"])
+@pytest.mark.parametrize("ear", ["station", "button", "recognizer"])
 def test_enough_needs_no_name_while_she_speaks(
     room: Room, device: sat.Satellite, hub: Hub, ear: str, capfd: Any,
 ) -> None:
@@ -1704,8 +2170,8 @@ def test_enough_needs_no_name_while_she_speaks(
     heard, _ = listening(room, hub)
     aloud(heard, (300, 500), (200, 10))
     assert room.looks == 0  # Nobody speaks: nothing in the room is listened to.
-    if ear == "station":
-        room.notes = ["hushed"]
+    if ear != "recognizer":
+        room.notes = ["hushed" if ear == "station" else "pressed"]
     hub.send("synthesize", {"text": "Осадков не ожидается", "voice": None})
     reply(hub, tone(40000, 8000, 22050))
     if ear == "recognizer":
@@ -1720,11 +2186,26 @@ def test_enough_needs_no_name_while_she_speaks(
     assert hub.read()[0] == "played"
     room.shows("ready", "on", "again", speaking=True)
     log = capfd.readouterr().err
-    assert log.count(f'"event": "hushed", "by": "{ear}"') == 1
+    by = "recognizer" if ear == "recognizer" else "station"
+    assert log.count(f'"event": "hushed", "by": "{by}"') == 1
     assert ("small recognizer failed" in log) == (ear == "recognizer")
+    # Because of the button stock Alice listens, too: that was not meant for her.
+    assert [order[1] for order in room.orders] == ["stop"] * (ear == "button")
     room.lasts = 0.0
     reply(hub, tone(400, 8000, 22050))  # The next answer is spoken.
     room.speaks(2)
+
+
+def test_the_stations_button_ends_a_ring(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    listening(room, hub)
+    room.notes = ["pressed"]
+    due(device)
+    room.speaks(1)
+    ended(device, room)
+    assert '"event": "stopped"' in capfd.readouterr().err
+    assert [order[1] for order in room.orders] == ["stop"]
 
 
 def test_her_own_words_do_not_end_her_speech(
@@ -1977,13 +2458,163 @@ def due(device: sat.Satellite) -> None:
 def replies(hub: Hub, text: str) -> None:
     """She listens without her name; the hub writes down what it hears, and nothing else."""
     kind, data, _ = hub.read()
-    while kind == "audio-chunk":  # The end of the last phrase.
+    while kind in {"audio-chunk", "played"}:  # The end of the last phrase, or of its answer.
         kind, data, _ = hub.read()
     assert (kind, data) == ("run-pipeline", {"start_stage": "asr", "end_stage": "asr"})
     assert hub.read()[0] == "audio-chunk"
     hub.send("voice-started", {"timestamp": 1})
     hub.send("voice-stopped", {"timestamp": 2})
     hub.send("transcript", {"text": text})
+
+
+@pytest.fixture
+def bedroom(device: sat.Satellite, room: Room, tmp_path: Path) -> Iterator[tuple[Any, Room]]:
+    """Another station, and what it plays; the first one is in the kitchen."""
+    there, state = Room(), tmp_path / "bedroom"
+    state.mkdir()
+    device.room, device.home["кухня"] = "кухня", device
+    other = sat.Satellite(("localhost", 0), device.controller, "kitchen", b"client",
+                          there, room.detector, room.named, room.recognized,  # type: ignore[arg-type]
+                          room.quick, voice, (CHIME[0], bytes(CHIME[1])), state,
+                          "http://hub/webhook", room="спальня", home=device.home)
+    other.asker = AtOnce()
+    other.start()
+    yield other, there
+    other.stop()
+    other.join()
+
+
+def test_what_she_is_to_remember_she_knows_in_every_room_and_tells_nobody_else(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], tmp_path: Path,
+    capfd: Any,
+) -> None:
+    other, there = bedroom
+    device.notes = other.notes = sat.notes.Notes(tmp_path / "notes.json", sat._log)
+    device.refers = other.refers = True
+    heard, _ = listening(room, hub)
+
+    def forgotten() -> None:
+        """By the hub, which need not hear of it."""
+        while hub.read()[1] != sat.NOTHING:
+            pass
+
+    with sounding(heard):
+        hub.send("transcript", {"text": "Запомни, что ключи от гаража в синей коробке."})
+        forgotten()
+        room.speaks(1)
+        assert device.script == {"запомнила"}
+        assert other.do(device.hub, "Где ключи от гаража?")
+        forgotten()
+        there.speaks(1)
+        assert other.script == {"ключи", "от", "гаража", "в", "синей", "коробке"}
+        assert device.known_here("Где ключи от машины?") is None  # Others may know that.
+        hub.send("transcript", {"text": "Забудь всё, что я просил запомнить."})
+        forgotten()
+        replies(hub, "Да.")
+        room.speaks(3)
+    assert device.script == {"всё", "забыла"} and device.notes.kept == []
+    asked = " ".join(map(str, [*room.music, *there.music, *room.orders]))  # Of Alice.
+    assert "ключ" not in f"{asked} {capfd.readouterr().err}"
+
+
+def test_words_for_another_room_are_said_there_and_confirmed_here(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    listening(room, hub)
+    other.signs = {sat.signs.ON: CHIME}
+    hub.send("transcript", {"text": "Передай в спальню, что чай готов."})
+    assert hub.read()[1] == sat.NOTHING  # The hub need not think about it.
+    there.speaks(2)
+    assert there.played[0] == CHIME and other.script == {
+        "сообщение", "с", "кухни", "чай", "готов"}
+    assert there.loud[1][0] == loudness.least("station-mini3", 0)
+    room.speaks(1)
+    assert device.script == {"передала"}
+    there.outcome = "off"
+    hub.send("error", {"code": "validation-error", "text": "synthetic"})
+    device.pass_on(sat.rooms.Message([], "чай готов"), device.hush)
+    room.speaks(2)
+    assert device.script == {"не", "получилось", "передать", "в", "спальню"}
+    monkeypatch.setattr(sat, "BRINGS_S", 0.3)
+    there.outcome = "applied"
+    other.free.clear()  # Somebody is talking to her there: then it waits, though not for ever.
+    began = time.monotonic()
+    assert other.bring("Чай готов.", False) == "" and time.monotonic() - began > 0.3
+
+
+def test_a_question_to_another_room_brings_its_answer_back(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room],
+) -> None:
+    other, there = bedroom
+    hub_there = Hub(other.server_address[1])
+    heard, _ = listening(room, hub_there)
+    with sounding(heard):
+        asks = threading.Thread(target=device.own("спроси в спальне кто будет чай"))
+        asks.start()
+        replies(hub_there, "я буду")
+        room.speaks(1)
+        assert device.script == {"из", "спальни", "ответили", "я", "буду"}
+        assert other.script == {"с", "кухни", "спрашивают", "кто", "будет", "чай"}
+        asks.join()
+    hub_there.close()
+
+
+def test_at_night_words_for_another_room_have_to_be_confirmed(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    answers: list[Any] = [("нет", b""), None, ("да передавай", b"")]
+    monkeypatch.setattr(sat.Satellite, "asleep", True)
+    monkeypatch.setattr(device, "ask", lambda text: answers.pop(0))
+    for said in range(1, 4):
+        device.pass_on(sat.rooms.Message(["спальня"], "чай готов"), device.hush)
+        room.speaks(said)
+        assert len(there.played) == (said == 3) and ("передаю" in device.script) == (said < 3)
+    answers += [("ужин готов", b""), ("да", b"")]  # What is missing is asked for, too.
+    device.pass_on(sat.rooms.Message(["спальня"], ""), device.hush)
+    assert "ужин" in other.script and answers == []
+
+
+def test_another_station_does_there_what_it_is_told_from_here(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
+) -> None:
+    other, there = bedroom
+    device.signs = {sat.signs.ON: CHIME}
+    for said, here in (("сделай тише в спальне", False), ("сделай громче на кухне", True)):
+        work = device.own(said)
+        assert work is not None
+        work()
+        room.obeys(("kitchen", "louder" if here else "quieter"))
+    room.speaks(1)  # Whoever tells another station something hears here that it was done.
+    work = device.own("поставь будильник в спальне на семь утра")
+    assert work is not None
+    work()
+    assert len(other.alarms.due) == 1 and not device.alarms.due
+    assert device.own("включи свет в спальне") is None  # The hub knows which one that is.
+
+
+def test_a_mode_of_another_room_is_asked_for_and_ended_from_here(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
+) -> None:
+    other, there = bedroom
+    device.signs, ring = SIGNS, list[tuple[Any, ...]]()
+    other.modes = sat.modes.Modes(lambda *light: ring.append(light), None, 6)
+    for at, (words, sound) in enumerate((
+            ("Включи лава-лампу в спальне", "on"), ("Сделай лава-лампу в спальне темнее", "on"),
+            ("Погаси колонку в спальне", "off"))):
+        work = device.own(words)
+        assert work is not None
+        work()
+        room.speaks(at + 1)  # It is confirmed here.
+        assert room.played[-1] == SIGNS[sound] and len(ring) == at + 1
+    assert ring[-1] == () and there.played == []
+    device.modes = sat.modes.Modes(lambda *light: ring.append(light), None, 6)
+    assert device.own("включи гирлянду") is None  # The home may have one.
+    work = device.own("включи гирлянду везде")
+    assert work is not None
+    work()
+    assert device.modes.on == other.modes.on == "string"
 
 
 def known_by(device: sat.Satellite, folder: Path) -> list[bytes]:
@@ -2117,6 +2748,33 @@ def test_a_reply_that_the_hub_does_not_notice_is_written_down_all_the_same(
         assert device.script == {"не", "расслышала", "как", "вас", "зовут"}
 
 
+@pytest.mark.parametrize("sounds, written", [
+    ([], ""),  # A recognizer has words for the noise of a room, too.
+    ([(100, 400), (200, 100)], "да"),
+    # Of a «нет» that is cut off here only the first sound is left, and that is taken for «да».
+    ([(600, 400), (700, 100)], "нет"),
+])
+def test_only_what_stands_out_of_the_room_is_a_reply_and_all_of_it(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+    sounds: list[tuple[int, int]], written: str,
+) -> None:
+    monkeypatch.setattr(sat, "REPLY", sat.SECOND)
+    heard, _ = listening(room, hub)
+    aloud(heard, (900, 100))
+    asks = threading.Thread(target=device.ask, args=("",))
+    asks.start()
+    device.recognized = lambda pcm: "нет" if tone(590, 400) in pcm else "да"
+    while not device.asking:
+        heard(tone(10, 100))
+        time.sleep(0.01)
+    aloud(heard, (800, 100), *sounds)
+    while device.asking:
+        aloud(heard, (100, 100))
+    assert device.text.result(2) == written
+    hub.send("error", {"text": "synthetic", "code": "stt-no-text-recognized"})
+    asks.join(5)
+
+
 @pytest.mark.parametrize("reply, then", [
     ("на пять минут", {"поставила", "таймер", "на", "пять", "минут"}), ("не надо", {"хорошо"}),
     ("синтетика", {"на", "сколько", "поставить", "таймер"})])
@@ -2131,6 +2789,71 @@ def test_a_reply_to_her_question_ends_the_phrase(
         room.speaks(2)
         assert device.script == then
         assert len(device.alarms.due) == (reply == "на пять минут")
+
+
+def test_a_game_is_played_to_its_end_without_her_name(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    device.games.decks["riddles"] = [["Без окон, без дверей.", "Его солят.", "огурец"],
+                                     ["Висит, молчит.", "К нему нужен ключ.", "замок"]]
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Загадай загадку."})
+        assert hub.read()[1] == sat.NOTHING  # The hub forgets it.
+        for reply in ("собака", "дай подумать", "это замок", "да", "хватит"):
+            replies(hub, reply)
+        room.speaks(5)
+        time.sleep(0.5)
+        assert device.replies is None and not device.asking and room.orders == []
+    assert said == ["Висит, молчит.", "Нет. Подсказка: К нему нужен ключ. Висит, молчит.",
+                    "Правильно! Загадать ещё?", "Без окон, без дверей.",
+                    "Хорошо, закончили. Отгадка: огурец."]
+    log = capfd.readouterr().err
+    assert "Traceback" not in log and not any(word in log for word in ("замок", "соба", "агад"))
+
+
+def test_a_player_has_time_and_a_game_ends_when_nobody_answers_twice(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "REPLY", sat.SECOND // 2)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Угадай моё число."})
+        assert hub.read()[1] == sat.NOTHING
+        for _ in range(2):
+            waited = 0
+            while (event := hub.read())[0] != "audio-stop":
+                waited += len(event[2])
+            assert waited >= 2 * sat.REPLY
+            hub.send("error", {"text": "nothing", "code": "stt-no-text-recognized"})
+        room.speaks(3)
+        assert device.script == {"никого", "не", "слышно", "закончим"}
+
+
+def test_an_order_for_the_home_ends_a_game_and_is_carried_out(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Сыграем в города?"})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, "Включи свет и сделай громче.")
+        passed_on(device, hub, "Включи свет", "Включила")
+        room.obeys(("kitchen", "louder"))
+        room.speaks(2)
+        assert device.replies is None and not device.prompted
+
+
+def test_another_joke_follows_a_joke(room: Room, device: sat.Satellite, hub: Hub) -> None:
+    listening(room, hub)
+    hub.send("transcript", {"text": "Ещё один."})
+    assert hub.quiet()  # Another what?
+    for sounds, phrase in enumerate(("Расскажи анекдот.", "Ещё один."), 1):
+        hub.send("transcript", {"text": phrase})
+        assert hub.read()[1] == sat.NOTHING
+        room.speaks(sounds)
 
 
 def test_without_a_speaker_model_the_hub_answers_these_phrases(
@@ -2363,6 +3086,70 @@ def test_two_requests_in_one_phrase_are_done_one_after_the_other(
     assert len(device.later.due) == (two == "включи осушитель на полчаса")
 
 
+def test_the_sound_of_a_quiet_answer_is_over_before_the_next_question(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    told: list[str | None] = []
+    asks = threading.Thread(target=lambda: told.extend(
+        [device.through(words, quiet=True) for words in ("какое сегодня число", "погода")]))
+    asks.start()
+    for answer in ("Сегодня среда", "Ясно"):
+        while (event := hub.read())[0] != "audio-stop":
+            assert event[1] != sat.NOTHING  # The hub would go on with the sound all the same,
+        hub.send("transcript", {"text": "synthetic"})
+        hub.send("synthesize", {"text": answer})
+        time.sleep(0.3)  # which begins only now.
+        reply(hub, tone(300, 8000, 22050))
+        assert hub.read()[0] == "played"
+    asks.join(5)
+    assert told == ["Сегодня среда", "Ясно"] and room.played == []
+
+
+def test_good_morning_tells_what_is_worth_knowing_then_and_offers_the_news(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    assert device.reminders.said("напомни через минуту позвонить маме")
+    with sounding(heard):
+        hub.send("transcript", {"text": "Доброе утро, Вега."})
+        passed_on(device, hub, "какое сегодня число", "Сегодня среда, 30 декабря")
+        passed_on(device, hub, "какая сегодня погода", "Сейчас 11 градусов тепла, ясно")
+        replies(hub, "Да, давай.")
+        assert device.script >= {"среда", "11", "маме", "новости"}
+        passed_on(device, hub, "какие новости", "Всё спокойно")
+        room.speaks(2)
+
+
+@pytest.mark.parametrize("said, on, reply", [
+    ("я ухожу", "Включён обогреватель в спальне", "Выключи."),
+    ("спокойной ночи", "Включена лампочка в кабинете", "нет, пусть горит"),
+    ("спокойной ночи", "Всё выключено", None), ("мы ушли", "Всё выключено", None),
+    ("спокойной ночи", "Обращение не распознано", None)])
+def test_whoever_goes_to_bed_or_out_is_told_what_is_still_on(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, on: str, reply: str | None,
+) -> None:
+    heard, _ = listening(room, hub)
+    in_the_morning = datetime.now() + timedelta(hours=8)
+    device.alarms.add(in_the_morning, "")
+    with sounding(heard):
+        hub.send("transcript", {"text": said})
+        before = "сном" if said == "спокойной ночи" else "уходом"
+        passed_on(device, hub, f"что выключить перед {before}", on)
+        if reply is None:
+            room.speaks(1)
+        else:
+            replies(hub, reply)
+        heard_of = device.script
+        if reply == "Выключи.":
+            passed_on(device, hub, "выключи все перед уходом", "Выключено")
+            room.speaks(2)
+    assert ("разбужу" in heard_of) is (before == "сном")
+    # At night nobody needs to hear that everything is off.
+    assert any(word.startswith(("включ", "выключен")) for word in heard_of) is (
+        before == "уходом" or reply is not None)
+
+
 def test_a_request_for_later_is_kept_here_only_if_the_hub_can_carry_it_out(
     room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
 ) -> None:
@@ -2463,6 +3250,8 @@ def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
 @pytest.mark.parametrize("words, text", [
     ("Да.", ""), ("Да, новость", "новость"), ("Так, ну а какая погода?", "какая погода?"),
     ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома"),
+    ("Мега, включи свет", "включи свет"), ("bega какая погода", "какая погода"),
+    ("Вегас, даюсь", "сдаюсь"), ("Не могла бы ты включить свет?", "включи свет"),
     # Home Assistant knows an amount of money only in digits.
     ("Сколько будет сто двадцать евро в динарах?", "сколько будет 120 евро в динарах")])
 def test_the_rest_of_her_name_is_no_part_of_a_request(
@@ -2475,6 +3264,83 @@ def test_the_rest_of_her_name_is_no_part_of_a_request(
     hub.send("voice-stopped", {"timestamp": 2})
     assert device.text.result(5) == text  # The hub regrets that it has understood nothing.
     assert room.orders == []
+
+
+def test_what_she_said_last_she_says_again(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    listening(room, hub)
+    hub.send("transcript", {"text": "повтори"})  # She has said nothing yet: that is the hub's.
+    hub.send("synthesize", {"text": "Облачно, плюс три.", "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    while hub.read()[0] != "played":
+        pass
+    for words in ("Повтори.", "что ты сказала", "Я не расслышал."):
+        hub.send("transcript", {"text": words})
+        while hub.read()[1] != sat.NOTHING:
+            pass
+        hub.send("error", {"code": "validation-error", "text": "synthetic"})
+    room.speaks(4)
+    assert said == ["Облачно, плюс три."] * 3
+    device.uttered = device.uttered[0], -math.inf  # Nobody means that any more.
+    assert device.known_here("повтори") is None
+    assert "Облачно" not in capfd.readouterr().err
+
+
+def test_what_goes_on_from_the_last_phrase_is_heard_as_a_whole_one(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    for words, heard in (("wega какая погода", "какая погода"),
+                         ("Какая погода?", "Какая погода?"),
+                         ("А завтра?", "какая погода завтра"),
+                         ("А в субботу?", "какая погода в субботу")):
+        command: sat.Future[str] = sat.Future()
+        command.set_result(words)
+        device.called = True
+        said = device.asks(command)
+        assert device.asks(command) == said == heard  # However often it is looked at.
+        device.do(device.hub, said)
+    device.previous = device.previous[0], -math.inf  # Nobody remembers that now.
+    assert device.asks(command) == "в субботу?"
+
+
+def test_what_is_near_and_what_comes_after_that(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, capfd: Any,
+) -> None:
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    city = tmp_path / "city.json"
+    city.write_text(json.dumps({"places": {"park": [
+        [0, 0.001, "Парк мира", "", ""], [0, 0.002, "Парк роз", "", ""]]}}))
+    device.places = sat.places.Places(city, (0.0, 0.0))
+    listening(room, hub)
+    device.called = True
+    for words in ("Где ближайший парк и когда он закрывается?", "А ещё?", "Ещё."):
+        command: sat.Future[str] = sat.Future()
+        command.set_result(words)
+        assert device.do(device.hub, device.asks(command))  # The hub never hears of it.
+        room.speaks(len(said) or 1)
+    assert said == ["Ближайший парк: Парк мира, примерно сто метров.",
+                    "Ещё: Парк роз, примерно двести метров.", "Больше ничего не нашла."]
+    assert device.own("Где ближайший парк в Москве?") is None
+    assert "арк" not in capfd.readouterr().err
+
+
+def test_everything_that_is_switched_off_is_also_our_own_music(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    done = list[str]()
+    owned: Any = SimpleNamespace(
+        items=[1], playing=True, closing=threading.Event(), means=lambda order: order == "stop",
+        wish=lambda said: None, obey=lambda order: (done.append(order), "")[1])
+    device.music = owned
+    listening(room, hub)
+    assert device.do(device.hub, "Выключи всё.")
+    passed_on(device, hub, "Выключи всё.", "Выключено")
+    assert done == ["stop"]
 
 
 def test_what_answers_her_question_keeps_its_yes(device: sat.Satellite) -> None:
@@ -2548,7 +3414,7 @@ def test_a_request_that_the_station_has_refused_is_asked_again(
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(2)
     assert room.music.count("сколько будет") == 2 and time.monotonic() - began < 5
-    assert len(room.played[1][1]) == len("Нет.") * 320
+    assert len(room.played[1][1]) == len(sat.NOBODY) * 320
 
 
 def test_at_the_end_of_a_game_alices_last_word_is_said_here(
@@ -2615,7 +3481,7 @@ def test_a_question_is_typed_on_a_mini_1_and_the_cloud_asked_only_for_what_that_
     room.written["Кто там?"] = "…"
     device.refer("Кто там?", "Нет.", device.hush)
     room.speaks(5)
-    assert len(room.played[4][1]) // 320 == len("Нет.") and room.orders[-1][2] == ""
+    assert len(room.played[4][1]) // 320 == len(sat.NOBODY) and room.orders[-1][2] == ""
     room.types = False  # Then the cloud is asked at once.
     device.refer("Как мычит корова?", "Нет.", device.hush)
     room.speaks(6)
@@ -2780,6 +3646,7 @@ def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
     aloud(heard, (400, 900), (400, 100))
     begun("почему темно", "почему темно и сыро")
     assert claude.hard == ["почему темно и сыро"]
+    room.cyan |= {"#002020"}
     device.night = (0, 23) if datetime.now().hour < 23 else (23, 9)
     aloud(heard, (400, 800), (400, 100))
     assert len(claude.begun) == 2
@@ -2787,7 +3654,7 @@ def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(
 
 @pytest.mark.parametrize("hour, night", [(22, False), (23, True), (3, True), (9, False)])
 def test_at_night_only_orders_are_worth_a_word(
-    room: Room, device: sat.Satellite, monkeypatch: Any, hour: int, night: bool,
+    room: Room, device: sat.Satellite, monkeypatch: Any, capfd: Any, hour: int, night: bool,
 ) -> None:
     class Clock(datetime):
         @classmethod
@@ -2795,6 +3662,7 @@ def test_at_night_only_orders_are_worth_a_word(
             return datetime(2026, 12, 28, hour, 30)
 
     monkeypatch.setattr(sat, "datetime", Clock)
+    room.cyan |= {"#002020"}
     device.night, device.refers = (23, 9), True
     room.answers = {"включи торшер": "Нет такого.", "вызови такси": "Куда едем?"}
     device.claude = claude = Claude(  # type: ignore[assignment]
@@ -2820,6 +3688,8 @@ def test_at_night_only_orders_are_worth_a_word(
     device.refer("какие у меня будильники", "Их нет.", device.hush)  # The home knew that kind.
     assert [order for _, order, _ in room.orders] == ["включи торшер", "какие у меня будильники"]
     assert device.further
+    told = capfd.readouterr().err
+    assert ('"keeps silent", "why": "night"' in told) == night and "темно" not in told
 
 
 def test_a_connection_to_claude_is_there_as_soon_as_she_is_called(
@@ -2872,7 +3742,7 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     monkeypatch.setattr(sat, "ALICE_S", 0.2)  # And if she never answers:
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(1)
-    assert len(room.played[0][1]) == len("Нет.") * 320
+    assert len(room.played[0][1]) == len(sat.NOBODY) * 320
 
 
 def test_a_pause_that_may_have_been_refused_is_ordered_once_more(
@@ -3033,7 +3903,7 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
 ) -> None:
     did: list[str] = []
     wishes = {"включи радио маяк": "Включаю Радио Маяк.", "включи радио через час": "нет",
-              "что играет": OSError("synthetic")}
+              "включи джаз на полчаса": "Включаю джаз.", "что играет": OSError("synthetic")}
 
     def does(name: str) -> Callable[[], str]:
         def work() -> str:
@@ -3072,6 +3942,8 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
     assert room.music == ["alice falls silent"]  # What she plays has not gone on.
     assert len(room.played.pop()[1]) == len("Включаю Радио Маяк.") * 320
     room.music.clear()
+    says("включи джаз на полчаса", "включи джаз на полчаса", "softer", "as before")  # One wish.
+    room.played.clear(), room.music.clear()
     says("пауза", "pause")
     says("выключи радио через час", "выключи радио через час")
     says("что играет", "что играет", "softer", "as before")
@@ -3349,13 +4221,32 @@ def test_microphone_failures_are_waited_out_and_logged_without_repeats(
         calls.append(time.monotonic())
         raise SafetyError("SSH unavailable or failed; inspect locally")
 
-    monkeypatch.setattr(sat, "RETRY_S", 0.2)
+    monkeypatch.setattr(voice_player, "RETRY_S", 0.2)
     monkeypatch.setattr(sat.ws, "preview", preview)
     hub.send("run-satellite")
     while len(calls) < 4:
         time.sleep(0.05)
     assert all(b - a >= 0.19 for a, b in zip(calls, calls[1:], strict=False))
     assert capfd.readouterr().err.count("SSH unavailable") == 1
+
+
+def test_a_station_that_was_away_for_a_moment_is_tried_again_soon_and_then_ever_later(
+    room: Room, hub: Hub, monkeypatch: Any,
+) -> None:
+    calls: list[float] = []
+
+    def preview(controller: Any, station_id: str, item: Any) -> dict[str, Any]:
+        calls.append(time.monotonic())
+        raise SafetyError("synthetic")
+
+    monkeypatch.setattr(voice_player, "SOON_S", 0.1)  # Of the 30 s that it is left alone at last.
+    monkeypatch.setattr(sat.ws, "preview", preview)
+    hub.send("run-satellite")
+    deadline = time.monotonic() + 5
+    while len(calls) < 5 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    waits = [b - a for a, b in zip(calls, calls[1:], strict=False)]
+    assert [round(math.log2(wait / 0.1)) for wait in waits] == [0, 1, 2, 3]
 
 
 def test_the_command_line_names_stations_and_ports(monkeypatch: Any, tmp_path: Path) -> None:
@@ -3423,3 +4314,752 @@ def test_the_small_recognizer_hears_quiet_speech_as_loud(monkeypatch: Any) -> No
                      "bpe_vocab": "model/lang/unigram_500.vocab"}]
     hears(tone(100, 50), "вега :4")
     assert hints == [None, None, None, "вега :4"]
+
+
+def test_a_fault_in_what_she_does_herself_leaves_the_phrase_to_the_hub(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    listening(room, hub)
+    monkeypatch.setattr(device.alarms, "said", lambda said: {}[said])
+    device.taken = False
+    device.free.clear()
+    hub.send("transcript", {"text": "сколько осталось до будильника"})
+    hub.send("synthesize", {"text": "Не знаю."})
+    reply(hub, tone(300, 8000, 22050))
+    room.speaks(1)
+
+
+def soon(done: Any, seconds: float = 5) -> bool:
+    late = time.monotonic() + seconds
+    while not done() and time.monotonic() < late:
+        time.sleep(0.01)
+    return bool(done())
+
+
+class Playing:
+    """Radio of our own that is on."""
+
+    playing, items = True, [1]
+
+    def __init__(self) -> None:
+        self.orders: list[str] = []
+
+    def means(self, order: str) -> bool:
+        return order in {"stop", "pause", "next", "previous", "resume"}
+
+    def obey(self, order: str) -> str:
+        self.orders.append(order)
+        return ""
+
+
+@pytest.mark.parametrize("words, sounds, orders", [
+    ("Дальше.", ((400, 800), (600, 100)), ["next"]),
+    ("стоп", ((400, 800), (600, 100)), ["stop"]),
+    ("Сделай погромче", ((900, 800), (600, 100)), [("kitchen", "louder")]),
+    ("дальше по улице", ((900, 800), (600, 100)), []),
+    ("громкость десять", ((900, 800), (600, 100)), []),  # Only what is quickly put right again.
+    ("Дальше.", ((2500, 800), (600, 100)), None),  # Somebody talks: that is not even asked about.
+    ("Дальше.", ((400, 800), (200, 100)), None)])
+def test_a_word_that_stands_alone_needs_no_name_while_her_music_plays(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, words: str,
+    sounds: tuple[tuple[int, int], ...], orders: list[Any] | None,
+) -> None:
+    monkeypatch.setattr(sat, "FIRST_S", 0)
+    turned: list[Any] = []
+    monkeypatch.setattr(device, "turn", lambda way: turned.append(("kitchen", way)))
+    device.music = playing = Playing()  # type: ignore[assignment]
+    room.words = words
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), *sounds)
+    assert soon(lambda: playing.orders + turned, 0.3) is bool(orders)
+    assert playing.orders + turned == (orders or []) and room.commands == (orders is not None)
+
+
+def test_a_word_without_a_name_counts_once(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "FIRST_S", 0)
+    device.music = playing = Playing()  # type: ignore[assignment]
+    room.fires, room.sounds, room.words = [], {}, "дальше"
+    heard, _ = listening(room, hub)
+    device.heeds("дальше", "station")  # Quasar has heard it, too, and was faster.
+    spoken(heard, (1500, 100), (400, 800), (600, 100))
+    time.sleep(0.2)
+    assert playing.orders == ["next"]
+    device.heeded = -math.inf
+    turned: list[str] = []
+    monkeypatch.setattr(device, "turn", turned.append)
+    device.heeds("громче", "station")  # And has done that already.
+    device.heeded = -math.inf
+    device.heeds("громче")
+    time.sleep(0.2)
+    assert not turned
+    device.heeded = -math.inf
+    device.over = device.fed  # She was called, and that was the order.
+    spoken(heard, (1500, 100), (400, 800), (100, 100))
+    device.over = device.fed
+    spoken(heard, (500, 100))
+    time.sleep(0.2)
+    assert playing.orders == ["next"]
+    playing.playing = False
+    commands = room.commands
+    spoken(heard, (1500, 100), (400, 800), (600, 100))
+    assert room.commands == commands
+
+
+@pytest.mark.parametrize("words", [
+    "выключи музыку в спальне", "выключи радио в комнате", "выключи все в доме",
+    "останови музыку в ванной", "выключи звук во время звонка"])
+def test_a_place_is_no_time_to_fall_asleep(device: sat.Satellite, words: str) -> None:
+    device.music = music.Music(  # type: ignore[assignment]
+        SimpleNamespace(), music.Library(None, None), print, print, print, print, device.closing)
+    device.music.items = [music.Item("Радио Маяк", ("http://radio.test/",))]
+    work = device.sounds(words)
+    assert work is None or work() != "Не поняла, когда выключить."
+
+
+def test_one_hiccup_of_the_recognizer_costs_no_request(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.sounds = [1000], {1000: "вега", 800: "свет"}
+    answers: list[Any] = [OSError("synthetic")]
+
+    def recognized(pcm: bytes) -> str:
+        if answers:
+            raise answers.pop()
+        return "включи свет"
+
+    device.recognized = recognized
+    text = device.text
+    called(room, hub, (300, 100), (700, 800), (1500, 100))
+    assert not device.asking and not answers
+    assert device.text.result(3) == "включи свет"
+    assert text is not device.text
+
+
+def test_she_thinks_no_longer_when_the_hub_has_gone(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    hub.send("voice-stopped", {"timestamp": 1})
+    assert soon(lambda: "on" in room.mind)
+    hub.close()
+    assert soon(lambda: device.unlit() >= 0, 5), "the light still thinks"
+    assert soon(lambda: "goes on" in room.music), "the music is still paused"
+
+
+def test_the_music_comes_back_although_the_hub_was_away_for_a_moment(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "LINK_S", 0.3)
+    monkeypatch.setattr(voice_player, "RETRY_S", 1)
+    did: list[str] = []
+
+    def order(controller: Any, station_id: str, relay: str, paused: float | None = None) -> None:
+        did.append("pauses" if paused is None else "goes on")
+        if did.count("goes on") == 1 and paused is not None:
+            raise SafetyError("synthetic")
+
+    monkeypatch.setattr(sat.station_commands, "music", order)
+    room.lasts = 0.5  # A sound without a length is not always noticed on a busy machine.
+    listening(room, hub)
+    reply(hub, tone(400, 8000, 22050))
+    assert soon(lambda: "goes on" in did)
+    assert soon(lambda: did.count("goes on") == 2, 5), did
+
+
+@pytest.mark.parametrize("lasts, cut", [(4, True), (0.5, False)])
+def test_the_doorbell_waits_for_a_few_words_but_not_for_the_end_of_a_tale(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, lasts: float, cut: bool,
+) -> None:
+    monkeypatch.setattr(sat, "WORDS_S", 1.2)
+    device.signs, room.lasts = {"door": CHIME}, lasts
+    listening(room, hub)
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    began = time.monotonic()
+    hub.send("doorbell", {"level": 5})
+    assert soon(lambda: len(room.played) > 1, 10)
+    assert time.monotonic() - began < 2.5 and room.silenced[0] is cut
+
+
+def test_the_doorbell_is_not_lost_when_the_tale_is_stopped(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.signs, room.lasts = {"door": CHIME}, 4
+    listening(room, hub)
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    bell = Hub(device.server_address[1])
+    bell.send("doorbell", {"level": 5})
+    time.sleep(0.5)
+    device.silence()  # «Стоп».
+    assert soon(lambda: any(rate == CHIME[0] for rate, _ in room.played), 6), "nobody rang"
+    bell.close()
+
+
+def test_a_far_alarm_does_not_end_the_connection(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    listening(room, hub)
+    at = datetime.now() + timedelta(days=6)
+    device.alarms.change(set(), {f"alarm {at.isoformat()} week": at.timestamp()})
+    hub.send("transcript", {"text": "сколько осталось до будильника"})
+    while hub.read()[1] != sat.NOTHING:
+        pass
+    room.speaks(1)
+
+
+def test_an_alarm_rings_when_the_station_is_back(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(alarms, "RING_S", 1.0)
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.1)
+    room.outcome = "off"
+    due(device)
+    assert soon(lambda: room.unheard > 3)
+    time.sleep(1.5)
+    room.outcome = "applied"
+    assert soon(lambda: room.played, 3), "it was thrown away unheard"
+
+
+@pytest.mark.parametrize("ends", ["not a word", "the voice broke"])
+def test_a_later_command_does_not_wait_for_the_next_phrase(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, ends: str,
+) -> None:
+    monkeypatch.setattr(sat, "THINK_S", 2)
+    monkeypatch.setattr(sat, "LOST_S", 0.5)
+    device.mind.seconds = 2
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    hub.send("voice-stopped", {"timestamp": 1})
+    hub.send("transcript", {"text": "включи свет"})
+    if ends != "not a word":
+        hub.send("synthesize", {"text": "Свет включен"})
+        hub.send("audio-start", {"rate": 22050, "width": 2, "channels": 1, "timestamp": 0})
+        hub.send("audio-chunk", {"rate": 22050, "width": 2, "channels": 1}, tone(500, 8000, 22050))
+    assert soon(lambda: device.unlit() >= sat.CALM_S, 8)
+    asked: list[str] = []
+    monkeypatch.setattr(device.later, "tell", lambda words: asked.append(words) or True)
+    now = time.time()
+    device.later.change(set(), {
+        f"{datetime.fromtimestamp(now).isoformat()} once выключи обогреватель": now})
+    assert soon(lambda: asked, 3), "the heater stays on"
+
+
+def test_a_farther_station_leaves_a_quick_word_to_the_nearest(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.sounds = [1000], {1000: "вега", 800: "громче"}
+    room.verdicts = [False] * 9
+    heard, _ = listening(room, hub)
+    device.judge = lambda pcm: 0.1  # Never sure.
+    sat.Satellite.calls["living room"] = time.monotonic() + 0.2, 99.0  # It has heard that better.
+    try:
+        spoken(heard, (900, 1000))
+        aloud(heard, (240, 1000), (600, 800), (800, 100))
+        time.sleep(0.5)
+        assert room.orders == []
+    finally:
+        del sat.Satellite.calls["living room"]
+
+
+def test_after_an_announcement_nobody_is_listened_to(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    hub.send("synthesize", {"text": "Хорошо, а у вас?"})
+    reply(hub, tone(400, 8000, 22050))
+    assert soon(lambda: device.prompted == "tts")
+    device.prompted = ""  # Somebody has answered, and that was that.
+    reply(hub, tone(400, 8000, 22050))  # «Стирка закончилась»: an announcement has no words here.
+    room.speaks(2)
+    assert not soon(lambda: device.prompted, 2), "the microphone opens by itself"
+
+
+def test_a_question_without_a_voice_leaves_no_light(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    def away(text: str) -> Iterator[tuple[int, bytes]]:
+        raise ConnectionRefusedError
+
+    device.synthesized = away
+    room.fires, room.sounds = [1000], {1000: "вега"}
+    heard, _ = listening(room, hub)
+    said(heard, (600, 100))
+    hub.send("voice-stopped", {"timestamp": 1})
+    hub.send("transcript", {"text": "поставь таймер"})
+    assert soon(lambda: "on" in room.mind)
+    assert soon(lambda: device.unlit() >= 0, 5), "the light still thinks"
+
+
+def test_a_timer_does_not_wait_for_the_end_of_a_tale(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    turn, play = threading.Lock(), room.play
+
+    def in_turn(*args: Any, **more: Any) -> Any:  # As voice_player.Voice.play does.
+        with turn:
+            return play(*args, **more)
+
+    monkeypatch.setattr(room, "play", in_turn)
+    monkeypatch.setattr(sat, "WORDS_S", 0.5)
+    room.lasts = 8
+    listening(room, hub)
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    began = time.monotonic()
+    due(device)
+    assert soon(lambda: len(room.played) > 1, 10)
+    assert time.monotonic() - began < 6
+
+
+def test_an_answer_during_the_ring_is_heard_to_its_end(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    turn, play = threading.Lock(), room.play
+
+    def in_turn(*args: Any, **more: Any) -> Any:
+        with turn:
+            return play(*args, **more)
+
+    monkeypatch.setattr(room, "play", in_turn)
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.2)
+    listening(room, hub)
+    due(device)
+    assert soon(lambda: room.played)
+    room.lasts = 2
+    reply(hub, tone(400, 8000, 22050))
+    while hub.read()[0] != "played":
+        pass
+    assert soon(lambda: any(rate == 22050 for rate, _ in room.played))
+    at = [rate for rate, _ in room.played].index(22050)
+    assert soon(lambda: len(room.silenced) > at) and not room.silenced[at]
+
+
+def test_music_that_was_told_to_end_does_not_come_back_later(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    did: list[str] = []
+
+    def order(controller: Any, alias: str, relay: str, paused: float | None = None) -> None:
+        did.append("pauses" if paused is None else "goes on")
+        if paused is not None and len(did) < 3:
+            raise OSError("synthetic")
+
+    monkeypatch.setattr(voice_player, "RETRY_S", 0.3)
+    monkeypatch.setattr(sat, "LINK_S", 60)
+    monkeypatch.setattr(sat.station_commands, "music", order)
+    here = threading.current_thread()  # Its own thread may still begin: that one is not to hold it.
+    monkeypatch.setattr(
+        device, "unlit", lambda: -1.0 if threading.current_thread() is here else sat.CALM_S)
+    device.hold(True)
+    device.hold(False)
+    assert did == ["pauses", "goes on"]
+    device.hold(True)
+    device.hold(False, ends=True)
+    time.sleep(0.8)
+    assert did == ["pauses", "goes on", "pauses"]
+
+
+@pytest.mark.parametrize("phrase", [
+    "поставь таймер на десять минут выключить суп", "таймер на двадцать минут убрать бельё",
+    "заведи таймер на час чтобы выключить духовку",
+])
+def test_what_a_timer_is_for_cancels_none(device: sat.Satellite, phrase: str) -> None:
+    work = device.own(phrase)
+    assert work is not None and str(work.args[1]).startswith("Поставила таймер"), work
+
+
+def test_the_second_of_two_requests_is_asked_of_claude_too(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    why = "расскажи почему небо голубое"
+    device.claude = claude = Claude({why: ["Свет."]})  # type: ignore[assignment]
+    device.refers, room.answers = True, {why: "Это Алиса."}
+    listening(room, hub)
+    hub.send("transcript", {"text": f"включи свет и {why}"})
+    passed_on(device, hub, "включи свет", "Включён свет")
+    passed_on(device, hub, why, UNKNOWN)
+    room.speaks(2)
+    assert claude.asked == [why] and room.orders == []
+
+
+@pytest.mark.parametrize("said", [
+    "пожалуйста вызови такси", "а позвони маме", "мне плохо позвони маме"])
+def test_an_order_for_alice_is_carried_out_at_night_too(
+    room: Room, device: sat.Satellite, said: str,
+) -> None:
+    hour = datetime.now().hour
+    room.cyan |= {"#002020"}
+    device.night, device.refers = (hour, (hour + 2) % 24), True
+    room.answers = {said: "Хорошо."}
+    device.claude = Claude({}, {said: [said]})  # type: ignore[assignment]
+    device.refer(said, UNKNOWN, device.hush, True)
+    assert [each[1] for each in room.orders] == [said]
+
+
+def test_a_fault_on_the_way_to_an_answer_is_no_silence(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    def broken(*_: Any) -> Any:
+        raise KeyError("synthetic")
+
+    device.claude = Claude({})  # type: ignore[assignment]
+    monkeypatch.setattr(device.claude, "answer", broken)
+    device.refer("кто выиграл гонку", UNKNOWN, device.hush, True)
+    room.speaks(1)
+    assert device.script == sat._words(UNKNOWN)
+
+
+@pytest.mark.parametrize("said, replying, sent", [
+    ("почему трава зеленая", False, 1),
+    ("почему трава зеленая", True, 0),  # Who answers her may say a name or a reminder.
+    ("сколько будет семью восемь", False, 0), ("доброе утро", False, 0),
+    ("передай в зал что все готово", False, 0)])
+def test_only_what_is_not_known_at_home_is_sent_away_in_advance(
+    device: sat.Satellite, said: str, replying: bool, sent: int,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    device.router = SimpleNamespace(meant=lambda _: ("facts", 0.95))  # type: ignore[assignment]
+    device.home["зал"] = device
+    heard: Future[str] = Future()
+    heard.set_result(said)
+    device.replying = replying
+    device.foresee(heard)
+    assert len(claude.begun) == sent
+
+
+@pytest.fixture
+def opened(room: Room, device: sat.Satellite, monkeypatch: Any) -> list[Source]:
+    """This station has radio of its own, and what was opened for that."""
+    sources = list[Source]()
+
+    def started(*arguments: str) -> Source:
+        sources.append(Source(*arguments))
+        return sources[-1]
+
+    monkeypatch.setattr(decoder, "started", started)
+    monkeypatch.setattr(music, "RESERVE_S", 0.05)
+    monkeypatch.setattr(alarms, "PAUSE_S", 0.1)
+    tunes(device)
+    return sources
+
+
+def tunes(device: sat.Satellite) -> None:
+    device.music = music.Music(
+        Player(), music.Library(SimpleNamespace(  # type: ignore[arg-type]
+            known=KNOWN, last="", chosen=lambda said: None), None), device.end_hers,
+        device.unplayed, device.sign, device.log, device.closing)
+    device.alarms.finds = device.wakes
+
+
+def pours(sources: list[Source], times: int, pieces: int = 100, level: int = 9000) -> None:
+    """So many sources were opened by now, and the last one gives so much of this sound."""
+    piece = tone(100, level, decoder.RATE)
+    assert soon(lambda: len(sources) == times), len(sources)
+    for _ in range(pieces):
+        sources[-1].sound.put(piece)
+
+
+@contextlib.contextmanager
+def broadcast(sources: list[Source]) -> Iterator[None]:
+    """The last of them sounds without an end."""
+    over, piece = threading.Event(), tone(100, 9000, decoder.RATE)
+
+    def feed() -> None:
+        while not over.wait(0.02):
+            for source in sources[-1:]:
+                source.sound.put(piece)
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
+
+
+def comes(device: sat.Satellite, plays: str) -> None:
+    """An alarm of this station is due, which is to play that."""
+    device.alarms.change(set(), {"alarm x": time.time(), f"sound alarm x\t{plays}\t…": math.inf})
+
+
+def test_an_alarm_with_radio_begins_softly_and_plays_until_somebody_says_stop(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source],
+) -> None:
+    listening(room, hub)
+    room.shows(bell=True)
+    device.music.play([music.Item("Радио DFM", ("x",))])  # type: ignore[union-attr]
+    pours(opened, 1)
+    comes(device, "радио маяк")
+    pours(opened, 2)
+    assert opened[0].killed and opened[1].arguments[0] == KNOWN[2].sources[0]
+    room.speaks(1)
+    room.shows("ready", "on", bell=True)
+    rate, pcm = room.played[0]
+    scale = loudness.SCALE["station-mini3"]
+    assert rate == decoder.RATE and room.loud == [(scale[14], True)]
+    assert soon(lambda: len(pcm) >= 100 * music.PIECE)
+    first, last = (max(array("h", bytes(pcm[at * music.PIECE:][:music.PIECE]))) for at in (0, 99))
+    for level, half in ((first, 2), (last, 2.99)):  # Level 1, and ten seconds later nearly 1.5.
+        assert 20 * math.log10(9000 / level) == pytest.approx(
+            65 - 35.6 - (half - 2) * (41.3 - 35.6) / 2, abs=0.05)
+    hub.send("transcript", {"text": "стоп"})
+    ended(device, room)
+    assert soon(lambda: opened[1].killed) and len(opened) == 2 and len(room.played) == 1
+    assert not device.music.items  # type: ignore[union-attr]
+    assert not device.rung  # One that comes every day is a new one tomorrow.
+
+
+@pytest.mark.parametrize("fails", [
+    "refused", "hangs", "ends", "stalls", "is silent", "cannot be opened", "is not known"])
+def test_an_alarm_whose_radio_fails_rings_at_once(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source], monkeypatch: Any,
+    fails: str,
+) -> None:
+    listening(room, hub)
+    if fails == "hangs":
+        monkeypatch.setattr(music, "BEGINS_S", 0.4)
+    if fails == "cannot be opened":
+        monkeypatch.setattr(decoder, "started", lambda *_: (_ for _ in ()).throw(OSError()))
+    if fails == "refused":  # At both of its addresses.
+        started = decoder.started
+        monkeypatch.setattr(decoder, "started", lambda *arguments: started(*arguments).ends())
+    comes(device, "радио моцарт" if fails == "is not known" else "радио маяк")
+    if fails in {"ends", "stalls"}:
+        pours(opened, 1, 12)
+    if fails == "ends":
+        opened[0].sound.put(b"")
+    if fails == "is silent":
+        pours(opened, 1, 80, 60)
+    assert soon(lambda: CHIME in room.played), room.played
+    heard, tried = fails in {"ends", "stalls", "is silent"}, len(opened)
+    assert tried == {"refused": 2, "is not known": 0, "cannot be opened": 0}.get(fails, 1), tried
+    assert room.played.index(CHIME) == heard
+    assert room.loud[heard] == (loudness.SCALE["station-mini3"][2], True)
+    assert soon(lambda: room.played.count(CHIME) > 2) and len(opened) == tried  # Not again.
+    device.alarms.hush("over")
+    ended(device, room)
+
+
+def test_what_an_alarm_plays_makes_way_for_her_voice_and_goes_on(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source],
+) -> None:
+    listening(room, hub)
+    with broadcast(opened):
+        device.known = True  # She is being spoken to: nobody would be understood over music.
+        comes(device, "радио маяк")
+        room.speaks(1)
+        assert room.played[0] == CHIME and not opened
+        device.known = False
+        room.speaks(2)
+        device.silence()  # Somebody has called her.
+        room.speaks(3)
+        assert device.tell("семь утра")
+        room.speaks(5)
+        assert [rate for rate, _ in room.played[1:]] == [
+            decoder.RATE, decoder.RATE, 16000, decoder.RATE]
+        due(device)  # A timer is loud, whatever else sounds.
+        room.speaks(6)
+        assert room.played[5] == CHIME and len(opened) == 3
+        assert room.loud[5] == (loudness.SCALE["station-mini3"][14], True)
+        device.alarms.hush("over")
+        ended(device, room)
+
+
+@pytest.mark.parametrize("level, rings", [(3000, True), (6000, False)])
+@pytest.mark.parametrize("ear", ["here", "of the station", "of the home"])
+def test_a_word_that_the_radio_itself_says_ends_no_alarm(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source], ear: str, level: int,
+    rings: bool,
+) -> None:
+    room.sounds = {1000: "стоп"}  # So a third of the samples sounds to the small recognizer.
+    heard, _ = listening(room, hub)
+    if ear == "of the station":
+        room.notes = ["hushed"]
+    comes(device, "радио маяк")
+    pours(opened, 1, 25 if ear == "here" else 14, level)
+    room.speaks(1)
+    if ear == "here":
+        time.sleep(1.1)
+        aloud(heard, (300, 1000), (300, 1))
+    if ear == "of the home":
+        spoken(heard, (600, 100))
+        time.sleep(0.5)
+        room.words = "стоп"
+    assert soon(lambda: not device.alarms.ringing, 2) != rings
+    device.alarms.hush("over")
+    ended(device, room)
+
+
+def test_after_a_song_the_alarm_plays_the_next_one(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source], monkeypatch: Any,
+) -> None:
+    songs = [music.Item(name, (f"/m/{name}",), True) for name in ("один", "два")]
+    monkeypatch.setattr(device, "chosen", lambda: (songs, 1))
+    listening(room, hub)
+    comes(device, "музыку")
+    for times, name in enumerate(("два", "один", "два"), 1):
+        pours(opened, times, 12)
+        assert opened[-1].arguments[0] == f"/m/{name}"
+        opened[-1].sound.put(b"")
+        room.speaks(times)
+    assert CHIME not in room.played
+    device.alarms.hush("over")
+    ended(device, room)
+
+
+def test_whoever_wants_other_music_while_it_rings_is_awake(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source],
+) -> None:
+    listening(room, hub)
+    comes(device, "радио маяк")
+    pours(opened, 1)
+    room.speaks(1)
+    hub.send("transcript", {"text": "включи радио европа плюс"})
+    assert soon(lambda: device.music and device.music.items)
+    assert soon(lambda: not device.alarms.ringing)  # Or both would sound.
+    device.music.pause()  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("said", [
+    "оставь радио", "оставь музыку", "оставь", "пусть играет", "не выключай радио",
+    "пусть радио играет дальше", "оставь ее пожалуйста", "поставь радио"])
+def test_what_has_woken_somebody_may_go_on_as_loud_as_it_was(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source], said: str,
+) -> None:
+    listening(room, hub)
+    if said != "поставь радио":  # The recognizer writes that, too.
+        assert device.known_here(said) is None  # Nothing rings.
+    comes(device, "радио маяк")
+    pours(opened, 1)
+    room.speaks(1)
+    for other in ("оставь свет", "не выключай телевизор", "оставь сообщение", "пусть горит свет",
+                  "оставь меня в покое", "пусть играет в саду", "оставь на потом"):
+        assert device.known_here(other) is None
+    hub.send("transcript", {"text": said})
+    assert soon(lambda: device.music and device.music.items)
+    assert not device.alarms.ringing and room.orders == [("kitchen", 1)]
+    pours(opened, 2)
+    assert device.music and soon(lambda: device.music and device.music.began is not None)
+    assert device.music.item.said == "Радио Маяк" and len(room.played) == 1
+    device.music.pause()
+
+
+def test_what_an_alarm_cannot_play_is_refused_with_what_it_can(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source],
+) -> None:
+    assert device.wakes("радио маяком", True) == ("радио маяк", "Радио Маяк")
+    assert device.wakes("джазом", False) == ("радио jazz", "Радио JAZZ")
+    assert device.wakes("моцарта", False) is None
+    listening(room, hub)
+    hub.send("transcript", {"text": "разбуди меня в семь под Моцарта"})
+    room.speaks(1)
+    assert device.uttered[0] == "Такого у меня нет. Могу разбудить под радио."
+    assert not device.alarms.due and not opened
+    hub.send("transcript", {"text": "разбуди меня в семь под радио маяк"})
+    room.speaks(2)
+    assert device.uttered[0].endswith("в семь утра под Радио Маяк.") and len(device.alarms.due) == 2
+
+
+def test_all_stations_play_the_same_and_one_answers(
+    room: Room, device: sat.Satellite, bedroom: tuple[Any, Room], opened: list[Source],
+) -> None:
+    def does(said: str) -> None:
+        work = device.own(said)
+        assert work is not None, said
+        work()
+
+    other, there = bedroom
+    tunes(other)
+    does("включи радио маяк на всех колонках")
+    assert device.uttered[0] == "Включаю Радио Маяк везде."
+    pours(opened, 1)
+    here: Any = device.music
+    assert soon(lambda: here.began and other.music.began) and len(opened) == 1
+    for times, said, name in ((2, "следующую станцию везде", "DFM"), (3, "назад везде", "Маяк")):
+        does(said)
+        assert device.uttered[0] == f"Радио {name} везде."
+        pours(opened, times)
+        assert soon(lambda: here.began and other.music.began)
+        assert opened[times - 2].killed and here.item == other.music.item
+    # Nobody has called «Вега» in the bedroom: there stock Alice has not paused.
+    room.obeys(*[("kitchen", "stop", "http://hub/webhook")] * 3)
+    does("сделай потише везде")
+    room.obeys(("kitchen", "quieter"), ("kitchen", "quieter"))
+    does("выключи радио везде через двадцать минут")
+    assert device.uttered[0] == "Хорошо, выключу через двадцать минут."
+    assert here.until and other.music.until
+    does("выключи музыку везде")
+    assert not (here.playing or other.music.playing) and room.orders == []
+    assert there.played == [] and other.uttered[0] == ""
+
+
+def test_stop_everywhere_ends_whatever_sounds(
+    room: Room, device: sat.Satellite, bedroom: tuple[Any, Room], opened: list[Source],
+) -> None:
+    other, there = bedroom
+    device.signs = {sat.signs.ON: CHIME}
+    comes(other, "")
+    there.speaks(1)
+    device.music.play([music.Item("Радио DFM", ("x",))])  # type: ignore[union-attr]
+    work = device.own("стоп везде")
+    assert work is not None
+    work()
+    assert not other.alarms.ringing and not device.music.playing  # type: ignore[union-attr]
+    room.speaks(1)  # That it was done.
+
+
+@pytest.mark.parametrize("said", [
+    "включи свет везде", "выключи все везде", "поставь таймер на пять минут везде", "везде",
+    "какая температура во всех комнатах", "закрой шторы во всем доме",
+    "включи радио везде через час", "выключи радио", "включи радио на кухне",
+    "во всех комнатах чисто", "погаси свет во всей квартире", "включи лампу на всех станциях",
+    "пропылесось везде", "включи кондиционер везде", "телевизор везде", "какая погода везде",
+    "скажи везде что ужин готов", "я везде искал ключи", "поставь будильник везде на семь",
+    "разбуди всех везде", "включи все везде", "у нас везде грязно"])
+def test_what_no_station_does_by_itself_is_not_done_by_all(
+    device: sat.Satellite, bedroom: tuple[Any, Room], opened: list[Source], said: str,
+) -> None:
+    tunes(bedroom[0])
+    assert device.everywhere(said) is None
+
+
+@pytest.mark.parametrize("said, reply, says", [
+    ("поставь таймер сна", "полчаса", "Хорошо, выключу через тридцать минут."),
+    ("поставь таймер сна", "не надо", "Хорошо."),
+    ("таймер сна везде", "двадцать", "Хорошо, выключу через двадцать минут.")])
+def test_a_sleep_timer_without_a_time_is_asked_about(
+    room: Room, device: sat.Satellite, hub: Hub, opened: list[Source], said: str, reply: str,
+    says: str,
+) -> None:
+    heard, _ = listening(room, hub)
+    device.music.items = [music.Item("Радио Маяк", ("a",))]  # type: ignore[union-attr]
+    with sounding(heard):
+        hub.send("transcript", {"text": said})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, reply)
+        assert soon(lambda: device.uttered[0] == says), device.uttered[0]
+    assert bool(device.music.until) == (says != "Хорошо.")  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("reply, seconds, others, wanted", [
+    ("полка", 0, {}, ["включи подкаст полка"]), ("не надо", 0, {}, []),
+    ("полка", 1800, {"others": []}, ["включи подкаст полка на тридцать минут везде"])])
+def test_a_podcast_without_a_name_is_asked_about(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: pytest.MonkeyPatch, reply: str,
+    seconds: int, others: dict[str, Any], wanted: list[str],
+) -> None:
+    done: list[str] = []
+    monkeypatch.setattr(device, "both", lambda said, two, hush: done.extend(two))
+    heard, _ = listening(room, hub)
+    asks = partial(lambda *_, **__: f"Есть Полка. {shows.WHICH_PODCAST}", None, seconds, **others)
+    threading.Thread(target=device.attune, args=(asks, threading.Event()), daemon=True).start()
+    with sounding(heard):
+        replies(hub, reply)
+        assert soon(lambda: done == wanted and (wanted or device.uttered[0] == "Хорошо."))

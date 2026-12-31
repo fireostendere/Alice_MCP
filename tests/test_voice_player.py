@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -29,7 +30,8 @@ SOURCE = Path(voice_player.__file__).parent / "native/voice_player.c"
 SCALE = voice_player.loudness.SCALE["station-mini3"]
 SOCKET = f"alice-lights-player-{os.getpid()}"  # Several of these tests may run at once.
 # A card with about 0.1 s of memory that begins to sound, in real time, only when this is full,
-# as a Mini 1's does: what it was told and what it sounded.
+# as a Mini 1's does: what it was told and what it sounded. Once it may be late in the middle of a
+# write, or never answer.
 CARD = r'''
 #define _GNU_SOURCE
 #include <errno.h>
@@ -88,6 +90,9 @@ long snd_pcm_avail_update(void *pcm) {
 }
 long snd_pcm_writei(void *pcm, const void *data, unsigned long frames) {
     (void)pcm;
+    if (!access(getenv("CARD_HANGS"), F_OK)) for (;;) pause();
+    if (!unlink(getenv("CARD_LATE"))) { written = 0; began = 1e-9; return -EPIPE; }
+    for (double until = now() + atof(getenv("CARD_SLOW")); now() < until;) {}
     fwrite(data, 4, frames, sound); fflush(sound);
     written += frames;
     if (began <= 0 && written >= MEMORY) began = now();
@@ -151,6 +156,8 @@ class Card:
         self.library, self.log = folder / "libasound.so", folder / "maind.log"
         self.log.write_text("spotted стоп, long ago\n")
         self.environment = {**os.environ, "CARD_BUSY": str(folder / "busy"),
+                            "CARD_HANGS": str(folder / "hangs"),
+                            "CARD_LATE": str(folder / "late"), "CARD_SLOW": "0",
                             "CARD_NOTES": str(folder / "notes"),
                             "CARD_SOUND": str(folder / "sound"),
                             "CARD_RING": str(folder / "ring"),
@@ -209,6 +216,14 @@ class Player:
     def sound(self, pcm: bytes) -> None:
         for at in range(0, len(pcm), 2048):
             self.hears("A", len(pcm[at:at + 2048]), pcm[at:at + 2048])
+
+    def floods(self) -> None:
+        """More than may wait there: the host's clock is ahead, or the link was away."""
+        with contextlib.suppress(BrokenPipeError):
+            self.sound(tone(14, 48000))
+        while (said := self.says()) != "failed input 0":
+            assert said in {"playing", "loud 27"}
+        assert self.process.wait(timeout=5) == 2
 
     def passes_on(self, text: str) -> None:
         """Exactly this from the station's log comes next, in one piece or more."""
@@ -329,7 +344,7 @@ def test_on_a_mini_1_she_and_the_others_have_a_volume_each(card: Card) -> None:
         assert [player.says() for _ in range(2 + len(says))] == [*says, "playing", "done"]
         # She is as loud as softvol would make her, whatever the others are meanwhile.
         assert max(card.sound()) == pytest.approx(8000 * 10 ** ((level - 32) * 1.875 / 20), rel=.02)
-        assert volume.read_text() == ("13  " if turn else "24  ")
+        assert volume.read_text() == ("12  " if turn else "24  ")
     player.hears("D", 0)
     player.hears("K")
     time.sleep(0.1)
@@ -498,6 +513,25 @@ def test_quasars_own_quick_words_are_told_and_a_stop_ends_the_sound(
     assert [player.says() for _ in range(4)] == ["louder", "quieter", "hushed", "cut"]
 
 
+def test_the_stations_button_ends_the_sound_unless_the_host_sees_that_itself(
+    card: Card, player: Player,
+) -> None:
+    pressed = "x y Button click: activate\n"
+    for music in 0, 1:
+        player.hears("W", music)
+        player.hears("B", 48000)
+        player.sound(tone(3, 48000))
+        assert player.says() == "playing"
+        with card.log.open("a") as log:
+            log.write(pressed)
+        if music:
+            player.passes_on(pressed)
+            player.hears("F")
+        else:
+            assert player.says() == "pressed"
+        assert player.says() == "cut"
+
+
 def test_its_log_may_begin_anew_while_she_speaks(card: Card, player: Player) -> None:
     player.hears("B", 22050)
     player.sound(tone(5))
@@ -638,14 +672,264 @@ def test_that_ring_makes_way_for_a_voice_and_for_a_new_volume(card: Card, mini: 
     assert len(news()) > 5
 
 
-def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
-    voice: voice_player.Voice, card: Card, monkeypatch: Any,
+def test_a_palm_that_turns_a_mini_1_down_ends_a_ring_and_no_answer(
+    card: Card, mini: Player,
 ) -> None:
+    volume = card.folder / "volume"
+    for instead, ends in (20, False), (0xffff, True), (None, False):
+        volume.write_text("20  ")
+        mini.hears("B", 48000)
+        if instead is not None:
+            mini.hears("V", instead << 16 | 27)
+        mini.sound(tone(1, 48000))
+        while (said := mini.says()) != "playing":
+            assert said in {"loud 27", "level 9", "level 20"}
+        volume.write_text("18  ")  # One step less is no palm.
+        time.sleep(0.1)
+        volume.write_text("9   ")
+        if ends:
+            assert mini.says() == "hushed"
+        else:
+            mini.hears("F")
+        while (said := mini.says()) != "cut":
+            assert said == "level 9"
+
+
+def test_that_ring_never_stays_lit(card: Card, mini: Player) -> None:
+    volume = card.folder / "volume"
+    for turn, happens in enumerate(("next", "next", "stands still", "turned down", "new volume")):
+        before = len(shown(card))
+        mini.hears("B", 48000)
+        mini.sound(tone(1.2 if happens == "stands still" else 6, 48000, 16000))
+        while mini.says() != "playing":  # Else a level.
+            pass
+        time.sleep(0.5)
+        assert max(shown(card)[before]) == 32, turn  # Each time it rises from the dark.
+        if happens == "stands still":  # The network or the station does.
+            time.sleep(1.5)
+        elif happens == "turned down":  # By the other player, just before that is told here.
+            volume.write_text("9   ")
+            time.sleep(0.05)
+            mini.hears("L", 0)
+            time.sleep(0.2)
+            assert not any(shown(card)[-1])
+            time.sleep(1.9)  # So long the ring is Quasar's.
+            mini.hears("L", 1)
+        elif happens == "new volume":
+            volume.write_text("18  ")
+            time.sleep(0.1)
+        assert happens != "stands still" or not any(shown(card)[-1])
+        mini.hears("F")
+        while mini.says() != "cut":
+            pass
+        time.sleep(0.05)
+        assert not any(shown(card)[-1]), happens
+
+
+STILL = bytes([32, 64, 192] * 6)
+
+
+def news(card: Card, seconds: float) -> list[bytes]:
+    """What that ring gets from now on."""
+    before = len(shown(card))
+    time.sleep(seconds)
+    return shown(card)[before:]
+
+
+def rises(frames: list[bytes], top: bytes = STILL) -> bool:
+    """It comes out of the dark, and nothing on the way is a jump."""
+    red = [frame[2] for frame in frames]
+    return red[0] < 20 and red == sorted(red) and len(set(red)) > 6 and frames[-1] == top
+
+
+def test_a_mode_is_on_that_ring_while_no_music_is(card: Card, mini: Player) -> None:
+    mini.hears("M", 1000 << 16 | 18, STILL)
+    assert rises(news(card, 1.7))
+    mini.hears("B", 48000)
+    assert set(news(card, 0.3)) == {STILL}  # Not before it is heard.
+    before = len(shown(card))
+    mini.sound(tone(0.6, 48000, 16000))
+    mini.hears("E")
+    assert [mini.says(), mini.says()] == ["playing", "done"]
+    time.sleep(1.7)
+    frames = [frame for frame in shown(card)[before:] if frame != STILL]
+    music = [frame for frame in frames if not frame[1]]
+    assert max(map(max, music)) > 100 and max(music[0]) == 32
+    assert rises([*frames[frames.index(bytes(18)):], STILL])
+    mini.hears("L", 0)  # Somebody speaks.
+    time.sleep(0.1)
+    assert shown(card)[-1] == bytes(18) and not news(card, 0.3)
+    mini.hears("L", 1)
+    assert rises(news(card, 1.7))
+    (card.folder / "volume").write_text("22  ")
+    time.sleep(0.1)
+    assert not news(card, 1.5)
+    assert rises(news(card, 2.3))
+    mini.hears("M")
+    fall = news(card, 1.7)
+    assert rises([*reversed(fall), STILL]) and fall[-1] == bytes(18)
+    assert not news(card, 0.3)
+
+
+def test_each_frame_of_a_mode_goes_over_into_the_next(card: Card, mini: Player) -> None:
+    frames = bytes([0, 0, 16] * 6 + [0, 0, 208] * 6)
+    mini.hears("M", 400 << 16 | len(frames), frames)
+    time.sleep(1.4)
+    seen = {frame[2] for frame in news(card, 1.6)}
+    assert min(seen) < 0x30 and max(seen) > 0xb0 and len(seen) > 8
+
+
+def test_a_mode_is_not_drawn_before_all_of_it_has_come(card: Card, mini: Player) -> None:
+    frames = bytes([192, 64, 32] * 6) * 40 + STILL * 40  # The network brings it in two pieces.
+    mini.hears("M", 60_000 << 16 | len(frames), frames[:1000])
+    assert not news(card, 0.3)
+    assert mini.process.stdin is not None
+    mini.process.stdin.write(frames[1000:])
+    mini.process.stdin.flush()
+    assert news(card, 0.3)
+
+
+@pytest.mark.parametrize("how", ["asked", "left", "nonsense", "cut"])
+def test_a_mode_never_outlives_that_program(card: Card, mini: Player, how: str) -> None:
+    mini.hears("M", 1000 << 16 | 18, STILL)
+    time.sleep(1.5)
+    if how == "cut":  # Before that has sounded: it goes on as if nothing had been.
+        mini.hears("B", 48000)
+        mini.hears("F")
+        assert mini.says() == "cut" and set(news(card, 0.3)) == {STILL}
+    if how == "asked":
+        mini.process.terminate()
+    elif how == "nonsense":
+        mini.hears("M", 1000 << 16 | 17)
+    else:
+        assert mini.process.stdin is not None
+        mini.process.stdin.close()
+    mini.process.wait(timeout=2)
+    assert shown(card)[-1] == bytes(18)
+
+
+def test_more_sound_than_may_wait_leaves_the_station_as_it_was(card: Card, mini: Player) -> None:
+    mini.hears("D", 1)
+    mini.hears("B", 48000)
+    mini.sound(tone(1, 48000, 16000))
+    assert mini.says() == "playing"
+    time.sleep(0.3)
+    mini.floods()
+    assert not any(shown(card)[-1]) and card.notes()[-1] == "volume=20"
+    assert card.notes()[-2] == "closed"
+
+
+def test_the_others_get_softer_on_a_mini_1_without_a_click(card: Card, mini: Player) -> None:
+    def steps() -> int:
+        heard = card.sound()
+        return max(abs(a - b) for a, b in zip(heard, heard[1:], strict=False))
+
+    volume = card.folder / "volume"
+    volume.write_text("32  ")
+    mini.hears("B", 48000)
+    mini.sound(tone(3, 48000, 16000))
+    assert [mini.says(), mini.says()] == ["level 32", "playing"]
+    time.sleep(0.5)
+    calm = steps()
+    for value in "21  ", "32  ", "21  ", "32  ":  # The other player does that.
+        volume.write_text(value)
+        time.sleep(0.31)
+    assert steps() < 1.5 * calm
+
+
+def test_a_level_that_somebody_sets_while_the_others_are_soft_stays(
+    card: Card, mini: Player,
+) -> None:
+    volume = card.folder / "volume"
+    levels = voice_player.loudness.SCALE[voice_player.loudness.MINI1][::2]
+    for level in levels:
+        for wanted in levels:
+            volume.write_text(f"{level:<4}")
+            mini.hears("D", 1)
+            time.sleep(0.03)
+            softer = int(volume.read_text())
+            assert softer == level or softer not in levels, (level, softer)
+            volume.write_text(f"{wanted:<4}")
+            mini.hears("D", 0)
+            time.sleep(0.03)
+            assert int(volume.read_text()) == wanted, (level, wanted)
+
+
+@pytest.fixture
+def beside(voice: voice_player.Voice, card: Card, monkeypatch: Any) -> Iterator[
+        voice_player.Background]:
+    """The player of a Mini 1's music."""
     (card.folder / "volume").write_text("20  ")
     (card.folder / "ring").touch()
     monkeypatch.setenv("LD_PRELOAD", str(card.library))
     monkeypatch.setattr(voice_player, "OWN", {"station-mini3": (str(card.library), "own")})
-    music = voice_player.Background(voice.controller, "desk", voice.player, bytes([0, 9, 255] * 6))
+    music = voice_player.Background(
+        voice.controller, "desk", voice.player, lambda: bytes([0, 9, 255] * 6))
+    yield music
+    music.close()
+
+
+def test_a_mode_waits_for_no_music_and_comes_back_with_a_new_player(
+    beside: voice_player.Background, card: Card,
+) -> None:
+    for turn in range(2):
+        if turn:
+            assert beside.process is not None
+            beside.process.kill()
+            beside.process.wait()
+            beside.keep()  # As music.py does now and then.
+        else:
+            beside.shine(1000, [STILL, STILL])
+        assert news(card, 1.7)[-1] == STILL
+    beside.soften(0, True)
+    time.sleep(0.1)
+    assert shown(card)[-1] == bytes(18)
+    beside.soften(0, False)
+    assert news(card, 1.7)[-1] == STILL
+    beside.shine()
+    assert news(card, 1.7)[-1] == bytes(18)
+    beside.close()
+    beside.keep()
+    assert not news(card, 0.3)  # It is forgotten.
+
+
+def test_nobody_is_told_that_a_mode_is_on_if_it_is_not(
+    beside: voice_player.Background, voice: voice_player.Voice, card: Card,
+) -> None:
+    allow(voice, allowed_actions=["speech.say"])
+    with pytest.raises(SafetyError):
+        beside.shine(1000, [STILL])
+    allow(voice, allowed_actions="all")
+    beside.player += b" of another version"
+    with pytest.raises(SafetyError):
+        beside.shine(1000, [STILL])
+    assert not beside.mode[1] and shown(card) == []
+
+
+def test_the_doorbell_lights_that_ring_as_loud_as_it_sounds(
+    beside: voice_player.Background, voice: voice_player.Voice, card: Card,
+) -> None:
+    for gold in bytes([10, 100, 200] * 6), b"":
+        voice.keep()
+        before = len(shown(card))
+        voice.glow(gold)
+        assert voice.play(48000, pieces(tone(0.5, 48000, 16000)), threading.Event(),
+                          lambda note: None, ring=True)["playback_completed"]
+        frames = shown(card)[before:]
+        assert any(frame[2] > 90 and frame[0] < frame[1] < frame[2] for frame in frames) is (
+            gold != b"")
+        assert not frames or frames[-1] == bytes(18)
+    before = len(shown(card))
+    allow(voice, allowed_actions=["speech.say"])
+    voice.glow(STILL)  # The owner allows no light: then it rings in the dark.
+    voice.play(48000, pieces(tone(0.3, 48000, 16000)), threading.Event(), lambda note: None)
+    assert len(shown(card)) == before
+
+
+def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
+    beside: voice_player.Background, card: Card,
+) -> None:
+    music = beside
     hush, sounds = threading.Event(), threading.Event()
     playing = threading.Thread(target=music.play, args=(
         48000, pieces(tone(20, 48000)), hush, lambda note: sounds.set()))
@@ -661,7 +945,18 @@ def test_the_music_of_a_mini_1_lights_its_ring_unless_somebody_speaks(
         hush.set()
         music.cut(hush)
         playing.join(5)
-        music.close()
+
+
+def test_that_light_is_another_one_as_soon_as_the_player_is_told_anything(
+    beside: voice_player.Background, card: Card,
+) -> None:
+    beside.keep()
+    beside.ring = lambda: bytes([0, 2, 32] * 6)  # It is night now.
+    beside.soften(0, False)  # Somebody has called her.
+    before = len(shown(card))
+    beside.play(48000, pieces(tone(0.5, 48000)), threading.Event(), lambda note: None)
+    lit = shown(card)[before:]
+    assert 0 < max(map(max, lit)) <= 32 and lit[-1] == bytes(18)
 
 
 def test_whatever_ends_the_program_it_closes_the_card_itself(card: Card) -> None:
@@ -698,6 +993,69 @@ def test_the_sound_ends_with_the_host_and_nonsense_ends_the_program(card: Card) 
     player.hears("B", 48000)
     with pytest.raises(BrokenPipeError):  # More than a host may send ahead.
         player.sound(tone(30, 48000))
+
+
+def test_more_sound_than_may_wait_gives_the_volume_back(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    player.hears("B", 48000)
+    player.hears("V", 32 << 16 | 27)
+    player.floods()
+    assert (card.notes()[-2:], volume.read_text()) == (["closed", "volume=32"], "32  ")
+
+
+def test_a_driver_that_never_answers_does_not_keep_her_volume(
+    card: Card, mixer: tuple[Path, Player],
+) -> None:
+    volume, player = mixer
+    player.hears("B", 48000)
+    player.hears("V", 0xffff << 16 | 60)
+    player.sound(tone(4, 48000))
+    assert [player.says(), player.says()] == ["loud 60", "playing"]
+    (card.folder / "hangs").touch()
+    time.sleep(0.1)
+    player.process.send_signal(signal.SIGALRM)  # As the kernel does after 30 s.
+    assert player.process.wait(timeout=5) == 14 and volume.read_text() == "32  "
+
+
+def test_a_gap_that_shows_only_in_the_write_is_no_end(card: Card, player: Player) -> None:
+    player.hears("B", 48000)
+    player.sound(tone(2, 48000))
+    player.hears("E")
+    assert player.says() == "playing"
+    time.sleep(0.2)
+    (card.folder / "late").touch()
+    assert player.says() == "done" and "late" in card.notes()
+
+
+def test_a_slow_card_does_not_keep_it_from_what_it_is_told(card: Card) -> None:
+    card.environment["CARD_SLOW"] = "60e-6"  # Longer than a sample lasts: there is always room.
+    player = Player(card)
+    player.hears("B", 48000)
+    threading.Thread(target=lambda: (player.sound(tone(4, 48000)), player.hears("F"))).start()
+    began = time.monotonic()
+    assert [player.says(), player.says()] == ["playing", "cut"]
+    assert time.monotonic() - began < 1
+    player.process.kill()
+    player.process.wait()
+
+
+def test_a_host_that_reads_no_more_stops_neither_the_sound_nor_its_end(
+    card: Card, player: Player,
+) -> None:
+    player.hears("W", 1)
+    player.hears("B", 48000)
+    player.sound(tone(6, 48000))
+    assert player.says() == "playing"
+    with card.log.open("a") as log:
+        log.write(("x" * 99 + "\n") * 2400)  # More than a pipe holds.
+    time.sleep(0.5)
+    before = len(card.sound())
+    time.sleep(0.5)
+    assert len(card.sound()) - before > 10000
+    player.process.terminate()
+    assert player.process.wait(timeout=2) == 0 and card.notes()[-1] == "closed"
 
 
 @pytest.fixture
@@ -780,7 +1138,7 @@ def allow(voice: voice_player.Voice, **policy: Any) -> None:
 def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
     voice: voice_player.Voice, card: Card, monkeypatch: Any,
 ) -> None:
-    volume = card.folder / "volume"
+    volume, within = card.folder / "volume", list[int | None]()
     volume.write_text(str(SCALE[6]))
     monkeypatch.setenv("LD_PRELOAD", str(card.library))
 
@@ -789,6 +1147,7 @@ def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
             assert (model, value) == ("station-mini3", SCALE[6])
             return SCALE[half]
 
+        within.append(voice.within(loud))
         result = voice.play(22050, [tone(0.3)], threading.Event(), lambda note: None, loud, ring)
         assert result["outcome"] == "applied" and int(volume.read_text()) == SCALE[6]
         return SCALE.index(result["mixer"])
@@ -802,8 +1161,9 @@ def test_an_utterance_is_as_loud_as_it_is_meant_to_be_and_the_owner_allows(
     assert [said(half, ring=True) for half in (10, 2)] == [8, 2]
     allow(voice, max_volume=20)  # The station is above that already, and not by her doing.
     assert said(10, ring=True) == 6
+    assert [half and SCALE.index(half) for half in within] == [10, 4, 6, 10, 10, 8, 2, 6]
     allow(voice, allowed_actions=["speech.say"])
-    assert said(2, ring=True) == 6
+    assert said(2, ring=True) == 6 and within.pop() is None
 
 
 def test_a_step_during_an_answer_is_from_its_own_volume(

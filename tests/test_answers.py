@@ -106,6 +106,18 @@ def test_what_is_typed_on_a_mini_1_is_answered_in_writing_only() -> None:
     assert written.over(pytest.fail)  # She makes no sound that would have to end.
 
 
+def test_a_station_without_a_connection_will_not_answer() -> None:
+    failed = line("[ws.cpp:92] onConnectionFailure 0xec NetworkError: Timer Expired")
+    answer = heard(failed)
+    answer.wait(lambda: False, 0.1)
+    assert not answer.lost  # That was about something else.
+    answer = heard(line("addDirectives (xx1b2c3d4e)alice_request.TEXT_INPUT") + failed)
+    assert answer.wait(lambda: answer.lost, 1) and not answer.told()
+    answer = heard(line("addDirectives (xx1b2c3d4e)alice_request.TEXT_INPUT") + failed
+                   + came(*SPOKEN) + state("SPEAKING", "Два"))
+    assert answer.wait(answer.told, 1) and not answer.lost and answer.text == "Два"
+
+
 def test_a_request_that_the_station_has_refused_is_known() -> None:
     assert not heard(linked(refused=False)).wait(lambda: False, 0.1)
     old = heard(linked(refused=True))

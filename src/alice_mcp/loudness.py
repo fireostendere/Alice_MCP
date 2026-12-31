@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from array import array
 from bisect import bisect_left
+from collections import deque
 
 from alice_mcp.station_commands import KEYED, MINI1
 
@@ -42,6 +43,7 @@ WINDOW, QUIETEST = 256, 0.15
 # In a silent room a microphone hears its own noise: -83, -89 and -84 on that scale. Something
 # sounds there if 0.1 s of it is louder than SILENCE, or 5 dB over the quietest of the last seconds.
 SILENCE, RISE = -76.0, 3.2
+CLEAR = 10 ** -2.5  # The loudest 0.1 s of somebody who speaks into a microphone.
 BY_HAND_S = 300.0  # Whoever has just set the volume gets that one.
 FIRST, LAST, RISE_S = 1, 7, 10  # An alarm: half a level more every ten seconds.
 
@@ -62,15 +64,66 @@ def noise(model: str, pcm: bytes) -> float:
     return MICROPHONE[model] + 10 * math.log10(max(_quiet(pcm), 1 / WINDOW / 2**30))
 
 
+def hum(pcm: bytes | bytearray) -> float:
+    """Up to there it is only the room that sounded so lately: see `loudest`."""
+    return _quiet(pcm) * RISE
+
+
 def silence(model: str, pcm: bytes | bytearray) -> float:
-    """Up to there a microphone that heard this lately hears nothing: see `loudest`."""
-    return min(10 ** ((SILENCE - CALLED[model]) / 10), _quiet(pcm) * RISE)
+    """Up to there a microphone that heard this lately hears nothing."""
+    return min(10 ** ((SILENCE - CALLED[model]) / 10), hum(pcm))
 
 
 def loudest(pcm: bytes | bytearray) -> float:
     """The power of the loudest 0.1 s in it, 1 being full scale."""
     power = _power(pcm)
     return max(sum(power[at:at + 6]) for at in range(max(1, len(power) - 5))) / 6 / WINDOW / 2**30
+
+
+def clear(pcm: bytes) -> bytes:
+    """The same without its first 0.1 s, as loud as somebody beside a microphone, and with 0.2 s of
+    silence before and after it."""
+    samples, still = array("h", pcm[3200:]), bytes(6400)
+    gain = max(1.0, min((CLEAR / max(loudest(samples.tobytes()), 1e-9)) ** 0.5,
+                        30000 / (max(map(abs, samples), default=1) or 1)))
+    return still + array("h", (round(each * gain) for each in samples)).tobytes() + still
+
+
+class Apart:
+    """Notices a word of its own in what a microphone hears: a short sound with silence before it
+    and after it."""
+
+    BEFORE, AFTER = 25, 19  # So many windows of 16 ms are these silences at least,
+    LEAST, MOST = 14, 94  # and so many such a word itself.
+
+    def __init__(self) -> None:
+        self.power: deque[float] = deque(maxlen=375)  # Of the last six seconds.
+        self.rest = b""
+        self.silent = self.since = 0  # For how long now, and since when it is no longer.
+        self.after = False  # Whether there was silence before that.
+
+    def heard(self, pcm: bytes) -> int:
+        """How many bytes ago such a sound began, if it is known just now, else 0."""
+        self.rest += pcm
+        whole = len(self.rest) // (2 * WINDOW) * 2 * WINDOW
+        began = 0
+        for power in _power(self.rest[:whole]):
+            self.power.append(power)
+            loud = sum(list(self.power)[-6:]) / 6 > RISE * sorted(self.power)[
+                int(len(self.power) * QUIETEST)]
+            self.since += bool(self.since or loud)
+            if loud:
+                if self.since == 1:
+                    self.after = self.silent >= self.BEFORE
+                self.silent = 0
+                continue
+            self.silent += 1
+            if self.since and self.silent == self.AFTER:
+                if self.after and self.LEAST <= self.since - self.AFTER <= self.MOST:
+                    began = self.since * 2 * WINDOW
+                self.since = 0
+        self.rest = self.rest[whole:]
+        return began and began + len(self.rest)
 
 
 def called(model: str, peak: int) -> float:
@@ -106,3 +159,19 @@ def least(model: str, value: int) -> int:
 def rising(seconds: float, most: int, model: str, value: int) -> int:
     """An alarm that has rung for so long, however loud the station is."""
     return SCALE[model][min(FIRST * 2 + round(seconds / RISE_S), most * 2)]
+
+
+def below(seconds: float, model: str, value: int) -> float:
+    """The same for what goes on without an end: so many decibels softer than this value of the
+    mixer, to which it rises."""
+    def decibels(half: float) -> float:
+        whole = min(int(half / 2), 9)
+        return _DECIBELS[whole] + (_DECIBELS[whole + 1] - _DECIBELS[whole]) * (half / 2 - whole)
+
+    top = bisect_left(SCALE[model], value)
+    return decibels(top) - decibels(min(FIRST * 2 + seconds / RISE_S, top))
+
+
+def softer(pcm: bytes, decibels: float) -> bytes:
+    much = 10 ** (-decibels / 20)
+    return array("h", (round(each * much) for each in array("h", pcm))).tobytes()

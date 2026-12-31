@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from alice_mcp import alarms, moments, reminders
+from alice_mcp import alarms, moments, reminders, router
 
 NONE = "Отложенных команд нет."
 KNOWS = "знаком ли тебе"  # So the hub is asked whether it has this thing (vega_devices.yaml).
@@ -25,37 +25,55 @@ DO = {"включи": ("включу", "выключи"), "выключи": ("в
 OTHER = re.compile(
     r"\b(?:таймер|будильник|напомин|музык|мелоди|радио|пес[не]|сказк|звук|громкост|подкаст|аудио"
     r"|книг|трек|плейлист|альбом|видео|фильм|кино|сериал|мульт|канал|новост|блюту|bluetooth"
-    r"|колонк|станци|шум|погод)")
+    r"|колонк|станци|шум|погод|колыбельн|пение|(?:что|чего) ?нибудь)")
 _DO = "|".join(DO)
 SETS = r"(?:поставь|заведи|установи|создай|добавь)"
 KEPT = r"(?:таймер|будильник|напоминание)"
+ENDS = re.compile(r"(?:отмени|отключи|выключи|удали|убери|сними|сбрось) (?P<all>все )?.*"
+                  r"\b(?:таймер|будильник|напоминани)")
+WAKES = re.compile(rf"(?:разбуди|{SETS} (?:\w+ )*будильник)\b")
 START = re.compile(
     rf"(?:{_DO}|{SETS}|выруби|сделай|выставь|засеки|напомни|разбуди|запиши|удали|убери|отмени|сбрось"
     r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
     r"|увеличь|уменьши|позвони|начни|сыграй|переведи|как(?:ая|ой|ое|ие|ого)|сколько|кто|что|где"
-    r"|когда)\b", re.IGNORECASE)
+    r"|когда|(?:в|вы)ключай|(?:от|за)крывай|запускай|потуши|вруби|приглуши|оставь|закажи|вызови"
+    r"|(?:по)?(?:громче|тише)|запомни|забудь)\b", re.IGNORECASE)
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
 _HOW = (rf" на (?:(?:{moments.COUNT}) (?:градус|процент)\w*|\w+ режим\w*|(?:охлажд|обогрев|нагрев"
         r"|тепл|холод|осушен|сушк|вентил|проветр|макс|мин|полную)\w*)")
 LONGEST = 4  # Words of a second thing without a verb of its own: «и телевизор на кухне».
+# But this is no thing: «выключи свет и всё» does not want everything switched off.
+NOTHING = re.compile(
+    r"(?:все$|не\b|ничего|спасибо|пожалуйста|хватит|спать|спокойной|доброй|(?:по)?быстр|скорее"
+    r"|пусть|пускай|давай|можешь|иди|иду|пошли|пойдем|только|почему|зачем|как|(?:я|мы|ты)\b)")
 
 
-def parts(phrase: str) -> list[str]:
+def parts(phrase: str, now: datetime | None = None) -> list[str]:
     """The two requests in it, nothing if it is one."""
-    phrase = phrase.strip(" .!?")
+    phrase, now = phrase.strip(" .!?"), now or datetime.now()
     for joint in AND.finditer(phrase):
         first, second = phrase[:joint.start()], phrase[joint.end():]
         if not START.match(first) or AND.search(second):
             continue
-        if START.match(second):
-            return [first, second]
         said, more = _plain(first), _plain(second)
         verb = said.split()[0]
-        if (verb in DO and not OTHER.search(said) and len(more.split()) <= LONGEST
-                and moments.duration(more) is None and _moment(more, datetime.now())[1] is None
+        if START.match(second):
+            if (WAKES.match(said) and more.partition(" ")[0] in DO and not OTHER.search(more)
+                    and _moment(more, now)[1] is None and moments.duration(more) is None):
+                at, every = moments.understood(said, now, alarm=True)[1:]
+                if at is not None:  # «Разбуди в семь и включи свет»: not now.
+                    return [first, f"{more} {_plain(moments.spoken(at, every, now))}"]
+            return [first, second]
+        if (ends := ENDS.match(said)) and re.match(r"(?:все )?(?:таймер|будильник|напомин)", more):
+            return [first, f"{verb} {'все ' * bool(ends['all'] and 'все ' not in more)}{more}"]
+        if (verb in DO and not OTHER.search(said) and not NOTHING.match(more)
+                and len(more.split()) <= LONGEST
+                and moments.duration(more) is None and _moment(more, now)[1] is None
                 and re.match(r"\d", more) is None):
+            if router._ROOM.fullmatch(more) and re.search(r" (?:во?|на) ", said):
+                more = str(router._only(router._ROOM, router.ROOMS, more))  # «В спальне и детской».
             if re.match(r"(?:во?|на) ", more):  # «В спальне и на кухне» is one thing in two places.
                 return [first, f"{re.sub(' (?:во?|на) .*', '', said)} {more}"]
             return [first, f"{verb} {more}"]
@@ -65,10 +83,10 @@ def parts(phrase: str) -> list[str]:
     verb, _, thing = said.partition(" ")
     if (verb in DO and re.search(r"\bна\b", said) and not re.search(r"\bчерез\b", said)
             and not OTHER.search(said) and (length := moments.duration(said)) is not None):
-        seconds, now = length
-        thing = re.sub(_HOW, "", now.partition(" ")[2])
-        if thing and _moment(now, datetime.now())[1] is None:
-            return [now, f"{DO[verb][1]} {thing} через {moments.length(seconds)}"]
+        seconds, first = length
+        thing = re.sub(_HOW, "", first.partition(" ")[2])
+        if thing and _moment(first, now)[1] is None:
+            return [first, f"{DO[verb][1]} {thing} через {moments.length(seconds)}"]
     return []
 
 

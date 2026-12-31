@@ -95,6 +95,7 @@ def test_a_device_in_some_room_is_left_to_who_knows_where_it_is() -> None:
 
 def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> None:
     seen = {"в комн": ["light_on"], "на улиц": ["temp_out"], "комп": ["pc_on"],
+            "в скол": ["alarm_ask"], "пылесос": ["vacuum_on"], "холодильник": ["cool_off"],
             "свет": ["light_on", "light_off"]}
     for name, said, order in (
             ("light_on", "темно в комнате", "включи свет"), ("light_on", "темно в шкафу", None),
@@ -106,7 +107,23 @@ def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> No
             ("brighter", "сделай экран ярче", None), ("brighter", "свет ярче", None),
             ("brighter", "ярче", "сделай свет ярче"),
             ("pc_on", "комп в игровой режим", "комп в игровой режим"),
-            ("timer", "засеки на семь минут", "поставь таймер на семь минут")):
+            ("timer", "засеки на семь минут", "поставь таймер на семь минут"),
+            # What somebody complains of must not get worse.
+            ("quieter", "слишком тихо", None), ("louder", "громкая музыка", None),
+            ("dimmer", "слишком тускло", None), ("brighter", "ярко", None),
+            ("cool_on", "прохладно", None), ("light_off", "папа выключил свет", None),
+            ("pc_on", "компьютер включился", None), ("dehumidify", "зачем нужен осушитель", None),
+            # Of these it is sure, and wrong: nobody asks for that.
+            ("vacuum_on", "я убрался", None), ("vacuum_on", "пылесос грязный", None),
+            ("cool_off", "закрой холодильник", None), ("timer", "подожди пять минут", None),
+            ("timer", "перемотай на пять минут вперед", None),
+            ("time", "сколько можно", None), ("news", "что случилось", None),
+            ("alarm_ask", "во сколько поезд", None), ("timer_left", "сколько ждать", None),
+            ("alarm_ask", "во сколько подъем", "какие у меня будильники"),
+            ("cool_on", "я вспотела", "включи кондиционер на охлаждение"),
+            ("vacuum_on", "дома грязно", "включи пылесос"),
+            ("quieter", "сделай тихо", "тише"), ("quieter", "слишком громко", "тише"),
+            ("cool_on", "сделай прохладно", "включи кондиционер на охлаждение")):
         assert router.phrase(name, said, NOW, seen) == order
 
 
@@ -135,7 +152,10 @@ def test_what_somebody_else_has_understood_has_the_same_details() -> None:
             ("подними меня в семь вечера", ["поставь будильник на семь"], True),
             ("подними меня пораньше", ["поставь будильник на шесть"], True),  # Who has said six?
             ("скажи через час про пирог", ["напомни через один час про пирог"], False),
-            ("скажи мне про зонт когда уйду", ["напомни про зонт когда уйду"], False)):
+            ("скажи мне про зонт когда уйду", ["напомни про зонт когда уйду"], False),
+            ("пропылесось только коридор", ["включи пылесос"], True),
+            ("не включай свет", ["включи свет"], True),
+            ("не выключай свет а сделай тусклее", ["сделай свет темнее"], False)):
         assert router.garbles(said, orders) is lost
 
 

@@ -26,6 +26,19 @@ def test_the_noise_of_a_room_is_what_is_left_between_the_words(model: str) -> No
     assert loudness.noise(model, bytes(9600)) < 45  # Still, but not a crash.
 
 
+@pytest.mark.parametrize("amplitude, click, loud", [(100, 0, -25), (100, 20000, -49.8),
+                                                    (32000, 0, -3.2), (0, 0, None)])
+def test_a_phrase_is_made_clear(amplitude: int, click: int, loud: float | None) -> None:
+    sound = array("h", (round(amplitude * math.sin(at)) for at in range(16000)))
+    sound[8000] = click or sound[8000]
+    made = array("h", loudness.clear(sound.tobytes()))
+    assert len(made) == 16000 - 1600 + 2 * 3200 and not any(made[:3200]) and not any(made[-3200:])
+    assert max(map(abs, made)) <= 32000
+    tone = made[3300:9000].tobytes()  # Without the click.
+    assert loud is None or abs(10 * math.log10(loudness.loudest(tone)) - loud) < 0.6
+    assert loud is not None or not any(made)
+
+
 @pytest.mark.parametrize("model, half, decibels, wanted", [
     # As the stations' own logs have it: 35 % and 26.6 dB make 40, 95 % and 34.9 dB make 80.
     (PRO, 7, 26.6, 4), (MINI3, 19, 34.9, 8), (MINI1, 20, 40, 7),
@@ -65,3 +78,36 @@ def test_an_alarm_rises_as_hers_and_a_timer_is_loud_at_once() -> None:
             for seconds in (0, 9.6, 19.4, 60, 117, 600)] == [1, 1.5, 2, 4, 7, 7]
     assert [loudness.least(MINI3, scale[half]) for half in (0, 6, 14, 18)] == [
         scale[14], scale[14], scale[14], scale[18]]
+
+
+@pytest.mark.parametrize("room", [5, 40])
+@pytest.mark.parametrize("sounds, begins", [
+    (((400, 1000), (600, 0)), 2000), (((1300, 1000), (600, 0)), 2000),
+    (((200, 1000), (100, 0), (300, 1000), (600, 0)), 2000),  # «Да-льше».
+    (((60, 1000), (600, 0)), None), (((2500, 1000), (600, 0)), None),  # A knock, and talk.
+    (((400, 1000), (200, 0)), None),  # Nobody knows yet whether that was all.
+    (((2500, 1000), (200, 0), (400, 1000), (600, 0)), None)])  # The last word of a sentence.
+def test_a_word_of_its_own_has_silence_around_it(
+    sounds: tuple[tuple[int, int], ...], begins: int | None, room: int,
+) -> None:
+    apart, passed, found = loudness.Apart(), 0, []
+    for milliseconds, level in ((2000, room), *sounds):
+        for _ in range(milliseconds // 10):
+            passed += 10
+            if since := apart.heard(array("h", [level or room, -(level or room)] * 80).tobytes()):
+                found.append(passed - since // 32)
+    assert len(found) == (begins is not None)
+    assert begins is None or abs(found[0] - begins) <= 100
+
+
+def test_what_goes_on_rises_like_an_alarm_that_rings_again_and_again() -> None:
+    for model in (MINI1, MINI3, PRO):
+        scale = loudness.SCALE[model]
+        softer = [loudness.below(seconds, model, scale[14]) for seconds in (0, 60, 90, 120, 600)]
+        # Levels 1, 4, 5.5 and 7 of a scale that is known in decibels.
+        assert softer == pytest.approx([29.4, 13.1, 6.35, 0, 0])
+        assert loudness.below(0, model, scale[6]) == pytest.approx(10.9)  # The owner allows 3.
+        assert loudness.below(0, model, 0) == 0
+    pcm = array("h", [20000, -20000, 7]).tobytes()
+    assert array("h", loudness.softer(pcm, 20)).tolist() == [2000, -2000, 1]
+    assert loudness.softer(pcm, 0) == pcm

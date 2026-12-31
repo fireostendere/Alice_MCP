@@ -12,3 +12,23 @@ intent_script:
       text: >-
         {% from 'vega_state.jinja' import on %}
         {{ on((targets | default({})).get('entities', []), place | default(''), preferred_area_id | default('')) }}
+  VegaLeft:
+    speech:
+      text: >-
+        {% from 'vega_state.jinja' import still %}
+        {{ still((targets | default({})).get('entities', []), before, preferred_area_id | default('')) }}
+  VegaSwitchLeft:
+    async_action: true
+    action:
+      - variables:
+          those: >-
+            {% from 'vega_state.jinja' import left %}
+            {{ left((targets | default({})).get('entities', []), before, preferred_area_id | default('')) }}
+      - repeat:
+          for_each: "{{ those }}"
+          sequence:
+            - action: homeassistant.turn_off
+              target: {entity_id: "{{ repeat.item }}"}
+              continue_on_error: true
+    speech:
+      text: "Выключено"

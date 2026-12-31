@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from alice_mcp import moments
@@ -29,12 +30,18 @@ ABOUT = re.compile(r"\bтаймер|^(?:засеки|засечь|отсчита
                    r"|^сколько (?:(?:времени|еще|там|же) )*осталось(?: времени| еще)*$")
 KINDS = [(kind, re.compile(rf"\b(?:{pattern})")) for kind, pattern in (
     ("resume", r"продолж|возобнов|с паузы"),
-    ("pause", r"пауз|приостанов|останов|притормоз"),
+    ("pause", r"пауз|приостанов|останов|притормоз|стоп\b"),
     ("more", r"увелич|продли|(?:добав|прибав|накин)\w+ .*таймеру"),
     ("less", r"уменьш|убав|сократ|отним|убери .*\b(?:от|из|с|у) (?:\w+ )?таймера"),
-    ("cancel", r"отмен|отключ|выключ|удал|убер|убра|сним|сбрось|сбрас|сотр"),
+    ("cancel", r"отмен|отключ|выключ|удал|убер|убра|сним|сбрось|сбрас|сотр|отбой"
+               r"|не (?:нуж|надо\b)"),
     ("ask", r"как(?:ой|ие)|сколько|когда|есть|стоит|стоят|покажи|проверь|перечисли|назови"
             r"|установлен|что с|осталось|состояние"))]
+# With a length this sets one, and the rest is what for: «на десять минут выключить суп».
+SETS = re.compile(r"(?:поставь|заведи|установи|запусти|засеки|включи|сделай)\b"
+                  r"|таймер .*(?:отключ|выключ|удал|убра)\w*ть \w")
+LEAVE = re.compile(r"\bне (?:(?:надо|нужно) )?(?:отмен|отключ|выключ|удал|убир|сбрас|сним"
+                   r"|останавл|трог)")
 PAUSED = {"pause": False, "resume": True}  # To which of them these can be done.
 NUMBERS = [re.compile(rf"\b(?:{word}|номер {digit}\b)") for word, digit in (
     ("перв", "(?:1|один)"), ("втор", "(?:2|два)"), ("трет", "(?:3|три)"),
@@ -47,8 +54,8 @@ PLAIN = re.compile(
     r"|притормоз|продолж|продли|возобнов|увелич|уменьш|сократ|отним|оста[лн]|провер|покаж|перечисл"
     r"|назов|назван|имен|называ|запущен|нов|перв|втор|трет|четверт|последн|пожалуйст|как)\w*"
     r"|пят(?:ый|ого|ому|ом|ым)|мне|нам|меня|мой|мои|моего|еще|один|давай|нужен|нужно|надо|под|с|по"
-    r"|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|все|всех|оба|обоих|до|к|у|из"
-    r"|от|в|и|конца|там|же|номер|состояние")
+    r"|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|чтобы?|все|всех|оба|обоих|до"
+    r"|к|у|из|от|в|и|конца|там|же|номер|состояние|стоп|отбой|не|больше|спасибо")
 
 
 @dataclass(frozen=True)
@@ -74,12 +81,17 @@ def standing(kept: Kept) -> list[Timer]:
 def said(kept: Kept, phrase: str) -> str | None:
     """The answer to a phrase, None if it is not about timers."""
     stand = standing(kept)
-    length, rest = moments.duration(phrase) or (0, phrase)
+    now = datetime.fromtimestamp(kept.now())
+    length, rest = moments.until(phrase, now) or moments.duration(phrase) or (0, phrase)
     longer = stand and length and re.fullmatch("(?:добавь|прибавь|накинь)(?: еще)?", rest)
     if not (longer or ABOUT.search(phrase)):
         return None
+    if LEAVE.search(phrase):
+        return _all(stand) if stand else NONE
     kind = "more" if longer else next(
         (kind for kind, pattern in KINDS if pattern.search(phrase)), "set")
+    if kind == "cancel" and length and SETS.match(phrase):
+        kind = "set"
     if kind == "set":
         return _set(kept, len(stand), length, rest)
     if not stand:
@@ -120,7 +132,7 @@ def said(kept: Kept, phrase: str) -> str | None:
 
 def _set(kept: Kept, count: int, length: int, rest: str) -> str:
     if not length and (bare := re.search(rf"\bна ({moments.COUNT})$", rest)):
-        length = round(float(moments.NUMBERS.get(bare[1]) or bare[1]) * 60)  # «Таймер на пять».
+        length = round(float(moments.NUMBERS.get(bare[1], bare[1])) * 60)  # «Таймер на пять».
         rest = rest[:bare.start()]
     if not length:
         return "На сколько поставить таймер?"

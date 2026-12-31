@@ -50,7 +50,7 @@ _SAID = {"love": "lav", "like": "laik", "dance": "dens", "jazz": "djaz", "energy
 _SPELLED = {"эй": "a", "би": "b", "си": "c", "ди": "d", "дэ": "d", "эф": "f", "джи": "g",
             "эйч": "h", "ай": "i", "джей": "j", "кей": "k", "ка": "k", "эл": "l", "эль": "l",
             "эм": "m", "эн": "n", "пи": "p", "ар": "r", "эр": "r", "эс": "s", "ти": "t",
-            "тэ": "t", "ви": "v", "икс": "x"}
+            "тэ": "t", "ви": "v", "икс": "x", "фм": "fm"}
 _LETTER = "|".join(_SPELLED)
 # These say no more than that it is a station, or how it is sent.
 _IDLE = re.compile(

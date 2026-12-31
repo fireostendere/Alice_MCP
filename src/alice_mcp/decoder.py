@@ -1,6 +1,6 @@
 """What sounds at an address or in a file, for voice_player.py: mono S16 at 48 kHz.
 
-    python -m alice_mcp.decoder SOURCE SECONDS   its sound from there on
+    python -m alice_mcp.decoder SOURCE SECONDS [again]   its sound from there on, over and over
     python -m alice_mcp.decoder                  the tags of the files that are named on the input
 
 A process of its own, without any rights: it opens whatever somebody has put on the internet, and
@@ -38,6 +38,7 @@ NOBODY = 65534
 WEB = {"user_agent": "Mozilla/5.0", "reconnect": "1", "reconnect_streamed": "1",
        "reconnect_delay_max": "4", "protocol_whitelist": "http,https,tcp,tls,crypto",
        "ca_file": ssl.get_default_verify_paths().cafile or ""}
+NOISE = "anoisesrc="  # A sound that ffmpeg makes itself, by the name of its filter.
 TAGS = {"title", "artist", "album", "album_artist", "genre", "track"}
 
 
@@ -52,9 +53,10 @@ def started(*arguments: str, stdin: int = subprocess.DEVNULL) -> subprocess.Pope
         **rights)
 
 
-def sound(source: str, seconds: float) -> Iterator[bytes]:
+def sound(source: str, seconds: float, again: bool = False) -> Iterator[bytes]:
     av = importlib.import_module("av")
     with (av.open(source, options=WEB, timeout=(8, 12)) if "://" in source
+          else av.open(source, format="lavfi") if source.startswith(NOISE)
           else av.open(Path(source))) as file:
         stream = file.streams.audio[0]
         if seconds > 0:
@@ -69,7 +71,7 @@ def sound(source: str, seconds: float) -> Iterator[bytes]:
             one.link_to(other)
         graph.configure()
         samples = 0
-        for frame in _frames(av, file, stream):
+        for frame in _frames(av, file, stream, again):
             chain[0].push(frame)
             while True:
                 try:
@@ -86,13 +88,22 @@ def sound(source: str, seconds: float) -> Iterator[bytes]:
                 yield bytes(out.planes[0])[:out.samples * 2]
 
 
-def _frames(av: Any, file: Any, stream: Any) -> Iterator[Any]:
-    """A damaged piece is left out, and at the end comes the mark that it was the end."""
-    for packet in file.demux(stream):
-        try:
-            yield from packet.decode()
-        except av.error.InvalidDataError:
-            continue
+def _frames(av: Any, file: Any, stream: Any, again: bool) -> Iterator[Any]:
+    """A damaged piece is left out, and at the end comes the mark that it was the end, unless it
+    shall begin `again`."""
+    sounds = True
+    while sounds:
+        sounds = False
+        for packet in file.demux(stream):
+            try:
+                for frame in packet.decode():
+                    frame.pts = None if again else frame.pts  # Or time would go back.
+                    yield frame
+                    sounds = again
+            except av.error.InvalidDataError:
+                continue
+        if sounds:
+            file.seek(0)
     yield None
 
 
@@ -128,9 +139,9 @@ def main(argv: list[str]) -> int:
         for line in sys.stdin:
             print(json.dumps(tags(json.loads(line))), flush=True)
         return 0
-    source, seconds = argv
+    source, seconds, *again = argv
     with contextlib.suppress(BrokenPipeError):
-        for piece in sound(source, float(seconds)):
+        for piece in sound(source, float(seconds), bool(again)):
             sys.stdout.buffer.write(piece)
             sys.stdout.buffer.flush()
     return 0

@@ -1,0 +1,495 @@
+"""What «Вега» plays with whoever has time: cities, riddles, a quiz, a number, true or false, the
+multiplication table, and her jokes (docs/SMART_HOME.md).
+
+A `Game` hears and says nothing itself: the last reply goes in, what she says to it comes out, and
+the satellite does the rest. The riddles are folk riddles, the questions and the jokes our own, and
+the names of the cities come from Wikidata (data/games.json, data/cities.json).
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import math
+import random
+import re
+import time
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from fractions import Fraction
+from functools import cache, partial
+from importlib.resources import files
+from typing import Any, TypeVar
+
+from alice_mcp import alarms, later, sums
+from alice_mcp.encyclopedia import stem
+
+T = TypeVar("T")
+# What she says to the last reply and what she asks then, for as long as the game goes on. Only the
+# question comes again if nobody answers.
+Asked = Generator[tuple[str, str], str, T]
+Rules = Asked[str]  # At last what she says in the end.
+
+MOST = 100  # Replies in one game: nobody plays for so long, but a television talks on and on.
+JOKED_S = 120  # For so long «ещё один» means a joke.
+AGAIN = "Ещё раз?"
+LETTERS = dict(zip("бвгджзйклмнпрстфхцчшщ", (
+    "бэ|вэ|гэ|дэ|жэ|зэ|и краткое|ка|эль|эм|эн|пэ|эр|эс|тэ|эф|ха|цэ|че|ша|ща").split("|"),
+    strict=True))
+
+ENDS = re.compile(
+    r"\b(?:хватит|стоп|прекрати\w*|законч\w+|заканчива\w+|заверш\w+|надоел\w*|устал\w*|достаточно"
+    r"|передумал\w*|не (?:хочу|хотим|буду|будем|надо)(?! подсказ)|конец|выход|выйти|отмена)\b"
+    r"|\b(?:выключи|останови|закрой|отмени|убери)(?: эту)? игру\b"
+    r"|^(?:(?:ну|это|на этом|большое) )*(?:все|спасибо|пока|до свидания)"
+    r"(?: (?:все|спасибо|пока|большое|за игру))*$")
+# What is plainly meant for the home is no reply.
+ORDER = re.compile(
+    rf"(?:(?:а|ну|и|вега|пожалуйста|давай|лучше) )*(?:{'|'.join(later.DO)}|{later.SETS}|сделай"
+    r"|выруби|приглуши|прибавь|убавь|увеличь|уменьши|напомни|разбуди|засеки|отмени|запиши|позвони"
+    r"|(?:по)?громче|(?:по)?тише)\b")
+_THINKS = (r"(?:подожди(?:те)?|погоди(?:те)?|сейчас|щас|подумать|подумаю|думаю|знаю|секунд\w*"
+           r"|минут\w*|пауза|х+м+|э+м*|м+)")
+WAITS = re.compile(
+    rf".*\bне (?:(?:надо|хочу) )?подсказ.*|(?:(?:ну|так)(?: |$))+|(?=.*\b{_THINKS}\b)"
+    rf"(?:(?:ну|так|я|мне|еще|дай|дайте|надо|скажу|одну|чуть|немного|{_THINKS})(?: |$))+")
+REPEATS = re.compile(
+    r"(?:(?:а|ну|я|мы|вега|пожалуйста|можешь|скажи) )*(?:повтори(?:те|ть)?|еще раз скажи"
+    r"|(?<=скажи )еще раз|не (?:расслышал|услышал|понял)[аи]?|что|чего|а"
+    r"|(?:на )?как(?:ой|ая|ую) (?:вопрос|пример|загадка|букв[ау]))"
+    r"(?: (?:пожалуйста|еще раз|вопрос|загадку|пример|ты сказала))*")
+HELP = re.compile(r"\b(?:подска\w+|помо(?:ги|гите|щь)|намекн\w+|не (?:знаю|знаем|помню)|понятия)\b")
+NEXT = re.compile(r"\b(?:друг(?:ую|ой|ое)|следующ\w+|дальше|пропус\w+)\b")
+GIVES_IN = re.compile(r"\b(?:сда(?:юсь|емся|ться)|ответ|отгадк[ау])\b")
+YES = re.compile(r"\b(?:да|ага|угу|давай\w*|конечно|можно|еще|хочу|хотим|загад\w+|задав\w+|сыгра\w+"
+                 r"|играем|поехали|хорошо|ладно|ок|окей|продолж\w+|следующ\w+|друг\w+)\b")
+NO = re.compile(r"\b(?:нет|неа|потом)\b")
+TRUE = re.compile(r"\b(?:правда|верю|да|верно|точно|так и есть)\b")
+FALSE = re.compile(
+    r"\b(?:(?<!не )лож\w*|не ?(?:правда|верю|верно)|нет|вранье|обман|выдумк[аи]|ерунда)\b")
+# What says nothing about which game: «ну давай тогда ещё вместе …».
+IDLE = frozenset(
+    "а ну и же вега пожалуйста давай давайте мы я ты мне нам с со тобой вместе хочу хотим хочется "
+    "можно можешь может будем лучше теперь тогда снова опять еще немного немножко просто".split())
+# And nothing about a city or an answer.
+VAGUE = IDLE | frozenset("город это пусть будет скажу говорю назову наверное мой по моему в на из "
+                         "до за не да или".split())
+
+
+@cache
+def _data(name: str) -> dict[str, Any]:
+    """Read when somebody begins to play."""
+    data: dict[str, Any] = json.loads(
+        files("alice_mcp").joinpath(f"data/{name}.json").read_text(encoding="utf-8"))
+    return data
+
+
+class Game:
+    """One game. `last` is what there still is to tell when it ends: the score or an answer."""
+
+    def __init__(self, play: Callable[[Game], Rules], games: Games, wish: str = "") -> None:
+        self.play, self.games, self.wish = play, games, wish
+        self.last = self.question = ""
+        self.silent, self.replies = False, 0
+        self.rules = play(self)
+
+    def turn(self, said: str = "") -> tuple[str, bool] | None:
+        """What she says to this reply, or to silence, and whether the game goes on. None if it was
+        no reply but an order for the home, or the wish for something else to play."""
+        words = " ".join(alarms._words(said))
+        if self.question and not words:
+            if self.silent:
+                return self.over("Никого не слышно, закончим.")
+            self.silent = True
+            return self.question, True
+        if self.question:
+            self.silent, self.replies = False, self.replies + 1
+            if ENDS.search(words):
+                return self.over("Хорошо, закончили.")
+            if ORDER.match(words) or wanted(words) not in {None, self.play}:
+                return None
+            if self.replies >= MOST:
+                return self.over("Мы уже долго играем, пора отдохнуть.")
+            if WAITS.fullmatch(words):
+                return "", True
+            if REPEATS.fullmatch(words):
+                return self.question, True
+        try:
+            remark, self.question = self.rules.send(words) if self.question else next(self.rules)
+        except StopIteration as end:
+            return str(end.value), False
+        return f"{remark} {self.question}".strip(), True
+
+    def over(self, why: str) -> tuple[str, bool]:
+        return f"{why} {self.last}".strip(), False
+
+
+class Games:
+    """All that one station plays. Nothing comes again before everything else has."""
+
+    def __init__(self, chance: random.Random | None = None) -> None:
+        self.chance, self.joked = chance or random.Random(), -math.inf
+        self.decks: dict[str, list[Any]] = {}
+
+    def begun(self, said: str) -> Game | None:
+        """What somebody wants to play with these words, if anything."""
+        words = " ".join(alarms._words(said))
+        play = wanted(words)
+        if play is None and MORE.fullmatch(words) and time.monotonic() - self.joked < JOKED_S:
+            play = joke
+        return None if play is None else Game(play, self, words)
+
+    def deal(self, kind: str, count: int = 1) -> list[Any]:
+        deck = self.decks.setdefault(kind, [])
+        if len(deck) < count:
+            every = _data("games")[kind]
+            deck[:0] = self.chance.sample(every, len(every))
+        return [deck.pop() for _ in range(count)]
+
+
+def _heard(remark: str, question: str, read: Callable[[str], T | None],
+           unclear: str = "Не поняла.") -> Asked[T | None]:
+    """What `read` finds in the reply. She asks once more at most: None is «не знаю», too."""
+    for _ in range(2):
+        said = yield remark, question
+        if (found := read(said)) is not None or any(
+                each.search(said) for each in (HELP, NEXT, GIVES_IN)):
+            return found
+        remark = unclear
+    return None
+
+
+def _agreed(said: str) -> bool | None:
+    return False if NO.search(said) else True if YES.search(said) else None
+
+
+def _number(said: str) -> int | None:
+    """The last one: «семью восемь пятьдесят шесть» is 56."""
+    found, left = None, said
+    while left:
+        reader = sums._Reader(left)
+        number = reader.whole()
+        found, left = (found, left.partition(" ")[2]) if number is None else (
+            number, reader.left.strip())
+    return found
+
+
+def _stems(text: str) -> set[str]:
+    return {stem(word) for word in alarms._words(text) if word not in VAGUE}
+
+
+def menu(game: Game) -> Rules:
+    """Whoever has been told the games says only a name, or leaves it to her."""
+    def picked(said: str) -> Callable[[Game], Rules] | None:
+        if re.search(r"\b(?:люб\w+|все равно|неважно|без разницы|сама|выб\w+|не знаю)\b", said):
+            return game.games.chance.choice([play for _, play in NAMES])
+        return next((play for name, play in NAMES if re.search(name, said)), None)
+
+    play = yield from _heard(
+        "Можно сыграть в города, загадки, викторину, угадай число, правду или ложь и таблицу "
+        "умножения.", "Во что сыграем?", picked, "Такой игры у меня нет.")
+    if play is None:
+        return "Хорошо, поиграем в другой раз."
+    game.play = play
+    return (yield from play(game))
+
+
+def joke(game: Game) -> Rules:
+    """That is all of it."""
+    game.games.joked = time.monotonic()
+    yield from ()
+    return str(game.games.deal("jokes")[0])
+
+
+def _key(name: str) -> str:
+    """However it is parted: «ростов на дону»."""
+    return "".join(alarms._words(name))
+
+
+def _last(key: str) -> str:
+    """The letter for the next city. Nothing begins with «ь», «ъ» or «ы», and hardly anything with
+    «й»."""
+    return key.rstrip("ьъый")[-1]
+
+
+def _named(words: Sequence[str], names: Mapping[str, str]) -> list[str]:
+    """The cities among these words. «Нью-Йорк» is not «Йорк»."""
+    for size in range(len(words), 0, -1):
+        for at in range(len(words) - size + 1):
+            if (key := "".join(words[at:at + size])) in names:
+                return [*_named(words[:at], names), key, *_named(words[at + size:], names)]
+    return []
+
+
+def cities(game: Game) -> Rules:
+    """She names only what everybody knows, and gives in once there is none of that left."""
+    data = _data("cities")
+    names = {_key(name): name for part in ("known", "also", "others") for name in data[part]}
+    hers = {_key(name): size for name, size in data["known"].items()}
+    same = {_key(name): _key(city) for name, city in data["also"].items()}
+    used: set[str] = set()
+
+    def another(letter: str) -> str:
+        """A big city sooner than a small one."""
+        free = [key for key in hers if key.startswith(letter) and key not in used]
+        return game.games.chance.choices(free, [hers[key] for key in free])[0] if free else ""
+
+    mine, told, count, helped = another(""), "Начну я: ", 0, 0
+    while mine:
+        used.add(mine)
+        letter, theirs, refused = _last(mine), "", 0
+        remark = f"{told}{names[mine]}."
+        while not theirs:
+            said = yield remark, f"Вам на букву {LETTERS.get(letter, letter)}."
+            words, slip = said.split(), []
+            if not (found := _named(words, names)):
+                heard = "".join(word for word in words if word not in VAGUE)
+                # «Астрахан». Too short a word is like some name in any case.
+                slip = found = difflib.get_close_matches(heard, [
+                    key for key in hers if key[0] == letter and len(heard) > 4], 1, 0.85)
+            city = next((key for key in found if key[0] == letter), found[0] if found else "")
+            if GIVES_IN.search(said):
+                return f"Значит, победила я! {game.last}".strip()
+            if city and city[0] == letter and same.get(city, city) not in used:
+                theirs, count, helped = city, count + 1, 0
+                told = f"Засчитала: {names[city]}. А я скажу: " if slip else ""
+                game.last = f"Вы назвали {sums.amount(Fraction(count), 'город|города|городов')}."
+            elif refused == 2 or HELP.search(said) or NEXT.search(said):
+                theirs, helped = another(letter), helped + 1
+                if not theirs or helped > 3:
+                    return " ".join(("Давайте на этом закончим." if theirs else
+                                     "Я на эту букву тоже ничего не знаю. Ничья!", game.last))
+                told = f"Например, {names[theirs]}. А я скажу: "
+            else:
+                refused += 1
+                remark = ("Такого города я не знаю." if not city else
+                          f"Город {names[city]} уже был." if city[0] == letter else
+                          f"{names[city]} начинается на {LETTERS.get(city[0], city[0])}.")
+        used.add(same.get(theirs, theirs))
+        letter = _last(theirs)
+        mine = another(letter)
+    return (f"{told.removesuffix('А я скажу: ')}Сдаюсь, на букву {LETTERS.get(letter, letter)} "
+            f"я больше ничего не знаю. Вы победили! {game.last}").strip()
+
+
+def riddles(game: Game) -> Rules:
+    """A hint after the first mistake, the answer after the third."""
+    remark, solved = "", 0
+    while True:
+        text, hint, *answers = game.games.deal("riddles")[0]
+        game.last = answer = f"Отгадка: {answers[0]}."
+        for tries in range(3):
+            said = yield remark, text
+            helps = HELP.search(said)
+            if _stems(said) & _stems(" ".join(answers)):
+                remark, solved = "Правильно!", solved + 1
+                break
+            if GIVES_IN.search(said) or NEXT.search(said) or helps and tries:
+                remark = answer
+                break
+            if not tries:
+                remark = f"{'' if helps else 'Нет. '}Подсказка: {hint}"
+            else:
+                remark = "Нет, подумайте ещё." if tries == 1 else f"Нет. {answer}"
+        game.last = f"Отгадано загадок: {solved}." if solved else ""
+        if not NEXT.search(said):
+            if not (yield from _heard(remark, "Загадать ещё?", _agreed)):
+                return f"Хорошо. {game.last}".strip()
+            remark = ""
+
+
+def _rounds(game: Game, draw: Callable[[], Iterable[Any]],
+            ask: Callable[[Game, str, Any], Asked[tuple[bool, str]]]) -> Rules:
+    """Some questions in a row and the score, as often as somebody wants."""
+    remark, more = "", True
+    while more:
+        right = done = 0
+        for item in draw():
+            good, remark = yield from ask(game, remark, item)
+            right, done = right + good, done + 1
+            game.last = f"Верных ответов: {right} из {done}."
+        score, game.last = f"{remark} {game.last}{' Блестяще!' if right == done else ''}", ""
+        more, remark = bool((yield from _heard(score, AGAIN, _agreed))), ""
+    return "Хорошо."
+
+
+def quiz(game: Game) -> Rules:
+    return (yield from _rounds(game, partial(game.games.deal, "quiz", 5), _question))
+
+
+def _question(game: Game, remark: str, item: list[str]) -> Asked[tuple[bool, str]]:
+    text, *offered = item
+    right = offered[0]
+    game.games.chance.shuffle(offered)
+    said = yield from _heard(remark, f"{text}: {offered[0]}, {offered[1]} или {offered[2]}?",
+                             partial(_chosen, offered))
+    return said == right, "Верно!" if said == right else (
+        f"{'Нет. ' if said else ''}Ответ: {right}.")
+
+
+def _chosen(offered: Sequence[str], said: str) -> str | None:
+    """By its name, or as «второе» or «номер два»."""
+    number, words = _number(said), _stems(said)
+    named = [each for each in offered
+             if (int(each) == number if each.isdecimal() else words & _stems(each))]
+    if named:
+        return named[0] if len(named) == 1 else None
+    nth = re.search(r"\b(?:(перв)|(втор)|(трет|последн))", said)
+    place = nth.lastindex if nth else None if offered[0].isdecimal() else number
+    return offered[place - 1] if place and place <= len(offered) else None
+
+
+def truths(game: Game) -> Rules:
+    return (yield from _rounds(game, partial(game.games.deal, "truths", 5), _statement))
+
+
+def _statement(game: Game, remark: str, item: tuple[str, bool, str]) -> Asked[tuple[bool, str]]:
+    claim, true, why = item
+    said = yield from _heard(remark, f"{claim} Правда или ложь?", _believed)
+    begins = "Верно, это" if said == true else "Это" if said is None else "Нет, это"
+    return said == true, f"{begins} {'правда' if true else 'ложь'}. {why}"
+
+
+def _believed(said: str) -> bool | None:
+    return False if FALSE.search(said) else True if TRUE.search(said) else None
+
+
+def drill(game: Game) -> Rules:
+    """All of the table, or the line that was asked for: «таблица умножения на семь»."""
+    by = _number(game.wish) or 0
+    pairs = [(by, other) for other in range(1, 11)] if 1 < by < 11 else [
+        (one, other) for one in range(2, 10) for other in range(2, 10)]
+    return (yield from _rounds(game, lambda: game.games.chance.sample(pairs, 10), _example))
+
+
+def _example(game: Game, remark: str, pair: tuple[int, int]) -> Asked[tuple[bool, str]]:
+    one, other = pair
+
+    def read(said: str) -> int | None:
+        """«Семью восемь…» is not the answer yet."""
+        found = _number(said)
+        return None if found == other and " " in said else found
+
+    said = yield from _heard(remark, f"{one} умножить на {other}?", read)
+    if said == one * other:
+        return True, "Верно!"
+    return False, f"{'' if said is None else 'Нет, '}{one} на {other} будет {one * other}."
+
+
+def number(game: Game) -> Rules:
+    """«Угадай число» may mean either."""
+    if (yield from _heard("", "Кто загадывает: вы или я?", _she)):
+        return (yield from hers(game))
+    yield "", "Загадайте число от 1 до 100 и скажите «готово»."
+    return (yield from yours(game))
+
+
+def _she(said: str) -> bool | None:
+    """Whether she is to think of it: «ты», «загадывай», «я угадываю»."""
+    who = re.search(r"\b(?:(я|буду)|ты|вы)\b", said)
+    does = re.search(r"\b(?:(за)|у|от)гад", said)
+    if who is None and does is None:
+        return None
+    return (who is None or who[1] is None) == (does is None or does[1] is not None)
+
+
+def hers(game: Game) -> Rules:
+    """The player guesses her number."""
+    more: bool | None = True
+    while more:
+        own, tries = game.games.chance.randint(1, 100), 1
+        game.last = f"Я загадала {own}."
+        guess = yield from _heard("", "Я загадала число от 1 до 100. Угадывайте!", _number)
+        while guess is not None and guess != own:
+            tries, way = tries + 1, "больше" if guess < own else "меньше"
+            guess = yield from _heard("Нет.", f"Моё число {way}, чем {guess}.", _number)
+        told = game.last if guess is None else f"Угадали! Это {own}. Попыток: {tries}."
+        game.last = ""
+        more = yield from _heard(told, AGAIN, _agreed)
+    return "Хорошо."
+
+
+def yours(game: Game) -> Rules:
+    """She guesses, always the middle of what is left."""
+    more: bool | None = True
+    while more:
+        low, high, tries, way = 1, 100, 0, 1
+        remark = "Отвечайте «больше», «меньше» или «да»."
+        while way and low <= high:
+            guess, tries = (low + high) // 2, tries + 1
+            found = yield from _heard(remark, f"Это {guess}?", _way, "Больше или меньше?")
+            if found is None:
+                return "Тогда я сдаюсь!"
+            way, remark = found, ""
+            low, high = (guess + 1, high) if way > 0 else (low, guess - 1)
+        more = yield from _heard("Так не бывает, где-то мы ошиблись." if way else
+                                 f"Угадала! Попыток: {tries}.", AGAIN, _agreed)
+    return "Хорошо."
+
+
+def _way(said: str) -> int | None:
+    """1 if the number is greater, -1 if it is less, 0 if this is it."""
+    greater, less = "больше" in said, "меньше" in said
+    if greater or less:
+        return None if greater and less else 1 if greater else -1
+    right = re.search(r"\b(?:да|ага|угу|угадал\w*|верно|правильно|точно|оно)\b", said)
+    return 0 if right and not re.search(r"\bне", said) else None
+
+
+# What a game is called once all of them have been told.
+NAMES: tuple[tuple[str, Callable[[Game], Rules]], ...] = (
+    (r"\b(?:числ|угад)", number), (r"\bгород", cities), (r"\bзагад", riddles),
+    (r"\bвикторин", quiz), (r"\b(?:правд|лож|верю)", truths),
+    (r"\b(?:таблиц|умнож|пример)", drill))
+_PLAY = r"(?:(?:по)?игра|сыгра)(?:ем|ть|й|йте)(?: мной| нами)?"
+_START = r"(?:включи|запусти|начни|начнем|открой)"
+_SOME = r"(?:во? (?:что|как(?:ую|ие)) (?:нибудь|то)(?: игр[уы])?|в (?:другую )?игр[уы])"
+
+
+def _game(name: str) -> str:
+    """How people ask for a game of that name: «сыграем в …», «включи игру …», «в … поиграем»."""
+    return (rf"(?:{_PLAY} (?:в )?(?:игру )?(?:в )?|(?:{_START} )?игр[ау] (?:в )?|в )(?:{name})"
+            rf"(?: {_PLAY})?")
+
+
+# All of what is said but the IDLE words. A subject («загадку про зиму») is more than these games
+# have, and «загадай число» alone wants just any number.
+_TELLS = (r"(?:(?:одну|один|друг(?:ую|ой)|нов(?:ую|ый)|следующ(?:ую|ий)|как(?:ую|ой) нибудь|пару"
+          r"|несколько|интересную|просту[юе]|легкую|сложную|трудную|детск(?:ую|ий|ие)|народную"
+          r"|смешн(?:ую|ой|ые)|хорош(?:ую|ий)|коротк(?:ую|ий)|свеж(?:ую|ий)|люб(?:ую|ой)) )*")
+_SAYS = r"(?:загадай|загадывай|расскажи|скажи|дай|знаешь|послушать)"
+_GUESS = r"(?:у|от)гад"
+_GUESSES = rf"{_GUESS}(?:а|ыва)\w+ числ[оа]"
+_TRUE = r"(?:правд[ау] или (?:лож\w*|не ?правд[ау])|верю (?:или )?не верю)"
+WISHES: tuple[tuple[Callable[[Game], Rules], re.Pattern[str]], ...] = tuple(
+    (play, re.compile(wish)) for play, wish in (
+        (cities, rf"(?:{_game('города')}|{_PLAY} в город)"),  # The last sound gets lost.
+        (riddles, rf"(?:{_SAYS} )?{_TELLS}загад(?:к[ауи]|ок)(?: {_SAYS})?|{_game('загадки')}"),
+        (quiz, rf"(?:(?:{_START}|проведи|проведем|устрой) )?викторин[ауы](?: знаний)?"
+               rf"|{_game('викторин[ауы]')}"),
+        (truths, f"{_TRUE}|{_game(_TRUE)}"),
+        (hers, rf"загада(?:й|йте|ешь) число .*{_GUESS}.*"),
+        (yours, rf"загадал[аи]? число.*|загада(?:ю|ем) число .*{_GUESS}.*"
+                rf"|(?:попробуй )?{_GUESS}а\w+ (?:мое число|(?:какое )?число .*загадал[аи]?)"),
+        (number, f"{_GUESSES}|{_game(f'{_GUESSES}|числа')}"),
+        (drill, rf"(?:(?:проверь|погоняй|(?:по)?спрашивай|спроси|(?:по)?тренируй|повтори(?:м|ть)?"
+                rf"|(?:вы|по)?учи(?:м|ть)|(?:по)?реша(?:ем|ть)|задай|задавай|запусти|{_PLAY}) )?"
+                r"(?:(?:меня|нас|сына|дочку|дочь|ребенка|детей) )?(?:как (?:знаю|знает|помню) )?"
+                r"(?:(?:в|по|на) )?(?:(?:игру|примеры|знание) )?(?:(?:в|на) )?"
+                r"(?:таблиц\w{1,2} умножения|умножени[ею])(?: на \w+)?"),
+        (joke, rf"(?:{_SAYS} )?{_TELLS}(?:анекдот\w{{0,4}}|шут(?:к[ауи]|ок))(?: {_SAYS})?"
+               r"|пошути|(?:рассмеши|развесели)(?: меня| нас)?"
+               r"|расскажи что (?:нибудь|то) (?:смешное|веселое)"),
+        (menu, rf"(?:{_SOME} )?(?:(?:по)?игра|сыгра)(?:ем|ть)(?: {_SOME})?|(?:{_SOME} )?"
+               r"(?:(?:по)?игра|сыгра)(?:й|йте) (?:мной|нами)"
+               r"|во что (?:умеешь )?(?:(?:по)?игра|сыгра)(?:ть|ем)(?: есть)?"
+               r"|какие (?:у тебя )?(?:есть )?игры(?: (?:у тебя|есть|знаешь|умеешь))*"
+               r"|(?:в )?другую игру")))
+MORE = re.compile(
+    r"(?:(?:а|ну|и|давай|расскажи|пожалуйста) )*(?:еще|друг(?:ой|ую)|следующ(?:ий|ую))"
+    r"(?: (?:один|одну|раз|разок|парочку|давай|расскажи|пожалуйста))*")
+
+
+def wanted(words: str) -> Callable[[Game], Rules] | None:
+    """What somebody wants to play who says this, and nothing else."""
+    said = " ".join(word for word in words.split() if word not in IDLE)
+    return next((play for play, wish in WISHES if wish.fullmatch(said)), None)

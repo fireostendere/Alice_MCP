@@ -73,7 +73,7 @@ QUESTIONS = {"facts", "create", "chat", "think"}
 CLOCK = {"time", "timer_left", "alarm_ask"}
 # More than one thing, a condition, a «не» or what has been: a single command would miss that.
 MORE = re.compile(r"\b(?:и|а|но|или|потом|затем|когда|если|пока|кроме|только|не|нет|без"
-                  r"|(?:поза)?вчера|назад)\b")
+                  r"|(?:поза)?вчера|назад|зачем|почему|\w+ключил\w*)\b")
 _LEADS = re.compile(r"^(?:(?:а|и|ну|так|вега) )+")
 NAMED = re.compile(r"\b(?:подсвет|ночник)")  # Lights of their own: «свет» is all the others.
 ROOMS = {"спальн": "в спальне", "кухн": "на кухне", "зал": "в зале", "гостин": "в гостиной",
@@ -95,6 +95,21 @@ COLOURS = {re.sub("(ый|ой|ий)$", "", colour): colour for colour in (  # Al
 _COLOUR = re.compile(rf"\b({'|'.join(COLOURS)})(?:[ыио]й|[ео]го|[ыиое]м|[ую]ю|[ая]я|ое"
                      r"|(?<=син)е[ей]|еньк\w+|[ое]ват\w+|(?<!тепл)(?<!холодн)о)\b")
 _TOO = re.compile(r"\b(?:слишком|чересчур)\b")
+# The model takes «слишком тихо» for «тише»: what somebody complains of is not to get worse. A wish
+# has a verb, «сделай тихо».
+_WORSE = {name: re.compile(r"^(?!.*\b(?:сдела|включ|вруб|выстав|пусть|дава|хоч|над[оа]|нужн|подуй"
+                           rf"|може)).*\b(?:{words})(?:о|[ыио]й|[ао]я|[оы]е|ие)?\b")
+          for name, words in {
+              "quieter": "тих", "louder": "громк|шумн", "dimmer": "тускл|темн|мрачн",
+              "brighter": "ярк|светл", "light_on": "ярк|светл", "heat_on": "жарк|душн",
+              "cool_on": "холодн|прохладн|свеж|зябк"}.items()}
+# It has never seen the like of these, and is sure of a command all the same.
+_STRAYS = re.compile(
+    r"^(?:я (?:уже |только что )?\w+(?:лся|лась|л|ла)$|(?:подо|обо|по)жди|сколько (?:можно|ждать)"
+    r"|что (?:тут |там |у вас |у нас )?(?:случилось|произошло)$|(?:за|от)крой (?:холод|мороз)ильник"
+    r"|(?:пере|про|от)мота"
+    r"|во сколько (?!.*(?:будильник|разбуд|встав|вста[тн]|подъем|просып))"
+    r"|(?:робот )?пылесос (?:\w+ )?\w+(?:ый|ся|л|ит)$)")
 # To the model that looks like «потише» and «погромче».
 _NOT_LOUD = re.compile(r"\bпо(?:суш|влаж|медл|быстр)")
 # «Клубный свет» is more than the light, but «верхний свет» is not.
@@ -202,7 +217,9 @@ def phrase(name: str, said: str, now: datetime,
         return said  # In the very words: it is Alice's, and may be meant for the lamps alone.
     form = COOLS if name == "cool_on" and not _AIR.search(said) else COMMANDS.get(name)
     if form is None or MORE.search(said) or name != "night_on" and NAMED.search(said) or (
-            name in {"louder", "quieter"} and _NOT_LOUD.search(said)):
+            name != "cool_on" and _STRAYS.search(said)) or (  # «Я вспотела»: that is an order.
+            name in {"louder", "quieter"} and _NOT_LOUD.search(said)) or (
+            name in _WORSE and _WORSE[name].search(said)):
         return None
     wanted = set(re.findall(r"\{(\w+)\}", form))
     if (_LEVEL.search(said) and not wanted & {"length", "moment", "money"}
@@ -245,11 +262,17 @@ def named(said: str) -> set[str]:
         if not any(each.match(what) for each in (_ROOM, _DAY, _COIN, _COLOUR, _NOWHERE))}
 
 
+# «Не включай» must not become «включи».
+_NOT = re.compile(r"\bне (?:надо |нужно )?(включ|выключ|откр|закр|постав|останов)")
+
+
 def garbles(said: str, orders: list[str]) -> bool:
     """Whether whoever has understood this as these commands has lost a detail or made one up."""
     said, does = " ".join(_words(said)), " ".join(orders)
+    kept = _NOT.search(said)
     if _SETS.search(said) and not _LEVEL.search(does) or (
-            {*_ROOM.findall(does)} - {*_ROOM.findall(said)}):
+            {*_ROOM.findall(does)} != {*_ROOM.findall(said)}) or kept is not None and (
+            any(each.startswith(kept[1]) for each in orders)):
         return True
     timed = [each for each in orders if each.startswith(("напомни", "поставь будильник"))]
     if len(timed) == 1:  # «В девять вечера» has become «на девять ноль ноль».

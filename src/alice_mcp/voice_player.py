@@ -26,7 +26,7 @@ from alice_mcp.core import Controller, SafetyError, Station, _ssh, ensure_ssh, s
 from alice_mcp.wake_stream import TMPFS
 
 LOG = "/data/quasar/daemons_logs/maind.log"
-PLAYER_SHA256 = "6d86b779ae07bd385599e909cfe10cc73636ad0fc08869d34e2af289c29f8ab4"
+PLAYER_SHA256 = "db933eda35cffc5fe3cfb70e6368f931c9f82f16279fe70ca2c749f4c38bfa98"
 # The highest sample of her voice: then she is as loud as stock Alice's own phrases, -19 LUFS, at
 # the same level of the station.
 LOUDEST = 26000
@@ -36,9 +36,10 @@ OPEN_S = 15.0  # Until the station has checked and loaded the player: mostly 1 s
 LATE_S = 5.0  # A station that is silent for so long after the last sound is lost.
 STUCK_S = 0.2
 SILENT_S = 2.0  # Until the station says that nobody else is heard: mostly 0.02 s.
+SOON_S, RETRY_S = 1.0, 30.0  # Before a station that has failed is tried again.
 # The sound library, where it is not the system's own, and the player's route to the card.
 OWN = {"station-mini": ("/system/vendor/quasar/libs/libasound.so.2", "own")}
-NOTES = frozenset({"playing", "hushed", "louder", "quieter"})
+NOTES = frozenset({"playing", "hushed", "pressed", "louder", "quieter"})
 ANY = 0xffff  # In the upper half of a V: whatever the volume is, and whoever else sounds.
 ERRORS = frozenset({"not_owner", "runtime_tools_missing", "firmware_mismatch",
                     "quasar_not_running", "tmpfs_unavailable", "temporary_path_busy",
@@ -118,6 +119,21 @@ def playable(rate: int) -> bool:
     return 16000 <= rate <= 48000 and 48000 // math.gcd(48000, rate) <= 320
 
 
+class Tries:
+    """For how long a station that has failed is left alone: most are back in a moment, but one that
+    is not is tried less and less often."""
+
+    def __init__(self) -> None:
+        self.wait, self.last = 0.0, -math.inf
+
+    def again(self) -> float:
+        now = time.monotonic()
+        if now - self.last > self.wait + RETRY_S:  # It has been there since.
+            self.wait = 0.0
+        self.wait, self.last = min(RETRY_S, max(SOON_S, 2 * self.wait)), now
+        return self.wait
+
+
 class Voice:
     """One station's player. Any thread may silence what another one plays."""
 
@@ -162,10 +178,10 @@ class Voice:
              loud: Callable[[str, int], int] = lambda model, value: value,
              ring: bool = False) -> dict[str, Any]:
         """Mono S16 as it comes. `told` hears «playing» when it begins to sound, and what
-        Quasar's own quick words did meanwhile: «hushed» when one of them ended it, «louder» and
-        «quieter» when Quasar changes the volume. `loud` tells how loud it shall be, from the
-        model and the mixer's value; what already sounds there is left as it is, but not for a
-        `ring`. Whoever sets `hush` calls `cut`, too."""
+        Quasar's own quick words did meanwhile: «hushed» when one of them ended it, «pressed» when
+        the station's button did, «louder» and «quieter» when Quasar changes the volume. `loud`
+        tells how loud it shall be, from the model and the mixer's value; what already sounds
+        there is left as it is, but not for a `ring`. Whoever sets `hush` calls `cut`, too."""
         station = self._permitted()
         if not playable(rate):
             raise SafetyError("Unknown sample rate; nothing was played")
@@ -227,6 +243,15 @@ class Voice:
         finally:
             self.lock.release()
 
+    def glow(self, colours: bytes) -> None:
+        """What this plays from now on lights the ring of a Mini 1 in these, as bright as it is
+        loud, or not at all."""
+        with contextlib.suppress(SafetyError, OSError):  # Then it sounds in the dark.
+            self._lights()
+            if colours:
+                self._send(b"C", len(colours), colours)
+            self._send(b"L", bool(colours))
+
     def duck(self, on: bool) -> bool:
         """Everything else that sounds there becomes softer, or as loud as it was. False where
         the volume is that of the card: her voice would be softer, too."""
@@ -264,11 +289,21 @@ class Voice:
     def _volume(self, station: Station, loud: Callable[[str, int], int],
                 ring: bool) -> int | None:
         """What a V says, None if this shall be as loud as the station is."""
-        value, most = self.level, self._most(station)
-        if value is None or most is None:
+        value, wanted = self.level, self._within(station, loud)
+        if value is None or wanted is None:
             return None
-        wanted = min(loud(station.model, value), max(most, value))
-        return None if wanted == value else (ANY if ring else value) << 16 | wanted
+        if ring:  # Told in any case: on a Mini 1 a palm that turns it down ends a ring.
+            return ANY << 16 | wanted
+        return None if wanted == value else value << 16 | wanted
+
+    def within(self, loud: Callable[[str, int], int]) -> int | None:
+        """The mixer's value for what is to be so loud, None if that is not to be changed."""
+        return self._within(self.controller.station(self.station_id), loud)
+
+    def _within(self, station: Station, loud: Callable[[str, int], int]) -> int | None:
+        value, most = self.level, self._most(station)
+        return None if value is None or most is None else min(
+            loud(station.model, value), max(most, value))
 
     def _most(self, station: Station) -> int | None:
         """The loudest that the owner allows, None if this may not change the volume at all."""
@@ -322,6 +357,11 @@ class Voice:
             raise SafetyError("Station has no standing authorization; nothing was played")
         return station
 
+    def _lights(self) -> None:
+        """Whether the owner allows that."""
+        controls._check_permission(
+            self.controller, self.controller.station(self.station_id), "led.show")
+
     def _open(self) -> None:
         station = self._permitted()
         self.close()
@@ -371,14 +411,17 @@ class Background(Voice):
     """A second player, for music. It takes no turns: it sounds beside everything else, softer
     behind a voice, and tells what the station's program writes into its log meanwhile, and the
     station's lights (voice_lights.py), if they run, how loud the music is. A Mini 1 has none of
-    these: there it lights the `ring` itself, in these colours, but not while somebody speaks."""
+    these: there it lights the `ring` itself, in the colours that this tells for now, but not while
+    somebody speaks, and while no music is heard it shows a mode there (modes.py)."""
 
     name = "music"
 
     def __init__(self, controller: Controller, station_id: str, player: bytes,
-                 ring: bytes = b"") -> None:
+                 ring: Callable[[], bytes] = bytes) -> None:
         super().__init__(controller, station_id, player)
         self.busy, self.softer, self.dark, self.ring = threading.Lock(), 0, False, ring
+        self.colours = b""  # What the last C said,
+        self.mode = 0, b""  # and what an M says.
 
     @property
     def turn(self) -> threading.Lock:
@@ -391,18 +434,32 @@ class Background(Voice):
             finally:
                 self.turn.release()
 
+    def shine(self, ms: int = 0, frames: Iterable[bytes] = ()) -> None:
+        """That mode is on: these frames, over and over. Without any it goes out."""
+        light = b"".join(frames)
+        if light:
+            self._lights()
+            self.keep()
+        self.mode = ms << 16 | len(light), light
+        with contextlib.suppress(OSError):  # The next player begins so.
+            self._send(b"M", *self.mode)
+
     def soften(self, decibels: int, dark: bool) -> None:
         self.softer, self.dark = decibels, dark
         with contextlib.suppress(OSError):  # Then the next one begins so.
             self._tell()
 
     def _tell(self) -> None:
+        if (colours := self.ring()) != self.colours:
+            self._send(b"C", len(colours), colours)
+            self.colours = colours
         self._send(b"G", self.softer)
-        self._send(b"L", not (self.ring and self.dark))
+        self._send(b"L", not (colours and self.dark))
 
     def _open(self) -> None:
         super()._open()
-        if self.ring:
-            self._send(b"C", len(self.ring), self.ring)
+        self.colours = b""
+        if self.ring():
+            self._send(b"M", *self.mode)
         self._send(b"W", 1)
         self._tell()

@@ -56,7 +56,7 @@ KNOWN = radio.stations(ROWS)
     ("включи другое радио", ("next", "")),
     ("следующая станция", ("next", "")),
     ("включи предыдущую станцию", ("previous", "")),
-    ("что сейчас играет", ("now", "")),
+    ("что сейчас играет", ("now", "")), ("что это игра", ("now", "")),  # Its end is often lost.
     ("что это за песня", ("now", "")),
     ("кто это поет", ("now", "")),
     ("какое радио сейчас включено", ("now", "")),
@@ -121,6 +121,7 @@ def test_what_is_meant_for_the_player(said: str, wish: tuple[str, str]) -> None:
     ("маяк", "Радио Маяк"), ("мияк", "Радио Маяк"), ("европу плюс", "радио Европа плюс"),
     ("релакс фм", "Relax FM Chillout"), ("ди эф эм", "радио DFM"), ("дфм", "радио DFM"),
     ("d fm", "радио DFM"), ("dfm ф м", "радио DFM"), ("energy", "радио NRJ Russia"),
+    ("ди фм", "радио DFM"), ("relax фм", "Relax FM Chillout"),
     ("модерн токинг", "Modern Talking Radio"),
     ("студия двадцать один", "радио Studio 21"), ("белград двести два", "Radio Beograd 202"),
     ("семь", "Радио 7 на семи холмах"), ("дискотека девяностых", "радио Дискотека 90-Х"),
@@ -374,6 +375,10 @@ class Source:
     def read(self, size: int) -> bytes:
         return self.sound.get(timeout=10)
 
+    def ends(self) -> Source:
+        self.sound.put(b"")
+        return self
+
     def kill(self) -> None:
         self.killed = True
         self.sound.put(b"")
@@ -388,7 +393,7 @@ class Player:
 
     def __init__(self) -> None:
         self.softer = self.kept = 0
-        self.dark = False
+        self.dark, self.mode = False, (0, b"")
         self.journal: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         self.turn = threading.Lock()
         self.told: Callable[[str], None] = lambda note: None
@@ -421,12 +426,14 @@ class Player:
 class Station:
     """One of them with its music, a library and all that it tells and is told."""
 
-    def __init__(self, files: songs.Songs | None, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.sources: list[Source] = []
+    def __init__(self, files: songs.Songs | None, monkeypatch: pytest.MonkeyPatch,
+                 sources: list[Source] | None = None) -> None:
+        self.sources: list[Source] = [] if sources is None else sources
         self.ended: list[bool] = []  # How often stock Alice was told to end; whether by a press.
         self.failed: list[str] = []
         self.signs: list[str] = []  # What the station has shown of all this.
         self.logged: list[tuple[str, dict[str, Any]]] = []
+        self.heard: list[str] = []  # Words without a name.
         self.closing = threading.Event()
         stations = SimpleNamespace(known=KNOWN, last="", chosen=lambda said: setattr(
             stations, "last", said))
@@ -434,7 +441,8 @@ class Station:
         self.music = music.Music(
             self.player, music.Library(stations, files),  # type: ignore[arg-type]
             self.ended.append, lambda item: self.failed.append(item.said), self.signs.append,
-            lambda event, **fields: self.logged.append((event, fields)), self.closing)
+            lambda event, **fields: self.logged.append((event, fields)), self.closing,
+            self.heard.append)
         monkeypatch.setattr(decoder, "started", self.started)
         self.thread = threading.Thread(target=self.music.run)
         self.thread.start()
@@ -497,6 +505,18 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     assert station.signs == ["pause", "resume", "next", "previous", "pause"]
 
 
+def test_the_player_waits_there_for_a_mode_of_the_ring_too(
+    station: Station, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music, "TICK_S", 0.01)
+    monkeypatch.setattr(music, "KEEP_S", 0)
+    station.notes("nothing of ours")
+    time.sleep(0.1)
+    assert not station.player.kept
+    station.player.mode = 1000 << 16 | 18, bytes(18)  # It lights the ring for hours.
+    until(lambda: station.player.kept > 1)
+
+
 def test_a_stream_that_breaks_off_begins_anew_at_another_address(station: Station) -> None:
     station.says("включи радио маяк")
     station.sounds(1).sound.put(b"broken")
@@ -516,6 +536,36 @@ def test_a_station_that_never_answers_is_given_up_aloud(station: Station) -> Non
     until(lambda: station.failed)
     assert station.failed == ["Радио Маяк"] and not station.music.items
     assert station.logged[-1][1]["why"] == "source"
+
+
+def test_a_station_that_nobody_has_named_is_passed_over_if_it_keeps_silent(
+    station: Station,
+) -> None:
+    def silent(number: int, said: str) -> None:
+        until(lambda: len(station.sources) == number)
+        assert station.music.item.said == said
+        station.sources[-1].ends()
+
+    station.says("включи радио маяк")
+    station.sounds(1)
+    assert station.says("следующая станция") == "Радио DFM."
+    silent(2, "радио DFM")
+    station.sounds(3)
+    assert station.music.item.said == KNOWN[4].said == station.music.library.stations.last  # type: ignore[union-attr]
+    station.music.obey("previous")
+    silent(4, "радио DFM")
+    station.sounds(5)
+    assert station.music.item.said == "Радио Маяк"
+    assert station.says("включи джаз") == "Включаю Радио JAZZ."
+    silent(6, "Радио JAZZ")
+    station.sounds(7)
+    assert station.music.item.said == "радио Smooth Jazz Lounge" and not station.failed
+    station.says("включи джаз")
+    for number in range(8, 8 + music.PASSED + len(music.WAITS)):  # Nothing is there any more.
+        until(lambda number=number: len(station.sources) == number)  # type: ignore[misc]
+        station.sources[-1].ends()
+    until(lambda: station.failed)
+    assert not station.music.items
 
 
 def test_an_address_that_keeps_silent_is_left_for_the_next(
@@ -558,6 +608,49 @@ def test_songs_follow_each_other_and_go_on_where_they_were(
     station.sounds(8).sound.put(b"")
     until(lambda: not station.music.items)  # That was all.
     assert not station.failed and station.says("что играет") is None
+
+
+@pytest.mark.parametrize("said, place", [
+    ("перемотай на пять минут вперед", 400), ("перемотай назад на минуту", 40),
+    ("вега промотай минут на пять", 400), ("назад на полторы минуты", 10),
+    ("отмотай на час", 0), ("перемотай вперед", 130), ("перемотай еще немного назад", 70),
+    ("на минуту вперед", 160)])
+def test_what_is_a_file_can_be_wound(station: Station, said: str, place: float) -> None:
+    station.says("включи альбом группа крови")
+    station.sounds(1)
+    station.music.pause()
+    station.music.since = 100.0
+    assert station.says("перемотай на джаз") is None and station.says(said) == ""
+    assert float(station.sounds(2).arguments[1]) == pytest.approx(place, abs=0.1)
+
+
+def test_a_broadcast_cannot_be_wound(station: Station) -> None:
+    assert station.says("перемотай на минуту вперед") is None  # It may be meant for Alice.
+    station.says("включи радио джаз")
+    station.sounds(1)
+    assert station.says("перемотай на минуту вперед") == "Это нельзя перемотать."
+    assert len(station.sources) == 1
+
+
+def test_a_song_waits_for_the_doorbell_and_a_broadcast_is_silent(station: Station) -> None:
+    station.says("включи радио маяк")
+    station.sounds(1)
+    station.music.halt(True)
+    assert station.music.playing and station.player.softer == music.SILENT
+    station.music.halt(False)
+    assert station.player.softer == 0
+    station.says("включи песню группа крови")
+    station.sounds(2)
+    station.music.until = later = time.monotonic() + 60  # «Выключи музыку через минуту».
+    station.music.since = 30.0
+    station.music.halt(True)
+    assert not station.music.playing and station.music.until == later
+    station.music.halt(False)
+    assert "30" in " ".join(station.sounds(3).arguments)  # From there on.
+    station.music.halt(True)
+    station.music.pause()  # Now it was told to.
+    station.music.halt(False)
+    assert not station.music.playing and station.music.items
 
 
 def test_alice_makes_it_softer_ends_it_or_takes_its_place(station: Station) -> None:
@@ -608,6 +701,18 @@ def test_the_button_is_for_what_was_played_last(station: Station) -> None:
     assert not station.music.playing and station.music.items
 
 
+def test_what_the_station_has_heard_without_a_name_is_passed_on(station: Station) -> None:
+    called = station.music.called
+    station.notes("Command phrase spotted: громче")  # Nothing plays here: that is all hers.
+    station.notes("onPhraseSpotted: x")
+    until(lambda: station.music.called != called)  # Both have been read by now.
+    station.says("включи радио маяк")
+    station.sounds(1)
+    station.notes("[info] [x.cpp:300] Command phrase spotted: дальше")
+    until(lambda: station.heard)
+    assert station.heard == ["дальше"] and station.music.playing
+
+
 def test_it_ends_by_itself_when_it_was_told_to(station: Station) -> None:
     now = datetime(2026, 12, 27, 22, 30)
     station.says("включи радио маяк")
@@ -623,3 +728,381 @@ def test_it_ends_by_itself_when_it_was_told_to(station: Station) -> None:
     station.music.until = time.monotonic()
     until(lambda: not station.music.playing)
     assert station.music.items  # «Продолжи» in the morning.
+
+
+def test_it_gets_softer_in_the_last_minute_and_is_as_loud_as_before_after_that(
+    station: Station, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music, "TICK_S", 0.01)
+    now = datetime(2026, 12, 27, 22, 0)
+    station.says("включи радио маяк")
+    station.sounds(1)
+    assert station.music.sleeps("выключи радио через двадцать минут", now) == (
+        "Хорошо, выключу через двадцать минут.")
+    time.sleep(0.05)
+    assert station.player.softer == 0
+    assert station.music.until is not None
+    station.music.until = time.monotonic() + 30
+    until(lambda: station.player.softer == music.FADED / 2)
+    assert not station.player.dark  # Nobody speaks: its light goes on.
+    station.music.soften(True, by=30)
+    assert (station.player.softer, station.player.dark) == (30, True)
+    station.music.soften(False)
+    assert station.player.softer < 30
+    assert station.music.sleeps("не выключай радио", now) == "Хорошо, не выключу."
+    until(lambda: station.player.softer == 0)
+    station.music.sleeps("выключись через две секунды", now)  # All of so short a time.
+    time.sleep(0.05)
+    assert 0 < station.player.softer < 10
+    station.music.until = time.monotonic()
+    until(lambda: not station.music.playing and station.player.softer == 0)
+    assert station.music.items  # «Продолжи» is as loud as ever.
+
+
+@pytest.mark.parametrize("said, answer", [
+    ("поставь таймер сна на тридцать минут", "через тридцать минут"),
+    ("поставь таймер сна на полчаса", "через тридцать минут"),
+    ("таймер сна на двадцать", "через двадцать минут"),
+    ("поставь таймер для сна на час", "через час"),
+    ("через двадцать минут выключи радио", "через двадцать минут"),
+    ("выключи музыку минут через двадцать", "через двадцать минут"),
+    ("выключи через час", "через час"), ("отключись через полчаса", "через тридцать минут"),
+    ("засни через десять минут", "через десять минут"),
+    ("останови музыку через сорок минут", "через сорок минут"),
+    ("выключи шум моря через час", "через час"),
+    ("играй еще полчаса", "через тридцать минут"),
+    ("пусть играет еще двадцать минут", "через двадцать минут"),
+    ("пусть музыка играет еще час", "через час"),
+    ("поиграй еще десять минут", "через десять минут"),
+    ("играй до полуночи", "сегодня в двенадцать ночи"),
+    ("пусть радио играет до одиннадцати", "сегодня в одиннадцать вечера"),
+    ("выключи радио в одиннадцать вечера", "сегодня в одиннадцать вечера"),
+    ("выключись в полночь", "сегодня в двенадцать ночи")])
+def test_when_it_shall_end_is_said_in_many_ways(station: Station, said: str, answer: str) -> None:
+    now = datetime(2026, 12, 27, 22, 0)
+    station.says("включи радио маяк")
+    assert music.sleepy(said, now)
+    assert station.music.sleeps(said, now) == f"Хорошо, выключу {answer}."
+    assert station.music.until is not None
+
+
+@pytest.mark.parametrize("said", [
+    "поставь таймер на полчаса", "таймер на пиццу на десять минут", "поставь таймер",
+    "сколько осталось", "отмени таймер", "добавь десять минут к таймеру",
+    "выключи свет через час", "выключи телевизор через двадцать минут",
+    "выключи кондиционер в полночь",
+    "включи радио через час", "включи джаз на полчаса", "включи музыку до полуночи",
+    "разбуди меня через двадцать минут", "напомни через полчаса выключить радио",
+    "выключи радио", "выключись", "играй", "продолжи", "не выключай свет", "играй джаз полчаса",
+    "выключи радио и свет через час", "сколько будет до полуночи", "засеки двадцать минут",
+    "поиграй со мной десять минут", "поставь будильник на семь", "какая погода через час",
+    "расскажи сказку на полчаса"])
+def test_what_has_nothing_to_do_with_its_end_is_left_alone(said: str) -> None:
+    assert not music.sleepy(said, datetime(2026, 12, 27, 22, 0))
+
+
+def test_a_sleep_timer_can_be_asked_about_and_made_longer(station: Station) -> None:
+    now = datetime(2026, 12, 27, 22, 0)
+    station.says("включи радио маяк")
+    for said in ("поставь таймер сна", "включи таймер сна"):
+        assert music.sleepy(said, now) and station.music.sleeps(said, now) == music.HOW_LONG
+    assert station.music.until is None
+    asks = ("сколько осталось до выключения", "сколько осталось на таймере сна",
+            "когда ты выключишься")
+    assert {station.music.sleeps(said, now) for said in asks} == {"Таймер сна не стоит."}
+    station.music.sleeps("таймер сна полчаса", now)
+    for said in asks:
+        assert music.sleepy(said, now)
+        assert station.music.sleeps(said, now) == "Выключу через тридцать минут."
+    for said in ("продли таймер сна на десять минут", "добавь к таймеру сна десять минут"):
+        assert music.sleepy(said, now)
+        station.music.sleeps(said, now)
+    assert station.music.sleeps(asks[0], now) == "Выключу через пятьдесят минут."
+    for said in ("отмени таймер сна", "не выключай музыку", "не выключайся"):
+        assert music.sleepy(said, now)
+        station.music.sleeps(said, now)
+        assert station.music.until is None
+
+
+def told(sound: Iterable[bytes]) -> int:
+    """So many samples a station gets of it."""
+    return sum(map(len, sound)) // 2
+
+
+@pytest.fixture
+def source(monkeypatch: pytest.MonkeyPatch) -> Source:
+    """What the next feed gets its sound from, as fast as a file."""
+    source = Source()
+    monkeypatch.setattr(decoder, "started", lambda *arguments: source)
+    monkeypatch.setattr(music, "RESERVE_S", 0.1)
+    return source
+
+
+@pytest.mark.parametrize("late", [0.0, 0.07, -0.05])
+def test_stations_that_play_the_same_do_so_at_the_same_moment(source: Source, late: float) -> None:
+    for number in range(100):
+        source.sound.put(bytes([number, 1]) * (music.PIECE // 2))
+    feed, hush = music.Feed(music.Item("Радио Маяк", ("a",)), "a", 0), threading.Event()
+    began = time.monotonic()
+    first = iter(music.Share(feed, hush, lambda: began))
+    for _ in range(15):  # It is heard, and sets the time for the others.
+        next(first)
+    assert feed.zero == began
+    time.sleep(0.3)
+    joined = time.monotonic()
+    other = music.Share(feed, hush, lambda: joined + music.SOON_S + late)  # Not as was expected.
+    rest = threading.Thread(target=lambda: source.sound.put(b""))
+    rest.start()
+    samples = told(other)
+    # So much of the whole was over when the first of these samples was heard.
+    assert (100 * music.SAMPLES - samples) / decoder.RATE == pytest.approx(
+        joined + music.SOON_S + late - began, abs=0.02)
+    assert not other.broke and feed.over
+    assert told(first) == 85 * music.SAMPLES  # The one that came first goes on to the end.
+
+
+def test_a_feed_ends_when_nothing_is_left_to_be_heard(source: Source) -> None:
+    for _ in range(12):
+        source.sound.put(bytes(music.PIECE))
+    feed, hush = music.Feed(music.Item("Радио Маяк", ("a",)), "a", 0), threading.Event()
+    began = time.monotonic()
+    share = music.Share(feed, hush, lambda: began)
+    assert told(share) == 12 * music.SAMPLES
+    assert 1.1 < time.monotonic() - began < 1.6 and share.broke and feed.over and source.killed
+
+
+def test_whoever_is_silenced_leaves_the_others_their_sound(source: Source) -> None:
+    source.sound.put(bytes(music.PIECE))
+    feed = music.Feed(music.Item("Радио Маяк", ("a",)), "a", 0)
+    hush = threading.Event()
+    one, other = (music.Share(feed, each, lambda: None) for each in (hush, threading.Event()))
+    pieces = iter(one)
+    next(pieces)
+    hush.set()
+    assert not list(pieces) and not feed.over
+    one.close()
+    one.close()
+    assert not source.killed
+    other.close()
+    assert feed.over and source.killed
+
+
+@pytest.fixture
+def two(files: songs.Songs, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Station]]:
+    """Two stations, and all that was opened for both."""
+    monkeypatch.setattr(music, "WAITS", (0, 0, 0))
+    monkeypatch.setattr(music, "RESERVE_S", 0.05)
+    sources: list[Source] = []
+    two = [Station(files, monkeypatch, sources) for _ in range(2)]
+    yield two
+    for station in two:
+        station.closing.set()
+        station.thread.join(5)
+
+
+def everywhere(two: list[Station], said: str) -> str:
+    work: Any = two[0].music.wish(said)
+    return str(work(others=[two[1].music]))
+
+
+def test_one_decoder_is_enough_for_all_stations(two: list[Station]) -> None:
+    one, other = two
+    assert everywhere(two, "включи радио маяк на полчаса") == (
+        "Включаю Радио Маяк везде на тридцать минут.")
+    one.sounds(1)
+    until(lambda: other.music.began is not None)
+    assert one.ended == [False] and other.ended == [True]  # Nobody has called that one.
+    assert one.music.until and other.music.until
+    one.music.obey("pause")
+    time.sleep(0.05)
+    assert other.music.playing and not one.sources[0].killed
+    one.music.obey("resume")  # In step again.
+    one.sources[0].sound.put(bytes(music.PIECE))
+    until(lambda: one.music.began is not None)
+    assert len(one.sources) == 1
+    one.music.obey("next")  # Only here.
+    one.sounds(2)
+    assert one.music.item.said == "радио DFM" and other.music.item.said == "Радио Маяк"
+    other.music.pause()
+    until(lambda: one.sources[0].killed)
+    assert one.music.playing
+
+
+def test_songs_follow_each_other_everywhere(two: list[Station]) -> None:
+    one, other = two
+    assert everywhere(two, "включи альбом группа крови") == "Включаю альбом Группа крови везде."
+    one.sounds(1)
+    until(lambda: other.music.began is not None)
+    one.sources[0].sound.put(b"")
+    until(lambda: len(one.sources) == 2)
+    one.sounds(2)
+    until(lambda: other.music.began is not None)
+    assert one.music.at == other.music.at == 1 and len(one.sources) == 2
+    one.sources[1].sound.put(b"")
+    until(lambda: not (one.music.items or other.music.items))
+
+
+def test_whoever_winds_a_song_that_sounds_everywhere_does_so_alone(
+    two: list[Station], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one, other = two
+    everywhere(two, "включи альбом группа крови")
+    one.sounds(1)
+    until(lambda: other.music.began is not None)
+    assert one.music.group is not None and one.music.group.feed is not None
+    monkeypatch.setattr(one.music.group.feed, "place", lambda moment: 100 * decoder.RATE)
+    assert one.says("перемотай на минуту вперед") == ""
+    assert float(one.sounds(2).arguments[1]) == pytest.approx(160, abs=0.5)
+    assert other.music.playing and not one.sources[0].killed
+
+
+def test_a_song_goes_on_from_where_all_of_them_were(
+    two: list[Station], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one, other = two
+    everywhere(two, "включи альбом группа крови")
+    one.sounds(1)
+    until(lambda: other.music.began is not None)
+    one.music.obey("pause")  # The other one goes on meanwhile.
+    one.music.obey("resume")
+    one.sources[0].sound.put(bytes(music.PIECE))
+    until(lambda: one.music.began is not None)
+    for times, more, place in ((2, 100, 100), (3, 20, 120)):
+        assert one.music.group is not None and one.music.group.feed is not None
+        monkeypatch.setattr(
+            one.music.group.feed, "place", lambda now, more=more: more * decoder.RATE)
+        for station in two:
+            station.music.obey("pause")
+        one.music.obey("resume")
+        assert float(one.sounds(times).arguments[1]) == pytest.approx(place, abs=0.5)
+        other.music.obey("resume")
+        until(lambda: other.music.began is not None)
+
+
+def test_a_tale_begins_everywhere_when_she_has_finished_where_it_was_asked_for(
+    two: list[Station],
+) -> None:
+    one, other = two
+    one.music.soften(True)
+    one.music.begin(("", [music.Item("сказку", ("a",), True, "tale")], 0), 0, [other.music])
+    time.sleep(0.2)
+    assert not (one.player.turn.locked() or other.player.turn.locked())
+    one.music.soften(False)
+    one.sounds(1)
+    until(lambda: other.music.began is not None)
+
+
+def test_only_where_it_was_asked_for_is_it_told_that_nothing_comes(
+    two: list[Station], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(decoder, "started", lambda *arguments: Source(*arguments).ends())
+    everywhere(two, "включи радио маяк")
+    until(lambda: not (two[0].music.items or two[1].music.items))
+    until(lambda: two[0].failed)
+    assert (two[0].failed, two[1].failed) == (["Радио Маяк"], [])
+
+
+def test_a_station_that_is_off_does_not_stop_the_others(
+    two: list[Station], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def off(*_: Any) -> dict[str, Any]:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(two[1].player, "play", off)
+    everywhere(two, "включи радио маяк")
+    two[0].sounds(1)
+    until(lambda: not two[1].music.items)
+    assert two[0].music.playing and not two[0].sources[0].killed and not two[1].failed
+
+
+def test_all_begin_anew_in_step_now_and_then(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(music, "RENEW_S", 1.5)
+
+    def plays(quiet: int | None, hearers: int) -> list[int]:
+        """How many pieces each of them plays, one after the other."""
+        source, began = Source(), time.monotonic()
+        monkeypatch.setattr(decoder, "started", lambda *arguments: source)
+        for number in range(80):
+            source.sound.put((b"\0\0" if number == quiet else b"\0\x20") * music.SAMPLES)
+        source.sound.put(b"")
+        feed = music.Feed(music.Item("Радио Маяк", ("a",)), "a", 0)
+        shares = [music.Share(feed, threading.Event(), lambda: began) for _ in range(hearers)]
+        return [told(share) // music.SAMPLES for share in shares]
+
+    assert plays(20, 1) == [80]  # There is nobody with whom it could get out of step.
+    one, other = plays(20, 2)
+    assert one == 21 and other > 60  # In a moment of silence, and never two at a time,
+    assert plays(None, 2)[0] == 31  # but not much later if there is none.
+
+
+def test_the_first_address_that_sounds_is_enough(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(music, "BEGINS_S", 0.5)
+    sources = {"a": Source(), "b": Source(), "c": Source()}
+    monkeypatch.setattr(decoder, "started", lambda source, *_: sources[source])
+    sources["a"].sound.put(b"")  # That one is refused at once,
+    sources["b"].sound.put(bytes(music.PIECE))
+    feed = music.begun(music.Item("Радио Маяк", ("a", "b")), threading.Event())
+    assert feed and feed.sound.process is sources["b"]
+    began = time.monotonic()
+    assert music.begun(music.Item("Радио Маяк", ("c",)), threading.Event()) is None  # this hangs.
+    assert 0.4 < time.monotonic() - began < 1 and sources["c"].killed
+    feed.end()
+
+
+def test_what_has_just_sounded_is_known(source: Source) -> None:
+    for number in range(40):
+        source.sound.put(array("h", [number * 300] * music.SAMPLES).tobytes())
+    feed = music.Feed(music.Item("Радио Маяк", ("a",)), "a", 0)
+    share = music.Share(feed, threading.Event(), time.monotonic)
+    assert share.lately(1) == b""  # Nobody has heard anything yet.
+    pieces = iter(share)
+    for _ in range(35):  # Those behind the last ones wait on the station.
+        next(pieces)
+    feed.zero = time.monotonic() - 3.05
+    heard = array("h", share.lately(1))
+    assert {*heard} == {number * 300 for number in range(20, 31)}
+    assert len(heard) == 11 * music.SAMPLES // 3  # At the rate that recognizers need.
+    feed.end()
+
+
+@pytest.mark.parametrize("words, says", [
+    ("радио", "Включаю радио Европа плюс."), ("радио маяк", "Включаю Радио Маяк."),
+    ("радио маяком", "Включаю Радио Маяк."), ("русским радио", "Включаю Русское Радио."),
+    ("европой плюс", "Включаю радио Европа плюс."),
+    ("радио релакс фм", "Включаю Relax FM Chillout."),
+    ("джаз", "Включаю Радио JAZZ."), ("джазом", "Включаю Радио JAZZ."),
+    ("классической музыкой", "Включаю Classic FM."), ("музыку", "Включаю вашу музыку."),
+    ("музыкой", "Включаю вашу музыку."), ("музыкальный", "Включаю вашу музыку."),
+    ("песню группа крови", "Включаю: Кино, Группа крови."),
+    ("песней группа крови", "Включаю: Кино, Группа крови."),
+    ("альбомом группа крови", "Включаю альбом Группа крови."),
+    ("альбом группа крови", "Включаю альбом Группа крови."),
+    ("группу кино", "Включаю Кино."), ("группой кино", "Включаю Кино.")])
+def test_an_alarm_may_play_whatever_can_be_switched_on(
+    station: Station, words: str, says: str,
+) -> None:
+    choice = station.music.wakes(words, False)
+    assert choice and choice[0] == says and not station.music.items
+
+
+@pytest.mark.parametrize("words", [
+    "повтором", "вибрацией", "работу", "на работу", "школу", "мамы", "понедельника по пятницу",
+    "громким звуком", "кофе", "светом", "будильником", "любовью", "тихо", "джаз на полчаса",
+    "следующую песню", "что играет", "таймер", "моцарта", "радио моцарт", "песню моцарта"])
+def test_an_alarm_plays_nothing_that_is_not_there(station: Station, words: str) -> None:
+    station.says("включи радио маяк")
+    assert station.music.wakes(words, False) is None
+
+
+def test_only_after_that_word_a_bare_name_is_music(station: Station) -> None:
+    for words in ("кино", "маяк", "земфиру"):
+        assert station.music.wakes(words, False) is None
+        assert station.music.wakes(words, True) is not None
+    assert station.music.wakes("моцарта", True) is None
+
+
+def test_what_there_is_to_be_woken_by(files: songs.Songs) -> None:
+    there = SimpleNamespace(known=KNOWN, last="")
+    for some, said in (((there, files), "радио или вашу музыку"), ((there, None), "радио"),
+                       ((None, None), ""), ((there, files, 1), "радио, вашу музыку или шум моря")):
+        assert music.Library(*some).possible() == said  # type: ignore[arg-type]

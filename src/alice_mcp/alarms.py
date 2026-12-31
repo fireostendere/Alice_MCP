@@ -290,20 +290,26 @@ class Alarms(Kept):
         return f"Разбужу {moments.spoken(at, every, now)}{_under(sound)}."
 
     def which(self, said: str, now: datetime, *, clock: bool = True,
-              ) -> tuple[dict[str, datetime], bool]:
-        """The alarms that «на семь», «по будням», «завтра» or «первый» means, and whether it is
-        only for that day."""
+              ) -> tuple[dict[str, datetime], datetime | None]:
+        """The alarms that «на семь», «по будням», «завтра», «на выходные» or «первый» means, and
+        until when if it is only for these days."""
         _, at, every = moments.understood(said, now, alarm=True)
         words, stand = said.split(), [*self.alarms().items()]
         day = now if "сегодня" in words else None if every or not DAY.search(
             said) else moments.understood(said, now)[1]
+        since, until = datetime.min, None
+        if day is not None:
+            since = day.replace(hour=0, minute=0, second=0, microsecond=0)
+            until = since + timedelta(days=1)
+        elif not every and (within := moments.within(said, now)):
+            _, since, until = within
         for number, name in enumerate(ORDER):
             if name in words:
                 stand = stand[number:number + 1]
         return {key: due for key, due in stand
                 if (at is None or not clock or (due.hour, due.minute) == (at.hour, at.minute))
-                and (day is None or due.date() == day.date())
-                and (not every or every == _often(key))}, day is not None
+                and since <= due < (until or datetime.max)
+                and (not every or every == _often(key))}, until
 
     def move(self, old: str, said: str, shift: tuple[int, str] | None,
              now: datetime) -> str | None:
@@ -319,7 +325,7 @@ class Alarms(Kept):
             old = old or shift[1]
         chosen, once = self.which(old, now) if shift or old else self.which(said, now, clock=False)
         if not (chosen or old):  # Another day than its own is a new one.
-            chosen, once = stand, False
+            chosen, once = stand, None
         if not (LEFT | {*ORDER}).issuperset(" ".join(
                 moments.understood(each, now, alarm=True)[0] for each in (old, new)).split()):
             return None
@@ -339,16 +345,16 @@ class Alarms(Kept):
         elif not (every or dated) and (often or due - now > timedelta(days=1)):
             at = datetime.combine(due, at.time())
         # «По будням», but only that one: the others stay.
-        once = bool(often) and (once or bool(dated) and not every and (
+        single = bool(often) and (once is not None or bool(dated) and not every and (
             often == "day" or often.isdigit()))
-        every = "" if once else every or often
+        every = "" if single else every or often
         if at <= now and every:
             at = moments.following(at, every, now)
         if at <= now:
             return "Это время уже прошло."
-        if not self.add(at, every, () if once else {key}, sound):
+        if not self.add(at, every, () if single else {key}, sound):
             return UNSAVED
-        if once:
+        if single:
             self.change({key}, {key: moments.following(due, often, due).timestamp()})
         return f"Разбужу {moments.spoken(at, every, now)}{_under(sound)}."
 
@@ -453,9 +459,10 @@ class Alarms(Kept):
             return ("Такого будильника нет. " if stand else "") + self.standing()
         chosen = {key: at for key, at in stand.items() if key in named}
         # «По будням», but not tomorrow: only that one.
-        dated = {key for keys, only in found if only and not but for key in keys}
-        self.change(named, {key: moments.following(at, _often(key), at).timestamp()
-                            for key, at in chosen.items() if key in dated and _often(key)})
+        dated = {key: only for keys, only in found if only and not but for key in keys}
+        self.change(named, {
+            key: moments.following(at, _often(key), dated[key] - timedelta(seconds=1)).timestamp()
+            for key, at in chosen.items() if key in dated and _often(key)})
         told = moments._listed([moments.spoken(at, "" if key in dated else _often(key), now)
                                 for key, at in chosen.items()])
         missing = "".join(f" {row[0].upper()}{row[1:]} его нет."

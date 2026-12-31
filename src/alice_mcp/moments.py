@@ -374,6 +374,35 @@ _ON = r"(?:во?|на) (?:(?:эт|следующ|ближайш)\w+ )?"
 _BESIDE = rf"(?:(?:на )?(?:сегодня|завтра|послезавтра)|{_ON}(?:{_any(DAYS)}))"  # The same day.
 
 
+_IN = [f"{name[:-1]}(?:ь|е)?" for name in MONTHS]  # «В марте», «на январь».
+_IN[4] = "ма[йе]"
+
+
+def within(phrase: str, now: datetime) -> tuple[str, datetime, datetime] | None:
+    """The day, the week, its end or the month that is named there, from when until when."""
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    monday = today - timedelta(days=today.weekday())
+    if week := re.search(r"\b(?:во?|на) (?:(?P<this>эт|ближайш)\w+ |(?P<next>следующ|будущ)\w+ )?"
+                         r"(?P<what>недел[юеи]|выходны[ехй]\w*)(?!\w)", phrase):
+        if week["what"][0] == "в":
+            since = monday + timedelta(days=12 if week["next"] else 5)
+            return week[0], max(since, now), since + timedelta(days=2)
+        if week["next"]:
+            return week[0], monday + timedelta(days=7), monday + timedelta(days=14)
+        return week[0], now, (monday if week["this"] else today) + timedelta(days=7)
+    for number, name in enumerate(_IN, 1):
+        if month := re.search(rf"\b(?:в|на) {name}\b", phrase):
+            since = today.replace(today.year + (number < today.month), number, 1)
+            return month[0], max(since, now), _later(since, 1)
+    if day := re.search(
+            rf"{_BESIDE}|(?:на )?(?:{_any(NTH)})(?: (?:числа|{_any(MONTHS)}))?", phrase):
+        said = day[0].removeprefix("на ") if day[0].split()[-1] not in DAYS else day[0]
+        if at := today if said == "сегодня" else understood(said, today.replace(hour=12))[1]:
+            since = at.replace(hour=0, minute=0)
+            return day[0], max(since, now), since + timedelta(days=1)
+    return None
+
+
 def _what(phrase: str) -> str:
     return re.sub(rf"^{FILLERS}", "", phrase + " ").strip()
 

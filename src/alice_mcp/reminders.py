@@ -123,7 +123,12 @@ class Reminders(alarms.Kept):
             return self.move(" ".join(words[named + 1:]))
         if named is not None and not alarms.CANCEL.isdisjoint(words):
             return self.cancel(" ".join(words[named + 1:]), "все" in words)
-        return self.standing() if named is not None or "напомнишь" in words else None
+        if named is None and "напомнишь" not in words:
+            return None
+        if within := moments.within(" ".join(words), datetime.fromtimestamp(self.now())):
+            named_, since, until = within
+            return self.told(since, until) or f"{named_.capitalize()} напоминаний нет."
+        return self.standing()
 
     def add(self, phrase: str, again: bool = False) -> str:
         now = datetime.fromtimestamp(self.now())
@@ -186,13 +191,16 @@ class Reminders(alarms.Kept):
     def today(self) -> str:
         """What is still due before midnight."""
         now = datetime.fromtimestamp(self.now())
-        return self.told(datetime.combine(now + timedelta(days=1), datetime.min.time()).timestamp())
+        return self.told(now, datetime.combine(now + timedelta(days=1), datetime.min.time()))
 
-    def told(self, until: float = math.inf) -> str:
-        now = datetime.fromtimestamp(self.now())
-        kept = [f"{moments.spoken(datetime.fromtimestamp(due), self.often(key), now)}: "
-                f"{self.what(key)}"
-                for key, due in sorted(self.due.items(), key=lambda item: item[1]) if due < until]
+    def told(self, since: datetime | None = None, until: datetime = datetime.max) -> str:
+        """All of them, or those that are due in that time."""
+        now, kept = datetime.fromtimestamp(self.now()), []
+        for key, due in sorted(self.due.items(), key=lambda item: item[1]):
+            at, every = datetime.fromtimestamp(due), self.often(key)
+            then = moments.following(at, every, since) if every and since and at < since else at
+            if then < until and (since is None or then >= since):
+                kept.append(f"{moments.spoken(at, every, now)}: {self.what(key)}")
         return f"Напомню {'; '.join(kept)}." if kept else ""
 
     @staticmethod

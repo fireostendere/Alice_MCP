@@ -456,6 +456,33 @@ def test_what_she_has_just_reminded_of_is_put_off(station: Station) -> None:
     assert station.reminders.said("отложи на десять минут") is None
 
 
+def test_the_reminders_of_a_day_or_a_week_are_listed(station: Station) -> None:
+    """It is Wednesday, the twenty-third of December."""
+    for said in ("напомни завтра в девять позвонить маме", "напомни в субботу в десять в театр",
+                 "напомни во вторник в шесть вечера к врачу",
+                 "напоминай каждый день в девять вечера выпить таблетку"):
+        station.say(said)
+    station.reminders.change(set(), {"2027-03-08T10:00:00 once цветы": datetime(
+        2027, 3, 8, 10).timestamp()})
+    pill = "каждый день в девять вечера: выпить таблетку"
+    call = "завтра в девять утра: позвонить маме"
+    play = "в субботу, двадцать шестого декабря, в десять утра: в театр"
+    doctor = "во вторник, двадцать девятого декабря, в шесть вечера: к врачу"
+    for said, told in (
+        ("на завтра", [pill, call]), ("завтра", [pill, call]), ("сегодня", [pill]),
+        ("на сегодня", [pill]), ("в субботу", [pill, play]), ("на выходные", [pill, play]),
+        ("на этой неделе", [pill, call, play]), ("на неделю", [pill, call, play, doctor]),
+        ("на следующей неделе", [pill, doctor]), ("на двадцать девятое декабря", [pill, doctor]),
+    ):
+        assert station.say(f"какие у меня напоминания {said}") == (
+            f"Напомню {'; '.join(told)}."), said
+    assert station.say("какие напоминания на март").count(": ") == 2
+    station.say("удали напоминание про таблетки")
+    assert station.say("какие напоминания на пятницу") == "На пятницу напоминаний нет."
+    assert station.say("какие в пятницу напоминания") == "В пятницу напоминаний нет."
+    assert station.say("какие у меня напоминания").count(": ") == 4
+
+
 def test_reminders_are_listed_and_deleted(station: Station) -> None:
     station.say("напомни завтра в девять позвонить маме")
     station.say("напоминай каждый день в девять вечера выпить таблетку")

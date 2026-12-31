@@ -387,6 +387,27 @@ def test_several_are_cancelled_or_all_but_some(
     assert "".join(names[at.hour, at.minute] for at in station.alarms.alarms().values()) == left
 
 
+def test_only_the_alarms_of_the_days_that_were_named_are_cancelled(station: Station) -> None:
+    """Now it is Wednesday evening."""
+    for said in ("на семь", "на субботу на десять", "на следующую среду на девять",
+                 "на шесть по выходным"):
+        station.say(f"поставь будильник {said}")
+    assert station.say("отмени все будильники на следующих выходных").startswith(
+        "Такого будильника нет. ")
+    assert station.say("отмени все будильники на выходные") == (
+        "Будильники в субботу, двадцать шестого декабря, в шесть утра и в субботу, двадцать "
+        "шестого декабря, в десять утра отменены.")
+    # The one that comes again does not on Sunday, either.
+    assert station.say("какие будильники стоят") == (
+        "Разбужу завтра в семь утра; в среду, тридцатого декабря, в девять утра; по выходным в "
+        "шесть утра.")
+    assert station.say("отмени все будильники на этой неделе") == (
+        "Будильник завтра в семь утра отменён.")
+    assert station.say("отмени все будильники на следующей неделе") == (
+        "Будильники в среду, тридцатого декабря, в девять утра и в субботу, второго января, в "
+        "шесть утра отменены.")
+
+
 def test_an_alarm_is_cancelled_only_for_the_day_that_was_named(station: Station) -> None:
     station.say("поставь будильник на девять по выходным")
     for said in ("отмени будильник на завтра", "отмени все будильники на завтра",

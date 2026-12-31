@@ -120,7 +120,7 @@ After the port stands the station's room, in Russian: with it people can speak
 [from one room to another](#from-one-room-to-another).
 
 `--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
-and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)), `--shows`
+and so are `--radio`, `--music` and `--audius` ([below](#radio-and-the-homes-own-music)), `--shows`
 ([below](#sounds-tales-books-and-podcasts)) and `--places` ([below](#what-is-near)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
@@ -642,7 +642,7 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
 Stock Alice has such [light modes](https://alice.yandex.ru/support/ru/station/skills/light-modes) on
 a Mini 3 Pro, but not on a Mini 3 or a Mini 1. «Вега» draws her own on the rings of all three: with
 `--lights` on a Mini 3 and a Mini 3 Pro, and on a Mini 1 with the player that
-[`--radio`, `--music`](#radio-and-the-homes-own-music) or `--shows` bring.
+[`--radio`, `--music`, `--audius`](#radio-and-the-homes-own-music) or `--shows` bring.
 
 | Say | What happens |
 |---|---|
@@ -690,16 +690,17 @@ With «в спальне» all of this is for the station there.
 
 ### Radio and the home's own music
 
-`--radio RU,RS` and `--music /PRIVATE/music` play without Yandex and without an account. Both need
-`python -m pip install -e '.[music]'`: [PyAV](https://github.com/PyAV-Org/PyAV) brings the
+`--radio RU,RS`, `--audius` for streamed songs and `--music /PRIVATE/music` play without Yandex and
+without an account. They need `python -m pip install -e '.[music]'`: [PyAV](https://github.com/PyAV-Org/PyAV) brings the
 libraries of ffmpeg.
 
 | Say | What happens |
 |---|---|
 | «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
-| «включи джазовое радио», «включи джаз», «поставь что-нибудь спокойное», «включи музыку для сна» | the most heard of that kind; «дальше» leads to the next of them |
+| «включи музыку», «включи джаз», «поставь что-нибудь спокойное», «музыку для тренировки» | with `--audius` streamed songs of that kind, or of the usual ones, in any order. What it does not have, as «классику» or «детскую музыку», is played from the home's files or by the most heard station of that kind |
+| «включи джазовое радио», «русский рок», «новогодние песни» | the most heard station of that kind; «дальше» leads to the next of them |
 | «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
-| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all of them, somebody's, a song and then others of the same people, an album from its beginning. Of all of them, or of a kind, every kind and artist comes in turn, however many pieces one has. Without files «включи музыку» is the radio, and a name is Alice's |
+| «включи мою музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all of them, somebody's, a song and then others of the same people, an album from its beginning. Of all of them, or of a kind, every kind and artist comes in turn, however many pieces one has. Without files a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
 | «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
 | «выключи радио через час», «включи радио на полчаса», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
@@ -713,8 +714,17 @@ libraries of ffmpeg.
   week. Names are looked up here, by their sound, for the recognizer writes «монте карло», «d fm»
   or «radio energy». Nobody but the station itself learns that somebody listens. One that is not
   in the list is Alice's as before.
-- **Music of a kind** is played from the home's files if their tags name that genre, in Russian or
-  in English, and else by the station that is called so or tagged with it: «спокойную» is ambient,
+- **The streamed songs are those of [Audius](https://audius.co)**, a catalogue that is open to
+  everybody, mostly in English and from musicians who are not on the radio. For each of 25 kinds
+  (`KINDS` in `audius.py`) the most heard are fetched once a week, 26 MB for about 4,000 songs, and
+  kept here: so she begins at once, and Audius learns which songs are played, but not what was said.
+  Its charts are full of what programs upload, so only musicians whom others follow are taken, and
+  no recording of an hour. A song sounds 1.1–1.8 s after it is asked for; one that does not open is
+  passed over. If nothing opens, the files or a station go on with the same kind of music, and
+  Audius is left alone for ten minutes. Bands and songs that somebody names are not looked for
+  there: well-known names lead to covers.
+- **Music of a kind** is else played from the home's files if their tags name that genre, in Russian
+  or in English, or by the station that is called so or tagged with it: «спокойную» is ambient,
   lounge and chillout. The words for some fifty kinds, moods and
   occasions are in `KINDS` in `radio.py`; of two, as in «русский рок», a station needs both. What is
   more than that stays Alice's, so that no word is lost: «мою волну», a playlist, a band, a song.

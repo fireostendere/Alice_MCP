@@ -55,6 +55,7 @@ from alice_mcp import (
     air,
     alarms,
     answers,
+    audius,
     claude,
     countdown,
     decoder,
@@ -3033,6 +3034,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--music", type=Path, action="append", metavar="FOLDER",
                         help="The home's own music, asked for by its tags; may be given more than "
                              "once; needs alice-mcp[music]")
+    parser.add_argument("--audius", action="store_true",
+                        help="Songs of the usual kinds as a stream, without an account: those of "
+                             "Audius, which learns what is played; needs alice-mcp[music]")
     parser.add_argument("--shows", type=Path, metavar="FOLDER",
                         help="Sounds of nature, lullabies, recorded tales and podcasts without "
                              "Yandex: all but the last are fetched into this folder once, 1.7 GB "
@@ -3061,7 +3065,8 @@ def main(argv: list[str] | None = None) -> int:
     inventory = os.environ.get("ALICE_MCP_INVENTORY")
     if not inventory or os.environ.get("ALICE_MCP_ALLOW_WRITES") != "1":
         parser.error("Set ALICE_MCP_INVENTORY privately and ALICE_MCP_ALLOW_WRITES=1")
-    if (args.radio or args.music or args.shows) and importlib.util.find_spec("av") is None:
+    plays = args.radio or args.music or args.shows or args.audius
+    if plays and importlib.util.find_spec("av") is None:
         parser.error("Radio, music and shows need alice-mcp[music]")
     key = os.environ.pop("ANTHROPIC_API_KEY", "")  # No process that this one starts needs it.
     if args.claude and not (key and importlib.util.find_spec("anthropic")):
@@ -3105,10 +3110,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("A speech model cannot be used; all need alice-mcp[voices]")
     with contextlib.suppress(AttributeError):  # Loading took 100 MB more than is needed now.
         libc.malloc_trim(0)
-    library = None if not (args.radio or args.music or args.shows) else music.Library(
+    library = None if not plays else music.Library(
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log),
-        args.shows and Shows(args.shows, _log, args.state / "shows.json"))
+        args.shows and Shows(args.shows, _log, args.state / "shows.json"),
+        audius.Audius(args.state / "audius.json", _log) if args.audius else None)
     kept = notes.Notes(args.state / "notes.json", _log)
     about = herself.facts(bool(args.claude), args.ask_alice)
     thinker = claude.Claude(key, args.claude, _log, herself.told(about)) if args.claude else None

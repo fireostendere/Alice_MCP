@@ -26,6 +26,7 @@ from alice_mcp import decoder, moments, radio, songs, voice_player
 from alice_mcp.core import SafetyError
 
 if TYPE_CHECKING:
+    from alice_mcp.audius import Audius
     from alice_mcp.shows import Shows
 
 SOFTER = 20  # Decibels: as far as stock Alice turns down her own music.
@@ -165,8 +166,8 @@ class Item:
     shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
     the last one, after a `tale` there is silence, but not after a `part` of it, an `episode` or a
     `chapter`: what that is a piece `of` is known by its name, and begins with this one `since` so
-    many seconds. A station that nobody has named is passed over if it keeps silent: a `step` in
-    that way."""
+    many seconds. A station or a streamed song that nobody has named is passed over if it keeps
+    silent: a `step` in that way."""
 
     said: str
     sources: tuple[str, ...]
@@ -239,18 +240,27 @@ class Library:
     """All that can be played here, the same for every station of this program."""
 
     def __init__(self, stations: radio.Radio | None, files: songs.Songs | None,
-                 shows: Shows | None = None) -> None:
-        self.stations, self.files, self.shows = stations, files, shows
+                 shows: Shows | None = None, streams: Audius | None = None) -> None:
+        self.stations, self.files, self.shows, self.streams = stations, files, shows, streams
 
     def run(self, closing: threading.Event) -> None:
-        for each in (self.stations, self.files, self.shows):
+        for each in (self.stations, self.files, self.shows, self.streams):
             if each is not None:
                 threading.Thread(target=each.run, args=(closing,), daemon=True).start()
 
     def any(self, kind: str) -> Choice | None:
-        """Music of this kind or, without one, just music: the home's own, or else a station's."""
+        """Music of this kind or, without one, just music: streamed songs, or else the home's own,
+        or else a station's."""
+        said, chosen = self.streams.choice(kind) if self.streams else ("", [])
+        if chosen:
+            return self._own(said, chosen, 1)
         said, chosen = songs.kind(self.files.all, kind) if self.files else ("", [])
         return self._own(said, chosen) or self.found(kind) or self.tuned(kind, kind=True)
+
+    def instead(self, item: Item) -> Choice | None:
+        """Something else of the same kind, if this was a streamed song."""
+        kind = self.streams.lost(item.sources[0]) if self.streams else ""
+        return self.any(kind) if kind else None
 
     def tuned(self, name: str, kind: bool = False) -> Choice | None:
         """A radio station by its name or its `kind`, and where «дальше» leads from there. Without
@@ -284,11 +294,12 @@ class Library:
         return self._own(said, chosen)
 
     @staticmethod
-    def _own(said: str, chosen: list[songs.Song]) -> Choice | None:
+    def _own(said: str, chosen: list[songs.Song], step: int = 0) -> Choice | None:
         """«Включаю джаз», but «Включаю: Фредерик Шопен»."""
         named = chosen and said in {chosen[0].said, chosen[0].artist * (" " in said)}
         return (f"Включаю{':' * bool(named)} {said}.",
-                [Item(each.said, (each.path,), True) for each in chosen], 0) if chosen else None
+                [Item(each.said, (each.path,), True, step=step) for each in chosen],
+                0) if chosen else None
 
     def possible(self) -> str:
         """What there is to be woken by: «радио, вашу музыку или шум моря»."""
@@ -738,7 +749,7 @@ class Music:
             self.shows("next" if step > 0 else "previous")
             if step < 0 and self.item.whole and self._place() > AGAIN_S and not sure:
                 step = 0
-            self.play([replace(each, step=step) for each in self.items],
+            self.play([replace(each, step=step or each.step) for each in self.items],
                       (self.at + step) % len(self.items))
 
     def forget(self) -> None:
@@ -912,7 +923,7 @@ class Music:
                     return
                 played = 0.0 if self.began is None else time.monotonic() - self.began
                 self.since, self.began = self._place(), None
-                tries = 0 if played > STEADY_S else tries + 1
+                tries, passed = 0 if played > STEADY_S else tries + 1, 0 if played else passed
                 # Or nothing was in it.
                 if item.whole and result.get("playback_completed") and not source.broke:
                     self.at, self.since = self.at + 1, 0.0
@@ -922,12 +933,13 @@ class Music:
                         self.at = len(self.items)
                     self.places[item.of] = ((item, -1.0) if self.at == len(self.items)
                                             else (self.item, 0.0))
-                if not (self.heard or item.whole) and item.step and passed < PASSED and (
-                        tries >= len(item.sources)):
-                    self.at = (self.at + item.step) % len(self.items)
+                elif item.step and passed < PASSED and tries >= len(item.sources) and not (
+                        played if item.whole else self.heard):
+                    self.at, self.since = (self.at + item.step) % len(self.items), 0.0
                     tries, passed = 0, passed + 1
                     self._tuned()
-                pause = 0 if item.whole and not item.kind else WAITS[min(tries, len(WAITS) - 1)]
+                pause = 0 if item.whole and not (item.kind or item.step) else (
+                    WAITS[min(tries, len(WAITS) - 1)])
                 if self.at == len(self.items) or tries >= len(WAITS) or not self.heard and (
                         time.monotonic() - self.wanted + pause > NEVER_S):
                     self.log("music ends", why="end" if self.at == len(self.items) else "source",
@@ -935,5 +947,11 @@ class Music:
                     self.hush, self.items = None, []
                     break
             hush.wait(pause)
-        if not self.heard and (self.group is None or self.group.first is self):
+        if self.heard or self.group is not None and self.group.first is not self:
+            return
+        with self.lock:
+            other = None if self.group else self.library.instead(item)
+            if other and not self.items:
+                self.begin(other)
+        if not other:
             self.failed(item)

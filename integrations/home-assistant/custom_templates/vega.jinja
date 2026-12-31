@@ -194,7 +194,7 @@
       ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if days | length < 4 and gusts > 11 else '')
       ~ (', но так далеко вперёд прогноз неточный' if ahead > 7 and loop.last else '') -%}
 {%- else -%}
-{%- set rain = sky.split(', ') | select('search', 'дожд|лив|морос|снег|град|круп|гроз|осадк') | join(', ') or 'осадки' -%}
+{%- set rain = sky.split(', ') | select('search', 'дожд|лив|морос|сне|снё|метел|град|круп|гроз|осадк') | join(', ') or 'осадки' -%}
 {%- if ask == 'chance' and p >= 0 -%}
 {%- set text = 'вероятность осадков ' ~ name ~ ' ' ~ odds ~ (', ' ~ rain ~ ns.at if wet else '') -%}
 {%- else -%}

@@ -24,6 +24,7 @@ among them. No account, no key.
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
 | «включи кондиционер», «кондиционер на двадцать два градуса», «включи кондиционер на охлаждение», «сделай кондиционер теплее», «тихий режим кондиционера», «выключи обогреватель в спальне» | the air conditioners and heaters in that area, or the only one that answers | `vega_climate.yaml` |
 | «включён ли обогреватель», «горит ли свет в спальне», «что сейчас включено», «мы ничего не забыли выключить», «на сколько градусов стоит кондиционер», «в каком он режиме» | how the lamps, switches, air conditioners, dehumidifiers, fans and vacuums are in Home Assistant | `vega_state.yaml` |
+| «всё ли работает», «какие устройства не отвечают», «какие батарейки пора менять» | what does not answer, each device once and by its room, and batteries of 15 % and less. An integration that could not start is started again every ten minutes: Home Assistant itself does not do that | `vega_state.yaml` |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
 | «включи режим сушки белья», «поставь осушитель в автоматический режим» | a dehumidifier that has such a mode | the same |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |

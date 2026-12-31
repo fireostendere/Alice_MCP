@@ -106,7 +106,8 @@ KNOWN = {"day": [{"@date": f"2026-12-{date}", "@tmin": low, "@tmax": high, "@pr"
                   "@pr": rain, "@descr": sky, "@ws": "3", "@gust_speed": "8"}
                  for date, low, rain, sky in ((3, -2, "0.4", "небольшой снег"),
                                               (4, 1, "0", "ясно"), (5, 1, "3", "дождь"),
-                                              (6, 0, "1", "снег"), (11, -7, "0.5", "снег"))],
+                                              (6, 0, "1", "облачно, снежные зёрна"),
+                                              (11, -7, "0.5", "снег"))],
          "rates": [{"code": "EUR", "parity": 1, "exchange_middle": 117.78},
                    {"code": "HUF", "parity": 100, "exchange_middle": 32.1}],
          "Valute": {"EUR": {"Value": 87.6, "Nominal": 1}, "UAH": {"Value": 18.2, "Nominal": 10}}}
@@ -254,7 +255,7 @@ def test_which_days_are_meant(services: Any, when: str, today: int, days: list[i
     ("d9", "snow", "Нет, 5 января не снег, а дождь"), ("d9", "rain", "Да, 5 января дождь"),
     ("d8", "snow", "Нет, 4 января снега не ожидается"),
     ("next", "snow", "Через неделю, 3 января, небольшой снег"),
-    ("r12", "snow", "Через неделю, 3 января, небольшой снег. 6 января снег"),
+    ("r12", "snow", "Через неделю, 3 января, небольшой снег. 6 января снежные зёрна"),
     ("0", "water", "Нет, сегодня дождя не ожидается"), ("01", "snow", "Снега не ожидается")])
 def test_snow_is_no_rain_and_the_weather_is_known_for_two_weeks(
     services: Any, when: str, ask: str, told: str,
@@ -341,16 +342,18 @@ def home(file: str, things: dict[str, tuple[str, dict[str, Any]]], **rooms: list
     states = States({kind: [{"entity_id": name, "state": state, "attributes": known,
                              "name": known.get("friendly_name", name)}
                             for name, (state, known) in things.items() if name.startswith(kind)]
-                     for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum")})
+                     for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum",
+                                  "lock", "binary_sensor", "media_player")})
     env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
                     "from_json": json.loads,
                     "regex_findall": lambda text, pattern: re.findall(pattern, text),
+                    "regex_replace": lambda text, find, put: re.sub(find, put, text),
                     **dict.fromkeys(("difference", "intersect", "states", "as_datetime"), str)}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
                   "contains": lambda some, one: one in some,
                   "is_state": lambda name, state: states(name) == state,
-                  **dict.fromkeys(("is_number", "is_state_attr"), bool)}
+                  "is_number": str.isdigit, "is_state_attr": bool}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get,
                     "area_entities": lambda area: rooms.get(area, []), "states": states,
                     "area_id": lambda name: next((area for area, some in rooms.items()
@@ -541,6 +544,14 @@ OFF = {name: ("off" if state in {"on", "heat"} else state, known)
 IDLE, GONE = ({name: (state, known) for name, (_, known) in STATE.items()}
               for state in ("off", "unavailable"))
 WARMS = "Кондиционер в зале включён: обогрев, 30 градусов"
+CELLS = {"sensor.a": ("12", {"friendly_name": "TS0601 Батарея", "device": "one",
+                             "device_class": "battery"}),
+         "sensor.b": ("21", {"friendly_name": "Термометр", "device": "one"}),
+         "sensor.c": ("90", {"friendly_name": "Кнопка", "device": "two",
+                             "device_class": "battery"}),
+         "sensor.d": ("5", {"friendly_name": "Пылесос", "device": "robot",
+                            "device_class": "battery"}),  # That one charges itself.
+         "vacuum.robot": ("docked", {"friendly_name": "Пылесос", "device": "robot"})}
 
 
 @pytest.mark.parametrize(("things", "thing", "name", "said", "here", "told"), [
@@ -625,6 +636,25 @@ def test_what_is_left_on_by_somebody_who_leaves_or_goes_to_bed(
     state = home("vega_state.jinja", things, **STANDS)
     assert json.loads(state.left(heard, before, here)) == left
     assert state.still(heard, before, here) == told
+
+
+@pytest.mark.parametrize(("things", "ask", "told"), [
+    (STATE, "", "Не отвечают: в спальне лампочка, ночник и кондиционер, в кабинете обогреватель. "
+                "Остальное на связи"),
+    (IDLE, "", "Все устройства на связи"),
+    # A device is told once, by the first of its names that can be said.
+    ({"sensor.a": ("unavailable", {"friendly_name": "TS0601 Battery", "device": "one"}),
+      "sensor.b": ("unavailable", {"friendly_name": "Термометр", "device": "one"})}, "",
+     "Не отвечает: термометр. Остальное на связи"),
+    ({"sensor.a": ("unavailable", {"friendly_name": "TS0041-M008"}),
+      "media_player.b": ("unavailable", {"friendly_name": "Яндекс Лайт 0a1f"})}, "",
+     "Не отвечают: устройство и яндекс Лайт. Остальное на связи"),
+    (CELLS, "", "Все устройства на связи. Садится батарейка: термометр, 12 процентов"),
+    (CELLS, "battery", "Садится батарейка: термометр, 12 процентов"),
+    (IDLE, "battery", "Батареек я не вижу"),
+    ({"sensor.c": CELLS["sensor.c"]}, "battery", "Все батарейки в порядке")])
+def test_what_does_not_answer_is_told(things: Any, ask: str, told: str) -> None:
+    assert home("vega_state.jinja", things, **STANDS).away(ask) == told
 
 
 def test_what_is_on_has_the_gender_of_its_name() -> None:

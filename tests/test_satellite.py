@@ -4660,6 +4660,9 @@ def test_a_word_without_a_name_counts_once(
     spoken(heard, (1500, 100), (400, 800), (100, 100))
     device.over = device.fed
     spoken(heard, (500, 100))
+    device.known = True
+    device.heeds("следующая", "station")  # All that is said behind her name tells what is wanted.
+    device.known = False
     time.sleep(0.2)
     assert playing.orders == ["next"]
     playing.playing = False

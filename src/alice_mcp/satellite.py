@@ -1276,11 +1276,12 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def heeds(self, said: str, by: str = "recognizer") -> None:
         """A word without her name while her music plays. Quasar notices some of them itself, and
-        changes the volume then."""
+        changes the volume then; behind her name, too, where «дальше» would count twice."""
         order, level = station_commands.understood(said) or ("", None)
         now = time.monotonic()
         if (order not in UNCALLED or level is not None or now - self.heeded < STEP_S
-                or self.music is None or not self.music.playing):
+                or self.music is None or not self.music.playing
+                or order in {"next", "previous"} and (self.known or self.asking)):
             return
         self.heeded = now
         self.log("no name needed", by=by)

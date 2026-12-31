@@ -819,7 +819,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             if not self.free.is_set():
                 self.mind.put("off")  # Home Assistant drops its run without a word.
             self.free.set()
-            self.pings, self.paused = 0, time.monotonic()
+            self.pings = 0
+            if not self.idle.is_set():  # When it ends, a muted one hears this once more.
+                self.paused = time.monotonic()
             self.idle.set()
             peer.connection.settimeout(None)  # No pings until unmuted, but timers still ring.
             self.log("muted")

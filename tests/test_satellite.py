@@ -726,7 +726,8 @@ def test_a_hub_that_has_muted_her_or_does_not_come_back_for_her_leaves_her_deaf(
     assert stop.wait(5)
     room.reached = False
     time.sleep(0.4)
-    hub.close()  # and may go later.
+    hub.send("pause-satellite")  # says so once more when it ends itself,
+    hub.close()  # and then it goes.
     assert soon(lambda: device.hub is None)
     assert not room.opened.acquire(timeout=1.5)
     room.reached = True  # She was taken out of it: it is still there.

@@ -86,24 +86,41 @@
 
 {#- Which days from today on these are, as JSON: digits (012 is three days), w0…w6 (weekday),
     weekend, week. -#}
+{#- Gismeteo knows seven days, Open-Meteo sixteen. -#}
+{%- macro day_at(known, date) -%}
+{%- for days in (known.get('day') or [], known.get('far') or []) -%}
+{%- set day = days | selectattr('@date', 'eq', date) | first | default({}) -%}
+{%- if '@tmin' in day -%}{{- day | to_json -}}{%- break -%}{%- endif -%}
+{%- if loop.last -%}{}{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+
 {%- macro days_of(when, today) -%}
-{%- if when[:1] == 'w' and when[1:] | int(-1) >= 0 -%}
+{%- if when[:1] in ('w', 'n') and when[1:] | int(-1) >= 0 -%}
 {%- set ns = namespace(days=[]) -%}
 {%- for day in when[1:] -%}
-{%- set ns.days = ns.days + [(day | int - today) % 7] -%}
+{%- set ns.days = ns.days + [(day | int - today) % 7 if when[:1] == 'w' else 7 - today + day | int] -%}
 {%- endfor -%}
 {{- ns.days | sort | to_json -}}
 {%- else -%}
-{{- (range(7) | list if when == 'week' else [0] if when == 'weekend' and today == 6
+{{- (range(7) | list if when == 'week' else [when[1:] | int] if when[:1] == 'd'
+     else range(when[1:] | int) | list if when[:1] == 'r' else [0] if when == 'weekend' and today == 6
      else [5 - today, 6 - today] if when == 'weekend'
-     else range(7 - today, [14 - today, 8] | min) | list if when == 'next'
+     else range(7 - today, 14 - today) | list if when == 'next'
      else when | list | map('int') | list if when | int(-1) >= 0 else [0]) | to_json -}}
 {%- endif -%}
 {%- endmacro -%}
 
+{%- macro weekday(n) -%}
+{{- ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[n % 7] -}}
+{%- endmacro -%}
+
 {%- macro day_name(ahead, today) -%}
-{{- ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else 'через неделю' if ahead == 7 else
-    ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[(today + ahead) % 7] -}}
+{%- set date = now() + timedelta(days=ahead) -%}
+{%- set name = date.day ~ ' ' ~ ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября',
+                           'октября', 'ноября', 'декабря')[date.month - 1] -%}
+{{- ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else weekday(today + ahead) if ahead < 7
+    else 'через неделю, ' ~ name ~ ',' if ahead == 7 else name -}}
 {%- endmacro -%}
 
 {#- when: '' (now and the day ahead), now, or what days_of knows.
@@ -139,7 +156,7 @@
 
 {%- for ahead in (days if when != 'now' or part or ask else []) -%}
 {%- set date = (clock + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
-{%- set day = (known.get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
+{%- set day = day_at(known, date) | from_json -%}
 {%- if '@tmin' in day -%}
 {%- set name = day_name(ahead - 1 if part == 1 and ahead and when in ('', '0', '1', '2', 'now') else ahead, today) -%}
 {%- set parts = ('', 'ночью', 'утром', 'днём', 'вечером') -%}
@@ -156,6 +173,8 @@
 {%- set rains = rainy | map(attribute='values.@pr') | map('float') | list -%}
 {%- set sky = (rainy[rains.index(rains | max)]['values'] if rainy
       else steps[steps | length // 2]['values'] if steps else day)['@descr'] | lower -%}
+{%- set all = (rainy | map(attribute='values.@descr') | join(' ') if rainy else day['@descr'] if wet else '') | lower -%}
+{%- set hit = all is search('сне|снё|метел|круп') if ask == 'snow' else all is search('дожд|лив|морос|гроз|град') if ask == 'water' else wet -%}
 {%- set hours = [] if part else rainy | map(attribute='@tod') | map('int') | unique | list -%}
 {%- set ns.at = ' весь день' if hours | length == 4 else '' -%}
 {%- for tod in hours if hours | length < 4 -%}
@@ -172,21 +191,24 @@
 {%- set gusts = day.get('@gust_speed', 0) | int -%}
 {%- set text = name ~ ' ' ~ between(temperatures | min, temperatures | max) ~ ', ' ~ sky ~ ns.at
       ~ (', вероятность осадков ' ~ odds if days | length < 4 and tells else '')
-      ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if days | length < 4 and gusts > 11 else '') -%}
+      ~ (', порывы ветра до ' ~ gusts ~ ' ' ~ plural(gusts, 'метра', 'метров', 'метров') ~ ' в секунду' if days | length < 4 and gusts > 11 else '')
+      ~ (', но так далеко вперёд прогноз неточный' if ahead > 7 and loop.last else '') -%}
 {%- else -%}
 {%- set rain = sky.split(', ') | select('search', 'дожд|лив|морос|снег|град|круп|гроз|осадк') | join(', ') or 'осадки' -%}
 {%- if ask == 'chance' and p >= 0 -%}
 {%- set text = 'вероятность осадков ' ~ name ~ ' ' ~ odds ~ (', ' ~ rain ~ ns.at if wet else '') -%}
 {%- else -%}
-{%- set text = name ~ ' ' ~ (rain ~ ns.at if wet else 'осадков не ожидается' if p < 50 else 'возможны осадки') ~ (', вероятность ' ~ odds if tells else '') -%}
+{%- set dry = {'snow': 'снега', 'water': 'дождя'}.get(ask, 'осадков') ~ ' не ожидается' -%}
+{%- set text = name ~ ' ' ~ ('не ' ~ ('снег' if ask == 'snow' else 'дождь') ~ ', а ' if wet and not hit else '')
+      ~ (rain ~ ns.at if wet else dry if p < 50 else 'возможны осадки') ~ (', вероятность ' ~ odds if tells else '') -%}
 {%- if ask == 'umbrella' -%}
 {%- set text = ('зонт пригодится: ' if wet or p >= 50 else 'зонт не нужен: ') ~ text -%}
 {%- elif days | length == 1 -%}
-{%- set text = ('да, ' if wet else 'нет, ' if p < 50 else '') ~ text -%}
+{%- set text = ('да, ' if hit else 'нет, ' if wet or p < 50 else '') ~ text -%}
 {%- endif -%}
 {%- endif -%}
 {%- endif -%}
-{%- if ask and days | length > 1 and not wet and p < 50 -%}
+{%- if ask and days | length > 1 and (wet and not hit or not wet and p < 50) -%}
 {%- set ns.dry = true -%}
 {%- else -%}
 {%- set ns.said = ns.said + [sentence(text)] -%}
@@ -194,7 +216,7 @@
 {%- endif -%}
 {%- endfor -%}
 {{- nobody(city) if there and not city else ns.said | join('. ') if ns.said
-    else sentence(place ~ 'осадков не ожидается') if ns.dry else 'Не знаю: прогноз погоды пока не загрузился' -}}
+    else sentence(place ~ {'snow': 'снега', 'water': 'дождя'}.get(ask, 'осадков') ~ ' не ожидается') if ns.dry else 'Не знаю: прогноз погоды пока не загрузился' -}}
 {%- endmacro -%}
 
 {#- Gismeteo has the highest planetary K index of each day, 0 to 9: from 5 on it is a storm. -#}
@@ -229,9 +251,43 @@
 
 {#- One day of the forecast, {} if it is not known. -#}
 {%- macro forecast(ahead) -%}
-{%- set date = (now() + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
-{%- set day = ((state_attr('sensor.vega_facts', 'known') or {}).get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
-{{- (day if '@tmin' in day else {}) | to_json -}}
+{{- day_at(state_attr('sensor.vega_facts', 'known') or {}, (now() + timedelta(days=ahead)).strftime('%Y-%m-%d')) -}}
+{%- endmacro -%}
+
+{#- Many days: what is left of this week, the next one, and the rest. -#}
+{%- macro weeks(when, there=none) -%}
+{%- set city = told(there, true) | from_json -%}
+{%- set known = city or state_attr('sensor.vega_facts', 'known') or {} -%}
+{%- set ns = namespace(said=[], day=now().weekday(), last=0) -%}
+{%- for name, since, end in [('до воскресенья' if ns.day < 5 else 'сегодня' ~ ' и завтра' * (ns.day == 5), 0, 7 - ns.day),
+                             ('на следующей неделе', 7 - ns.day, 14 - ns.day), ('потом', 14 - ns.day, 21)] if when != 'next' or since and end < 15 -%}
+{%- set part = namespace(low=99, high=-99, rain=[], snow=[], days=0) -%}
+{%- for ahead in range(since, [end, when[1:] | int(14)] | min) -%}
+{%- set day = day_at(known, (now() + timedelta(days=ahead)).strftime('%Y-%m-%d')) | from_json -%}
+{%- if day -%}
+{%- set part.low = [part.low, day['@tmin'] | int] | min -%}
+{%- set part.high = [part.high, day['@tmax'] | int] | max -%}
+{%- set part.days = part.days + 1 -%}
+{%- set ns.last = ahead -%}
+{%- set called = weekday(ns.day + ahead) if since and end < 15 else day_name(ahead, ns.day) -%}
+{%- if day['@pr'] != '0' -%}
+{%- if day['@descr'] | lower is search('сне|снё|метел|круп') -%}{%- set part.snow = part.snow + [called] -%}
+{%- else -%}{%- set part.rain = part.rain + [called] -%}{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if part.days -%}
+{%- set falls = namespace(said=[]) -%}
+{%- for what, days in [('дождь', part.rain), ('снег', part.snow)] if days -%}
+{%- set falls.said = falls.said + [what ~ ' ' ~ ('каждый день' if days | length == part.days and part.days > 2
+      else days[:-1] | join(', ') ~ ' и ' * (days | length > 1) ~ days[-1])] -%}
+{%- endfor -%}
+{%- set ns.said = ns.said + [sentence((city.called ~ ' ' if city and not ns.said else '') ~ name) ~ ' ' ~ between(part.low, part.high)
+      ~ ', ' ~ (falls.said | join(', ') or 'без осадков')] -%}
+{%- endif -%}
+{%- endfor -%}
+{{- nobody(city) if there and not city else ns.said | join('. ') ~ '. Дальше недели прогноз неточный' * (ns.last > 7) if ns.said
+    else 'Не знаю: прогноз погоды пока не загрузился' -}}
 {%- endmacro -%}
 
 {#- Whether a day is warmer than today. -#}
@@ -371,6 +427,20 @@
 
 {#- What the sensors in the rooms measure. kind: temperature or humidity; at and said: the room in
     the words of whoever asks, «в» and «спальне»; without them it is every room. -#}
+{#- A sensor or a thing by its name: «температура на улице». Of the air outside the forecast knows, too. -#}
+{%- macro stated(name, state) -%}
+{%- set value = state.state_with_unit -%}
+{%- if state.state in ('unavailable', 'unknown') -%}
+{{- weather('now') if 'температура' in name | lower and 'улиц' in name | lower else sentence(name) ~ ' сейчас не отвечает' -}}
+{%- elif state.state is is_number and '°C' in value -%}
+{%- set n = state.state | float | round(1) -%}
+{{- sentence(name) ~ ' ' ~ ((n | abs | string | replace('.', ',') ~ ' градуса' ~ (' мороза' if n < 0 else ' тепла'))
+     if n % 1 else degrees(n | int)) -}}
+{%- else -%}
+{{- {'open': 'Открыто', 'closed': 'Закрыто', 'on': 'Включено', 'off': 'Выключено'}.get(value, sentence(name) ~ ' ' ~ value) -}}
+{%- endif -%}
+{%- endmacro -%}
+
 {%- macro inside(kind, at='', said='') -%}
 {%- set ns = namespace(said=[]) -%}
 {%- for id in ([room(said)] if said else areas() | reject('match', 'ulits|dvor|balkon')) -%}

@@ -952,19 +952,23 @@ This program and Home Assistant know fixed sentences, and «в зале темн
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
   Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
-- **More about the weather than one day:** «погода сегодня, завтра и послезавтра», «погода на пятницу
-  и субботу», «погода с понедельника по пятницу», «… на следующей неделе», «… через неделю», «погода
-  завтра утром и вечером»; «теплее ли завтра, чем сегодня» compares the highest temperatures, «нужны
-  ли перчатки» and «надевать ли шапку» are answered with «да» or «нет», and «будет ли гололёд» goes
-  by a light frost with rain or snow that day or the day before: a guess, not a road report. Of
-  thirteen mountains around Serbia that Gismeteo does not have, from Копаоник to Космай, the forecast
-  is Open-Meteo's for their height.
-- **The weather of a date is asked by the name of its day**, for the hub knows only those: «погода
-  первого января», «на Новый год» or «через три дня» is «в пятницу» if it is one of the next six.
-  Other words for the same are put into the hub's, too: «завтра будет холодно», «когда потеплеет»,
-  «ветрено ли на улице», «погода на завтрашний день», «когда закончится дождь». Whether tomorrow is
-  warmer than today she does not reckon; she tells the degrees. A place that the hub does not know
-  is asked of Alice at once, for Claude could only name it again.
+- **More about the weather than one day:** «погода сегодня, завтра и послезавтра», «погода на
+  пятницу и субботу», «погода с понедельника по пятницу», «погода завтра утром и вечером»; «на
+  следующей неделе», «на десять дней» and «на две недели» are told by weeks, with the lowest and
+  the highest temperature and the days of rain and of snow. Gismeteo knows seven days, for the
+  nine after them it is Open-Meteo's forecast, and she says that it is not exact. «Будет ли снег»
+  is not answered with «да» if it is rain that comes: «Нет, завтра не снег, а дождь днём». «Теплее
+  ли завтра, чем сегодня» compares the highest temperatures, «нужны ли перчатки» and «надевать ли
+  шапку» are answered with «да» or «нет», and «будет ли гололёд» goes by a light frost with rain
+  or snow that day or the day before: a guess, not a road report. Of thirteen mountains around
+  Serbia that Gismeteo does not have, from Копаоник to Космай, the forecast is Open-Meteo's for
+  their height.
+- **The weather of a date is asked as the hub knows its day:** «погода первого января», «на Новый
+  год» or «через три дня» is «в пятницу» if it is one of the next six, and «на Рождество» «через 7
+  дней», up to fifteen. Other words for the same are put into the hub's, too: «завтра будет
+  холодно», «когда потеплеет», «ветрено ли на улице», «погода на завтрашний день», «когда
+  закончится дождь». A place that the hub does not know is asked of Alice at once, for Claude
+  could only name it again.
 - **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
   or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
   субботу?» – «а в Белграде?»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».

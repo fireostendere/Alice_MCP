@@ -9,8 +9,8 @@ among them. No account, no key.
 
 | Say | Where it comes from | File in `packages/` |
 |---|---|---|
-| «какая погода», «погода завтра вечером», «погода на выходные», «погода на пятницу и субботу», «… на следующую неделю», «какой ветер» | Gismeteo | `vega_services.yaml` |
-| «будет ли завтра дождь», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
+| «какая погода», «погода завтра вечером», «погода на выходные», «погода на пятницу и субботу», «… на следующую неделю», «… на две недели», «… на Рождество», «какой ветер» | Gismeteo for seven days, Open-Meteo for the nine after them | `vega_services.yaml` |
+| «будет ли завтра дождь», «будет ли снег», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
 | «есть ли сегодня магнитная буря», «что мне надеть завтра», «нужны ли перчатки», «теплее ли завтра, чем сегодня», «будет ли гололёд» | the same forecast: its planetary K index, a storm from 5 on, its temperatures, and for ice a light frost after rain or snow | the same |
 | weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked by `vega_city.py`: at that moment, and from then on every half hour for two weeks; thirteen mountains around Serbia, such as Копаоник and Тара, only Open-Meteo, for their height | the same |
 | «курс доллара», «курсы валют», «сто евро в динарах» | Bank of Russia, National Bank of Serbia | the same |
@@ -58,8 +58,8 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
 
 ## Change it
 
-- **City.** Belgrade is in two addresses of `vega_services.yaml`: `city=3239` for Gismeteo (the
-  comment there shows how to find another number) and the coordinates for Open-Meteo.
+- **City.** Belgrade is in three places of `vega_services.yaml`: `city=3239` for Gismeteo (the
+  comment there shows how to find another number) and, twice, the coordinates for Open-Meteo.
 - **Light.** Give the device of each station an area: «включи свет» means the lamps there. The
   modes of a lamp are its effects in Home Assistant; `MODES` in `vega_light.jinja` has the Russian
   words for those with an English name. What Home Assistant has no lamp for, and always after

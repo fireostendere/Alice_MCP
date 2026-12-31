@@ -116,10 +116,13 @@ _MORE = re.compile(r"(?:(?:а|и|ну|есть|какие|какая|какой|
 _WEATHER = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко"
                       r"|зонт|осадк|гололед|оде[тв]|наде[тв])")
 _BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:солн|праздник|рассвет|закат|восход)")
-# The hub knows the weather of a week, but its days only by their names.
+# The hub knows the weather of a week by the names of its days, and nine more by how far they are.
+FEASTS = {"новый год": "первого января", "рождество": "седьмого января",
+          "старый новый год": "четырнадцатого января"}
 _DATE = re.compile(
     rf"\b(?:(?P<eve>(?:в|на) (?:новогоднюю ночь|ночь на (?:новый год|первое января)))"
-    rf"|(?:на |во? )?(?P<date>{_NTH}|новый год|через (?:день|\w+ дн(?:я|ей))"
+    rf"|(?:на |во? )?(?P<date>{_NTH}|(?:старый )?новый год|(?<!католическое )рождество"
+    rf"|через (?:день|\w+ дн(?:я|ей))"
     rf"|(?P<named>(?:эт|ближайш|следующ)\w+ (?:{'|'.join(moments.DAYS)}))))(?!\w)")
 _KEEPS = re.compile(r"\b(?:напомин|напомн|запомн|запиши|добавь|разбуди|будильник)")
 # Other words for what the hub is asked of a day, of a part of it, or of now.
@@ -167,15 +170,16 @@ def _dated(words: str, now: datetime | None = None) -> str:
     now = now or datetime.now()
 
     def named(date: re.Match[str]) -> str:
-        said = "первого января" if date["eve"] or date["date"] == "новый год" else date["date"]
+        said = FEASTS["новый год" if date["eve"] else date["date"]] if (
+            date["eve"] or date["date"] in FEASTS) else date["date"]
         said = "в " * bool(date["named"]) + said + " числа" * (said in moments.NTH)
         at = moments.understood(said, now.replace(hour=0, minute=0))[1]
         ahead = (at.date() - now.date()).days if at else -1
         night = " ночью" if date["eve"] else ""  # «Завтра ночью» is the night after that day.
         if night and 0 < ahead < 4:
             ahead -= 1
-        if at is None or not 0 <= ahead < 7:
-            return date[0]
+        if at is None or not 0 <= ahead < 7 or night and ahead > 6:
+            return date[0] if at is None or not 7 <= ahead < 16 or night else f"через {ahead} дней"
         day = ("сегодня", "завтра", "послезавтра")[ahead:ahead + 1] or (
             f"{'во' if at.weekday() == 1 else 'в'} {moments.DAYS[at.weekday()]}",)
         return day[0] + night

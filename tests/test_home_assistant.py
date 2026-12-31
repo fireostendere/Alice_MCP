@@ -102,6 +102,11 @@ DAYS = [("27", "2", "7", "0", "3", "4"), ("28", "13", "14", "0.4", "5", "4"),
 KNOWN = {"day": [{"@date": f"2026-12-{date}", "@tmin": low, "@tmax": high, "@pr": rain,
                   "@ws": "2", "@grademax": storm, "@wsmin": storm, "@wsmax": "4",
                   "@gust_speed": gusts} for date, low, high, rain, storm, gusts in DAYS],
+         "far": [{"@date": f"2027-01-{date:02}", "@tmin": str(low), "@tmax": str(low + 3),
+                  "@pr": rain, "@descr": sky, "@ws": "3", "@gust_speed": "8"}
+                 for date, low, rain, sky in ((3, -2, "0.4", "небольшой снег"),
+                                              (4, 1, "0", "ясно"), (5, 1, "3", "дождь"),
+                                              (6, 0, "1", "снег"), (11, -7, "0.5", "снег"))],
          "rates": [{"code": "EUR", "parity": 1, "exchange_middle": 117.78},
                    {"code": "HUF", "parity": 100, "exchange_middle": 32.1}],
          "Valute": {"EUR": {"Value": 87.6, "Nominal": 1}, "UAH": {"Value": 18.2, "Nominal": 10}}}
@@ -121,7 +126,7 @@ def services() -> Any:
                     **dict.fromkeys(("regex_findall", "difference", "intersect"), str)}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
-                  "is_number": lambda text: text.replace(".", "").isdigit(),
+                  "is_number": lambda text: text.lstrip("-").replace(".", "").isdigit(),
                   "is_state_attr": lambda name, _, kind: state[name][0] == kind}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get, "timedelta": timedelta,
                     "area_entities": lambda area: list(SENSORS[area]), "zip": zip,
@@ -129,6 +134,20 @@ def services() -> Any:
                     "state_attr": lambda name, attribute: KNOWN,
                     "now": lambda: datetime(2026, 12, 27, 15, 20)}
     return env.get_template("vega.jinja").module
+
+
+@pytest.mark.parametrize(("name", "state", "unit", "told"), [
+    ("температура на улице", "5.3", " °C", "Температура на улице 5,3 градуса тепла"),
+    ("температура на улице", "-12.04", " °C", "Температура на улице 12 градусов мороза"),
+    ("температура на улице", "unavailable", "", "Не знаю: свежих данных о погоде пока нет"),
+    ("влажность в ванной", "unavailable", "", "Влажность в ванной сейчас не отвечает"),
+    ("влажность в ванной", "61", " %", "Влажность в ванной 61 %"),
+    ("дверь", "open", "", "Открыто"), ("принтер", "off", "", "Выключено")])
+def test_a_sensor_that_is_away_is_not_told_as_it_is(
+    services: Any, name: str, state: str, unit: str, told: str,
+) -> None:
+    said = services.stated(name, SimpleNamespace(state=state, state_with_unit=state + unit))
+    assert said == told
 
 
 @pytest.mark.parametrize(("asked", "told"), [
@@ -220,10 +239,36 @@ def test_ice_needs_water_and_a_light_frost(services: Any, when: str, told: str) 
 
 @pytest.mark.parametrize(("when", "today", "days"), [
     ("w45", 3, [1, 2]), ("w60", 6, [0, 1]), ("w01234", 5, [2, 3, 4, 5, 6]), ("w2", 2, [0]),
-    ("next", 3, [4, 5, 6, 7]), ("next", 0, [7]), ("next", 6, [1, 2, 3, 4, 5, 6, 7]),
+    ("next", 3, [4, 5, 6, 7, 8, 9, 10]), ("next", 6, [1, 2, 3, 4, 5, 6, 7]),
+    ("d9", 3, [9]), ("n56", 3, [9, 10]), ("r3", 5, [0, 1, 2]),
     ("weekend", 3, [2, 3]), ("week", 1, [0, 1, 2, 3, 4, 5, 6]), ("02", 1, [0, 2]), ("7", 1, [7])])
 def test_which_days_are_meant(services: Any, when: str, today: int, days: list[int]) -> None:
     assert json.loads(services.days_of(when, today)) == days
+
+
+@pytest.mark.parametrize(("when", "ask", "told"), [
+    ("d9", "", "5 января от 1 до 4 градусов тепла, дождь, но так далеко вперёд прогноз неточный"),
+    ("7", "", "Через неделю, 3 января, от -2 до +1 градуса, небольшой снег"),
+    ("7", "snow", "Да, через неделю, 3 января, небольшой снег"),
+    ("7", "water", "Нет, через неделю, 3 января, не дождь, а небольшой снег"),
+    ("d9", "snow", "Нет, 5 января не снег, а дождь"), ("d9", "rain", "Да, 5 января дождь"),
+    ("d8", "snow", "Нет, 4 января снега не ожидается"),
+    ("next", "snow", "Через неделю, 3 января, небольшой снег"),
+    ("r12", "snow", "Через неделю, 3 января, небольшой снег. 6 января снег"),
+    ("0", "water", "Нет, сегодня дождя не ожидается"), ("01", "snow", "Снега не ожидается")])
+def test_snow_is_no_rain_and_the_weather_is_known_for_two_weeks(
+    services: Any, when: str, ask: str, told: str,
+) -> None:
+    assert services.weather(when, 0, ask) == told
+
+
+def test_many_days_are_told_by_weeks(services: Any) -> None:
+    later = ("На следующей неделе от -9 до +31 градуса, дождь в понедельник и во вторник, снег в "
+             "воскресенье")
+    assert services.weeks("next") == later
+    assert services.weeks("r14") == (
+        f"Сегодня от 2 до 7 градусов тепла, без осадков. {later}. Потом от 0 до 4 градусов тепла, "
+        "дождь 5 января, снег 6 января. Дальше недели прогноз неточный")
 
 
 def test_several_parts_of_a_day_are_told_one_after_the_other(services: Any) -> None:
@@ -662,8 +707,8 @@ def test_a_place_is_found_in_whatever_case_it_is_said(
         if "cities" in path:
             asked.append(query["startsWith"])
             return listed(*places).encode()
-        if "precipitation" in path:
-            raise OSError  # Only the probability of rain is missing, then.
+        if "v1" in path:
+            raise OSError  # Only the probability of rain and the later days are missing, then.
         asked.append(query["city"])
         name = f' name_r="{called.split(",")[0]}"' if called and query["city"] != "2911" else ""
         return (f'<weather><location id="1"{name}><fact valid="x"><values t="-3"/></fact>'
@@ -693,6 +738,7 @@ def test_the_weather_of_a_mountain_comes_from_its_height(
     def load(host: Any, path: str, **query: Any) -> bytes:
         if "cities" in path:
             return listed((50100, "Копаники")).encode()
+        assert query["daily"]
         assert query["elevation"] == cities.HILLS[said if said == "таре" else called[3:].lower()][2]
         return json.dumps({"utc_offset_seconds": 3600, "current": {
             "time": "2026-12-27T15:15", "temperature_2m": -2.4, "apparent_temperature": -8.1,
@@ -702,7 +748,11 @@ def test_the_weather_of_a_mountain_comes_from_its_height(
             "precipitation": [0.4 * snow for snow in snows],
             "precipitation_probability": [90 * snow for snow in snows],
             "weather_code": [71 if snow else 3 for snow in snows],
-            "wind_speed_10m": [3.2] * 48, "wind_gusts_10m": [16.3] * 47 + [None]}}).encode()
+            "wind_speed_10m": [3.2] * 48, "wind_gusts_10m": [16.3] * 47 + [None]},
+            "daily": {"time": ["2027-01-05", "2027-01-06"], "temperature_2m_min": [-6.4, None],
+                      "temperature_2m_max": [-0.6, None], "precipitation_sum": [0.3, None],
+                      "weather_code": [71, None], "wind_speed_10m_max": [4.2, None],
+                      "wind_gusts_10m_max": [9.7, None]}}).encode()
 
     monkeypatch.setattr(cities, "load", load)
     there = {"stdout": json.dumps(cities.weather("на", said) | {"now": "2026-12-27T15:20:00"})}
@@ -715,6 +765,23 @@ def test_the_weather_of_a_mountain_comes_from_its_height(
     assert services.weather("1", 2, "rain", there) == (
         f"Нет, {called} завтра утром осадков не ожидается")
     assert services.outside("wind", there).endswith("ветер юго-западный, 5 метров в секунду")
+    assert services.weather("d9", 0, "snow", there) == f"Да, {called} 5 января небольшой снег"
+
+
+def test_the_days_after_the_next_seven_are_known_in_short(
+    cities: Any, monkeypatch: Any, capsys: Any,
+) -> None:
+    monkeypatch.setattr(cities, "load", lambda host, path, **query: json.dumps({"daily": {
+        "time": ["2027-01-05", "2027-01-06", "2027-01-07"], "temperature_2m_min": [-0.4, 1, None],
+        "temperature_2m_max": [2.6, 3, 4], "precipitation_sum": [0.1, 2, 3],
+        "weather_code": [51, 73, 3], "wind_speed_10m_max": [4.2, 3, 2],
+        "wind_gusts_10m_max": [9.7, None, 5]}}).encode())
+    cities.main(["--far", "44.82", "20.46"])
+    assert json.loads(capsys.readouterr().out) == {"far": [
+        {"@date": "2027-01-05", "@tmin": "0", "@tmax": "3", "@pr": "0", "@ws": "4",
+         "@descr": "морось", "@gust_speed": "10"},
+        {"@date": "2027-01-06", "@tmin": "1", "@tmax": "3", "@pr": "2.0", "@ws": "3",
+         "@descr": "снег", "@gust_speed": "0"}]}
 
 
 def test_the_weather_of_a_place_that_was_asked_for_is_there_at_once(

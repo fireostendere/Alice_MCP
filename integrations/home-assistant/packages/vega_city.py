@@ -7,6 +7,10 @@ Home Assistant keeps that of its own city, with Open-Meteo's probability of rain
 and what to call it. For a place that is not there it prints "", and nothing when it was not told.
 Some mountains that Gismeteo does not have are told from Open-Meteo alone.
 
+    python3 vega_city.py --far 44.82 20.46
+
+The next sixteen days there in short, from Open-Meteo: Gismeteo knows seven.
+
     python3 vega_city.py
 
 What somebody has asked for within two weeks is loaded anew, to be there at once the next time.
@@ -168,17 +172,34 @@ def shaped(element: ElementTree.Element) -> dict[str, object]:
         tag: some if len(some) > 1 else some[0] for tag, some in inner.items()}
 
 
+def far(lat: object, lng: object, **more: object) -> dict[str, Any]:
+    """What Open-Meteo knows of that place: `far` are sixteen days in Gismeteo's shape."""
+    told = json.loads(load(
+        HTTPSConnection("api.open-meteo.com", timeout=4), "/v1/forecast?", latitude=lat,
+        longitude=lng, timezone="auto", forecast_days=16, wind_speed_unit="ms",
+        daily="temperature_2m_min,temperature_2m_max,precipitation_sum,weather_code,"
+              "wind_speed_10m_max,wind_gusts_10m_max",
+        **{"hourly": "precipitation_probability"} | more))
+    return told | {"far": [
+        {"@date": date, "@tmin": str(round(low)), "@tmax": str(round(high)),
+         "@pr": f"{rain:.1f}" if rain >= 0.2 and code > 48 else "0", "@ws": str(round(wind or 0)),
+         "@descr": SKY.get(code, "облачно"), "@gust_speed": str(round(gusts or 0))}
+        for date, low, high, rain, code, wind, gusts in zip(*(told["daily"][name] for name in (
+            "time", "temperature_2m_min", "temperature_2m_max", "precipitation_sum",
+            "weather_code", "wind_speed_10m_max", "wind_gusts_10m_max")), strict=True)
+        if None not in (low, high, rain, code)]}
+
+
 def above(name: str) -> dict[str, object]:
     """The weather of a mountain, in the shape that Gismeteo's has."""
     lat, lng, height = HILLS[name]
-    told = json.loads(load(
-        HTTPSConnection("api.open-meteo.com", timeout=4), "/v1/forecast?", latitude=lat,
-        longitude=lng, elevation=height, timezone="auto", forecast_days=8, wind_speed_unit="ms",
+    told = far(
+        lat, lng, elevation=height,
         current="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
                 "surface_pressure,wind_speed_10m,wind_direction_10m",
         hourly="temperature_2m,precipitation,precipitation_probability,weather_code,"
-               "wind_speed_10m,wind_gusts_10m"))
-    now, hourly = told["current"], told["hourly"]
+               "wind_speed_10m,wind_gusts_10m")
+    now, hourly = told["current"], {name: some[:7 * 24] for name, some in told["hourly"].items()}
 
     def part(since: int, until: int) -> dict[str, str]:
         warm, rain, codes, wind, gusts = ([some for some in hourly[name][since:until]
@@ -198,7 +219,7 @@ def above(name: str) -> dict[str, object]:
                   "values": part(first + 6 * tod, first + 6 * tod + 6)} for tod in range(4)]
         days.append({"@date": date, "forecast": steps} | part(first, first + 24))
     return {"called": f"на {name.capitalize()}", "village": False, "day": days,
-            "@tzone": told["utc_offset_seconds"] // 60, "hourly": hourly,
+            "@tzone": told["utc_offset_seconds"] // 60, "hourly": hourly, "far": told["far"],
             "fact": {"@valid": f"{now['time']}:00", "values": {
                 "@t": str(round(now["temperature_2m"])), "@tcflt": str(now["apparent_temperature"]),
                 "@descr": SKY.get(now["weather_code"], "облачно"),
@@ -229,13 +250,11 @@ def weather(at: str, place: str) -> dict[str, object] | None:
     if city is None or village(city) and at == "на" and place not in OTHERS:
         return None
     with ThreadPoolExecutor() as both:
-        rain = both.submit(load, HTTPSConnection("api.open-meteo.com", timeout=3),
-                           "/v1/forecast?hourly=precipitation_probability&timezone=auto&",
-                           latitude=city["lat"], longitude=city["lng"])
+        later = both.submit(far, city["lat"], city["lng"])
         there = shaped(ElementTree.fromstring(
             load(site, f"{GISMETEO}forecast/?", city=city["id"], lang="ru"))[0])
         try:
-            there["hourly"] = json.loads(rain.result())["hourly"]
+            there |= {name: later.result()[name] for name in ("hourly", "far")}
         except (OSError, HTTPException, ValueError, KeyError):
             pass  # The forecast is worth telling without it.
     # Whoever asks about Turkey is told «в Анкаре». Else it is as it was said: that case is right.
@@ -268,6 +287,9 @@ def keep(place: str, *news: object) -> None:
 
 
 def main(asked: list[str]) -> None:
+    if asked[:1] == ["--far"]:
+        print(json.dumps({"far": far(*asked[1:])["far"]}, ensure_ascii=False))
+        return
     now, there = time.time(), None
     places = [" ".join(asked)] if asked else [
         place for place, (last, _, _) in kept().items() if now - last < ASKED]

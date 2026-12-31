@@ -84,3 +84,8 @@ intents:
     data:
       - sentences: ["выключи все перед {vega_before:before}"]
         slots: {domain: ["light", "switch"]}
+# What the hub says of a thing that is called by its name, also in a sentence of its own: «Температура на улице 5.3 °C».
+responses:
+  intents:
+    HassGetState:
+      one: "{% from 'vega.jinja' import stated %}{{ stated(slots.name, state) }}"

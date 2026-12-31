@@ -67,6 +67,15 @@ command_line:
       value_template: "{{ value_json.offsets | length }}"
       json_attributes: [offsets]
   - sensor:
+      # Gismeteo knows seven days, and this the nine after them. The coordinates of the city.
+      name: Vega source far
+      unique_id: vega_source_far
+      icon: mdi:calendar-range
+      scan_interval: 7200
+      command: python3 /config/packages/vega_city.py --far 44.82 20.46
+      value_template: "{{ value_json.far | length }}"
+      json_attributes: [far]
+  - sensor:
       # Other places that somebody has asked about of late are loaded before the next question.
       name: Vega source places
       unique_id: vega_source_places
@@ -88,6 +97,7 @@ template:
         entity_id:
           - sensor.vega_source_gismeteo
           - sensor.vega_source_rain
+          - sensor.vega_source_far
           - sensor.vega_source_roubles
           - sensor.vega_source_dinars
           - sensor.vega_source_bitcoin
@@ -100,7 +110,7 @@ template:
         attributes:
           known: >-
             {% set ns = namespace(known=this.attributes.get('known') or {}) %}
-            {% for source in ['gismeteo', 'rain', 'roubles', 'dinars', 'bitcoin', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
+            {% for source in ['gismeteo', 'rain', 'far', 'roubles', 'dinars', 'bitcoin', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
               {% set ns.known = combine(ns.known, states['sensor.vega_source_' ~ source].attributes) %}
             {% endfor %}
             {{ ns.known }}
@@ -160,8 +170,9 @@ intent_script:
     action: *elsewhere
     speech:
       text: >-
-        {% from 'vega.jinja' import by_parts %}
-        {{ by_parts(when | default(''), part | default(0), '', action_response | default(none)) }}
+        {% from 'vega.jinja' import by_parts, weeks %}
+        {% if (when | default(''))[:1] in ['r', 'n'] and when != 'n56' %}{{ weeks(when, action_response | default(none)) }}{% else
+        %}{{ by_parts(when | default(''), part | default(0), '', action_response | default(none)) }}{% endif %}
 
   VegaRain:
     action: *elsewhere

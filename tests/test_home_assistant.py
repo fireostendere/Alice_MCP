@@ -303,6 +303,14 @@ def test_an_amount_of_money_is_exchanged_by_a_table_that_has_both(
     assert services.money(services.exchanged(amount, code, into), into) == worth
 
 
+def test_every_currency_that_is_understood_has_a_name(services: Any) -> None:
+    said = (HOME / "custom_sentences/ru/vega_services.yaml").read_text(encoding="utf-8")
+    codes = re.findall(r'^      - \{in: .+, out: "([A-Z]{3})"\}$', said, re.MULTILINE)
+    assert len(codes) == len({*codes}) and {*codes} == {*services.MONEY}
+    assert {*services.HALF} < {*codes}
+    assert services.money(2.5, "PLN") == "2,5 злотого"
+
+
 def test_a_currency_without_a_rate_is_not_exchanged(services: Any) -> None:
     assert services.exchanged(1, "JPY", "RUB") == ""
 

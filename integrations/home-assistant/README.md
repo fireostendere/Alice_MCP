@@ -13,13 +13,13 @@ among them. No account, no key.
 | «будет ли завтра дождь», «будет ли снег», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
 | «есть ли сегодня магнитная буря», «что мне надеть завтра», «нужны ли перчатки», «теплее ли завтра, чем сегодня», «будет ли гололёд» | the same forecast: its planetary K index, a storm from 5 on, its temperatures, and for ice a light frost after rain or snow | the same |
 | weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked by `vega_city.py`: at that moment, and from then on every half hour for two weeks; thirteen mountains around Serbia, such as Копаоник and Тара, only Open-Meteo, for their height | the same |
-| «курс доллара», «курсы валют», «сто евро в динарах» | Bank of Russia, National Bank of Serbia | the same |
+| «курс доллара», «курсы валют», «сто евро в динарах», «сколько стоит чешская крона», 38 currencies | Bank of Russia, National Bank of Serbia | the same |
 | «курс биткоина» | CoinGecko | the same |
-| «какой сегодня день», «когда закат» | Home Assistant itself | the same |
+| «какой сегодня день», «который час и какое число», «какой сейчас месяц», «когда закат» | Home Assistant itself | the same |
 | «сколько времени в Токио», «который час в Самаре» | Home Assistant itself; for places that it does not know by name, Gismeteo's time zone | the same |
 | «какая температура в гостиной», «какая влажность дома», «жарко ли в спальне» | the thermometers and hygrometers in Home Assistant's areas | the same |
 | «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта» | nine RSS feeds, named in the file | `vega_news.yaml` |
-| «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок» | Home Assistant's shopping list | `vega_lists.yaml` |
+| «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «есть ли хлеб в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок», «какие у меня списки» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
 | «включи кондиционер», «кондиционер на двадцать два градуса», «включи кондиционер на охлаждение», «сделай кондиционер теплее», «тихий режим кондиционера», «выключи обогреватель в спальне» | the air conditioners and heaters in that area, or the only one that answers | `vega_climate.yaml` |

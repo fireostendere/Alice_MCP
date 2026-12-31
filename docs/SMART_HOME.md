@@ -419,7 +419,7 @@ Home Assistant's.
 
 | Say | Mini 1 | Mini 3 and Mini 3 Pro |
 |---|---|---|
-| «громче», «тише» (while she speaks without the name), «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
+| «громче», «тише» (while she speaks without the name), «громче на два», «тише на 30 %», «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «какая громкость», «на какой ты громкости» | the satellite says the station's level, of ten | the same |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
 | «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
@@ -994,6 +994,14 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   ты включить свет», «мне нужно выключить свет», «хочу послушать джаз», «включишь свет?» and «хочу,
   чтобы ты разбудила меня в семь» are orders, «мне нужно сделать уроки» is none, and «напомни, какая
   завтра погода» is a question.
+- **One request has many wordings** (`wordings.py`): «расскажи, что там с погодой сейчас» is «какая
+  сейчас погода», «здесь темно» «включи свет», «почем сейчас евро» «курс евро», «мне надо завтра
+  встать в семь» «разбуди меня завтра в семь», «ты слишком громко говоришь» «тише». A phrase is put
+  into words that the home knows only if every word of it is accounted for; if one is left over, it
+  goes on as it was said. The yardstick is [MASSIVE](https://github.com/alexa/massive) 1.1 (CC BY
+  4.0): 16,521 requests to a voice assistant in Russian, many of them for what is not here, such as
+  e-mail, taxis or recipes. Of the 2,910 different ones that are kept there for a test, and that
+  nobody has looked at here, 915 are now understood at home instead of 682.
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
   Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
@@ -1015,8 +1023,9 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   закончится дождь». A place that the hub does not know is asked of Alice at once, for Claude
   could only name it again.
 - **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
-  or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
-  субботу?» – «а в Белграде?»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».
+  or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а
+  вечером?» – «а в Белграде?»; «курс евро» – «а доллара?»; «новости» – «а спорта?»; «включи синий
+  свет» – «а теперь красный»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».
 
 What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.

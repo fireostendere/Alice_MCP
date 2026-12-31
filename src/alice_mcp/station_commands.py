@@ -80,6 +80,8 @@ _WAYS: list[tuple[str, int | None, str]] = [
     ("dislike", None, "(поставь )?дизлайк"),
 ]
 _LEVEL = re.compile(_SET + r"громкость (на )?(?P<number>.+?)(?P<percent> процент\w*)?")
+_STEPS = re.compile(r"(с?делай )?(по)?(?P<way>громче|тише) на (?P<number>.+?)"
+                    r"(?P<percent> процент\w*)?")
 ERRORS = frozenset({"keys_missing", "level_unreadable", "not_confirmed", "quasar_not_running",
                     "temporary_path_busy", "artifact_changed", "not_sent"})
 HEAD = r'''exec 2>/dev/null
@@ -326,16 +328,20 @@ def music(controller: Controller, station_id: str, relay: str,
 
 
 def understood(text: str) -> tuple[str, int | None] | None:
-    """The command that this phrase is, for `level` with its number: 0-10. None if it is more or
-    other than a command: lights, television, timers and time stay with Home Assistant."""
+    """The command that this phrase is, for `level` with its number: 0-10, for `louder` and
+    `quieter` by how many of these if not by one. None if it is more or other than a command:
+    lights, television, timers and time stay with Home Assistant."""
     words = re.findall(r"\w+", text.casefold().replace("ё", "е").replace("%", " процентов"))
     said = " ".join(word for word in words if word not in _EMPTY)
     for name, level, ways in _WAYS:
         if re.fullmatch(ways, said):
             return name, level
-    match = _LEVEL.fullmatch(said)
+    match = _STEPS.fullmatch(said) or _LEVEL.fullmatch(said)
     number = rv._number(match["number"].split()) if match else None
     if match is None or number is None or number > 100:
         return None
     # Above 10 it can only be a percentage: «громкость пятьдесят» is the middle.
-    return "level", (number + 5) // 10 if match["percent"] or number > 10 else number
+    level = (number + 5) // 10 if match["percent"] or number > 10 else number
+    if match.re is _LEVEL:
+        return "level", level
+    return "louder" if match["way"] == "громче" else "quieter", level if level > 1 else None

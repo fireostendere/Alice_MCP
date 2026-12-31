@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from alice_mcp import later, moments, places, router
+from alice_mcp import later, moments, places, router, wordings
 
 _ENDS = {"ить": "(?:ить|ишь|им|ил[аи]?)", "ать": "(?:ать|аешь|аем|ал[аи]?)"}
 # An order, and the same verb in «можешь …», «… ли ты», «давай …» and «хочу, чтобы ты …».
@@ -38,6 +38,9 @@ ORDERS = {
     "посчитай": f"посчит{_ENDS['ать']}", "прочитай": f"прочит{_ENDS['ать']}",
     "почитай": f"почит{_ENDS['ать']}", "загадай": f"загад{_ENDS['ать']}",
     "переведи": "переве(?:сти|дешь|дем|л[аи]?)", "найди": "най(?:ти|дешь|дем)|наш(?:ел|л[аи])",
+    "создай": "созда(?:ть|шь|дим|л[аи]?)", "составь": f"состав{_ENDS['ить']}",
+    "измени": f"измен{_ENDS['ить']}", "поменяй": "поменя(?:ть|ешь|ем|л[аи]?)",
+    "очисти": f"очист{_ENDS['ить']}", "вычеркни": "вычерк(?:нуть|нешь|нем|нул[аи]?)",
 }
 _KIND = (r"(?:(?:а|ну|и|эй|ка|слушай|послушай|пожалуйста|будь (?:так )?добр[аы]?|будь другом"
          r"|будьте (?:так )?добры) )*")
@@ -53,7 +56,7 @@ _OWN = "|".join((
     r"(?:мне |нам )?хо(?:чется|телось бы)", r"давай(?:те)?(?: ка\b)?(?: мы\b)?"))
 THEIRS = {"открой", "закрой", "сделай", "убери", "запиши", "расскажи", "подскажи", "скажи",
           "покажи", "спроси", "передай", "посчитай", "прочитай", "почитай", "загадай", "переведи",
-          "найди", "запомни"}
+          "найди", "запомни", "создай", "составь", "измени", "поменяй"}
 _FRAME = re.compile(rf"{_KIND}(?:{_ASKS}|(?P<own>{_OWN})) ?"
                     r"(?:(?:пожалуйста|мне|нам|сейчас|просто|лучше|еще) )*"
                     r"(?P<verb>\w+)(?: ли)?(?: (?:ты|вы))?\b *(?P<rest>.*)")
@@ -114,9 +117,21 @@ _BACK = re.compile(rf"(?:(?:а|и|ну|теперь|потом|все|пожал
 # After a place near by: another one.
 _MORE = re.compile(r"(?:(?:а|и|ну|есть|какие|какая|какой|какое) )*еще"
                    r"(?: (?:есть|какие|какая|какой|какое|один|одна|одно|одну|рядом))*")
+# «Курс евро», «а доллара»: another one in its place.
+_SWAPS = [(re.compile(rf"(?P<ask>{ask}){gone}(?P<rest>{rest})"),
+           re.compile(rf"{_AND}(?:сделай )?(?P<it>{it})(?: свет| цвет)?{_ALSO}"))
+          for ask, gone, rest, it in (
+    ("курс ", "(?!.* к ).+", "", wordings._CASH),
+    ("новости ?", ".*", "", rf"(?:про |о |об )?(?:{'|'.join(wordings._TOPICS)})\w*"),
+    ("включи ", wordings._COLOUR, " свет.*", wordings._COLOUR),
+    ("сколько .*", "до .+", "", "до .+"),
+    ("сколько (?:будет|стоит) .+ ", f"в {wordings._CASH}", "", f"в {wordings._CASH}"))]
+_CITY = (rf"(?!(?:{_DAY}|во? (?:сколько|как\w+|котор\w+))(?!\w))во? [^ ]+"
+         rf"(?: (?!(?:{_DAY}|на|во?|через)(?!\w))[^ ]+)?")
 _WEATHER = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко"
                       r"|зонт|осадк|гололед|оде[тв]|наде[тв])")
-_BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:солн|праздник|рассвет|закат|восход)")
+_BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:солн|праздник|рассвет|закат|восход|напоминани"
+                     r"|день недели)")
 # The hub knows the weather of a week by the names of its days, and nine more by how far they are.
 FEASTS = {"новый год": "первого января", "рождество": "седьмого января",
           "старый новый год": "четырнадцатого января"}
@@ -148,8 +163,9 @@ _SKY = re.compile(
 _THAN = re.compile(r"\b(?:по)?(?:теплее|теплеет|холоднее|холодает)\b")
 _BY_ROOM = re.compile(
     r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
-    r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише)")
-_BY_CITY = re.compile(r"\b(?:погод|дожд|снег|вет[ер]|температур|градус|который час|времени)")
+    r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише|громкост)")
+_BY_CITY = re.compile(
+    r"\b(?:погод|дожд|снег|вет[ер]|температур|градус|который час|времени|восход|закат)")
 
 
 def plain(said: str) -> str:
@@ -158,7 +174,7 @@ def plain(said: str) -> str:
     meant = _order(_corrected(words, _MISHEARD))
     if played := _PLAYS.match(meant):
         meant = played[0] + _corrected(meant[played.end():], _STATION)
-    meant = _dated(meant)
+    meant = _dated(wordings.known(meant))
     return said if meant == words else meant
 
 
@@ -229,11 +245,11 @@ def _order(words: str) -> str:
     if frame:
         verb, rest = frame["verb"], frame["rest"]
     for order, forms in _VERBS:
-        if (frame or verb.endswith(("ть", "ти", "чь"))) and forms.fullmatch(verb) and not (
+        if (frame or verb.endswith(("ть", "ти", "чь", "те"))) and forms.fullmatch(verb) and not (
                 own and order in THEIRS):
             return f"{order} {rest}".strip()
-    lead = _CALLS.match(words)
-    return words[lead.end():] if lead else words
+    lead = _CALLS.match(words)  # «Пожалуйста, выключите свет».
+    return _order(words[lead.end():]) if lead and lead.end() else words
 
 
 def follow(before: str, said: str) -> str:
@@ -247,16 +263,20 @@ def follow(before: str, said: str) -> str:
         return f"{back['verb']} {lasts[1] if lasts else thing}"
     if _MORE.fullmatch(said):
         return f"{before}{places.MORE}" if places.asked(before) else ""
+    for asked, other in _SWAPS:
+        if (old := asked.fullmatch(before)) and (new := other.fullmatch(said)):
+            return wordings.known(f"{old['ask'].strip()} {new['it']}{old['rest']}")
     more = _GOES_ON.fullmatch(said)
     if more is None:
         return ""
-    if more["day"]:
-        before = _without(rf"{_DAY}|сейчас", before)
+    if more["day"]:  # «Завтра вечером», «а утром»: of the same day.
+        gone = _PART if re.fullmatch(_PART, more["day"]) else _DAY
+        before = _without(rf"{gone}|сейчас", before)
         return _dated(f"{before} {more['day']}") if _BY_DAY.search(before) else ""
     if more["city"]:
         if not _BY_CITY.search(before):
             return ""
-        return f"{_without(rf'(?!(?:{_DAY})$)во? [^ ]+(?: [^ ]+)?$', before)} {more['city']}"
+        return wordings.known(f"{_without(_CITY, before)} {more['city']}")
     if not (verb in later.DO or _BY_ROOM.search(before)):
         return ""
     there = f"{_without(_ANYWHERE, before)} {more['room']}"

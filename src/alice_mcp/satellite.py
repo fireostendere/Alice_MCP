@@ -2112,8 +2112,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         else:
             if order == "unmute":
                 self.turn(self.muted or HEARD_LEVEL, least=True, word=order)
+            elif order != "level" and level and (now := self.voice.level) is not None:
+                now = loudness.level(self.model, now)
+                self.turn(min(now + level, 10) if order == "louder" else
+                          max(now - level, min(now, 1)))  # Still to be heard.
             else:
-                self.turn(order if level is None else level)
+                self.turn(level if order == "level" and level is not None else order)
             self.muted = None
 
     def turn(self, level: str | float, *, least: bool = False, word: str = "") -> float | None:

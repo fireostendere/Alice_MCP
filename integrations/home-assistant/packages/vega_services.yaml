@@ -128,12 +128,15 @@ intent_script:
         {% set t = now() + timedelta(days=day | int) %}
         {% set days = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'] %}
         {% set months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'] %}
+        {% if clock is defined %}{{ now().hour }}:{{ '%02d' | format(now().minute) }}. {% endif %}
         {{ {-1: 'Вчера', 0: 'Сегодня', 1: 'Завтра', 2: 'Послезавтра'}[day | int] }}
         {{ ['был', 'был', 'была', 'был', 'была', 'была', 'было'][t.weekday()] ~ ' ' if day | int == -1 }}{{ days[t.weekday()] }}, {{ t.day }} {{ months[t.month - 1] }}
 
   VegaYear:
     speech:
-      text: "Сейчас {{ now().year }} год"
+      text: >-
+        {% set months = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'] %}
+        Сейчас {{ months[now().month - 1] if ask is defined else now().year ~ ' год' }}
 
   VegaWorldTime:
     action: &elsewhere

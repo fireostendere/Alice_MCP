@@ -1286,8 +1286,8 @@ def test_the_hub_gets_the_words_that_are_already_known_when_a_request_is_over(
 
     device.recognized = recognized
     room.fires = [1000]  # That is how it was written, too.
-    room.words = f"{'Га,' if ends == 'here' else 'ga'} какая завтра погода?"
-    room.sounds = {1000: "вега", 800: "какая завтра погода"} if ends == "here" else {}
+    room.words = f"{'Га,' if ends == 'here' else 'ga'} когда завтра восход?"
+    room.sounds = {1000: "вега", 800: "когда завтра восход"} if ends == "here" else {}
     heard = called(room, hub, (300, 100), (700, 800), (300, 100))
     recorder = Recorder(scribe)
     assert [hub.read()[0] for _ in range(2)] == ["detection", "run-pipeline"]
@@ -1302,7 +1302,7 @@ def test_the_hub_gets_the_words_that_are_already_known_when_a_request_is_over(
         while (event := hub.read())[0] != "audio-stop":
             recorder.hears(event[2])
     # Her name's last sound is not a word of it.
-    assert recorder.writes() == "какая завтра погода?" and room.commands == 1
+    assert recorder.writes() == "когда завтра восход?" and room.commands == 1
 
 
 def test_what_no_station_has_heard_is_written_down_by_the_homes_recognizer(
@@ -3488,7 +3488,7 @@ def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
 
 
 @pytest.mark.parametrize("words, text", [
-    ("Да.", ""), ("Да, новость", "новость"), ("Так, ну а какая погода?", "какая погода?"),
+    ("Да.", ""), ("Да, новости", "новости"), ("Так, ну а какая погода?", "какая погода?"),
     ("Да будет свет", "Да будет свет"), ("Я дома", "Я дома"),
     ("Мега, включи свет", "включи свет"), ("bega какая погода", "какая погода"),
     ("Вегас, даюсь", "сдаюсь"), ("Не могла бы ты включить свет?", "включи свет"),
@@ -4090,6 +4090,19 @@ def test_a_request_that_alice_cannot_get_is_answered_with_the_hubs_regret(
     room.obeys(("kitchen", "дальше некуда", "http://hub/webhook"))
     assert capfd.readouterr().err.count("alice not asked") == 1
     assert [rate for rate, _ in room.played] == [16000, 22050]  # In her own voice at first.
+
+
+@pytest.mark.parametrize("said, level", [
+    ("громче на два", 9), ("громче на пять", 10), ("тише на тридцать процентов", 4),
+    ("тише на девять", 1)])  # She is still to be heard then.
+def test_the_volume_changes_by_several_levels_at_once(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, level: int,
+) -> None:
+    listening(room, hub)
+    device.voice.level = sat.loudness.SCALE["station-mini3"][14]  # The seventh.
+    hub.send("transcript", {"text": said})
+    assert hub.read()[0] == "run-pipeline"
+    room.obeys(("kitchen", level))
 
 
 def test_a_command_to_the_station_is_carried_out_there_and_the_hub_forgets_it(

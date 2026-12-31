@@ -272,13 +272,16 @@ def named(said: str) -> set[str]:
 
 # «Не включай» must not become «включи».
 _NOT = re.compile(r"\bне (?:надо |нужно )?(включ|выключ|откр|закр|постав|останов)")
+# «Создать список» must not empty the one that is there.
+_EMPTIES = re.compile(r"\b(?:по)?(?:чист|очист|удал|убер|убра|стер|сотр|сброс|вычерк|обнул|опусто)")
 
 
 def garbles(said: str, orders: list[str]) -> bool:
     """Whether whoever has understood this as these commands has lost a detail or made one up."""
     said, does = " ".join(_words(said)), " ".join(orders)
     kept = _NOT.search(said)
-    if _SETS.search(said) and not _LEVEL.search(does) or (
+    if any(each.startswith("очисти") for each in orders) and not _EMPTIES.search(said) or (
+            _SETS.search(said) and not _LEVEL.search(does)) or (
             {*_ROOM.findall(does)} != {*_ROOM.findall(said)}) or kept is not None and (
             any(each.startswith(kept[1]) for each in orders)):
         return True

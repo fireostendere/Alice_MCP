@@ -1743,6 +1743,39 @@ def test_the_nearest_station_answers_even_if_only_a_farther_one_is_sure(
     assert device.known is answers  # In the last case the other one listens already.
 
 
+@pytest.mark.parametrize("proof, before, ago, other, wakes", [
+    (0.2, 0.1, 2.1, None, True), (0.9, 0.3, 5.5, 9.0, True),
+    (0.15, 0.3, 2.1, None, False), (0.9, 0.05, 2.1, None, False),  # One was hardly like it.
+    (0.9, 0.9, 1.0, None, False), (0.9, 0.9, 7.0, None, False),  # The very same sound, or long ago.
+    (0.9, 0.9, 2.1, 2.3, False)])  # Another station has answered the first.
+def test_whoever_seems_to_call_twice_is_believed_the_second_time(
+    device: sat.Satellite, monkeypatch: Any, proof: float, before: float, ago: float,
+    other: float | None, wakes: bool,
+) -> None:
+    calls = {} if other is None else {"hall": (time.monotonic() - other, -20)}
+    monkeypatch.setattr(sat.Satellite, "calls", calls)
+    device.recent += tone(2200, 1000)
+    device.fed = len(device.recent)
+
+    def called(proof: float) -> bool:
+        device.proposed.append(sat.SECOND * 2)
+        device.seen.append(("", Future()))
+        device.seen[-1][1].set_result(proof)
+        device.answered()
+        if not device.known:
+            device.last, device.naming = True, Future()
+            device.naming.set_result(False)
+            device.answered()
+        return device.known
+
+    assert not called(before)
+    device.forget()
+    now = time.monotonic
+    monkeypatch.setattr(sat.time, "monotonic", lambda: now() + ago)
+    calls.update({name: (at + ago, loud) for name, (at, loud) in calls.items()})
+    assert called(proof) is wakes
+
+
 @pytest.mark.parametrize(("text", "ago", "wakes"), [
     ("Меня зовут Вега.", 0.0, False), ("Меня зовут Вега.", 5.0, True),
     ("Полвека назад.", 0.0, True)])

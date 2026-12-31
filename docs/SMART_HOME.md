@@ -242,6 +242,10 @@ them without asking for them again. What another device sends there, like a phon
   word for word. The log has the moment (`wake`, `after_ms`, in milliseconds since the proposal),
   and of a proposal that was refused how near it came to a yes (`not confirmed`, `proof`, 1 being
   enough; less than 0.05 is only counted).
+- **Whoever calls twice is believed sooner.** If something that was likely her name, with a `proof`
+  of 0.1 at least, was refused and no other station has answered it, 0.2 is enough from 1.6 s to
+  6 s later. In 83 h of the speech above, recorded and through a room, that was wrong not once.
+  Of the synthetic names in a room that are refused, nearly all have so much.
 - **In silence nobody is asked.** The detector also proposes the noise of a microphone that hears
   nothing, 12 and 26 times a minute in two silent rooms, and is then deaf for 0.7 s. Such a
   proposal waits: what begins to sound within that time is looked at as if it had been proposed

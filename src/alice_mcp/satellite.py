@@ -123,6 +123,9 @@ WAIT = AFTER + SECOND // 5  # Until the detector is as sure as it gets of a name
 JUDGES, JUDGED = (0, SECOND // 10, SECOND * 3 // 10, SECOND // 2), SECOND * 8 // 5
 CERTAIN = 0.977
 LIKELY = 0.1  # So much is enough where another station is sure of the call that is louder here.
+# And so much if a call as likely as that one was refused up to so long ago: whoever is not heard
+# calls again. In 83 hours of talk nobody was taken for a caller by that.
+TWICE, TWICE_S = 0.2, 6.0
 HOPELESS = 0.003  # What is no call mostly has less. What follows it is not listened to.
 SLIGHT = 0.05  # So has nearly all of it: 35,000 lines in 19 hours would say nothing.
 ASK_S = 3.0  # The microphone's backlog holds far more than a recognizer that hangs this long.
@@ -657,6 +660,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.known = False  # The name was heard; the phrase begins in a moment.
         self.claims: deque[tuple[int, int]] = deque(maxlen=200)  # 6 s of how sure it was.
         self.refused = 0
+        self.missed: deque[float] = deque(maxlen=5)  # When something was likely her name, no more.
         self.asking = self.spoken = False
         self.ending = threading.Lock()
         self.taken = False  # This phrase was a command, carried out before the hub heard its end.
@@ -2592,7 +2596,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.light.put("guess")
             self.peek("")
         if (proof >= 1 or heard * 2 > len(GLIMPSES) or heard and not own and self.sure()
-                or proof >= LIKELY and self.nearer()):
+                or proof >= LIKELY and self.nearer() or proof >= TWICE and self.again()):
             self.known, self.naming, self.last = True, None, False
         elif self.naming is None or not self.naming.done():
             return
@@ -2617,11 +2621,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.claude.prepare()
             self.lit, self.turns = lit, 0
             self.unasked()
-            self.log("wake", loud=round(loud), **{
+            self.log("wake", loud=round(loud), proof=round(proof, 2), **{
                 name: (at - self.proposed[-1]) * 1000 // SECOND
                 for name, at in (("after_ms", self.fed), ("light_ms", lit))})
         elif self.last:
             self.refused += 1
+            if proof >= LIKELY:
+                self.missed.append(self.call()[1])
             if self.judge is None or self.guessed or proof >= SLIGHT:
                 self.log("not confirmed", count=self.refused, lit=bool(self.guessed),
                          proof=round(proof, 4))
@@ -2640,6 +2646,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.talking.is_set() or self.alarms.ringing:
             loud += OWN_DB
         return at, time.monotonic() - (self.fed - at) / SECOND, loud
+
+    def again(self) -> bool:
+        """Whether she was likely called a moment before, too, and no station has answered."""
+        _, at, _ = self.call()
+        return any(JUDGED / SECOND <= at - then < TWICE_S and not any(
+            when > then - ONCE_S for when, _ in list(self.calls.values()))
+            for then in self.missed)
 
     def nearer(self) -> bool:
         """Whether another station is sure of a call that is louder here, and has not yet begun to

@@ -1904,6 +1904,20 @@ def test_an_answer_that_the_hub_cannot_voice_is_said_here(
     assert len(room.played) == 2 and len(room.played[1][1]) == len(snow)
 
 
+def test_what_the_voice_of_the_hub_would_read_wrongly_is_said_here(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    listening(room, hub)
+    army, snow = "ВС РФ отступили.", tone(300, 8000, 22050)
+    for said, news in enumerate((army, "Идёт снег."), 1):  # It reads that as «воскресенье РФ».
+        hub.send("synthesize", {"text": news})
+        reply(hub, snow)
+        assert hub.read()[0] == "played"
+        room.speaks(said)
+    time.sleep(0.2)
+    assert [len(pcm) for _, pcm in room.played] == [len(army) * 320, len(snow)]
+
+
 def test_a_whisper_is_answered_in_a_whisper(
     device: sat.Satellite, room: Room, hub: Hub, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4429,12 +4443,13 @@ def test_the_voice_of_the_home_is_asked_as_the_hub_asks_it() -> None:
 
     threading.Thread(target=serve, daemon=True).start()
     address = server.getsockname()[:2]
-    for text, rate in (("семь утра", 24000), ("семь", 22050)):
+    for text, rate in (("с 1995 по 2000 год", 24000), ("семь", 22050)):
         assert list(sat.synthesized(address, text)) == [(rate, tone(100, 20000, rate))]
     with pytest.raises(OSError):
         list(sat.synthesized(address, "семь"))
     server.close()
-    assert json.loads(asked[0]) == {"type": "synthesize", "data": {"text": "семь утра"}}
+    assert json.loads(asked[0]) == {"type": "synthesize", "data": {
+        "text": "с тысяча девятьсот девяносто пятого по 2000 год"}}
 
 
 def test_a_station_without_a_proven_microphone_is_still_a_speaker(

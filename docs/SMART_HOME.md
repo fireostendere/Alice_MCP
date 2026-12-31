@@ -174,6 +174,13 @@ shell_command:
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders; the last
 80 short sentences are kept in memory and begin 0.2 s sooner, so restart this after a new voice.
 Further services may follow the first one: each speaks only while those before it do not answer.
+What such a voice easily reads wrongly is written in words for it
+([`aloud.py`](../src/alice_mcp/aloud.py)): years without the word «год» («с 1995 по 2000», «умер
+11 сентября 2001»), Roman numerals in their case («решение XX съезда», «II мировая война»), «ВС
+РФ» and «СБ ООН», which it takes for Sunday and Saturday, «8 км/с», «150 л. с.», «на 0,3 п. п.».
+An answer of Home Assistant with one of these is spoken from here instead of by its own pipeline,
+unless it is a question. It was tried with GigaEdge: it said the sentences into memory, and
+GigaAM-v4 wrote down what it had heard.
 `--state` is a private folder where they and timers outlive a restart. `--ear` is a small
 recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:
 [vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in

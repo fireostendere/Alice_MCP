@@ -54,6 +54,7 @@ from urllib.parse import urlsplit
 from alice_mcp import (
     air,
     alarms,
+    aloud,
     answers,
     audius,
     claude,
@@ -445,7 +446,8 @@ def synthesized(address: tuple[str, int], text: str) -> Iterator[tuple[int, byte
     and PCM."""
     with (socket.create_connection(address, timeout=ASK_S) as link,
           link.makefile("rwb") as stream):
-        stream.write(json.dumps({"type": "synthesize", "data": {"text": text}}).encode() + b"\n")
+        stream.write(json.dumps({"type": "synthesize",
+                                 "data": {"text": aloud.spoken(text)}}).encode() + b"\n")
         stream.flush()
         rate = 0
         while (event := read_event(stream)) is not None and event[0] != "error":
@@ -871,6 +873,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.dropped = True
                 if not self.known:  # Else somebody has called her again since.
                     self.confirm(sign, self.hush)
+            if not (self.dropped or self.question) and aloud.spoken(answer) != answer:
+                self.dropped = True  # The hub's voice would read that wrongly.
+                if not self.known:
+                    threading.Thread(target=self.say, args=(answer, self.hush, self.picture),
+                                     daemon=True).start()
             if not self.dropped:
                 self.uttered = answer, time.monotonic()
                 self.unvoiced = threading.Timer(SOUNDS_S, self.instead,

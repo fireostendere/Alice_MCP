@@ -402,33 +402,73 @@ def test_streamed_songs_come_before_files_and_these_before_the_radio(
     assert library.instead(music.Item("Радио", ("http://radio.test/",))) is None
 
 
+def streamed(station: Station, kind: str, path: Path) -> list[str]:
+    """It plays such songs, and these are their addresses."""
+    streams = station.music.library.streams = audius.Audius(path / "audius.json", print)
+    streams.all = [songs.Song(f"https://a.test/{number}", f"{number}", "B", "", kind, 0)
+                   for number in range(20)]
+    assert station.says(f"включи {kind}") == f"Включаю {kind}."
+    return [item.sources[0] for item in station.music.items]
+
+
+def test_the_next_song_is_opened_before_it_is_its_turn(station: Station, tmp_path: Path) -> None:
+    known = streamed(station, "рок", tmp_path)
+
+    def plays(turn: int) -> None:
+        """This one, and the one after it is there already."""
+        until(lambda: len(station.sources) == turn + 1)
+        assert station.sources[turn].arguments == (known[turn], "0.0", "whole")
+        assert station.music.items[station.music.at].sources == (known[turn - 1],)
+
+    station.sounds(1)
+    plays(1)
+    station.sources[1].sound.put(b"\1" * 100)
+    station.music.obey("next")
+    plays(2)
+    assert station.sources[0].killed and not station.sources[1].killed
+    station.sources[2].sound.put(b"\1" * 100)
+    station.sources[1].ends()  # And so it goes on.
+    plays(3)
+    assert [fields for event, fields in station.logged if event == "plays"] == 2 * [
+        {"after_ms": pytest.approx(500, abs=500)}]  # The first one, and what was asked for.
+    station.music.obey("pause")
+    assert station.sources[3].killed
+    station.music.obey("resume")
+    until(lambda: len(station.sources) == 5)
+    assert station.sources[4].arguments[0] == known[2]
+    station.sources[4].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 6)
+    station.says("включи радио")
+    until(lambda: len(station.sources) == 7)
+    assert station.sources[5].killed and not station.sources[6].killed
+
+
 def test_a_streamed_song_that_does_not_open_is_passed_over(
     station: Station, tmp_path: Path,
 ) -> None:
-    streams = station.music.library.streams = audius.Audius(tmp_path / "audius.json", print)
-    streams.all = [songs.Song(f"https://a.test/{number}", f"{number}", "B", "", "рок", 0)
-                   for number in range(20)]
-    assert station.says("включи рок") == "Включаю рок."
-    songs_there = [item.sources[0] for item in station.music.items]
-    station.sounds(1).sound.put(b"broken")
-    until(lambda: len(station.sources) == 2)  # It breaks off: once more from there, and then on.
-    assert station.sources[1].arguments[0] == songs_there[0]
-    station.sources[1].sound.put(b"broken")
-    assert station.sounds(3).arguments == (songs_there[1], "0.0")
-    station.music.obey("next")
+    known = streamed(station, "рок", tmp_path)
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"broken")
+    until(lambda: len(station.sources) == 2)
+    assert station.sources[1].arguments[:2] == (known[1], "0.0")
+    station.sources[1].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 3)
+    station.sources[1].sound.put(b"broken")  # It breaks off: once more from there.
     until(lambda: len(station.sources) == 4)
-    station.sources[3].sound.put(b"broken")
-    assert station.sounds(5).arguments[0] == songs_there[3]
+    assert station.sources[3].arguments[0] == known[1]
+    station.sources[3].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 5)
+    station.sources[4].sound.put(b"broken")  # The one after it is not there, either.
+    station.sources[3].ends()
+    until(lambda: len(station.sources) == 6)
+    assert station.sources[5].arguments[:2] == (known[3], "0.0")
     assert not station.failed and station.music.playing
 
 
 def test_music_goes_on_from_elsewhere_if_the_catalogue_does_not_answer(
     station: Station, tmp_path: Path,
 ) -> None:
-    streams = station.music.library.streams = audius.Audius(tmp_path / "audius.json", print)
-    streams.all = [songs.Song(f"https://a.test/{number}", "", "B", "", "джаз", 0)
-                   for number in range(20)]
-    assert station.says("включи джаз") == "Включаю джаз."
+    streamed(station, "джаз", tmp_path)
     tried = 0
     while len(station.sources) == tried or "a.test" in station.sources[tried].arguments[0]:
         if len(station.sources) > tried:

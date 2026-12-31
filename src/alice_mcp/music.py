@@ -177,6 +177,11 @@ class Item:
     of: str = ""
     since: float = 0.0
 
+    @property
+    def streamed(self) -> bool:
+        """A song that has to be fetched."""
+        return self.whole and not self.kind and "://" in self.sources[0]
+
 
 Choice = tuple[str, list[Item], int]  # What she says, all of it, and with which one it begins.
 Work = Callable[[], "str | Callable[[], str]"]  # What she says after it, or what is left to do.
@@ -319,8 +324,9 @@ class _Sound:
     """What a source of this item sounds like, from a process of its own."""
 
     def __init__(self, item: Item, source: str, seconds: float) -> None:
-        self.process = decoder.started(
-            source, f"{seconds:.1f}", *["again"] * (item.kind == "sound"))
+        self.source, self.process = source, decoder.started(
+            source, f"{seconds:.1f}", *["again"] * (item.kind == "sound"),
+            *["whole"] * item.streamed)
         self.late = threading.Timer(SLOW_S if item.kind else BEGINS_S, self.end)
         self.far, self.broke = "://" in source, False
 
@@ -521,6 +527,7 @@ class Music:
         self.began: float | None = None  # When it was first heard.
         self.wanted, self.heard = 0.0, False  # Since when, and whether it has ever been heard.
         self.source: _Sound | Share | None = None
+        self.ahead: _Sound | None = None  # The song after this one.
         self.group: Group | None = None  # Who plays the same.
         self.behind: dict[str, int] = {}  # Who speaks now, and how much softer this is then.
         self.pressed = self.called = -math.inf
@@ -736,6 +743,7 @@ class Music:
             if self.playing:
                 self.shows("pause")
             self._stop()
+            self._next(None)
             self.until, self.halted = None, False
 
     def resume(self) -> None:
@@ -755,6 +763,7 @@ class Music:
     def forget(self) -> None:
         with self.lock:
             self._stop()
+            self._next(None)
             self.until, self.items = None, []
 
     def soften(self, on: bool, who: str = "vega", by: int = SOFTER) -> None:
@@ -878,9 +887,20 @@ class Music:
             if self.hush is not hush:
                 return
             if note == "playing":
+                if not self.heard:
+                    self.log("plays", after_ms=round((time.monotonic() - self.wanted) * 1000))
                 self.began, self.heard = time.monotonic(), True
+                after = self.items[(self.at + 1) % len(self.items)]
+                if after.streamed and self.group is None:
+                    self._next(_Sound(after, after.sources[0], 0))
             elif note == "hushed":  # «Стоп» without a name, which Quasar has heard.
                 self.pause()
+
+    def _next(self, sound: _Sound | None) -> None:
+        """A streamed song takes a second to begin, so it is opened before it is its turn."""
+        self.ahead, before = sound, self.ahead
+        if before is not None:
+            before.close()
 
     def _opened(self, tries: int, hush: threading.Event) -> _Sound | Share:
         """What is to be played now: what the others of the group do already, if there are any."""
@@ -889,6 +909,11 @@ class Music:
             return kind(item, item.sources[tries % len(item.sources)],
                         self.since if item.whole else 0)
 
+        ahead, self.ahead = self.ahead, None
+        if ahead is not None:
+            if ahead.source == self.item.sources[0] and not (self.since or self.group):
+                return ahead
+            ahead.close()
         if (group := self.group) is None:
             return new(_Sound)  # type: ignore[no-any-return]
         with group.lock:
@@ -944,6 +969,7 @@ class Music:
                         time.monotonic() - self.wanted + pause > NEVER_S):
                     self.log("music ends", why="end" if self.at == len(self.items) else "source",
                              heard=self.heard, **result)
+                    self._next(None)
                     self.hush, self.items = None, []
                     break
             hush.wait(pause)

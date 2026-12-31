@@ -3104,7 +3104,7 @@ def test_another_joke_follows_a_joke(room: Room, device: sat.Satellite, hub: Hub
     listening(room, hub)
     hub.send("transcript", {"text": "Ещё один."})
     assert hub.quiet()  # Another what?
-    for sounds, phrase in enumerate(("Расскажи анекдот.", "Ещё один."), 1):
+    for sounds, phrase in enumerate(("Расскажи анекдот.", "Ещё один.", "Прочитай стих."), 1):
         hub.send("transcript", {"text": phrase})
         assert hub.read()[1] == sat.NOTHING
         room.speaks(sounds)

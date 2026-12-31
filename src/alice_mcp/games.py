@@ -1,9 +1,11 @@
 """What «Вега» plays with whoever has time: cities, riddles, a quiz, a number, true or false, the
-multiplication table, and her jokes (docs/SMART_HOME.md).
+multiplication table, and what she tells: jokes, poems, tongue twisters, good wishes
+(docs/SMART_HOME.md).
 
 A `Game` hears and says nothing itself: the last reply goes in, what she says to it comes out, and
-the satellite does the rest. The riddles are folk riddles, the questions and the jokes our own, and
-the names of the cities come from Wikidata (data/games.json, data/cities.json).
+the satellite does the rest. The riddles and the twisters are folklore, the questions, the wishes
+and the jokes our own, and the names of the cities come from Wikidata (data/games.json,
+data/cities.json).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from functools import cache, partial
 from importlib.resources import files
 from typing import Any, TypeVar
 
-from alice_mcp import alarms, later, sums
+from alice_mcp import alarms, later, poems, sums
 from alice_mcp.encyclopedia import stem
 
 T = TypeVar("T")
@@ -30,7 +32,7 @@ Asked = Generator[tuple[str, str], str, T]
 Rules = Asked[str]  # At last what she says in the end.
 
 MOST = 100  # Replies in one game: nobody plays for so long, but a television talks on and on.
-JOKED_S = 120  # For so long «ещё один» means a joke.
+TOLD_S = 300  # For so long «ещё один» means one more joke, or one more poem of the same poet.
 AGAIN = "Ещё раз?"
 LETTERS = dict(zip("бвгджзйклмнпрстфхцчшщ", (
     "бэ|вэ|гэ|дэ|жэ|зэ|и краткое|ка|эль|эм|эн|пэ|эр|эс|тэ|эф|ха|цэ|че|ша|ща").split("|"),
@@ -127,15 +129,21 @@ class Games:
     """All that one station plays. Nothing comes again before everything else has."""
 
     def __init__(self, chance: random.Random | None = None) -> None:
-        self.chance, self.joked = chance or random.Random(), -math.inf
+        self.chance = chance or random.Random()
+        self.told: tuple[float, Callable[[Game], Rules], str] = -math.inf, joke, ""
         self.decks: dict[str, list[Any]] = {}
+        self.recited: set[str] = set()
 
     def begun(self, said: str) -> Game | None:
         """What somebody wants to play with these words, if anything."""
         words = " ".join(alarms._words(said))
-        play = wanted(words)
-        if play is None and MORE.fullmatch(words) and time.monotonic() - self.joked < JOKED_S:
-            play = joke
+        play = wanted(words) or (poem if poems.asked(words) else None)
+        if play is None and MORE.fullmatch(words):
+            when, last, wish = self.told
+            if time.monotonic() - when < TOLD_S:
+                play, words = last, wish if len(poems.asked(wish)) != 1 else "стих"
+        if play in {joke, poem, twister}:
+            self.told = time.monotonic(), play, words
         return None if play is None else Game(play, self, words)
 
     def deal(self, kind: str, count: int = 1) -> list[Any]:
@@ -195,9 +203,56 @@ def menu(game: Game) -> Rules:
 
 def joke(game: Game) -> Rules:
     """That is all of it."""
-    game.games.joked = time.monotonic()
     yield from ()
     return str(game.games.deal("jokes")[0])
+
+
+def twister(game: Game) -> Rules:
+    yield from ()
+    return str(game.games.deal("twisters")[0])
+
+
+def poem(game: Game) -> Rules:
+    """One that was not heard yet, if there is any."""
+    yield from ()
+    found, heard = poems.asked(game.wish), game.games.recited
+    if not (fresh := [each for each in found if each["text"] not in heard]):
+        fresh = found
+        heard.difference_update(each["text"] for each in found)
+    chosen = game.games.chance.choice(fresh)
+    heard.add(chosen["text"])
+    return poems.told(chosen)
+
+
+def verses(game: Game) -> Rules:
+    yield from ()
+    return poems.WHICH
+
+
+def greeting(game: Game) -> Rules:
+    """«Поздравляю Машу с днём рождения! …», with the names as they were said."""
+    yield from ()
+    asked, now = GREET.fullmatch(game.wish), time.localtime()
+    assert asked is not None
+    wishes, occasion = _data("games")["wishes"], asked["occasion"] or ""
+    if occasion == "наступающим" or not occasion and (
+            (now.tm_mon, now.tm_mday) > (12, 24) or now.tm_yday < 14):
+        occasion = f"{occasion} новым годом".strip()
+    whom = " ".join(YOURS.get(word, word if word in KIN else word.capitalize())
+                    for word in (asked["whom"] or "вас").split())
+    wish = game.games.chance.choice(next(
+        (wishes[key] for key in wishes if key in occasion), wishes[""]))
+    return f"Поздравляю {whom}{occasion and f' с {occasion}'}! {wish}".replace(" днем ", " днём ")
+
+
+def choice(game: Game) -> Rules:
+    """By chance."""
+    yield from ()
+    asked = CHOICE.fullmatch(game.wish)
+    assert asked is not None
+    first = [asked["one"]] if ONE_THING.match(asked["one"]) else asked["one"].split()
+    chosen = game.games.chance.choice([*first, *asked["others"].split(" или ")])
+    return f"{chosen[:1].upper()}{chosen[1:]}."
 
 
 def _key(name: str) -> str:
@@ -451,6 +506,25 @@ def _game(name: str) -> str:
             rf"(?: {_PLAY})?")
 
 
+# «Поздравь Машу с днём рождения»; what is written, sent or told by telephone is no such thing.
+GREET = re.compile(r"(?!.* (?:по|через|от|в|на|письм\w*|сообщени\w*) )поздравь(?:те)?"
+                   r"(?: (?P<whom>(?!с |со )(?:(?! со? ).)+))?(?: со? (?P<occasion>.+))?")
+YOURS = {"меня": "вас", "нас": "вас", "мою": "вашу", "нашу": "вашу", "моего": "вашего",
+         "нашего": "вашего", "моих": "ваших", "наших": "ваших"}
+KIN = frozenset("""вас всех и маму папу жену мужа сына дочь дочку дочерей сыновей детей бабушку
+    дедушку брата сестру друга друзей подругу родителей гостей коллег соседей тещу тестя свекровь
+    семью ребят любимую любимого всю""".split())
+# «Выбери пицца или суши», «кто моет посуду Маша или Петя»: whoever asks so wants no reasons.
+CHOICE = re.compile(
+    r"(?:(?:выбери|реши)(?: за (?:меня|нас))?(?: что нибудь)?(?: одно)?(?: из (?:двух|трех))? "
+    r"(?!что|кто|как)|(?:кто|кому) (?:(?:сегодня|завтра|сейчас|будет|должен|идти|пора) )*"
+    r"(?:(?:по|вы)?мо(?:ет|ть)|вынос\w+|убира\w+|готови\w+|пойдет|идет|плати\w+|начинает|перв\w+"
+    r"|води\w+)(?: (?:посуд\w|мусор|пол\w?|окн[ао]|ужин\w?|обед\w?|завтрак|(?:в|за|на) \w+|гулять"
+    r"|(?:с )?собакой|сегодня|завтра|перв\w+))* )(?P<one>\w+(?: \w+)?) или (?P<others>.+)")
+# «Белое вино», «в кино», «пойти гулять» are one thing, «кино театр» are two.
+ONE_THING = re.compile(
+    r"\w+(?:[ыио]й|ая|яя|[оеыи]е|[ую]ю|ть|ти) |(?:в|во|на|к|с|со|по|из|у|не|без|для) ")
+
 # All of what is said but the IDLE words. A subject («загадку про зиму») is more than these games
 # have, and «загадай число» alone wants just any number.
 _TELLS = (r"(?:(?:одну|один|друг(?:ую|ой)|нов(?:ую|ый)|следующ(?:ую|ий)|как(?:ую|ой) нибудь|пару"
@@ -479,13 +553,16 @@ WISHES: tuple[tuple[Callable[[Game], Rules], re.Pattern[str]], ...] = tuple(
         (joke, rf"(?:{_SAYS} )?{_TELLS}(?:анекдот\w{{0,4}}|шут(?:к[ауи]|ок))(?: {_SAYS})?"
                r"|пошути|(?:рассмеши|развесели)(?: меня| нас)?"
                r"|расскажи что (?:нибудь|то) (?:смешное|веселое)"),
+        (twister, rf"(?:{_SAYS} )?{_TELLS}скороговор\w+(?: {_SAYS})?|{_game('скороговорки')}"),
+        (greeting, GREET.pattern), (choice, CHOICE.pattern), (verses, poems.KNOWS.pattern),
         (menu, rf"(?:{_SOME} )?(?:(?:по)?игра|сыгра)(?:ем|ть)(?: {_SOME})?|(?:{_SOME} )?"
                r"(?:(?:по)?игра|сыгра)(?:й|йте) (?:мной|нами)"
                r"|во что (?:умеешь )?(?:(?:по)?игра|сыгра)(?:ть|ем)(?: есть)?"
                r"|какие (?:у тебя )?(?:есть )?игры(?: (?:у тебя|есть|знаешь|умеешь))*"
                r"|(?:в )?другую игру")))
 MORE = re.compile(
-    r"(?:(?:а|ну|и|давай|расскажи|пожалуйста) )*(?:еще|друг(?:ой|ую)|следующ(?:ий|ую))"
+    r"(?:(?:а|ну|и|давай|расскажи|прочитай|скажи|пожалуйста) )*"
+    r"(?:еще|друг(?:ой|ую|ое)|следующ(?:ий|ую|ее))"
     r"(?: (?:один|одну|раз|разок|парочку|давай|расскажи|пожалуйста))*")
 
 

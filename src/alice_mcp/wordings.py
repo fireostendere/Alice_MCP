@@ -346,6 +346,8 @@ _NOT_A_THING = r"(?:это|этот|эту|пункт\w*|что|его|ее|их
 _RUN_OUT = re.compile(
     r"(?:у (?:нас|меня)|дома) (?:закончил|кончил)\w{2,3} (?P<out>(?!ли\b)[^ ]+(?: [^ ]+)?)"
     r"(?<!интернет)(?<!время)(?<!деньги)(?<!терпение)(?<!силы)(?<!свет)(?<!вода)")
+_BUY = re.compile(r"(?:купи|закупи|докупи|прикупи)(?: (?:мне|нам|еще|пожалуйста))* "
+                  r"(?P<out>(?!слона\b|мне$|нам$|еще$|что ).+)")
 _ALL_LISTS = re.compile(
     rf"(?:(?:какие|какой|все|названия|всех|есть|{_SHOW}|{_NOW}|{_ANY}) )*(?:доступные )?"
     r"(?:списки|списков)(?: (?:есть|доступны|у меня|у нас|сейчас|пожалуйста))*")
@@ -365,8 +367,10 @@ def _lists(words: str) -> str | None:
     if re.search(rf"\b{_MEETS}\b", words) or re.match(
             r"(?:добавь|сделай|создай|составь|начни) (?:\w+ )?список", words):
         return None  # A meeting is no thing to buy, and there are two lists for ever.
-    if out := _RUN_OUT.fullmatch(words):
-        return f"добавь {out['out']} в список покупок"
+    if buys := _RUN_OUT.fullmatch(words) or _BUY.fullmatch(words):
+        return f"добавь {buys['out']} в список покупок"
+    if re.fullmatch(rf"вычеркни (?!(?:{_NOT_A_THING}|все|из)\b)(?:(?! из ).)+", words):
+        return f"{words} из списка покупок"
     if re.fullmatch(rf"{_PUTS} (?!{_NOT_A_THING}\b).+ в список(?: пожалуйста)?", words):
         return re.sub(r" в список(?: пожалуйста)?$", " в список покупок", words)
     if re.fullmatch(rf"{_PUTS} в список (?!покупок|дел|{_NOT_A_THING}\b).+", words):
@@ -733,6 +737,9 @@ _JOKES = re.compile(
     r"|нам|пожалуйста|настроение|рассмеяться|хорошим|анекдотом|шуткой))*")
 
 
+_SING = re.compile(
+    r"спой(?: (?:мне|нам|какую|нибудь|что|то|любую|красивую|пожалуйста|еще|одну|веселую|свою))*"
+    r"(?: (?:песн[юи]|песенк[уи]|(?P<lullaby>колыбельн\w+(?: песн\w+)?)))?(?: пожалуйста)?")
 _SUM = re.compile(
     rf"(?:(?:{_ways('сколько будет чему рав+ каков какой ответ на реши посчитай вычисли это')}"
     rf"|результат|от|у) )*(?P<sum>(?:{_NUMBER}|дважды |трижды |четырежды ).*)")
@@ -745,6 +752,8 @@ def _others(words: str) -> str | None:
         return f"включи радио{tune['name']}"
     if _FAVOURITE.fullmatch(words):
         return "включи радио"
+    if sings := _SING.fullmatch(words):  # She cannot, but there is music.
+        return "включи колыбельную" if sings["lullaby"] else "включи музыку"
     if re.search(r"шут|анекдот|прикол|смеш|смеят|весели|настроение", words) and (
             _JOKES.fullmatch(words)):
         return "расскажи анекдот"

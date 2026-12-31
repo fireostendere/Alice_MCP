@@ -123,6 +123,7 @@ def test_a_place_or_a_thing_that_nobody_names_with_a_command_is_not_lost() -> No
             ("cool_off", "закрой холодильник", None), ("timer", "подожди пять минут", None),
             ("timer", "перемотай на пять минут вперед", None),
             ("time", "сколько можно", None), ("news", "что случилось", None),
+            ("date", "какой сегодня лунный день", None),
             ("alarm_ask", "во сколько поезд", None), ("timer_left", "сколько ждать", None),
             ("alarm_ask", "во сколько подъем", "какие у меня будильники"),
             ("cool_on", "я вспотела", "включи кондиционер на охлаждение"),

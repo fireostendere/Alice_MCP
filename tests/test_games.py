@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+import time
 
 import pytest
 
@@ -115,7 +116,7 @@ def test_another_joke_is_wanted_only_after_a_joke(
         clock += 100
     # None comes again before all the others.
     assert sorted(told[:3]) == ["Два.", "Раз.", "Три."] and told[3] in told[:3]
-    clock += 100
+    clock += games.TOLD_S
     assert mine.begun("ещё один") is None
     assert mine.begun("расскажи анекдот") is not None
 
@@ -533,6 +534,52 @@ def test_she_says_it_once_more(said: str) -> None:
         assert say(game, said) == game.question, wish
 
 
+def test_a_tongue_twister() -> None:
+    mine = games.Games(random.Random(1))
+    for said in ("скажи скороговорку", "ещё одну", "а давай сложную скороговорку"):
+        game = mine.begun(said)
+        assert game is not None and game.play is games.twister, said
+        assert last(game) in games._data("games")["twisters"]
+
+
+@pytest.mark.parametrize(("said", "date", "begins"), [
+    ("поздравь Машу с днём рождения", (7, 3), "Поздравляю Машу с днём рождения! "),
+    ("поздравь мою жену с Новым годом", (12, 31), "Поздравляю вашу жену с новым годом! "),
+    ("поздравь нас с наступающим", (12, 30), "Поздравляю вас с наступающим новым годом! "),
+    ("поздравь меня", (1, 5), "Поздравляю вас с новым годом! "),
+    ("поздравь меня", (7, 3), "Поздравляю вас! "),
+    ("поздравь всех", (12, 25), "Поздравляю всех с новым годом! "),
+    ("поздравь Олю и Петю с Рождеством", (1, 7), "Поздравляю Олю и Петю с рождеством! "),
+    ("поздравь маму с восьмым марта", (3, 8), "Поздравляю маму с восьмым марта! ")])
+def test_good_wishes(monkeypatch: pytest.MonkeyPatch, said: str, date: tuple[int, int],
+                     begins: str) -> None:
+    monkeypatch.setattr(games.time, "localtime", lambda: time.strptime(
+        f"2027 {date[0]} {date[1]}", "%Y %m %d"))
+    text = last(begin(said))
+    assert text.startswith(begins) and len(text) > len(begins) + 20
+
+
+@pytest.mark.parametrize(("said", "among"), [
+    ("выбери пицца или суши", "Пицца|Суши"), ("выбери за меня чай или кофе", "Чай|Кофе"),
+    ("выбери пицца суши или бургер", "Пицца|Суши|Бургер"),
+    ("выбери белое вино или красное", "Белое вино|Красное"),
+    ("реши за нас в кино или в театр", "В кино|В театр"),
+    ("кто сегодня моет посуду Маша или Петя", "Маша|Петя"),
+    ("кто пойдёт гулять с собакой Маша Петя или Коля", "Маша|Петя|Коля"),
+    ("кому выносить мусор маше или пете", "Маше|Пете")])
+def test_she_chooses_by_chance(said: str, among: str) -> None:
+    wanted = {name.lower() for name in among.split("|")}
+    assert {last(begin(said, seed)).rstrip(".").lower() for seed in range(60)} == wanted
+
+
+@pytest.mark.parametrize("said", [
+    "кто сильнее лев или тигр", "кто сегодня играет спартак или цска", "что лучше чай или кофе",
+    "выбери радио", "выбери что приготовить на ужин", "поздравь Сашу по телефону",
+    "поздравь машу от меня", "скажи маше или пете что ужин готов"])
+def test_what_is_not_left_to_chance_or_said_here(said: str) -> None:
+    assert games.Games().begun(said) is None
+
+
 # What the station listens for while she speaks, and what stock Alice and she herself answer to.
 UNSAID = re.compile(
     r"\b(?:стоп|хватит|замолчи|пауза|тише|потише|громче|погромче|алиса|вега)\b", re.I)
@@ -542,6 +589,7 @@ def test_what_is_in_the_box() -> None:
     data = games._data("games")
     assert len(data["riddles"]) >= 60 and len(data["quiz"]) >= 60 and len(data["jokes"]) >= 40
     for kind, items in data.items():
+        items = sum(items.values(), []) if isinstance(items, dict) else items
         first = [item if isinstance(item, str) else item[0] for item in items]
         assert len(set(first)) == len(first), kind
         for item in items:

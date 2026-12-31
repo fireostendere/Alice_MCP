@@ -124,6 +124,7 @@ def _counted(one: str, few: str, many: str, part: str) -> Callable[[re.Match[str
 _NUMBER = r"(\d+(?:[.,/]\d+)?) ?"
 _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = tuple(
     (re.compile(pattern), said) for pattern, said in (
+        (r"(?<=[^\W\d_])\n(?=\S)", ",\n"),  # A line of a poem ends with a breath.
         # «Сезон 2025/26», «зимой 1941/42 года».
         (r"\b(\d\d)(\d\d)/(\d\d) года?\b", r"\1\2 — \1\3 годов"),
         (r"\b((?:1\d|20)\d\d)/(\d\d)(?!\d)", r"\1 — \2"),

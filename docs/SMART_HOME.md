@@ -960,7 +960,7 @@ shops, parks, playgrounds, and the stops of buses and trams.
 - Tried aloud on one station: she answers within a second. How well the voice says these names
   nobody has judged yet.
 
-### Games, riddles and jokes
+### Games, riddles, jokes and poems
 
 | Say | What happens |
 |---|---|
@@ -970,7 +970,13 @@ shops, parks, playgrounds, and the stops of buses and trams.
 | «викторина», «правда или ложь» | five questions and the score; of three choices one is named, or its place, like «второе» |
 | «проверь меня на умножение», «таблица умножения на семь» | ten examples and the score |
 | «загадай число, а я угадаю», «я загадал число», «угадай число» | she tells whether hers is greater or less, or guesses yours; after the last she asks who is to think of one |
-| «расскажи анекдот», «пошути», and up to two minutes later «ещё один» | a joke |
+| «расскажи анекдот», «пошути», and up to five minutes later «ещё один» | a joke |
+| «расскажи стих», «прочитай стихи Есенина», «стих про зиму», «новогодний стих», «стишок для детей», «короткий стих», «басню про обезьяну» | one of 97 poems |
+| «прочитай Бородино», «стихотворение Парус», «прочитай мороз и солнце» | that very one, by its name or its first words |
+| «какие стихи ты знаешь» | whose she knows |
+| «скажи скороговорку» | a tongue twister |
+| «поздравь Машу с днём рождения», «поздравь нас с наступающим» | a good wish |
+| «выбери пицца или суши», «кто сегодня моет посуду Маша или Петя» | one of them, by chance |
 
 - **Replies need no name.** There are 10 s to begin one, twice as long as after her other
   questions, and as much again after «дай подумать» or «не подсказывай». «Повтори» repeats the
@@ -988,6 +994,12 @@ shops, parks, playgrounds, and the stops of buses and trams.
   riddles are folk riddles; the 87 questions, 47 statements and 60 jokes were made up for this and
   are in `data/games.json`. None comes again before all the others have, unless the program was
   started anew.
+- **The poems** are by 19 Russian poets from Krylov to Mayakovsky, all in the public domain, with the
+  texts of [Wikisource](https://ru.wikisource.org), in `data/poems.json`. None comes again before
+  all the others that were meant. Each has the themes that it can be asked for by; more than 36
+  lines are read only to somebody who names that poem or if there is no shorter one. A line that ends
+  without a mark gets a comma for the voice, and the lines stay lines: a voice service may read a
+  text of several lines more slowly. One that is not among them is left to Claude or Alice.
 - Whatever has a subject stays with Home Assistant or Alice, like «загадай загадку про зиму» or
   «анекдот про медведя», and so do other games.
 - The words of players are not logged. Tried aloud on one station: a riddle, a joke, the quiz,
@@ -1003,7 +1015,8 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   завтра погода» is a question.
 - **One request has many wordings** (`wordings.py`): «расскажи, что там с погодой сейчас» is «какая
   сейчас погода», «здесь темно» «включи свет», «почем сейчас евро» «курс евро», «мне надо завтра
-  встать в семь» «разбуди меня завтра в семь», «ты слишком громко говоришь» «тише». A phrase is put
+  встать в семь» «разбуди меня завтра в семь», «ты слишком громко говоришь» «тише»,
+  «купи молоко» «добавь молоко в список покупок», «спой песню» «включи музыку». A phrase is put
   into words that the home knows only if every word of it is accounted for; if one is left over, it
   goes on as it was said. The yardstick is [MASSIVE](https://github.com/alexa/massive) 1.1 (CC BY
   4.0): 16,521 requests to a voice assistant in Russian, many of them for what is not here, such as

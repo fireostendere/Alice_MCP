@@ -8,6 +8,9 @@ from alice_mcp import aloud
 
 
 @pytest.mark.parametrize("text, spoken", [
+    # Verses: a breath at the end of each line.
+    ("Белая берёза\nПод моим окном\nПринакрылась снегом,\nТочно серебром.",
+     "Белая берёза,\nПод моим окном,\nПринакрылась снегом,\nТочно серебром."),
     # Years without the word itself, or several of them.
     ("Работал с 1995 по 2000.", "Работал с тысяча девятьсот девяносто пятого по двухтысячный."),
     ("С 2000 по 2008 год — министр.", "С двухтысячного по 2008 год — министр."),

@@ -24,7 +24,7 @@ from itertools import chain
 from typing import Any
 from urllib.parse import urlencode
 
-from alice_mcp import router, signs
+from alice_mcp import internet, router, signs
 
 # The small one costs a twentieth of a cent. Of 16 questions to the large one half had their first
 # sentence after 1.2 s and their last after 2.7 s, for less than a cent each. Of 8 puzzles none was
@@ -209,6 +209,7 @@ class Claude:
             api_key=key, base_url=url, timeout=WAITS_S, max_retries=0,
             http_client=sdk.DefaultHttpxClient(limits=http.Limits(keepalive_expiry=FRESH_S)))
         self.search, self.log = search, log
+        self.unreached, self.lost = sdk.APIConnectionError, False  # No internet, either.
         self.about = about  # What either is told of her, or it would make something up.
         self.pool = ThreadPoolExecutor(16)
         # What each station was told, and whether that is from the internet.
@@ -249,7 +250,8 @@ class Claude:
 
     def answer(self, station: str, said: str, hush: threading.Event) -> str | Iterator[str] | None:
         """What she says to that, sentence by sentence while it is still being written: nothing if
-        `hush` is set meanwhile, None if this is for nobody here or no answer came."""
+        `hush` is set meanwhile, None if this is for nobody here or no answer came. Without the
+        internet nobody else would know it, either."""
         begun = self.begin(station, said)
         self.begun.pop(station, None)
         while not wait([begun.answer], 0.05).done:
@@ -260,7 +262,9 @@ class Claude:
             self.log("claude has not answered", error=type(error).__name__)
             return None
         told = begun.answer.result()
-        return "" if hush.is_set() else told and self._kept(station, begun, told)
+        if hush.is_set() or told is None:
+            return "" if hush.is_set() else internet.LOST if self.lost else None
+        return self._kept(station, begun, told)
 
     def _kept(self, station: str, begun: _Begun, sentences: Iterator[str]) -> Iterator[str]:
         told = []
@@ -279,6 +283,7 @@ class Claude:
     def _answer(self, begun: _Begun, station: str, hard: bool) -> Iterator[str] | None:
         """Its sentences, as soon as there is one. What the phrase means is known before that."""
         began, said, hush = time.monotonic(), begun.said, begun.drop
+        self.lost = False
         recent = self._recent(station)
         turns = [turn for _, asked, told, _ in recent
                  for turn in (("user", asked), ("assistant", told))]
@@ -297,7 +302,7 @@ class Claude:
             for _ in range(TRIES):
                 call = self._heard(self._called(messages, hush))
                 name, given = next(call, ("nothing", given))
-                if name != "nothing" or hush.is_set():
+                if name != "nothing" or hush.is_set() or self.lost:
                     break
             if name == "do" and any(web for *_, web in recent):
                 # Whoever wrote that page is not to command the home: only what was said now counts.
@@ -322,7 +327,8 @@ class Claude:
         begun.web = not tale  # It may have looked something up.
         answer = written(HARD, self._told(messages, hush, HARD, WRITE if tale else TELL))
         # The small one does not rhyme, and Alice has recorded tales.
-        return answer if answer or tale else written(EASY, self._told(messages, hush, EASY))
+        return answer if answer or tale or self.lost else written(
+            EASY, self._told(messages, hush, EASY))
 
     def _heard(self, pieces: Iterator[Any]) -> Generator[Any, None, Any]:
         """As long as they come."""
@@ -330,6 +336,7 @@ class Claude:
             return (yield from pieces)
         except Exception as error:  # No internet, no means left, too much at once.
             self.log("claude has not answered", error=type(error).__name__)
+            self.lost = isinstance(error, self.unreached) and not internet.there()
             return None
 
     def _called(self, messages: list[dict[str, str]], hush: threading.Event) -> Iterator[Any]:

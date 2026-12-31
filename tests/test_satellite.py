@@ -223,6 +223,7 @@ class Room:
         self.last = ""  # That is what she repeats.
         self.journal: queue.SimpleQueue[bytes] | None = None
         self.refuses = 0  # So many requests do not get through: the link's key is too old.
+        self.reached = True  # Whether the internet and the hub's address answer.
         self.plays = False  # Whether something does while she answers.
         self.opened = threading.Semaphore(0)
         self.ring: list[str] = []  # What happened to the light of listening,
@@ -492,6 +493,7 @@ def room(monkeypatch: Any) -> Room:
     monkeypatch.setattr(sat.station_commands, "music", room.pause)
     monkeypatch.setattr(sat.station_commands, "interrupt", room.interrupt)
     monkeypatch.setattr(sat, "LINK_S", 60)
+    monkeypatch.setattr(sat.internet, "reached", lambda *hosts: room.reached)
     return room
 
 
@@ -629,6 +631,86 @@ def test_a_muted_hub_may_be_silent_and_its_timer_still_rings(
     _, stop = listening(room, quick)
     assert stop.wait(5)  # Not muted and silent: gone, so its microphone is closed.
     quick.close()
+
+
+def test_while_the_hub_begins_anew_she_goes_on_hearing_without_it(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    device.claude = claude = Claude(  # type: ignore[assignment]
+        {"почему темно": ["Ночь."]}, {"темно": ["включи свет"]})
+    device.recognized = lambda pcm: device.quick(pcm)[0]
+    room.sounds = {1000: "вега", 800: "поставь таймер на час", 700: "почему темно", 600: "темно",
+                   500: "как меня зовут"}
+    _, stop = listening(room, hub)
+    room.reached = False  # At its address nothing answers any more.
+    hub.send("pause-satellite")  # It says so when it ends, too.
+    hub.close()
+    assert stop.wait(5) and room.opened.acquire(timeout=5)
+    heard, stop = room.sessions[-1]
+
+    def says(level: int) -> None:
+        device.close_detector()
+        room.fires.append(1000)
+        spoken(heard, (900, 1000))
+        aloud(heard, (240, 1000), (900, level), (900, 100))
+
+    says(800)  # Her own work.
+    room.speaks(1)
+    assert len(device.alarms.due) == 1 and claude.judged == []
+    device.alarms.change(set(device.alarms.due), {})
+    says(700)  # What others know.
+    room.speaks(2)
+    assert len(room.played[1][1]) == len("Ночь.") * 320
+    says(600)  # And what only the hub can do.
+    room.speaks(3)
+    assert len(room.played[2][1]) == len("Не получилось.") * 320
+    device.claude = None
+    says(500)
+    room.speaks(4)
+    assert len(room.played[3][1]) == len(sat.AWAY) * 320
+    assert device.free.is_set() and device.away and device.carry("включи свет") is False
+    device.prompted = "asr"  # She has asked something.
+    device.replies = replies = sat.queue.SimpleQueue()
+    device.leisure = 1
+    aloud(heard, (300, 100), (600, 600), (900, 100))
+    assert replies.get(timeout=5)[0] == "темно"
+    device.replies, device.prompted = None, ""
+    back = Hub(device.server_address[1])
+    back.send("run-satellite")
+    assert back.quiet() and not device.away
+    assert not stop.is_set() and len(room.sessions) == 2  # The microphone has stayed open.
+    says(500)
+    while (event := back.read())[0] != "audio-stop":
+        assert event[0] in {"detection", "run-pipeline", "audio-chunk"}
+    back.close()
+
+
+def test_a_hub_that_has_muted_her_or_does_not_come_back_for_her_leaves_her_deaf(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat, "GOES_S", 0.2)
+    _, stop = listening(room, hub)
+    hub.send("pause-satellite")  # It stays when it mutes her,
+    assert stop.wait(5)
+    room.reached = False
+    time.sleep(0.4)
+    hub.close()  # and may go later.
+    assert soon(lambda: device.hub is None)
+    assert not room.opened.acquire(timeout=1.5)
+    room.reached = True  # She was taken out of it: it is still there.
+    again = Hub(device.server_address[1])
+    _, stop = listening(room, again)
+    again.close()
+    assert stop.wait(5) and not room.opened.acquire(timeout=1.5)
+    monkeypatch.setattr(sat, "BACK_S", 1)
+    room.reached = False
+    again = Hub(device.server_address[1])
+    listening(room, again)
+    again.close()
+    assert room.opened.acquire(timeout=5)  # Now it was away,
+    _, stop = room.sessions[-1]
+    room.reached = True  # and is there again, but not for her.
+    assert stop.wait(5) and device.hub is None
 
 
 def test_only_the_phrase_after_the_name_goes_to_the_hub(room: Room, hub: Hub) -> None:
@@ -964,6 +1046,34 @@ def test_a_short_sentence_is_made_only_once(monkeypatch: Any) -> None:
     next(said("четыре"))  # Somebody silenced her.
     assert asked[-3:] == ["обрыв", "обрыв", "четыре"] and list(said("четыре"))
     assert asked[-1] == "четыре" and len(asked) == 10
+
+
+def test_the_next_voice_speaks_while_the_first_does_not_answer(capfd: Any) -> None:
+    def broken(text: str) -> Iterator[tuple[int, bytes]]:
+        if text == "обрыв":
+            yield 8000, b"!"
+        raise ConnectionRefusedError
+
+    other = [(22050, b"??")]
+    said = sat.spoken_by(broken, lambda text: other)
+    assert list(said("раз")) == other
+    with pytest.raises(OSError):  # Nobody says a sentence twice, nor on with another voice.
+        list(said("обрыв"))
+    with pytest.raises(OSError):
+        list(sat.spoken_by(broken)("раз"))
+    assert list(sat.spoken_by(lambda text: other, broken)("раз")) == other
+    assert capfd.readouterr().err.count('"no voice", "error": "ConnectionRefusedError"') == 3
+
+
+def test_the_small_recognizer_writes_while_the_large_one_does_not_answer(capfd: Any) -> None:
+    def recognized(pcm: bytes) -> str:
+        if pcm == b"later":
+            raise TimeoutError
+        return "Включи свет."
+
+    said = sat.heard_by(recognized, lambda pcm: (f"{len(pcm)} букв", 0.0))
+    assert said(b"now") == "Включи свет." and capfd.readouterr().err == ""
+    assert said(b"later") == "5 букв" and "TimeoutError" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("words", ["включи свет", ""])
@@ -3833,6 +3943,10 @@ def test_whoever_calls_her_meanwhile_need_not_wait_for_alice(
     device.refer("сколько будет", "Нет.", device.hush)
     room.speaks(1)
     assert len(room.played[0][1]) == len(sat.NOBODY) * 320
+    monkeypatch.setattr(sat.internet, "there", lambda: False)
+    device.refer("сколько будет", "Нет.", device.hush)
+    room.speaks(2)
+    assert len(room.played[1][1]) == len(sat.internet.LOST) * 320
 
 
 def test_a_pause_that_may_have_been_refused_is_ordered_once_more(
@@ -3989,7 +4103,7 @@ def test_the_music_makes_way_for_her_and_goes_on_unless_it_was_told_to_end(
 
 
 def test_radio_and_the_homes_own_music_take_the_place_of_alices(
-    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any, monkeypatch: Any,
 ) -> None:
     did: list[str] = []
     wishes = {"включи радио маяк": "Включаю Радио Маяк.", "включи радио через час": "нет",
@@ -4064,6 +4178,12 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
     device.unplayed(sat.music.Item("Радио Маяк", ()))
     room.speaks(1)
     assert "Маяк" not in capfd.readouterr().err
+    monkeypatch.setattr(sat.internet, "there", lambda: False)
+    assert soon(lambda: not device.talking.is_set())
+    device.unplayed(sat.music.Item("Радио Маяк", ()))
+    room.speaks(2)
+    assert [len(pcm) // 320 for _, pcm in room.played] == [
+        len("Не получилось включить Радио Маяк."), len(sat.internet.LOST)]
 
 
 def test_sound_comes_back_after_a_mute_that_this_program_does_not_remember(

@@ -360,8 +360,9 @@ def test_a_book_goes_on_tomorrow_where_somebody_has_broken_off(
     station.sounds(3)
     station.music.since += 5
     station.music.forget()  # Something else is played there.
-    until(lambda: "Дюймовочка" in known.left)
-    assert known.places and known.places.stat().st_mode & 0o77 == 0
+    assert known.places
+    until(lambda: "Дюймовочка" in json.loads(known.places.read_bytes()))
+    assert known.places.stat().st_mode & 0o77 == 0
     after = shows.Shows(known.folder, known.log, known.places)  # The program was started anew.
     for said, name, since in (("продолжи книгу", "Дубровский, главы 3–5", 744),
                               ("включи книгу", "Дубровский, главы 3–5", 744),
@@ -694,6 +695,7 @@ def test_the_files_of_the_list_are_fetched_once_and_whole(
     monkeypatch.setattr(shows, "_checked", lambda url: url)
     monkeypatch.setattr(shows, "MOST", 500)
     monkeypatch.setattr(shows, "RETRY_S", 0.05)
+    monkeypatch.setattr(shows.internet, "there", lambda: True)
     monkeypatch.setattr(Archive, "asked", [])
     monkeypatch.setattr(Archive, "broken", {"/broken.mp3"})
     told, closing = [], threading.Event()
@@ -715,6 +717,24 @@ def test_the_files_of_the_list_are_fetched_once_and_whole(
         server.server_close()
     assert Archive.asked.count("/b.mp3") == 1 and not [*known.folder.glob("*.part")]
     assert known._item("sound", "шум", [f"{base}/b.mp3"]).sources[0] == str(known.folder / "b.mp3")
+
+
+def test_without_the_internet_only_the_first_of_the_files_is_tried(
+    known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    told: list[str] = []
+    closing = threading.Event()
+
+    def fetch(url: str, closing: threading.Event) -> None:
+        closing.set()  # After this round.
+        raise OSError
+
+    monkeypatch.setattr(known, "log", lambda what, **more: told.append(what))
+    monkeypatch.setattr(known, "_fetch", fetch)
+    monkeypatch.setattr(shows.internet, "there", lambda: closing.clear())
+    monkeypatch.setattr(closing, "wait", lambda seconds: closing.set())
+    known.run(closing)
+    assert told == ["a show was not fetched"]
 
 
 def test_the_decoder_goes_on_with_a_file_from_its_beginning_and_makes_noise(

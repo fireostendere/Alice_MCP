@@ -172,7 +172,8 @@ shell_command:
 ```
 
 `--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders; the last
-80 short sentences are kept in memory and begin 0.2 s sooner, so restart this after a new voice;
+80 short sentences are kept in memory and begin 0.2 s sooner, so restart this after a new voice.
+Further services may follow the first one: each speaks only while those before it do not answer.
 `--state` is a private folder where they and timers outlive a restart. `--ear` is a small
 recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:
 [vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in
@@ -206,7 +207,20 @@ them without asking for them again. What another device sends there, like a phon
 - Stock Alice and her name are untouched. «Вега» is recognized on this host, and only the
   phrase after it goes to Home Assistant. The microphone is open only while Home Assistant is
   connected and the device is not muted there, and without Home Assistant while an alarm or
-  timer rings.
+  timer rings, or as the next item says.
+- **She goes on while something else fails.**
+  - *Home Assistant* begins anew, or has crashed: once nothing answers at the address of
+    `ALICE_HUB_COMMANDS` the microphone opens again, about 3 s later, unless the device was muted.
+    All that this program does itself goes on, and other questions go to the encyclopedia, Claude
+    and Alice. What only Home Assistant can do is answered with «Умный дом сейчас не отвечает.»,
+    and delayed orders wait. When Home Assistant is back it takes over as if nothing had been; if
+    it is there for two minutes and has not asked for this station, the microphone closes.
+  - *The recognizer* does not answer: the small one of `--ear` writes down the phrase. Of 49 clear
+    requests it wrote 42 word for word.
+  - *The voice* does not answer: the next service of `--voice` speaks.
+  - *The internet* is away: what needs it is answered with «Нет связи с интернетом.» as soon as
+    Claude cannot be reached, and Alice is not asked then. A radio station that cannot be opened is
+    given up after 4 s.
 - **Two steps hear the name.** A short word cannot be both rarely missed and rarely
   mistaken by a tiny detector ([MICRO_WAKE_WORD.md](MICRO_WAKE_WORD.md#вега)), so the
   detector only proposes, in other people's talk 150 to 560 times an hour. Then `--judge` hears
@@ -1105,9 +1119,10 @@ The voice is always that of «Вега».
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
     reply. A question that goes on from the answer needs her name.
-  - If there is no sign of an answer for 2.5 s, it is asked once more. Then, and without the
-    internet or means, Alice is asked, or «Вега» says that she did not understand. In some 2,700
-    calls made for these numbers, on the mini PC and without a station, that never happened.
+  - If there is no sign of an answer for 2.5 s, it is asked once more, but not without the
+    internet: then «Вега» says that there is none. After that, and without means, Alice is asked,
+    or «Вега» says that she did not understand. In some 2,700 calls made for these numbers, on the
+    mini PC and without a station, that never happened.
   - The address may name engines: `…/search?engines=yahoo,bing+news`. One that hangs makes every
     answer wait for the SearXNG's own three seconds.
 - **Alice answers with the volume at 0.** The player sets it before she is asked, and again whenever
@@ -1136,7 +1151,7 @@ The voice is always that of «Вега».
   game she has a last word. On a Mini 1 they are typed, and she says nothing to that.
 - It needs `alice.ask` and the right to change the volume. Without them «Вега» speaks Home
   Assistant's sentence. If no answer comes within 15 s, or the station's log tells before that it
-  cannot connect, she says «Яндекс сейчас не отвечает.»
+  cannot connect, she says «Яндекс сейчас не отвечает.», or that there is no internet.
 - **Without the internet a station goes on being «Вега»**, for all of it is done on the home's
   computer. A Mini 1 was cut off for five minutes: it woke, told the time and the weather, played
   radio, rang for a timer and obeyed «стоп» without a name as before; only Alice did not answer.

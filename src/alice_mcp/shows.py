@@ -30,7 +30,7 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree
 
-from alice_mcp import alarms, encyclopedia, moments, music, radio, songs
+from alice_mcp import alarms, encyclopedia, internet, moments, music, radio, songs
 
 DIRECTORY = "https://itunes.apple.com/search?media=podcast&country=ru&limit=8&term="
 TIME_S, RETRY_S = 10, 3600.0
@@ -495,6 +495,8 @@ class Shows:
                     self._fetch(url, closing)
                 except (OSError, HTTPException, ValueError) as error:
                     self.log("a show was not fetched", error=type(error).__name__)
+                    if not internet.there():
+                        break
             closing.wait(RETRY_S)
         self.log("shows", files=len(urls))
 

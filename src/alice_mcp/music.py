@@ -920,12 +920,13 @@ class Music:
                     self.at = (self.at + item.step) % len(self.items)
                     tries, passed = 0, passed + 1
                     self._tuned()
+                pause = 0 if item.whole and not item.kind else WAITS[min(tries, len(WAITS) - 1)]
                 if self.at == len(self.items) or tries >= len(WAITS) or not self.heard and (
-                        time.monotonic() - self.wanted > NEVER_S):
+                        time.monotonic() - self.wanted + pause > NEVER_S):
                     self.log("music ends", why="end" if self.at == len(self.items) else "source",
                              heard=self.heard, **result)
                     self.hush, self.items = None, []
                     break
-            hush.wait(0 if item.whole and not item.kind else WAITS[tries])
+            hush.wait(pause)
         if not self.heard and (self.group is None or self.group.first is self):
             self.failed(item)

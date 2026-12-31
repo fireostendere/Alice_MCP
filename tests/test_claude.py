@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from alice_mcp import claude
+from alice_mcp import claude, internet
 
 pytest.importorskip("anthropic")
 HARD, EASY = claude.HARD["model"], claude.EASY["model"]
@@ -278,6 +278,7 @@ def test_what_may_have_changed_is_searched_for_first(
 
 def test_whatever_goes_wrong_somebody_else_may_be_asked(
     anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     said, hush = "почему так", threading.Event()
     assert vega.meant("hall", said, hush) is None and ask(said) is None
@@ -298,8 +299,16 @@ def test_whatever_goes_wrong_somebody_else_may_be_asked(
         port = closed.getsockname()[1]
         away = claude.Claude("synthetic", "", anthropic.note, url=f"http://localhost:{port}")
         away.prepare()
+        monkeypatch.setattr(internet, "there", lambda: True)
         assert away.answer("hall", said, threading.Event()) is None
-    assert anthropic.notes[-2]["error"] == "APIConnectionError"
+        assert anthropic.notes[-2]["error"] == "APIConnectionError"
+        assert len(anthropic.notes) >= 2 and anthropic.notes[-3] == anthropic.notes[-2]
+        monkeypatch.setattr(internet, "there", lambda: False)  # Then Alice knows no more.
+        for each in (said, "подумай почему так", "сочини сказку"):
+            anthropic.notes.clear()
+            assert away.answer("hall", each, threading.Event()) == internet.LOST
+            assert sum("error" in note for note in anthropic.notes) == 1  # Not tried again.
+        assert not away.past.get("hall")
 
 
 def test_the_connection_is_there_before_the_question(

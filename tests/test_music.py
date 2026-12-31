@@ -528,6 +528,18 @@ def test_a_stream_that_breaks_off_begins_anew_at_another_address(station: Statio
     assert not station.failed and not station.music.items  # Music may play for hours: silently.
 
 
+def test_nobody_waits_in_silence_for_one_more_attempt(
+    station: Station, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music, "WAITS", (0, 0, music.NEVER_S + 1, 0))
+    station.says("включи радио маяк")
+    for at in range(2):
+        until(lambda at=at: len(station.sources) > at)  # type: ignore[misc]
+        station.sources[at].sound.put(b"")
+    until(lambda: station.failed)
+    assert len(station.sources) == 2 and not station.music.items
+
+
 def test_a_station_that_never_answers_is_given_up_aloud(station: Station) -> None:
     station.says("включи радио маяк")
     for at in range(3):

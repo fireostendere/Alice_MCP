@@ -1144,35 +1144,41 @@ The voice is always that of «Вега».
   - **Only words leave the home**: those that nobody there has understood, as the recognizer wrote
     them, with the questions and answers that this station had in the last three minutes, at most
     three. After a false call that may be a scrap of what people say to each other. No sound, no
-    names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her name a
-    connection is opened, so Anthropic can tell when she is called; without it an answer would come
+    names, no place, nothing that Home Assistant knows. As soon as «Вега» hears her name two
+    connections are opened, so Anthropic can tell when she is called; else an answer would come
     0.12 s later. What is searched for goes to the engines behind the SearXNG. Anthropic does not
     train its models with the words ([terms](https://www.anthropic.com/legal/commercial-terms)), but
     keeps what is asked of Opus 5.6 for
     [30 days](https://platform.claude.com/docs/en/models/opus-5-6/overview).
-  - **`claude-haiku-5-5` is asked once, and always has to call a function**: do, ignore, leave it to
-    Alice, think, search or say. Free to write a text, it thought aloud before a quarter of its
-    calls. The text of «say» is spoken sentence by sentence while it is being written: the first was
-    there after 0.9 s in half of 33 answers, after 1.1 s in nine of ten. Such a phrase costs a
-    twentieth of a US cent.
+  - **Two models are asked at the same moment.** `claude-haiku-5-5` always has to call a function: do,
+    ignore, leave it to Alice, think, search or say. Free to write a text, it thought aloud before a
+    quarter of its calls. It takes 0.7 s, and `claude-sonnet-5-6` begins to answer meanwhile: that is
+    dropped if this was no question. The text is spoken sentence by sentence while it is being
+    written: the first was there after 0.9 s in half of 35 answers, after 1.1 s in nine of ten. Such
+    a phrase costs a quarter of a US cent. In the night hours of `--night` only the small one is
+    asked.
+  - The small one had answered by itself, for a twentieth of a cent and not sooner. But of 38
+    questions about details, like who lent the cat Matroskin his voice or how high the tower in
+    Ostankino is, it got 13 wrong and the middle one none. It still speaks if the other has nothing.
   - **Sums in several steps, choices, advice, plans** and whatever begins with «подумай» go to
     `claude-opus-5-6`, known for such by the small model at home or by that one. Half of 16 questions
     made up for this had their first sentence after 1.2 s and all of it after 2.7 s, for 0.7 cents
     each; all eight puzzles among them were solved. If that model declines, another one of
-    Anthropic's may answer in its place (`fallbacks`), and if nothing comes, the small one does.
+    Anthropic's may answer in its place (`fallbacks`), and if nothing comes, the middle one does.
   - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from the
-    larger one, too, for 1.5 to 2 cents: the small one does not rhyme.
+    large one, too, for 1.5 to 2 cents: the small one does not rhyme.
   - **What may have changed** since they were trained is searched for: the first sentence is there
-    after 2.1–2.6 s. The small one gets twenty results at once. With eight it did not find out who
-    had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up
+    after 2.1–2.6 s. The middle one gets twenty results at once. With eight the small one did not find
+    out who had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up
     for this 16 were answered right; the price of oil or of a share, and what is on in the cinemas,
     it said it did not know for sure.
-  - **Numbers it writes as digits**, if the voice can read them, as that of GigaEdge can: «в 1876
-    году», «2:1», «Людовик XIV». In words it had written «тысяча sixty четыре».
+  - **Numbers they write as digits**, if the voice can read them, as that of GigaEdge can: «в 1876
+    году», «2:1». In words the small one had written «тысяча sixty четыре».
   - **An order is done at home or is Alice's**: whatever begins with «включи», «позвони», «закажи»
     and the like and is no command of the home, recorded tales, poems and songs, or a joke or a
     riddle about something. What the model takes for one it gives back: «какие пробки», «где мой
-    телефон», «другую».
+    телефон», «другую». Who wrote a song or in which tale somebody lives is a question like others,
+    but «кто поёт эту песню» only Alice can hear.
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the

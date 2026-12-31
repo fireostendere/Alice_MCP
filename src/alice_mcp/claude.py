@@ -3,9 +3,10 @@
 Only the words of such a phrase leave the home, with the last answers that she had from there: no
 sound, no names, nothing that the home knows. A small model is asked once what is to be done. It
 names the home's own commands that the phrase may mean, keeps silent if that was hardly said to her,
-leaves it to Alice if it is hers, looks for what is new with the home's own SearXNG, or answers, and
-the first sentence is said while the others are still being written. Whatever needs some thought is
-left to the large one, and so are the tales and the poems.
+leaves it to Alice if it is hers, or looks for what is new with the home's own SearXNG. If it is a
+question, a middle one that knows more has begun to answer it meanwhile, and the first sentence is
+said while the others are still being written. Whatever needs some thought is left to the large one,
+and so are the tales and the poems.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from itertools import chain
 from typing import Any
@@ -26,12 +27,16 @@ from urllib.parse import urlencode
 
 from alice_mcp import internet, router, signs
 
-# The small one costs a twentieth of a cent. Of 16 questions to the large one half had their first
-# sentence after 1.2 s and their last after 2.7 s, for less than a cent each. Of 8 puzzles none was
-# solved better with more thinking.
+# The small one costs a twentieth of a cent, the middle one a fifth. Of 38 questions about details
+# the small one got 13 wrong, whatever it was told to do, and the middle one none; half had its
+# first sentence after 0.8 s, the small one's own after 0.9 s. Of 16 questions to the large one half
+# had their first sentence after 1.2 s and their last after 2.7 s, for less than a cent each. Of 8
+# puzzles none was solved better with more thinking.
+SPARED: dict[str, Any] = {  # What one declines, another may answer.
+    "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 EASY: dict[str, Any] = {"model": "claude-haiku-5-5", "thinking": {"type": "disabled"}}
-HARD: dict[str, Any] = {"model": "claude-opus-5-6",  # What that declines, another may answer.
-                        "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+QUICK: dict[str, Any] = {"model": "claude-sonnet-5-6", **SPARED}
+HARD: dict[str, Any] = {"model": "claude-opus-5-6", **SPARED}
 HEARS_S, WAITS_S = 2.5, 8.0  # For the next sign of either: the slowest took 2.0 and 3.9 s.
 TRIES = 2  # The library would wait for as long as a busy server tells it to.
 FRESH_S = 60.0  # For so long a connection is kept: a new one takes 0.12 s.
@@ -117,14 +122,28 @@ say — всё остальное: вопрос о мире, просьба об
 спрашивай и не предлагай, даже «чем могу помочь» и «если хотите, расскажу». Не знаешь — так и скажи.
 {about}
 Сейчас {now}."""
+# The first lines are Anthropic's own. At the end of this it thought before every second answer, and
+# the first sentence came a third later; a longer wording costs as much.
+SAY = """Use zero thinking. Go on instinct and reply immediately. Even one line of thinking is too
+slow. The one exception is arithmetic that takes several steps: always work that out in your
+thinking, using only numbers. Your reply should still be complete.
+
+Ты «Вега», голосовая помощница в домашней колонке: умная, спокойная, с лёгким юмором, когда он к
+месту. Отвечай вслух, по-русски, на «вы», без обращений, одним-тремя короткими предложениями:
+сначала сам ответ, не длиннее десяти слов, потом одна верная подробность. Рецепт или рассказ, если о
+нём просят, может быть длиннее. Не знаешь — так и скажи. Никакой разметки, списков и смайликов.
+Числа пиши цифрами, даты — «15 мая 1935 года», единицы и имена царей — словами, иностранные слова —
+русскими буквами, как они звучат. Не здоровайся первой, не повторяй вопрос, в конце ничего не
+спрашивай и не предлагай. Вопрос записан на слух и может быть с ошибками. {about} Сейчас {now}."""
 TELL = """Ты «Вега», голосовая помощница в домашней колонке: умная, спокойная, с лёгким юмором,
 когда он к месту. Отвечай по-русски, на «вы», как в живом разговоре. Первое предложение — сам вывод,
 не длиннее десяти слов; потом почему. Обычно хватает трёх-пяти предложений, до пятисот знаков;
 подробнее, если об этом просят. Всё это будет произнесено вслух: никакой разметки, списков, ссылок и
-смайликов. Числа и даты пиши цифрами, единицы — словами, иностранные слова — русскими буквами, как
-они звучат. Не здоровайся, не повторяй вопрос, в конце ничего не спрашивай и не предлагай. Если
-ответ сильно зависит от того, чего ты не знаешь, скажи, из чего исходишь. Нужен поиск — вызови его
-сразу, молча. Вопрос записан на слух и может быть с ошибками. {about} Сейчас {now}."""
+смайликов. Числа пиши цифрами, даты — «15 мая 1935 года», единицы и имена царей — словами,
+иностранные слова — русскими буквами, как они звучат. Не здоровайся, не повторяй вопрос, в конце
+ничего не спрашивай и не предлагай. Если ответ сильно зависит от того, чего ты не знаешь, скажи, из
+чего исходишь. Нужен поиск — вызови его сразу, молча. Вопрос записан на слух и может быть с
+ошибками. {about} Сейчас {now}."""
 WRITE = """Ты «Вега», голосовая помощница в домашней колонке, и тебя просят что-то сочинить. Начни
 сразу, без вступления, и ничего не спрашивай в конце. Всё это будет произнесено вслух: только слова
 и знаки препинания, никакой разметки, заголовков, списков и смайликов. Иностранные слова пиши
@@ -180,10 +199,15 @@ WRITES = re.compile(
     r"|тост\b|поздравлени|меню\b))")
 THINKS = re.compile(r"^(?:(?:а|ну|вега|пожалуйста) )*(?:подумай|обдумай|порассуждай|поразмысли)\b")
 # What is Alice's if the home does not know it: an order, and what she has recorded.
-HERS = {*signs.ORDERS, *"""вызови закажи купи найди позвони набери сыграй играй поиграй давай спой
+HERS = {*signs.ORDERS, *"""вызови закажи купи позвони набери сыграй играй поиграй давай спой
     покажи повтори почитай прочитай прочти""".split()}
+CHATS = re.compile(r"^давай (?:\w+ )?по(?:болта|говор|обща|бесед)")
 RECORDED = re.compile(r"\b(?:сказк|стих(?:а|и|ов|отвор\w+)?\b|пес(?:н|ен)|подкаст|аудиокниг"
                       r"|анекдот|шутк|загад)")
+# «Кто написал песню» is a question like others, but «кто поёт эту песню» only she can hear.
+ASKS = re.compile(r"(?:(?:в|на|об?|из|от|со?|для|за|про) )?(?:кто|ко(?:го|му)|кем|что|че(?:го|му|м)"
+                  r"|как\w*|чей|чь\w+|когда|где|куда|откуда|сколько|почему|зачем)\b")
+SOUNDS = re.compile(r"\b(?:эт[аоу]|этой|этот|сейчас|играет|звучит|что за)\b")
 # Nothing is lost without these: whoever names a lamp that is not at home means the light, and what
 # somebody complains of is why it is done. The first may be what to do, in another word.
 SPARE = re.compile("комнат|верхн|настольн|ламп|люстр|торшер|увлажнит|(?:еще|сейчас|что|нибудь)$"
@@ -217,10 +241,11 @@ class Claude:
         self.begun: dict[str, _Begun] = {}  # While it is not known yet whether one is wanted.
 
     def prepare(self) -> None:
-        """A question may come in a moment: then it does not wait for the connection."""
-        self.pool.submit(self.client.models.list, limit=1)
+        """A question may come in a moment: then it does not wait for the two connections."""
+        for _ in range(2):
+            self.pool.submit(self.client.models.list, limit=1)
 
-    def begin(self, station: str, said: str, hard: bool = False) -> _Begun:
+    def begin(self, station: str, said: str, hard: bool = False, answers: bool = True) -> _Begun:
         """What this means and the answer to it, while somebody may still go on. If it is known
         already that it is `hard`, the large model is asked at once."""
         begun = self.begun.pop(station, None)
@@ -230,7 +255,7 @@ class Claude:
             begun = None
         if begun is None:
             begun = _Begun(said)
-            begun.answer = self.pool.submit(self._answer, begun, station, hard)
+            begun.answer = self.pool.submit(self._answer, begun, station, hard, answers)
             begun.answer.add_done_callback(begun.known)
         self.begun[station] = begun
         return begun
@@ -239,7 +264,7 @@ class Claude:
               answers: bool = True) -> list[str] | None:
         """The home's own commands that mean this: none if it was hardly said to her, None if it is
         no such request. Then there is an `answer`, unless she `answers` nothing now."""
-        begun = self.begin(station, said, hard)
+        begun = self.begin(station, said, hard, answers)
         while not wait([begun.meant], 0.05).done:
             if hush.is_set() or time.monotonic() - begun.since > KEEPS_S:
                 return None
@@ -280,7 +305,8 @@ class Claude:
         now = time.monotonic()
         return [turn for turn in self.past.get(station, []) if now - turn[0] < RECALLS_S][-RECALLS:]
 
-    def _answer(self, begun: _Begun, station: str, hard: bool) -> Iterator[str] | None:
+    def _answer(self, begun: _Begun, station: str, hard: bool, answers: bool,
+                ) -> Iterator[str] | None:
         """Its sentences, as soon as there is one. What the phrase means is known before that."""
         began, said, hush = time.monotonic(), begun.said, begun.drop
         self.lost = False
@@ -291,14 +317,20 @@ class Claude:
         low, name, given = " ".join(re.findall(r"\w+", said.lower())), "think", dict[str, Any]()
         tale = WRITES.search(low)
 
-        def written(model: dict[str, Any], pieces: Iterator[str]) -> Iterator[str] | None:
+        def written(pieces: Iterator[str]) -> Iterator[str] | None:
             sentences = _sentences(pieces) if tale else _answered(_sentences(pieces))
             first = next(sentences, None)
-            self.log("writes", station=station, who=model["model"], answered=first is not None,
-                     after_s=round(time.monotonic() - began, 1))
             return None if first is None else chain([first], sentences)
 
+        def noted(model: dict[str, Any], answer: Iterator[str] | None) -> Iterator[str] | None:
+            self.log("writes", station=station, who=model["model"], answered=answer is not None,
+                     after_s=round(time.monotonic() - began, 1))
+            return answer
+
         if not (hard or tale or THINKS.search(low)):
+            # It costs less to ask in vain than to wait until it is known that this is a question.
+            meanwhile = self.pool.submit(
+                written, self._told(messages, hush, QUICK, SAY)) if answers else None
             for _ in range(TRIES):
                 call = self._heard(self._called(messages, hush))
                 name, given = next(call, ("nothing", given))
@@ -317,18 +349,24 @@ class Claude:
             if name not in {"think", "search", "say"} or hers(low):
                 return None
             if name == "say":
-                return written(EASY, call)
+                with suppress(TimeoutError):
+                    if meanwhile and (answer := meanwhile.result(
+                            max(0.0, began + HEARS_S - time.monotonic()))):
+                        return noted(QUICK, answer)
+                return noted(EASY, written(call))
         else:
             begun.meant.set_result(None)
         begun.web = name == "search"
         if name == "search":
-            return written(EASY, self._told(
-                messages, hush, EASY, query=str(given.get("query") or said)))
+            query = str(given.get("query") or said)
+            return noted(QUICK, written(self._told(messages, hush, QUICK, SAY, query))) or (
+                None if self.lost else noted(
+                    EASY, written(self._told(messages, hush, EASY, SAY, query))))
         begun.web = not tale  # It may have looked something up.
-        answer = written(HARD, self._told(messages, hush, HARD, WRITE if tale else TELL))
-        # The small one does not rhyme, and Alice has recorded tales.
-        return answer if answer or tale or self.lost else written(
-            EASY, self._told(messages, hush, EASY))
+        answer = noted(HARD, written(self._told(messages, hush, HARD, WRITE if tale else TELL)))
+        # Nobody else rhymes so well, and Alice has recorded tales.
+        return answer if answer or tale or self.lost else noted(
+            QUICK, written(self._told(messages, hush, QUICK, SAY)))
 
     def _heard(self, pieces: Iterator[Any]) -> Generator[Any, None, Any]:
         """As long as they come."""
@@ -374,7 +412,7 @@ class Claude:
         system, wants = tell.format(now=_now(), about=self.about), [query]
         if not query:
             wants = yield from self._heard(self._pieces(messages, hush, system, {
-                **model, **({} if tell == WRITE else {"tools": [SEARCH]})}))
+                **model, **({"tools": [SEARCH]} if tell == TELL else {})}))
         if wants and not hush.is_set():
             with ThreadPoolExecutor(SEARCHES) as pool:
                 found = "\n".join(pool.map(self._found, wants[:SEARCHES]))
@@ -458,7 +496,11 @@ def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
 def hers(low: str) -> bool:
     """Whether Alice knows better what to do with that."""
     words = [word for word in low.split() if word not in POLITE]
-    return not words or words[0] in HERS or bool(RECORDED.search(low))
+    said = " ".join(words)
+    if words and words[0] in HERS:
+        return not CHATS.match(said)
+    return not words or bool(RECORDED.search(said)) and (
+        not ASKS.match(said) or bool(SOUNDS.search(said)))
 
 
 def _now() -> str:

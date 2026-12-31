@@ -15,7 +15,7 @@ import pytest
 from alice_mcp import claude, internet
 
 pytest.importorskip("anthropic")
-HARD, EASY = claude.HARD["model"], claude.EASY["model"]
+HARD, QUICK, EASY = (model["model"] for model in (claude.HARD, claude.QUICK, claude.EASY))
 Does = str | tuple[str, dict[str, Any]] | None
 
 
@@ -25,8 +25,10 @@ class Anthropic:
     def __init__(self) -> None:
         self.asked: list[dict[str, Any]] = []
         self.does: list[Does] = []  # None, or none left: it refuses.
+        self.meanwhile: list[dict[str, Any]] = []  # What the middle one is asked beside the small,
+        self.knows: list[str | float | None] = []  # and what it says, or how much too late.
         self.heads: list[dict[str, str]] = []
-        self.links, self.greeted = 0, threading.Event()
+        self.links = self.greeted = 0
         self.goes_on = threading.Event()  # Until then only the beginning of a text is there.
         self.goes_on.set()
         self.busy = 0  # After so many events it only says that it is still there.
@@ -69,16 +71,22 @@ def anthropic() -> Iterator[Anthropic]:
         def do_GET(self) -> None:
             if self.path.startswith("/v1/models"):
                 self.tell(200, {"data": [], "has_more": False, "first_id": None, "last_id": None})
-                imitated.greeted.set()
+                imitated.greeted += 1
                 return
             imitated.searched.append(parse_qs(urlsplit(self.path).query))
             self.tell(500 if imitated.results is None else 200, {"results": imitated.results})
 
         def do_POST(self) -> None:
             given = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            imitated.asked.append(given)
+            beside = given["model"] == QUICK and claude.HAS_FOUND not in str(
+                given["messages"][-1]["content"])
+            (imitated.meanwhile if beside else imitated.asked).append(given)
             imitated.heads.append({name.lower(): value for name, value in self.headers.items()})
-            does = imitated.does.pop(0) if imitated.does else None
+            does: Any = imitated.knows if beside else imitated.does
+            does = does.pop(0) if does else "" if beside else None
+            if isinstance(does, float):
+                time.sleep(does)
+                does = "Поздно."
             if does is None:
                 self.tell(500, {})
                 return
@@ -166,6 +174,34 @@ def test_a_question_is_answered_while_the_answer_is_being_written(
     assert "небо" not in notes and "свет" not in notes
 
 
+def test_who_knows_more_answers_and_is_not_asked_later(
+    anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said, hush = "кто озвучивал матроскина", threading.Event()
+    anthropic.says("Олег Анофриев.")
+    anthropic.knows = ["Олег Табаков. С 1978 года. Рассказать ещё?"]
+    assert ask(said) == ["Олег Табаков.", "С 1978 года."]
+    [asked] = anthropic.meanwhile
+    assert [(turn["role"], turn["content"]) for turn in asked["messages"]] == [("user", said)]
+    assert "Ты программа. Сейчас " in asked["system"] and "tools" not in asked
+    assert asked["fallbacks"] == "default" and anthropic.models() == [EASY]
+    assert [note.get("who") for note in anthropic.notes] == [None, QUICK]
+    # A command is done whatever it says to that, and nobody asks it at night.
+    anthropic.does = [("do", {"commands": ["тише"], "lost": ""})]
+    anthropic.knows = ["Говорю тише."]
+    assert vega.meant("hall", "сбавь звук", hush) == ["тише"]
+    anthropic.says("Хорошо.")
+    assert vega.meant("hall", "как дела", hush, answers=False) is None
+    assert len(anthropic.meanwhile) == 2
+    # The small one's own words are there if it knows nothing or takes too long.
+    monkeypatch.setattr(claude, "HEARS_S", 0.3)
+    for knows in (None, "", 0.8):
+        anthropic.says("Олег.")
+        anthropic.knows = [knows]
+        assert ask(said) == ["Олег."] and anthropic.notes[-1]["who"] == EASY
+
+
 def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
 ) -> None:
@@ -218,7 +254,12 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     ("загадай загадку", True), ("что за песня", True), ("прочитай стих пушкина", True),
     ("", True), ("расскажи сказку колобок", True), ("спасибо", False),
     ("как включить блютуз на телефоне", False), ("что такое стихия", False),
-    ("ты гугл", False), ("сколько стоит нефть", False)])
+    ("ты гугл", False), ("сколько стоит нефть", False),
+    # Asked about a song or a tale she plays none, but which one sounds here only she can hear.
+    ("кто написал песню катюша", False), ("а в какой сказке живёт кощей", False),
+    ("кто поёт эту песню", True), ("как называется песня которая играет", True),
+    ("давай поболтаем", False), ("давай музыку", True), ("найди рецепт борща", False),
+    ("найди песню катюша", True)])
 def test_what_alice_knows_better_is_left_to_her(
     anthropic: Anthropic, ask: Callable[..., Any], said: str, hers: bool,
 ) -> None:
@@ -269,7 +310,7 @@ def test_what_may_have_changed_is_searched_for_first(
         {"q": ["президент сейчас"], "format": ["json"], "language": ["ru"], "engines": ["a,b"]}]
     [(_, asked)] = anthropic.said()
     assert asked.startswith(f"кто президент\n\n{claude.HAS_FOUND}\n") and found in asked
-    assert len(asked) < 700 and anthropic.models() == [EASY] * 2
+    assert len(asked) < 700 and anthropic.models() == [EASY, QUICK]
     assert "tools" not in anthropic.asked[1]
     anthropic.does = [("search", {}), "Не знаю."]
     ask("а раньше")
@@ -289,6 +330,8 @@ def test_whatever_goes_wrong_somebody_else_may_be_asked(
     assert ask(said) == ["Потому."]
     anthropic.does = [("search", {"query": "x"})]
     assert ask(said) is None and anthropic.notes[-1]["answered"] is False
+    anthropic.does = [("search", {"query": "x"}), None, "Так."]
+    assert ask(said) == ["Так."] and anthropic.models()[-3:] == [EASY, QUICK, EASY]
     anthropic.says("Потому что так. И ещё вот почему.")
     anthropic.goes_on.clear()
     hush.set()  # Somebody has called her again.
@@ -307,18 +350,24 @@ def test_whatever_goes_wrong_somebody_else_may_be_asked(
         for each in (said, "подумай почему так", "сочини сказку"):
             anthropic.notes.clear()
             assert away.answer("hall", each, threading.Event()) == internet.LOST
-            assert sum("error" in note for note in anthropic.notes) == 1  # Not tried again.
+            # Not tried again.
+            assert sum("error" in note for note in anthropic.notes) == (2 if each == said else 1)
         assert not away.past.get("hall")
 
 
 def test_the_connection_is_there_before_the_question(
     anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
 ) -> None:
-    anthropic.says("Да.", "Нет.")
+    anthropic.says("Нет.")
+    anthropic.knows = ["Да."]
     vega.prepare()
-    assert anthropic.greeted.wait(5) and not anthropic.asked
-    time.sleep(0.05)  # Its last byte is read, too.
-    assert ask("почему так") == ["Да."] and ask("а иначе") == ["Нет."] and anthropic.links == 1
+    for _ in range(100):
+        if anthropic.greeted == 2:
+            break
+        time.sleep(0.05)
+    time.sleep(0.05)  # The last byte is read, too.
+    assert anthropic.greeted == 2 and not anthropic.asked
+    assert ask("почему так") == ["Да."] and anthropic.links == 2
 
 
 def test_an_answer_is_begun_while_it_is_found_out_whether_it_is_a_question(
@@ -388,8 +437,9 @@ def test_what_needs_some_thought_is_left_to_the_large_model(
     assert vega.meant("hall", "сколько краски на комнату", threading.Event(), hard=True) is None
     assert ask("сколько краски на комнату") == ["Две банки."]
     assert anthropic.models() == [EASY, *[HARD] * 4] and len(anthropic.searched) == 1
-    anthropic.does = [("think", {}), "", "Гаси."]  # The large one has nothing to say to that.
-    assert ask("кредит или вклад") == ["Гаси."] and anthropic.models()[5:] == [EASY, HARD, EASY]
+    anthropic.does = [("think", {}), ""]  # The large one has nothing to say to that.
+    anthropic.knows = ["Гасите.", "Гаси."]
+    assert ask("кредит или вклад") == ["Гаси."] and anthropic.models()[5:] == [EASY, HARD]
     assert "кредит" not in str(anthropic.notes).lower()
 
 

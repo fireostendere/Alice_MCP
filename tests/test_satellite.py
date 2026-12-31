@@ -3844,7 +3844,7 @@ class Claude:
 
 def test_claude_is_asked_before_alice(room: Room, device: sat.Satellite, hub: Hub) -> None:
     device.claude = claude = Claude({  # type: ignore[assignment]
-        "почему небо голубое": ["Свет.", "Он синий."]})
+        "почему небо голубое": ["Свет.", "Он синий."], "сколько градусов в водке": ["Сорок."]})
     device.refers, room.answers = True, {"какие пробки": "Их нет."}
     listening(room, hub)
     unknown(hub, "почему небо голубое")
@@ -3862,9 +3862,12 @@ def test_claude_is_asked_before_alice(room: Room, device: sat.Satellite, hub: Hu
     unknown(hub, "какая погода на копаонике", "Не знаю такого места")
     room.obeys(("kitchen", "какая погода на копаонике", "http://hub/webhook"))
     assert len(claude.asked) == len(claude.judged) == 2
+    unknown(hub, "сколько градусов в водке", "Не знаю такого места")  # That is none.
+    room.speaks(3)
+    assert len(room.played[-1][1]) == len("Сорок.") * 320 and room.orders == []
     device.refers = False
     device.refer("почему", "Не знаю.", device.hush, True)
-    room.speaks(3)
+    room.speaks(4)
     assert len(room.played[-1][1]) == len("Не знаю.") * 320
 
 

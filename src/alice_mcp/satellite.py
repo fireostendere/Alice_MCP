@@ -869,8 +869,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             elif request and (self.further and unable
                               or answer.startswith(NO_LAMP) and self.shown(request)):
                 self.dropped = True
-                # A place that is on no map here Claude can only name again: that is Alice's.
-                other = not (self.refers and answer.startswith("Не знаю такого места"))
+                # A place that is on no map here Claude can only name again: that is Alice's. But
+                # vodka and the sun, too, have degrees.
+                other = "градус" in request.lower() or not (
+                    self.refers and answer.startswith("Не знаю такого места"))
                 threading.Thread(target=self.refer, args=(request, answer, self.hush, other),
                                  daemon=True).start()
             if sign and not self.dropped:

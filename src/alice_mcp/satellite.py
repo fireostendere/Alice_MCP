@@ -852,7 +852,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         elif kind == "synthesize":
             answer, self.dropped = str(data["text"]), False
             if self.verdict is None or not self.quiet:  # Else she does not say it.
-                self.script, self.picture = _words(answer), vl.weather(answer)
+                self.script, self.picture = _words(answer), vl.face(answer)
             self.question = answer.rstrip(' "»)').endswith("?")
             request, self.request = self.request, ""
             unable = UNABLE.match(answer) is not None
@@ -1746,7 +1746,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         while (told := game.turn(said)) is not None:
             text, goes_on = told
             if not goes_on:
-                self.say(text, hush)
+                self.say(text, hush, ("laugh", "") if game.play is games.joke else None)
                 return
             if not text:  # Somebody thinks, and she does not.
                 self.mind.put("off")
@@ -1851,7 +1851,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 elif sign := self.signs.get(signs.sign(request, text)):
                     self.confirm(sign, hush)
                 elif not hush.is_set():
-                    self.say(told, hush, vl.weather(text))
+                    self.say(told, hush)
                 if asking.ident is not None:
                     asking.join()
                 if reply is None:
@@ -2176,7 +2176,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.uttered = told, time.monotonic()
                 for rate, pcm in self.synthesized(part):
                     if answer is None:
-                        answer = Answer(rate, hush, loud, picture)
+                        answer = Answer(rate, hush, loud, picture or vl.face(part))
                         self.speech.put(answer)
                     self.script = script
                     answer.add(pcm)

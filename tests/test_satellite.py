@@ -2278,6 +2278,11 @@ def test_a_display_has_its_part_in_every_light_and_its_picture_in_some_answers(
     hub.send("transcript", {"text": "Разбуди меня в семь"})
     room.speaks(4)
     assert lights.shown == [("4°", "cloudy"), None, ("shy", ""), ("07:00", "")]
+    lights.new = None
+    hub.send("transcript", {"text": "Расскажи анекдот"})
+    room.speaks(5)
+    device.tell("Не получилось.")
+    assert lights.shown[4:] == [("laugh", ""), ("sad", "")]
     hub.send("transcript", {"text": "выключи музыку через час"})
     room.obeys(("kitchen", "выключи музыку через час", "http://hub/webhook"))
     assert lights.did[-1] == "thinking off"

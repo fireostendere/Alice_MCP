@@ -609,16 +609,23 @@ has run on both in the same way, and what it drew there came within 0.07 s of wh
 - **Eyes:** «ты супер», «молодец», «я тебя люблю» and the like make her shy; to «покажи глазки» and
   «подмигни» she winks, glances around or looks happy, as it comes. She says a few words to that
   herself; elsewhere such phrases go to Home Assistant and Alice.
+- **Faces with a mouth**, which stock Alice does not have: «улыбнись», «посмейся», «погрусти» (with
+  a tear), «разозлись», «удивись», «покажи сонную мордочку», «сделай весёлое лицо», «покажи, как ты
+  злишься», or just any of them for «покажи мордочку». They come by themselves with her own words,
+  too: she laughs with a joke, smiles at «С Новым годом!» and at a right answer in a game, falls
+  asleep with «Спокойной ночи», is sad about «Не получилось …», and wakes up with «Доброе утро»:
+  these eyes are the ones that the station itself shows when it starts.
 - A new volume is shown by Quasar, for which all this makes way until the time is there again: 1.9 s
   on a Mini 3 Pro, 2.2 s on a Mini 3. It has one colour on the whole ring, never blue, and stands
   still; a picture of the sun or the light of music does not, and nothing makes way for that.
-- **[Radio and the home's own music](#radio-and-the-homes-own-music)** have the lights of hers. On
-  a Mini 3 each digit of the display is a bar, from the lowest tones on the left to the highest, as
-  high as they are loud. On a Mini 3 Pro three soft lights wander on the ring, as bright as the
-  music is loud, orange and red by turns: only purple becomes cyan. Pause, going on, the next song
-  and the last one have her signs, 0.4 to 2.2 s long. What stock Alice shows of a press of the
-  button, though she has nothing to play, is hidden for 4 s. The player itself tells the program
-  that draws how loud the music is that sounds at this moment, on the station, 25 times a second.
+- **[Radio, streamed songs and the home's own music](#radio-and-the-homes-own-music)** have the
+  lights of hers. On both each digit of the display is a bar, from the lowest tones on the left to
+  the highest, as high as they are loud; with stock Alice only a Mini 3 has them, and a Mini 3 Pro
+  keeps the time. There three soft lights wander on the ring as well, as bright as the music is
+  loud, orange and red by turns: only purple becomes cyan. Pause, going on, the next song and the
+  last one have her signs, 0.4 to 2.2 s long. What stock Alice shows of a press of the button,
+  though she has nothing to play, is hidden for 4 s. The player itself tells the program that draws
+  how loud the music is that sounds at this moment, on the station, 25 times a second.
 - What Alice draws on the ring or the button while «Вега» shows something, as when she answers
   [there unheard](#what-nobody-at-home-can-answer), is drawn over before the LEDs have it: of a
   whole answer 1–7 ms of her light were left on both stations, once 23 ms. While she is asked and

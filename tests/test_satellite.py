@@ -828,7 +828,7 @@ def silence_before_its_end(device: sat.Satellite, hub: Hub, level: int) -> int:
 
 
 @pytest.mark.parametrize("words, waits", [
-    ("громкость", 1200),
+    ("громкость", 1200), ("покажи список покупок", 600),
     ("Какая завтра погода", 600), ("включи свет на", 1200)])
 def test_a_request_is_over_soon_after_its_last_word(
     room: Room, device: sat.Satellite, hub: Hub, words: str, waits: int,
@@ -839,6 +839,15 @@ def test_a_request_is_over_soon_after_its_last_word(
     # The small recognizer is asked every 0.1 s, and the hub hears it a moment later.
     assert waits - 64 <= silence_before_its_end(device, hub, 800) <= waits + 250
     room.shows("ready", "on", "again")
+
+
+def test_only_what_is_to_be_set_waits_for_the_rest() -> None:
+    for words in ("поставь новый таймер", "Таймер.", "добавь в список покупок", "измени громкость",
+                  "перенеси будильник", "разбуди меня", "выключи свет в"):
+        assert sat.GOES_ON.search(words), words
+    for words in ("отмени таймер", "продолжи таймер", "какая громкость", "выключи будильник",
+                  "добавь молоко в список покупок", "Прочитай список покупок."):
+        assert not sat.GOES_ON.search(words), words
 
 
 def test_a_request_goes_on_after_a_pause_and_ends_only_where_it_is_quiet(
@@ -858,13 +867,28 @@ def test_a_request_goes_on_while_its_last_words_are_said_more_quietly(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
     room.fires, room.sounds = [2500], {1000: "вега", 800: "какая завтра погода"}
-    device.recognized = lambda pcm: device.quick(pcm)[0]
+    device.recognized = lambda pcm: device.quick(pcm)[0] + " в" * (pcm.count(tone(10, 450)) // 20)
     heard, _ = listening(room, hub)
     spoken(heard, (1500, 100), (900, 1000))
     aloud(heard, (240, 1000), (300, 100), (700, 800), (800, 450))
     assert device.asking  # The small recognizer does not hear that somebody goes on.
     aloud(heard, (500, 100))
     assert 800 <= silence_before_its_end(device, hub, 800) <= 1200 + 250
+
+
+def test_a_request_ends_in_a_noise_that_is_as_loud_as_a_voice(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.fires, room.sounds, looks = [1000], {1000: "вега", 800: "какая завтра погода"}, []
+
+    def recognized(pcm: bytes) -> str:
+        looks.append(pcm)
+        return "Какая завтра погода?"
+
+    device.recognized = recognized
+    called(room, hub, (300, 600), (700, 800), (1500, 600))  # A television, or a hood.
+    assert silence_before_its_end(device, hub, 800) <= 1000
+    assert len(looks) == 2 and len(looks[1]) > len(looks[0])  # There are no words in it.
 
 
 @pytest.mark.parametrize("left, numbers", [(1.3, 1), (-5, 0)])  # Too late, she only wishes well.

@@ -143,13 +143,16 @@ NAME = SECOND * 3 // 5  # The name itself, which belongs to the voice that says 
 KEPT = SECOND * 6  # Of the last sound: the name is still there when that has passed.
 # Where a phrase ends is known by its last word, as the small recognizer hears it: the home's own
 # is asked for its words after PAUSE, and after OVER nothing more is expected, unless it ends
-# with one of these: «поставь таймер на…». Of 241 requests with ten decibels of noise or none
-# one ended too early so, and of 72 with half a second of silence inside two.
+# with one of these: «поставь таймер на…», and «отмени таймер» does not. Of 241 requests with ten
+# decibels of noise or none one ended too early so, and of 72 with half a second of silence inside
+# two.
 PAUSE, OVER, OPEN = SECOND // 4, SECOND * 3 // 5, SECOND * 6 // 5
 GOES_ON = re.compile(
     r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
     r"|включи|выключи|поставь|сделай|установи|напомни|запомни|мне|меня|скажи|расскажи|добавь"
-    r"|разбуди|будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
+    r"|разбуди)\W*$|^\W*(?:(?:поставь|заведи|включи|запусти|установи|сделай|создай|добавь|запиши"
+    r"|внеси|измени|перенеси|передвинь|сдвинь|переведи|мне|нужен|новый|еще|ещё|один|на|в|список)"
+    r"\W+)*(?:будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
 ECHO = SECOND * 3 // 20  # So long after her name its last sound may still be taken for a word,
 # like one of these.
 ECHOED = re.compile(r"^\W*(?:[вбм]?е?[гк]а|[vbmpw]?e?ga|g)\b\W*", re.IGNORECASE)
@@ -527,7 +530,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.naming: Future[bool] | None = None  # Whether that was the name,
         self.last = False  # for the last time,
         self.command: Future[str] | None = None  # and what was said after it,
-        self.asked, self.said = 0, False  # up to there; whether that is anything at all.
+        self.asked, self.said = 0, False  # up to there; whether that is anything at all;
+        self.before: str | None = None  # and what they had been when it was asked again.
         self.guessed = 0  # When the small recognizer has heard it with the hint.
         self.known = False  # The name was heard; the phrase begins in a moment.
         self.claims: deque[tuple[int, int]] = deque(maxlen=200)  # 6 s of how sure it was.
@@ -1794,13 +1798,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         # The small one places the same word a little later at times: that is nothing new.
         if last > self.asked - SECOND // 10 and _spoken(said or "")[-1:] != [word]:
             if not still or now - last >= OVER:  # Else that word is not over yet.
-                self.inquire()
+                self.inquire(said)
             return
         order = said and not self.replying and (
             station_commands.understood(said) is not None
             or self.people is not None and self.people.wish(said) is not None)
         if not (order or still) and now - last < OPEN + PAUSE and self.murmurs(self.asked):
-            self.inquire()  # The last word went on: «отмени та» was «отмени таймер».
+            self.inquire(said)  # The last word went on: «отмени та» was «отмени таймер».
             return
         if said == "":
             return  # It was noise after all.
@@ -1811,18 +1815,21 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if more and now - last < OPEN:
                     return
                 if self.murmurs(max(self.asked, last + _lasts(word))):  # «Сделай тише везде».
-                    self.inquire()
+                    self.inquire(said)
                     return
             if self.enough(take=True):
                 self.do(hub, said)
-        elif now - last >= (OPEN if more or said and GOES_ON.search(said) else OVER) and (
-                not self.loud(2, self.fed - PAUSE, self.fed)):
+        elif now - last >= (OPEN if more or said and GOES_ON.search(said) else OVER):
+            if self.loud(2, self.fed - PAUSE, self.fed) and (said is None or said != self.before):
+                if said is not None:  # Whoever goes on is as loud, and so is a television.
+                    self.inquire(said)
+                return
             self.asked = self.fed  # Nothing was said since.
             self.end_phrase()
 
-    def inquire(self) -> None:
+    def inquire(self, before: str | None) -> None:
         """The home's recognizer is to write down all that was said so far."""
-        self.asked = self.fed
+        self.asked, self.before = self.fed, before
         self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
         self.command.add_done_callback(self.foresee)
 
@@ -2525,7 +2532,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.given += 1
         self.replying = last == "asr"  # Then there is no command to be carried out at once.
         self.patience = self.leisure * REPLY if self.replying else QUIET
-        self.command, self.asked, self.said = None, 0, False
+        self.command, self.asked, self.said, self.before = None, 0, False, None
         self.asking, self.taken = True, False
         self.request, self.dropped = "", False
         self.forget()

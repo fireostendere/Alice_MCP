@@ -262,10 +262,12 @@ them without asking for them again. What another device sends there, like a phon
   sound, there is one more second to notice speech; a word too short for it is then sent as it is.
   «Да» or «га» alone, which a recognizer may write for the end of the name, is no request, and
   before one «да», «так», «ну» and «а» are left out: «да новость» asks for the news.
-- **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that must
-  go on, like «поставь таймер на», and not while something half as loud as the name still sounds.
-  It is 1.2 s, too, while there is something a third as loud and more than the sound of the room:
-  many people say the last words more quietly, and `--ear` may miss them. In every pause of 0.25 s
+- **A phrase is over 0.6 s after its last word**, as `--ear` hears it, or 1.2 s after one that
+  must go on, like «поставь таймер на». While something half as loud as the name still sounds, the
+  recognizer is asked once more, and the phrase is over if it has the same words as before: music,
+  a vacuum cleaner or a television do not keep her listening. It is 1.2 s, too, while there is
+  something a third as loud and more than the sound of the room: many people say the last words
+  more quietly, and `--ear` may miss them. In every pause of 0.25 s
   `--recognizer` writes down what was said so far, so the words are mostly known by then. It is
   asked when a word is over, and once more if that went on: `--ear` may notice only its beginning,
   and «отмени таймер» had become «отмени да». Of 104 phrases recorded beside a Mini 1 five more are

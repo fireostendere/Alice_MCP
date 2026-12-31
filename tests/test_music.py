@@ -159,9 +159,8 @@ def test_a_kind_of_music_is_on_the_radio_if_the_home_has_none(
     stations.known = KNOWN
     choice = music.Library(stations, None).any(wish)
     assert (choice and choice[0]) == (plays and f"Включаю {plays}.")
-    files = SimpleNamespace(
-        stirred=threading.Event(), names=[],
-        all=[SimpleNamespace(said="Своя песня", path="/music/1.mp3")])
+    files = SimpleNamespace(stirred=threading.Event(), names=[], all=[
+        songs.Song("/music/1.mp3", "Своя песня", "", "", "", 0)])
     own = music.Library(stations, files).any(wish)  # type: ignore[arg-type]
     assert own == choice if wish else own and own[1][0].said == "Своя песня"
     assert music.Library(None, None).any(wish) is None
@@ -256,8 +255,8 @@ def files(tmp_path: Path) -> songs.Songs:
     ("песни земфиры", "Включаю Земфира.", "/m/Земфира - Хочешь.flac", 1),
     ("песню хочешь", "Включаю: Земфира, Хочешь.", "/m/Земфира - Хочешь.flac", 1),
     ("дэдди кул", "Включаю: Boney M., Daddy Cool.", "/m/Boney M/Daddy Cool.m4a", 1),
-    ("бони эм", "Включаю Boney M..", "/m/Boney M/Daddy Cool.m4a", 1),
-    ("музыку рок", "Включаю Рок.", "/m/Кино/Группа крови/01.mp3", 1),
+    ("бони эм", "Включаю: Boney M..", "/m/Boney M/Daddy Cool.m4a", 1),
+    ("музыку рок", "Включаю рок.", "/m/Кино/Группа крови/01.mp3", 1),
     ("альбом земфира", None, None, 0), ("свет", None, None, 0), ("звонок", None, None, 0),
 ])
 def test_a_file_is_found_by_its_tags_or_its_name(
@@ -290,6 +289,38 @@ def test_people_are_called_by_a_part_of_their_name_but_songs_only_if_it_is_clear
     for sure in (True, False):
         assert songs.find(known, "высоцкого", sure=sure)[0] == "Владимир Высоцкий"
     assert songs.find(known, "о друге")[0] and songs.find(known, "о друге", sure=False)[1] == []
+
+
+def test_the_homes_own_music_is_known_by_its_kind_and_nobody_is_heard_all_the_time(
+    files: songs.Songs,
+) -> None:
+    files.all = [songs.Song(f"/m/{genre}/{artist}/{number}", f"{number}", artist, "", genre, 0)
+                 for genre, artist, many in (
+                     ("Классическая музыка", "Фредерик Шопен", 90),
+                     ("Классическая музыка", "Александр Бородин", 2), ("Джаз", "A", 3),
+                     ("Эмбиент", "B", 3), ("Хип-хоп", "C", 3), ("Фортепиано", "D", 3))
+                 for number in range(many)]
+    files.names = songs.names(files.all)
+    library = music.Library(None, files)
+
+    def kinds(wish: str) -> tuple[str, set[str]] | None:
+        choice = library.any(wish)
+        return choice and (choice[0], {item.sources[0].split("/")[2] for item in choice[1]})
+
+    assert kinds("классику") == ("Включаю классическую музыку.", {"Классическая музыка"})
+    assert kinds("джазовую") == ("Включаю джаз.", {"Джаз"})
+    assert kinds("рэп") == kinds("хип хоп") == ("Включаю хип-хоп.", {"Хип-хоп"})
+    assert kinds("спокойную") == ("Включаю эмбиент.", {"Эмбиент"})
+    assert kinds("фортепианную") == ("Включаю фортепиано.", {"Фортепиано"})
+    assert kinds("спокойный джаз") is kinds("регги") is None
+    everything = library.any("")
+    assert everything and len(everything[1]) == 104
+    first = [item.sources[0].split("/")[2:4] for item in everything[1][:15]]
+    assert all(sorted(kind for kind, _ in first[at:at + 5]) == [
+        "Джаз", "Классическая музыка", "Фортепиано", "Хип-хоп", "Эмбиент"] for at in (0, 5, 10))
+    assert {who for _, who in first[:10]} >= {"Фредерик Шопен", "Александр Бородин"}
+    chopin = library.found("шопена")
+    assert chopin and chopin[0] == "Включаю: Фредерик Шопен." and len(chopin[1]) == 90
 
 
 def test_new_files_are_read_once_and_one_that_ends_the_reader_costs_no_other(

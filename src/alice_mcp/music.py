@@ -249,7 +249,8 @@ class Library:
 
     def any(self, kind: str) -> Choice | None:
         """Music of this kind or, without one, just music: the home's own, or else a station's."""
-        return self.found(kind) or self.tuned(kind, kind=True)
+        said, chosen = songs.kind(self.files.all, kind) if self.files else ("", [])
+        return self._own(said, chosen) or self.found(kind) or self.tuned(kind, kind=True)
 
     def tuned(self, name: str, kind: bool = False) -> Choice | None:
         """A radio station by its name or its `kind`, and where «дальше» leads from there. Without
@@ -280,7 +281,13 @@ class Library:
                 self.files.names, wish[kind.end():], str(kind.lastgroup), sure)
         if wish and not chosen:  # «Группу крови» is no group.
             said, chosen = songs.find(self.files.names, wish, sure=sure)
-        return (f"Включаю{':' * (chosen[0].said == said)} {said}.",
+        return self._own(said, chosen)
+
+    @staticmethod
+    def _own(said: str, chosen: list[songs.Song]) -> Choice | None:
+        """«Включаю джаз», but «Включаю: Фредерик Шопен»."""
+        named = chosen and said in {chosen[0].said, chosen[0].artist * (" " in said)}
+        return (f"Включаю{':' * bool(named)} {said}.",
                 [Item(each.said, (each.path,), True) for each in chosen], 0) if chosen else None
 
     def possible(self) -> str:

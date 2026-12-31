@@ -13,8 +13,10 @@ import random
 import re
 import subprocess
 import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -103,11 +105,33 @@ def find(known: list[Name], said: str, kind: str = "",
         return first.said, [first, *shuffled([
             each for other in known if other.kind == "artist" and other.said == first.artist
             for each in other.songs if each is not first])]
-    return name.said, shuffled(name.songs)
+    return _style(name.said) if name.kind == "genre" else name.said, shuffled(name.songs)
+
+
+def kind(songs: list[Song], said: str) -> tuple[str, list[Song]]:
+    """All of every kind that is named there, as radio.py knows them: «классику», «спокойную»."""
+    wanted = [ways for ways in radio.MUSIC if ways[0].search(said)]
+    chosen = shuffled([song for song in songs if wanted and all(
+        any(way.search(song.genre.lower()) for way in ways) for ways in wanted)])
+    return _style(chosen[0].genre) if chosen else "", chosen
+
+
+def _style(genre: str) -> str:
+    return re.sub(r"ая музыка$", "ую музыку", genre.lower())
 
 
 def shuffled(songs: list[Song]) -> list[Song]:
-    return random.sample(songs, len(songs))
+    """In any order, but of every kind and of all its people in turn: somebody who has written a
+    hundred pieces is not heard a hundred times as often as others."""
+    songs = random.sample(songs, len(songs))
+    for group in map(attrgetter, ("artist", "genre")):
+        had = Counter[str]()
+        turns = list[tuple[int, float]]()
+        for song in songs:
+            had[group(song)] += 1
+            turns.append((had[group(song)], random.random()))
+        songs = [song for _, song in sorted(zip(turns, songs, strict=True), key=lambda at: at[0])]
+    return songs
 
 
 class Songs:

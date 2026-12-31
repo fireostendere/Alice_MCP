@@ -699,7 +699,7 @@ libraries of ffmpeg.
 | «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
 | «включи джазовое радио», «включи джаз», «поставь что-нибудь спокойное», «включи музыку для сна» | the most heard of that kind; «дальше» leads to the next of them |
 | «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
-| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all in any order, somebody's, a song and then others of the same people, an album from its beginning. Without files «включи музыку» is the radio, and a name is Alice's |
+| «включи музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all of them, somebody's, a song and then others of the same people, an album from its beginning. Of all of them, or of a kind, every kind and artist comes in turn, however many pieces one has. Without files «включи музыку» is the radio, and a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
 | «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
 | «выключи радио через час», «включи радио на полчаса», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
@@ -713,8 +713,9 @@ libraries of ffmpeg.
   week. Names are looked up here, by their sound, for the recognizer writes «монте карло», «d fm»
   or «radio energy». Nobody but the station itself learns that somebody listens. One that is not
   in the list is Alice's as before.
-- **Music of a kind** is played from the home's files if one has that word in its tags, and else by
-  the station that is called so or tagged with it. The words for some fifty kinds, moods and
+- **Music of a kind** is played from the home's files if their tags name that genre, in Russian or
+  in English, and else by the station that is called so or tagged with it: «спокойную» is ambient,
+  lounge and chillout. The words for some fifty kinds, moods and
   occasions are in `KINDS` in `radio.py`; of two, as in «русский рок», a station needs both. What is
   more than that stays Alice's, so that no word is lost: «мою волну», a playlist, a band, a song.
   A word that may mean a lamp, as in «включи детскую», needs a word about music. «Нужна музыка» and

@@ -3350,10 +3350,10 @@ def test_what_answers_her_question_keeps_its_yes(device: sat.Satellite) -> None:
     assert device.asks(said) == "Да, Белград"
 
 
-def unknown(hub: Hub, request: str) -> None:
+def unknown(hub: Hub, request: str, regret: str = UNKNOWN) -> None:
     """The hub does not know what to do about this."""
     hub.send("transcript", {"text": request})
-    hub.send("synthesize", {"text": UNKNOWN, "voice": None})
+    hub.send("synthesize", {"text": regret, "voice": None})
     reply(hub, tone(400, 8000, 22050))
     while (kind := hub.read()[0]) != "played":
         assert kind == "audio-chunk"
@@ -3559,6 +3559,10 @@ def test_claude_is_asked_before_alice(room: Room, device: sat.Satellite, hub: Hu
     assert room.orders.pop()[1] == "какие у меня будильники"
     assert claude.asked == ["почему небо голубое", "какие пробки"]
     assert claude.judged == [(said, True) for said in claude.asked]
+    # A place that the hub does not know Claude does not know either.
+    unknown(hub, "какая погода на копаонике", "Не знаю такого места")
+    room.obeys(("kitchen", "какая погода на копаонике", "http://hub/webhook"))
+    assert len(claude.asked) == len(claude.judged) == 2
     device.refers = False
     device.refer("почему", "Не знаю.", device.hush, True)
     room.speaks(3)

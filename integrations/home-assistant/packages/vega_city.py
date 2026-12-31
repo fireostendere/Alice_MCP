@@ -5,22 +5,34 @@
 It finds that place in Gismeteo's list, whatever case it is said in, and prints its forecast as
 Home Assistant keeps that of its own city, with Open-Meteo's probability of rain, the time there
 and what to call it. For a place that is not there it prints "", and nothing when it was not told.
+
+    python3 vega_city.py
+
+What somebody has asked for within two weeks is loaded anew, to be there at once the next time.
 """
 
 import json
+import os
 import re
 import sys
+import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from difflib import SequenceMatcher
 from http.client import HTTPException, HTTPSConnection
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 from xml.etree import ElementTree
 
 GISMETEO = "/inform-service/inf_chrome/"
 # What a name in the prepositional case may end with when it stands alone, the likeliest first.
-ENDS = {"е": ("", "а", "я", "ь", "о", "й"), "и": ("ь", "я", "а"), "ом": ("ый", "ий", "ой", ""),
-        "ем": ("ий", "ое"), "ой": ("ая",), "ей": ("яя",), "ых": ("ые", "ы"), "их": ("ие",),
-        "ах": ("ы", "и", "а", "е"), "ях": ("и",)}
+ENDS = {"е": ("", "а", "я", "ь", "о", "й"), "и": ("ь", "я", "а"), "це": ("ац", "ец"),
+        "ом": ("ый", "ий", "ой", "", "и", "о"), "ем": ("ий", "ое", "и"), "ой": ("ая", "а"),
+        "ей": ("яя",), "ых": ("ые", "ы"), "их": ("ие",), "ах": ("ы", "и", "а", "е"), "ях": ("и",)}
+# What the recognizer mixes up in a name that it has never read: «в златеборе».
+SOUNDS = str.maketrans("оеэыяю", "аииииу", "ьъй")
 # What people call otherwise than Gismeteo does; of a country it is the capital. "" is no place.
 OTHERS = {
     "питере": "санкт-петербург", "питер": "санкт-петербург", "петербурге": "санкт-петербург",
@@ -50,9 +62,22 @@ OTHERS = {
     "мальдивах": "мале", "австралии": "канберра", "сша": "вашингтон", "америке": "вашингтон",
     "канаде": "оттава", "мексике": "мехико", "кубе": "гавана", "доминикане": "санто-доминго",
     "бразилии": "бразилиа", "аргентине": "буэнос-айрес", "мире": "", "море": "",
-    "марсе": "", "венере": ""}
+    "марсе": "", "венере": "", "аду": "", "кино": "", "апреле": "",
+    "таре": "",  # The mountain, not the town in Siberia.
+    "санторини": "санторини фира", "тенерифе": "санта-крус-де-тенерифе",
+    # What the recognizer makes of some names, where Gismeteo's search does not find them.
+    "санторине": "санторини фира", "герцег нови": "херцег-нови", "герцегнове": "херцег-нови",
+    "герцогнове": "херцег-нови", "валево": "вальево", "ршаце": "вршац", "авранье": "вранье",
+    "вране": "вранье", "пероте": "пирот", "перроте": "пирот", "лизковаце": "лесковац",
+    "трибине": "требинье", "оранжеловаце": "аранджеловац", "оранжоваце": "аранджеловац",
+    "ахриде": "охрид", "мастаре": "мостар", "темешуаре": "тимишоара", "арне": "варна",
+    "энзбруке": "инсбрук"}
 # Gismeteo has numbered the cities first and then the villages, some of them called «Духовка».
 LAST_CITY, NEAR = 14800, ("Сербия", "Черногория")  # Near home small places count as much.
+# Of each place when somebody last asked for it, when it was loaded, and what was told. Home
+# Assistant loads them every half hour.
+KEPT, MOST = Path(tempfile.gettempdir()) / "vega_city.json", 10
+FRESH, ASKED = 40 * 60, 14 * 24 * 3600
 
 
 def words(name: str) -> list[str]:
@@ -74,6 +99,22 @@ def beginning(said: list[str]) -> str:
 
 def stem(word: str) -> str:
     return re.sub(r"(?:[аяеиоуыюь]|[оеы][мйх]|[аия]х)$", "", word) or word
+
+
+def starts(said: list[str]) -> dict[str, None]:
+    """What to look for, the likeliest first."""
+    first = beginning(said)
+    serbian = [f"{stem(said[0])}и {stem(said[-1])}"] * (len(said) > 1)  # «В новом пазаре».
+    return dict.fromkeys([first, re.sub("(?<=[^аеиоуыэюяц ])ц$", "ац", first), *serbian,  # «Шабце».
+                          stem(said[0])])
+
+
+def alike(said: list[str], place: dict[str, str]) -> float:
+    """How much the name of the place sounds like this, 0 if that is not enough."""
+    one, other = (re.sub(r"(.)\1", r"\1", "".join(map(stem, name)).translate(SOUNDS))
+                  for name in (said, words(place["n"])))
+    same = SequenceMatcher(None, one, other).ratio()
+    return same if same >= (0.8 if place["country_name"] in NEAR else 0.87) else 0
 
 
 def load(host: HTTPSConnection, path: str, **query: object) -> bytes:
@@ -108,14 +149,19 @@ def shaped(element: ElementTree.Element) -> dict[str, object]:
 
 
 def weather(at: str, place: str) -> dict[str, object] | None:
+    place = " ".join(words(place))
     said, city = words(OTHERS.get(place, place)), None
-    site = HTTPSConnection("services.gismeteo.ru", timeout=4)
-    for start in dict.fromkeys([beginning(said), stem(said[0])] if said else []):
+    site, seen = HTTPSConnection("services.gismeteo.ru", timeout=4), []
+    for start in starts(said) if said else ():
         if city is None or village(city):  # «Сергиев Посад» begins like no other adjective does.
             listed = load(site, f"{GISMETEO}cities/?", startsWith=start, lang="ru", count=50)
-            city = chosen(said, start, [dict(item.items()) for item in
-                                        ElementTree.fromstring(listed).iter("item")]) or city
-    if city is None or village(city) and at == "на":
+            found = [dict(item.items()) for item in ElementTree.fromstring(listed).iter("item")]
+            city, seen = chosen(said, start, found) or city, seen + found
+    misheard = max((each for each in seen if city is None and not village(each)),
+                   key=lambda each: alike(said, each), default=None)
+    if misheard and alike(said, misheard):
+        city = misheard
+    if city is None or village(city) and at == "на" and place not in OTHERS:
         return None
     with ThreadPoolExecutor() as both:
         rain = both.submit(load, HTTPSConnection("api.open-meteo.com", timeout=3),
@@ -128,18 +174,56 @@ def weather(at: str, place: str) -> dict[str, object] | None:
         except (OSError, HTTPException, ValueError, KeyError):
             pass  # The forecast is worth telling without it.
     # Whoever asks about Turkey is told «в Анкаре». Else it is as it was said: that case is right.
-    called = str(there.get("@name_r", ""))
-    if place not in OTHERS and words(called)[1:] != words(place):
-        called = f"{at} {place.title()}"
+    called = str(there.get("@name_r") or f"{at} {city['n']}")
+    if place not in OTHERS and words(called)[1:] != said:
+        if city is not misheard and said != words(city["n"]):
+            called = f"{at} {place.title()}"
+        elif at == "на":
+            called = f"на {called.partition(' ')[2]}"
     if village(city):
         called += f", {city['district_name'].split(',')[0] or city['country_name']},"
-    now = datetime.now(UTC) + timedelta(minutes=int(city["tzone"]))
-    return there | {"now": now.replace(tzinfo=None).isoformat(timespec="seconds"),
-                    "called": called, "village": village(city)}
+    unsure = village(city) or city is misheard and city["country_name"] not in NEAR
+    return there | {"called": called, "village": unsure, "@tzone": city["tzone"]}
+
+
+def kept() -> dict[str, list[Any]]:
+    try:
+        return json.loads(KEPT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def keep(place: str, *news: object) -> None:
+    latest = sorted((kept() | {place: news}).items(), key=lambda each: each[1][0])[-MOST:]
+    new = KEPT.with_suffix(f".{os.getpid()}")
+    with open(os.open(new, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w",
+              encoding="utf-8") as file:
+        json.dump(dict(latest), file, ensure_ascii=False)
+    new.replace(KEPT)
+
+
+def main(asked: list[str]) -> None:
+    now, there = time.time(), None
+    places = [" ".join(asked)] if asked else [
+        place for place, (last, _, _) in kept().items() if now - last < ASKED]
+    for place in places:
+        last, loaded, there = kept().get(place, (now, 0, None))
+        if not (asked and there) or now - loaded > FRESH:
+            try:
+                there, loaded = weather(*place.split(" ", 1)) or "", now
+            except (OSError, HTTPException, ElementTree.ParseError, LookupError, ValueError,
+                    TypeError):
+                pass  # The last one is better than none.
+        if there:
+            keep(place, now if asked else last, loaded, there)
+    if not asked:
+        print(len(places))
+    elif there is not None:
+        clock = datetime.fromtimestamp(now, UTC) + timedelta(
+            minutes=int(there["@tzone"]) if there else 0)
+        print(json.dumps(there and there | {
+            "now": clock.replace(tzinfo=None).isoformat(timespec="seconds")}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    try:
-        print(json.dumps(weather(sys.argv[1], " ".join(sys.argv[2:])) or "", ensure_ascii=False))
-    except (OSError, HTTPException, ElementTree.ParseError, KeyError, ValueError, IndexError):
-        pass
+    main(sys.argv[1:])

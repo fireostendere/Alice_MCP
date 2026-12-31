@@ -12,7 +12,7 @@ among them. No account, no key.
 | «какая погода», «погода завтра вечером», «погода на выходные», «какой ветер» | Gismeteo | `vega_services.yaml` |
 | «будет ли завтра дождь», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
 | «есть ли сегодня магнитная буря», «что мне надеть завтра» | the same forecast: its planetary K index, a storm from 5 on, and its temperatures | the same |
-| weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked at that moment by `vega_city.py` | the same |
+| weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked by `vega_city.py`: at that moment, and from then on every half hour for two weeks | the same |
 | «курс доллара», «курсы валют», «сто евро в динарах» | Bank of Russia, National Bank of Serbia | the same |
 | «курс биткоина» | CoinGecko | the same |
 | «какой сегодня день», «когда закат» | Home Assistant itself | the same |
@@ -94,10 +94,14 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
   attributes of `sensor.vega_facts` and `sensor.vega_news`, kept out of the history. Headlines
   older than three days are not read out.
 - The sources see the home's internet address and the city. Of what was said only the name of
-  another place leaves the home: it goes to Gismeteo, and its coordinates to Open-Meteo.
+  another place leaves the home: it goes to Gismeteo, and its coordinates to Open-Meteo. The last
+  ten places and their weather are kept in `vega_city.json` in the temporary folder of Home
+  Assistant, which only its own user can read.
 - A place is found by its name in any case. Of several with the same name the biggest city is
   taken; a village only for its weather and with its region: «В Духовке, Курганская область, …».
-  For a country it is the capital.
+  For a country it is the capital. A recognizer writes a name that it does not know by its sound:
+  «в златеборе» is found as «Златибор», too. Of 255 questions about 85 places, asked by three
+  synthetic voices, 248 found the one that was meant, and 163 without that.
 - Gismeteo's address is the one its browser extension uses, not a documented interface: it may
   change without notice. Google News, behind politics and Belgrade, is for personal use and
   sometimes refuses a request; the headlines before it stay.

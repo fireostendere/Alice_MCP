@@ -6,6 +6,7 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -83,8 +84,9 @@ def test_entries_are_found_by_their_text_or_a_part_of_it(vega: Any) -> None:
         "uids": [2, 1], "names": ["Хлеб", "Два литра кефира"], "missing": ["Сыр"]}
 
 
-FACT = {"values": {"@t": "-3", "@tflt": "-8", "@descr": "Пасмурно", "@hum": "86", "@p": "750",
-                   "@ws": "2", "@wd": "7"}, "@valid": "2026-12-27T15:00:00"}
+FACT = {"values": {"@t": "-3", "@tflt": "-3.2", "@tcflt": "-8.1", "@descr": "Пасмурно",
+                   "@hum": "86", "@p": "750", "@ws": "2", "@wd": "7"},
+        "@valid": "2026-12-27T15:00:00"}
 STEP = {"@valid": "2026-12-28T12:00:00", "@tod": "3",
         "values": {"@t": "-1", "@pr": "0.5", "@descr": "Пасмурно, снег"}}
 MOSCOW = {"now": "2026-12-27T17:20:00", "called": "в Москве", "village": False, "fact": FACT,
@@ -580,7 +582,8 @@ def cities() -> Any:
 
 def listed(*places: tuple[int, str]) -> str:
     items = "".join(f'<item id="{number}" n="{name}" lat="1" lng="2" tzone="180" country_name='
-                    f'"Россия" district_name="Курганская область, Район"/>'
+                    f'"{"Сербия" if 66000 < number < 68000 else "Россия"}" '
+                    f'district_name="Курганская область, Район"/>'
                     for number, name in places)
     return f"<document>{items}</document>"
 
@@ -594,7 +597,22 @@ def listed(*places: tuple[int, str]) -> str:
     ("питере", "санкт петербург", [(4079, "Санкт-Петербург")], "в Санкт-Петербурге"),
     ("турции", "анкар", [(5168, "Анкара")], "в Анкаре"),
     ("духовке", "духовк", [(159061, "Духовка")], "в Духовке, Курганская область,"),
-    ("абракадабре", "абракадабр", [], None), ("марсе", None, [(3601, "Марса")], None)])
+    ("абракадабре", "абракадабр", [], None), ("марсе", None, [(3601, "Марса")], None),
+    # In the cases of Serbia's names, and of those with a vowel that comes and goes.
+    ("новом пазаре", "новый пазар", [(67103, "Нови-Пазар")], "в Новом Пазаре"),
+    ("врнячкой бане", "врнячкая бан", [(67071, "Врнячка-Баня")], "в Врнячкой Бане"),
+    ("крагуевце", "крагуевц", [(3235, "Крагуевац")], "в Крагуевце"),
+    ("череповце", "череповц", [(4285, "Череповец")], "в Череповце"),
+    ("вранье", "врань", [(68349, "Врань"), (67200, "Вранье")], "в Вранье"),
+    # As the recognizer writes down by its sound what it has never read.
+    ("златеборе", "златебор", [(66783, "Златибор"), (66782, "Ужице")], "в Златиборе"),
+    ("златиборье", "златиборь", [(66783, "Златибор")], "в Златиборе"),
+    ("златиморе", "златимор", [(66783, "Златибор")], "в Златиборе"),
+    ("златибор", "златибор", [(66783, "Златибор")], "в Златиборе"),  # «Погода в златибор».
+    # But these are other places, or none.
+    ("байкале", "байкал", [(5700, "Байкалово")], None), ("таре", None, [(4530, "Тара")], None),
+    ("горах", "гор", [(4800, "Горки"), (4900, "Горный")], None),
+    ("копаонике", "копаоник", [(50100, "Копаники")], None)])
 def test_a_place_is_found_in_whatever_case_it_is_said(
     cities: Any, monkeypatch: Any, said: str, asks: str | None, places: list[tuple[int, str]],
     called: str | None,
@@ -618,6 +636,45 @@ def test_a_place_is_found_in_whatever_case_it_is_said(
     if called is None:
         assert found is None
         return
+    if "златиб" in called.lower():
+        assert cities.weather("на", said)["called"] == "на Златиборе"
     assert (found["called"], found["village"]) == (called, "," in called)
     assert found["fact"]["values"]["@t"] == "-3" and len(found["day"]) == 2
-    assert datetime.fromisoformat(found["now"]) - datetime.now() < timedelta(hours=26)
+
+
+def test_the_weather_of_a_place_that_was_asked_for_is_there_at_once(
+    cities: Any, monkeypatch: Any, tmp_path: Path, capsys: Any,
+) -> None:
+    clock, loads = [1000.0], []
+
+    def weather(at: str, place: str) -> dict[str, object] | None:
+        loads.append(f"{at} {place}")
+        if place == "нигде":
+            return None
+        if clock[0] > 80000:
+            raise OSError
+        return {"called": place, "@tzone": "60", "loaded": clock[0]}
+
+    def told(*asked: str) -> Any:
+        cities.main([*asked])
+        return json.loads(capsys.readouterr().out)
+
+    monkeypatch.setattr(cities, "KEPT", tmp_path / "kept.json")
+    monkeypatch.setattr(cities, "weather", weather)
+    monkeypatch.setattr(cities, "time", SimpleNamespace(time=lambda: clock[0]))
+    assert told("в", "новом", "саде")["loaded"] == 1000
+    assert (tmp_path / "kept.json").stat().st_mode & 0o777 == 0o600
+    clock[0] += cities.FRESH - 1
+    known = told("в", "новом", "саде")
+    assert known["loaded"] == 1000 and loads == ["в новом саде"]
+    assert known["now"] == "1970-01-01T01:56:39"  # The time there goes on.
+    assert told("в", "нигде") == "" and told("в", "нигде") == ""  # Nothing to keep.
+    clock[0] += 2
+    del loads[:]
+    assert told() == 1 and loads == ["в новом саде"]  # As Home Assistant does every half hour.
+    assert told("в", "новом", "саде")["loaded"] == clock[0] and len(loads) == 1
+    clock[0] = 90000.0  # Without the internet it is the last one that is told.
+    assert told("в", "новом", "саде")["loaded"] == 1000 + cities.FRESH + 1
+    clock[0] += cities.ASKED + 1  # Nobody has asked for it any more.
+    del loads[:]
+    assert told() == 0 and not loads

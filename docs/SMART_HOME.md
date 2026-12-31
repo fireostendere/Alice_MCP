@@ -947,7 +947,8 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   первого января», «на Новый год» or «через три дня» is «в пятницу» if it is one of the next six.
   Other words for the same are put into the hub's, too: «завтра будет холодно», «когда потеплеет»,
   «ветрено ли на улице», «погода на завтрашний день», «когда закончится дождь». Whether tomorrow is
-  warmer than today she does not reckon; she tells the degrees.
+  warmer than today she does not reckon; she tells the degrees. A place that the hub does not know
+  is asked of Alice at once, for Claude could only name it again.
 - **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
   or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а в
   субботу?» – «а в Белграде?»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».

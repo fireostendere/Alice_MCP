@@ -66,6 +66,13 @@ command_line:
         Europe/Istanbul Asia/Tbilisi Asia/Yerevan Asia/Almaty Asia/Yekaterinburg Asia/Novosibirsk Asia/Vladivostok
       value_template: "{{ value_json.offsets | length }}"
       json_attributes: [offsets]
+  - sensor:
+      # Other places that somebody has asked about of late are loaded before the next question.
+      name: Vega source places
+      unique_id: vega_source_places
+      icon: mdi:map-marker
+      scan_interval: 1800
+      command: python3 /config/packages/vega_city.py
 
 shell_command:
   # The place in the words of whoever asks. It becomes arguments, never a command of a shell.

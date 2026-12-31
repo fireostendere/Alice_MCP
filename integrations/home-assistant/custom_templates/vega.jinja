@@ -121,7 +121,7 @@
 {%- if when in ('', '0', 'now') and not part and not ask -%}
 {%- if fact.get('@valid', '') > (clock - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%S') -%}
 {%- set t = fact['values']['@t'] | int -%}
-{%- set feels = fact['values']['@tflt'] | float(t) | round | int -%}
+{%- set feels = fact['values']['@tcflt'] | float(t) | round | int -%}
 {%- set ns.said = [sentence(place ~ 'сейчас ') ~ degrees(t) ~ ', ' ~ fact['values']['@descr'] | lower
       ~ (', ощущается как ' ~ degrees(feels) if (feels - t) | abs > 2 else '')] -%}
 {%- elif when == 'now' -%}

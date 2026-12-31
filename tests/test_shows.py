@@ -385,6 +385,31 @@ def test_a_book_goes_on_tomorrow_where_somebody_has_broken_off(
     until(lambda: after.left["Дубровский"]["at"] >= 99)
 
 
+def test_what_goes_on_is_what_was_named_and_not_the_last_thing_that_was_played(
+    station: Station, known: shows.Shows,
+) -> None:
+    station.says("включи книгу дубровский")
+    station.sounds(1)
+    station.says("включи сказку дюймовочка")
+    station.sounds(2)
+    station.says("выключи сказку")
+    until(lambda: len(known.left) == 2)
+    assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 1–2."
+    station.sounds(3)
+    assert station.says("продолжи сказку") == "Продолжаю: Дюймовочка."
+    station.sounds(4)
+    station.music.obey("pause")
+    assert station.says("продолжи сказку") == station.says("читай дальше") == ""
+    station.sounds(5)
+    station.says("включи шум дождя")
+    station.sounds(6)
+    station.music.obey("pause")
+    assert station.says("продолжи шум дождя") == ""
+    station.sounds(7)
+    assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 1–2."
+    station.sounds(8)
+
+
 def test_a_book_that_was_read_to_its_end_begins_anew(station: Station, known: shows.Shows) -> None:
     station.says("включи книгу поездка в полесье")
     for at, says in enumerate(("часть 1", "часть 2", "часть 3"), 1):

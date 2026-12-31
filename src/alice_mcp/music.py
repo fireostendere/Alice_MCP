@@ -509,7 +509,7 @@ class Music:
         self.until: float | None = None  # «Выключи музыку через час».
         self.fades, self.fading = FADE_S, 0  # How long it gets softer before, and by how much now.
         self.halted = False  # It waits for the doorbell, not for «продолжи».
-        self.place: tuple[Item, float] | None = None  # What was heard so far, to be written down.
+        self.places: dict[str, tuple[Item, float]] = {}  # Heard so far, but not written down yet.
 
     def wish(self, said: str) -> Work | None:
         """What to do about these words: it gives what she says then. None if that is not meant
@@ -784,7 +784,7 @@ class Music:
                 self.fading = round(FADED * (1 - left / self.fades)) if fades else 0
                 self._settle()
                 if self.playing and now > noted + KEEP_S:
-                    noted, self.place = now, (self.item, self._place())
+                    noted, self.places[self.item.of] = now, (self.item, self._place())
             self._note()
             if (self.items or self.voice.mode[1]) and not self.playing and now > late:
                 late = now + KEEP_S
@@ -798,9 +798,10 @@ class Music:
     def _note(self) -> None:
         """A tale or a book goes on from there tomorrow, or in another room."""
         with self.lock:
-            place, self.place = self.place, None
-        if place and place[0].of and self.library.shows is not None:
-            self.library.shows.leaves(*place)
+            places, self.places = self.places, {}
+        for of, place in places.items():
+            if of and self.library.shows is not None:
+                self.library.shows.leaves(*place)
 
     def _noticed(self, event: re.Match[bytes]) -> None:
         now = time.monotonic()
@@ -848,7 +849,7 @@ class Music:
         hush, self.hush = self.hush, None
         if hush is not None:
             self.since, self.began = self._place(), None
-            self.place = self.item, self.since
+            self.places[self.item.of] = self.item, self.since
             hush.set()
             self.voice.cut(hush)
             if self.source is not None:
@@ -912,8 +913,8 @@ class Music:
                         self.at %= len(self.items)
                     elif item.kind == "tale":
                         self.at = len(self.items)
-                    self.place = ((item, -1.0) if self.at == len(self.items)
-                                  else (self.item, 0.0))
+                    self.places[item.of] = ((item, -1.0) if self.at == len(self.items)
+                                            else (self.item, 0.0))
                 if not (self.heard or item.whole) and item.step and passed < PASSED and (
                         tries >= len(item.sources)):
                     self.at = (self.at + item.step) % len(self.items)

@@ -174,11 +174,9 @@ def _straight(said: str) -> str:
 
 
 def _kind(what: str | None) -> str:
-    """Of what somebody has named, or of a piece that is played: a `tale`, an `episode`, a
-    `chapter`, or "" for nothing."""
-    return next((kind for way, kind in (
-        (r"part|tale|сказ", "tale"), (r"episode|подкаст|выпуск", "episode"), (".+", "chapter"))
-        if re.match(way, what or "")), "")
+    """Of what somebody has named: a `tale`, an `episode`, a `chapter`, or "" for nothing."""
+    return next((kind for way, kind in (("сказ", "tale"), ("подкаст|выпуск", "episode"),
+                                        (".", "chapter")) if re.match(way, what or "")), "")
 
 
 @lru_cache(4096)
@@ -296,6 +294,7 @@ class Shows:
 
     def order(self, said: str, kind: str) -> str:
         """What is to become of something of this `kind` that is on, "" if this is not about it."""
+        kind = "tale" if kind == "part" else kind
         if kind == "episode" and (episode := EPISODE.fullmatch(said)):
             return "earlier" if episode["back"] else "next"
         if kind == "chapter":
@@ -306,8 +305,9 @@ class Shows:
                 return f"chapter {number}" if number.isdecimal() else ""
             if asked:
                 return "earlier" if asked["back"] else "next"
-        if kind in music.SPOKEN and (goes := GOES_ON.fullmatch(said)) and not goes["about"] and (
-                _kind(goes["what"]) == _kind(kind) or not goes["what"] and READS.search(said)):
+        if (goes := GOES_ON.fullmatch(said)) and (what := _kind(goes["what"])):
+            return "resume" if what == kind and not goes["about"] else ""
+        if goes and kind in music.SPOKEN and not goes["about"] and READS.search(said):
             return "resume"
         return next((order for order, way in self.orders if way.fullmatch(said)), "")
 
@@ -407,7 +407,7 @@ class Shows:
             self.left.pop(item.of, None)
             if seconds >= 0:
                 self.left[item.of] = {
-                    "kind": _kind(item.kind), "url": item.sources[-1],
+                    "kind": "tale" if item.kind == "part" else item.kind, "url": item.sources[-1],
                     "at": round(seconds), "feed": self.feeds.get(item.of, "")}
             for name in [*self.left][:-LEFT]:
                 del self.left[name]

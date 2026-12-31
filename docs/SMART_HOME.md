@@ -171,7 +171,8 @@ shell_command:
     echo "{\"type\":\"doorbell\",\"data\":{\"level\":{{ level }}}}" >&3 && read -t 30 -u 3 played'
 ```
 
-`--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders;
+`--voice` is the home's Wyoming speech synthesis, which answers for alarms and reminders; the last
+80 short sentences are kept in memory and begin 0.2 s sooner, so restart this after a new voice;
 `--state` is a private folder where they and timers outlive a restart. `--ear` is a small
 recognizer in this process, because neither the ring nor «стоп» can wait for `--recognizer`:
 [vosk-model-small-ru](https://huggingface.co/alphacep/vosk-model-small-ru) (Apache-2.0, 27 MB in
@@ -510,8 +511,9 @@ Home Assistant's.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
-  once. «Отмени обратный отсчёт» takes it back. A station that cannot be reached at midnight catches
-  up within a minute and is silent later on. Heard on a Mini 1: the count for now; no midnight yet.
+  once: «Внимание!» gives her the time to make the numbers. «Отмени обратный отсчёт» takes it back.
+  A station that cannot be reached at midnight catches up within a minute and is silent later on.
+  Heard: the count for now, on three stations within 0.07 s of each other; no midnight yet.
 - Likes need Yandex's cloud, as on a stock station. So does the webhook's way after Home
   Assistant restarts, until its Yandex integration has fetched the station's token once.
 - Rehearsed on 2026-12-23 with recordings, the real Home Assistant, recognizer, detector and

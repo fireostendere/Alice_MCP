@@ -916,6 +916,56 @@ def test_the_last_seconds_are_counted_on_time(
     assert left < 0 or 0 <= began[0] - (until - numbers) < 0.2
 
 
+def test_a_countdown_begins_with_a_word_and_is_the_same_everywhere(
+    room: Room, device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    said, begins = list[str](), dict[str, float]()
+
+    def count(name: str, until: float, then: str, hush: Any, made: Any) -> bool:
+        assert then == countdown.GO and made[0] == 8000 and len(made[1]) == 11
+        begins[name] = until
+        return True
+
+    def synthesized(text: str) -> list[tuple[int, bytes]]:
+        said.append(text)
+        return [(8000, tone(300, 1000, 8000))]
+
+    device.synthesized = sat.once(synthesized)
+    monkeypatch.setattr(device, "count", partial(count, "here"))
+    other = SimpleNamespace(count=partial(count, "there"), hush=threading.Event())
+    monkeypatch.setitem(device.home, "here", device)
+    monkeypatch.setitem(device.home, "there", other)
+    asked = time.time()
+    for _ in range(2):
+        assert device.counted(countdown.NOW, True, device.hush) == ""
+    assert begins["here"] == begins["there"] and 11 < begins["here"] - asked < 14
+    assert said == [countdown.READY, *countdown.COUNT, countdown.GO]  # All that only once.
+    assert soon(lambda: len(room.played) == 2)
+
+
+def test_a_short_sentence_is_made_only_once(monkeypatch: Any) -> None:
+    asked: list[str] = []
+
+    def made(text: str) -> Iterator[tuple[int, bytes]]:
+        asked.append(text)
+        yield 8000, text.encode()
+        if text == "обрыв":
+            raise OSError
+        yield 8000, b"!!"
+
+    said, long = sat.once(made), "а" * (sat.SHORT + 1)
+    monkeypatch.setattr(sat, "SENTENCES", 2)
+    for text in ("раз", "раз", long, long, "два", "раз", "три", "раз", "два"):
+        assert list(said(text)) == [(8000, text.encode()), (8000, b"!!")]
+    assert asked == ["раз", long, long, "два", "три", "два"]  # That one was forgotten.
+    for _ in range(2):
+        with pytest.raises(OSError):
+            list(said("обрыв"))
+    next(said("четыре"))  # Somebody silenced her.
+    assert asked[-3:] == ["обрыв", "обрыв", "четыре"] and list(said("четыре"))
+    assert asked[-1] == "четыре" and len(asked) == 10
+
+
 @pytest.mark.parametrize("words", ["включи свет", ""])
 def test_a_recognizer_that_writes_nothing_is_asked_once_more(words: str) -> None:
     asked: list[bytes] = []

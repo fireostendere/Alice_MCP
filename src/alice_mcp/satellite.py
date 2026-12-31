@@ -41,7 +41,7 @@ import urllib.request
 import uuid
 import wave
 from array import array
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, InvalidStateError, ThreadPoolExecutor
 from datetime import datetime
@@ -169,6 +169,7 @@ ENCORE = re.compile(
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
     r"(?: (?:пожалуйста|еще раз|ответ|последнее|тебя|что (?:ты )?(?:сказала|говорила)))*")
 TOLD_S = 600.0
+SHORT, SENTENCES = 60, 80  # So many of at most so many letters are kept: some 10 MB.
 HOW_LOUD = re.compile(
     r"(?:(?:скажи|а|ну) )*(?:на )?(?:как(?:ая|ой|ую)|сколько)(?: (?:сейчас|у тебя|ты|стоит"
     r"|уровень|сейчас у тебя))* (?:громкост[ьи]|звук)(?: (?:сейчас|у тебя|стоит|говоришь"
@@ -430,6 +431,33 @@ def synthesized(address: tuple[str, int], text: str) -> Iterator[tuple[int, byte
             if event[0] == "audio-stop":
                 return
     raise OSError
+
+
+def once(made: Callable[[str], Iterable[tuple[int, bytes]]],
+         ) -> Callable[[str], Iterator[tuple[int, bytes]]]:
+    """The same, but a short sentence is made only the first time: «Таймер отменён.» begins a
+    quarter of a second sooner then."""
+    kept, lock = OrderedDict[str, list[tuple[int, bytes]]](), threading.Lock()
+
+    def said(text: str) -> Iterator[tuple[int, bytes]]:
+        with lock:
+            pieces = kept.pop(text, None)
+            if pieces is not None:
+                kept[text] = pieces  # The last one to be forgotten.
+        if pieces is not None:
+            yield from pieces
+            return
+        pieces = []
+        for piece in made(text):
+            pieces.append(piece)
+            yield piece
+        with lock:
+            if len(text) <= SHORT and pieces:
+                kept[text] = pieces
+                while len(kept) > SENTENCES:
+                    kept.popitem(last=False)
+
+    return said
 
 
 class _Connection(socketserver.StreamRequestHandler):
@@ -2076,21 +2104,29 @@ class Satellite(socketserver.ThreadingTCPServer):
         """«Начни обратный отсчёт»: now, or at the end of the year."""
         stations = list(self.home.values()) if everywhere and self.home else [self]
         if wish == countdown.NOW:
-            at = time.time() + len(countdown.COUNT) + ASK_S
+            ready = time.time() + countdown.READY_S
+            self.utter(countdown.READY, hush)
+            made = self.numbers(countdown.GO)
+            at = max(ready, time.time()) + countdown.SOON_S + len(countdown.COUNT)
             with ThreadPoolExecutor(len(stations)) as pool:
                 list(pool.map(lambda each: each.count(
-                    at, countdown.GO, hush if each is self else each.hush), stations))
+                    at, countdown.GO, hush if each is self else each.hush, made=made), stations))
             return ""
         kept = [each.reminders.counts(wish == countdown.YEAR) for each in stations]
         return (countdown.UNSAVED if not all(kept) else
                 countdown.SET if wish == countdown.YEAR else countdown.NONE)
 
+    def numbers(self, then: str) -> tuple[int, list[bytes]]:
+        """The rate and the sound of each number and of what is said after them."""
+        made = [list(self.synthesized(word)) for word in (*countdown.COUNT, then)]
+        return made[0][0][0], [b"".join(pcm for _, pcm in word) for word in made]
+
     def count(self, until: float, then: str, hush: threading.Event,
-              loud: Callable[[str, int], int] | None = None) -> bool | None:
+              loud: Callable[[str, int], int] | None = None,
+              made: tuple[int, list[bytes]] | None = None) -> bool | None:
         """The last ten seconds before that time, a number in each, and these words at it in the
         light of the doorbell. Whether that was spoken, None if some of it may have been."""
-        made = [list(self.synthesized(word)) for word in (*countdown.COUNT, then)]
-        rate, sounds = made[0][0][0], [b"".join(pcm for _, pcm in word) for word in made]
+        rate, sounds = made or self.numbers(then)
         left = until - time.time()  # What is over already is not said any more.
         over = min(max(math.ceil(len(countdown.COUNT) - left), 0), len(countdown.COUNT))
         if hush.wait(max(left - len(countdown.COUNT) + over, 0)):
@@ -2940,11 +2976,12 @@ def main(argv: list[str] | None = None) -> int:
     about = herself.facts(bool(args.claude), args.ask_alice)
     thinker = claude.Claude(key, args.claude, _log, herself.told(about)) if args.claude else None
     home: dict[str, Satellite] = {}
+    voice = once(partial(synthesized, args.voice))
     devices = [Satellite((args.listen, port), controller, alias, client,
                          voice_player.Voice(controller, alias, player),
                          lambda: wl.Mww(args.mww, MODEL, options=SENSE),
                          partial(named, args.recognizer), partial(recognized, args.recognizer),
-                         quick, partial(synthesized, args.voice), chime, args.state,
+                         quick, voice, chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
                          shows.get(alias), judge, args.encyclopedia, confirm, library, thinker,
                          knows, args.night, about, room, home, kept, nearby)

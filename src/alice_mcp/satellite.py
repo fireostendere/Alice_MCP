@@ -169,6 +169,10 @@ ENCORE = re.compile(
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
     r"(?: (?:пожалуйста|еще раз|ответ|последнее|тебя|что (?:ты )?(?:сказала|говорила)))*")
 TOLD_S = 600.0
+HOW_LOUD = re.compile(
+    r"(?:(?:скажи|а|ну) )*(?:на )?(?:как(?:ая|ой|ую)|сколько)(?: (?:сейчас|у тебя|ты|стоит"
+    r"|уровень|сейчас у тебя))* (?:громкост[ьи]|звук)(?: (?:сейчас|у тебя|стоит|говоришь"
+    r"|колонки|звука|ты))*|(?:насколько|как) (?:(?:ты|сейчас) )*громко (?:(?:ты|сейчас) )*говоришь")
 NO_LAMP = "Отсутствует лампа", "Лампа не отвечает"  # Then the ring can be the candle.
 SAID_S = 1.5  # So long after her own voice its last word may still be on its way to a model.
 FOLLOWS_S = 90.0  # So long «а завтра?» goes on from the last phrase.
@@ -1152,6 +1156,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.refer, said, "Не получилось.", self.hush)
         if ENCORE.fullmatch(words) and time.monotonic() - self.uttered[1] < TOLD_S:
             return partial(self.say, self.uttered[0], self.hush)
+        if HOW_LOUD.fullmatch(words) and (now := self.voice.level) is not None:
+            now = loudness.level(self.model, now)
+            return partial(self.say, f"Громкость {now} из 10" if now else "Звук выключен",
+                           self.hush)
         if self.places is not None and (asked := places.asked(words)) is not None:
             return partial(self.attune, partial(self.places.answer, asked, datetime.now()),
                            self.hush)

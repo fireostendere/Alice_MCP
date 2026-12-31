@@ -3313,6 +3313,18 @@ def test_what_she_said_last_she_says_again(
     assert "Облачно" not in capfd.readouterr().err
 
 
+@pytest.mark.parametrize(("words", "asks"), [
+    ("какая громкость", True), ("Какая сейчас громкость?", True), ("на какой ты громкости", True),
+    ("какой у тебя уровень громкости", True), ("какая громкость будильника", False),
+    ("какой звук у кита", False), ("громкость", False), ("громкость пять", False)])
+def test_she_knows_how_loud_the_station_is(device: sat.Satellite, words: str, asks: bool) -> None:
+    level = sat.loudness.SCALE[device.model][4]
+    for mixer, told in ((level, "Громкость 2 из 10"), (0, "Звук выключен"), (None, None)):
+        device.voice.level = mixer
+        work = device.known_here(words)
+        assert (work and work.args[0]) == (told if asks else None)
+
+
 def test_what_goes_on_from_the_last_phrase_is_heard_as_a_whole_one(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:

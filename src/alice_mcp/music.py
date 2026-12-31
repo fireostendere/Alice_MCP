@@ -22,7 +22,7 @@ from functools import partial
 from http.client import HTTPException
 from typing import TYPE_CHECKING, Any
 
-from alice_mcp import decoder, moments, radio, songs, voice_player
+from alice_mcp import decoder, internet, moments, radio, songs, voice_player
 from alice_mcp.core import SafetyError
 
 if TYPE_CHECKING:
@@ -943,6 +943,9 @@ class Music:
             except Exception as error:
                 result = {"error": str(error) if isinstance(error, SafetyError)
                           else type(error).__name__}
+            # Without the internet the next one of that kind would not sound, either.
+            lost = (self.began is None and item.step and "://" in item.sources[0]
+                    and not hush.is_set() and not internet.there())
             with self.lock:
                 if self.hush is not hush:
                     return
@@ -965,19 +968,19 @@ class Music:
                     self._tuned()
                 pause = 0 if item.whole and not (item.kind or item.step) else (
                     WAITS[min(tries, len(WAITS) - 1)])
-                if self.at == len(self.items) or tries >= len(WAITS) or not self.heard and (
-                        time.monotonic() - self.wanted + pause > NEVER_S):
+                if lost or self.at == len(self.items) or tries >= len(WAITS) or (
+                        not self.heard and time.monotonic() - self.wanted + pause > NEVER_S):
                     self.log("music ends", why="end" if self.at == len(self.items) else "source",
                              heard=self.heard, **result)
                     self._next(None)
                     self.hush, self.items = None, []
                     break
             hush.wait(pause)
-        if self.heard or self.group is not None and self.group.first is not self:
+        if self.group is not None and self.group.first is not self:
             return
         with self.lock:
             other = None if self.group else self.library.instead(item)
             if other and not self.items:
                 self.begin(other)
-        if not other:
+        if not (other or self.heard):
             self.failed(item)

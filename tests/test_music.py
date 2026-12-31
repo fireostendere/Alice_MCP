@@ -480,6 +480,33 @@ def test_music_goes_on_from_elsewhere_if_the_catalogue_does_not_answer(
     assert not station.failed and station.music.now() == "Играет Радио JAZZ."
 
 
+def test_without_the_internet_only_the_first_song_is_tried(
+    station: Station, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music.internet, "there", lambda: False)
+    streamed(station, "джаз", tmp_path)
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"broken")
+    until(lambda: len(station.sources) == 2)
+    station.sources[1].sound.put(b"broken")
+    until(lambda: station.failed)
+    assert [source.arguments[0] for source in station.sources][1:] == [KNOWN[7].sources[0]]
+
+
+def test_songs_that_come_no_more_are_followed_by_others_of_that_kind(
+    station: Station, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    streamed(station, "джаз", tmp_path)
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 2)
+    monkeypatch.setattr(music.internet, "there", lambda: False)
+    station.sources[1].sound.put(b"broken")
+    station.sources[0].ends()
+    assert station.sounds(3).arguments[0] == KNOWN[7].sources[0]
+    assert not station.failed
+
+
 def test_new_files_are_read_once_and_one_that_ends_the_reader_costs_no_other(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -632,6 +659,7 @@ class Station:
             lambda event, **fields: self.logged.append((event, fields)), self.closing,
             self.heard.append)
         monkeypatch.setattr(decoder, "started", self.started)
+        monkeypatch.setattr(music.internet, "there", lambda: True)
         self.thread = threading.Thread(target=self.music.run)
         self.thread.start()
 

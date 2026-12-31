@@ -728,9 +728,9 @@ libraries of ffmpeg.
   Its charts are full of what programs upload, so only musicians whom others follow are taken, and
   no recording of an hour. A song is fetched whole, which takes about a second, and the next one
   while it plays, so there is no pause between them and «дальше» need not wait. One that does not
-  open is passed over. If nothing opens, the files or a station go on with the same kind of music,
-  and Audius is left alone for ten minutes. Bands and songs that somebody names are not looked for
-  there: well-known names lead to covers.
+  open is passed over. If nothing opens, or the internet is not there at all, the files or a station
+  go on with the same kind of music, and Audius is left alone for ten minutes. Bands and songs that
+  somebody names are not looked for there: well-known names lead to covers.
 - **Music of a kind** is else played from the home's files if their tags name that genre, in Russian
   or in English, or by the station that is called so or tagged with it: «спокойную» is ambient,
   lounge and chillout. The words for some fifty kinds, moods and

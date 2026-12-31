@@ -211,9 +211,10 @@ them without asking for them again. What another device sends there, like a phon
 - **She goes on while something else fails.**
   - *Home Assistant* begins anew, or has crashed: once nothing answers at the address of
     `ALICE_HUB_COMMANDS` the microphone opens again, about 3 s later, unless the device was muted.
-    All that this program does itself goes on, and other questions go to the encyclopedia, Claude
-    and Alice. What only Home Assistant can do is answered with «Умный дом сейчас не отвечает.»,
-    and delayed orders wait. When Home Assistant is back it takes over as if nothing had been; if
+    All that this program does itself goes on, she knows the time and the date, and other questions
+    go to the encyclopedia, Claude and Alice. Only a Mini 1 can still ask Alice, orders included:
+    there they are typed. What is left is answered with «Умный дом сейчас не отвечает.», and
+    delayed orders wait. When Home Assistant is back it takes over as if nothing had been; if
     it is there for two minutes and has not asked for this station, the microphone closes.
   - *The recognizer* does not answer: the small one of `--ear` writes down the phrase. Of 49 clear
     requests it wrote 42 word for word.

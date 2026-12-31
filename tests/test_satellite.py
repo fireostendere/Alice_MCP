@@ -663,7 +663,7 @@ def test_while_the_hub_begins_anew_she_goes_on_hearing_without_it(
     assert len(room.played[1][1]) == len("Ночь.") * 320
     says(600)  # And what only the hub can do.
     room.speaks(3)
-    assert len(room.played[2][1]) == len("Не получилось.") * 320
+    assert len(room.played[2][1]) == len(sat.AWAY) * 320
     device.claude = None
     says(500)
     room.speaks(4)
@@ -683,6 +683,38 @@ def test_while_the_hub_begins_anew_she_goes_on_hearing_without_it(
     while (event := back.read())[0] != "audio-stop":
         assert event[0] in {"detection", "run-pipeline", "audio-chunk"}
     back.close()
+
+
+@pytest.mark.parametrize("said, told", [
+    ("который час", "18:05."), ("сколько сейчас времени", "18:05."), ("время", "18:05."),
+    ("сколько времени варить яйца", None), ("какое время года", None),
+    ("сколько осталось времени", None),
+    ("какое сегодня число", "Сегодня четверг, 31 декабря."),
+    ("какой сегодня день недели", "Сегодня четверг, 31 декабря."),
+    ("какой день был вчера", None)])
+def test_the_time_and_the_date_are_known_without_a_hub(
+    room: Room, device: sat.Satellite, said: str, told: str | None,
+) -> None:
+    assert sat._clock(said, datetime(2026, 12, 31, 18, 5)) == told
+    if said == "который час":
+        words: sat.Future[str] = sat.Future()
+        words.set_result("Который час?")
+        sat._Nobody(device).heard(words)
+        room.speaks(1)
+        assert len(room.played[0][1]) == len("18:05.") * 320
+
+
+def test_without_the_hub_a_mini_1_still_types_what_alice_is_to_do(
+    room: Room, device: sat.Satellite,
+) -> None:
+    device.refers, device.model, device.hub = True, "station-mini", sat._Nobody(device)
+    room.written = {"включи свет": "Включаю свет."}
+    device.refer("включи свет", sat.AWAY, device.hush, True)
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Включаю свет.") * 320
+    device.refer("выключи свет", sat.AWAY, device.hush, True)  # That she does without a word.
+    room.obeys(("kitchen", "включи свет", ""), ("kitchen", "выключи свет", ""))
+    assert len(room.played) == 1
 
 
 def test_a_hub_that_has_muted_her_or_does_not_come_back_for_her_leaves_her_deaf(

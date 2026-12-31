@@ -215,6 +215,10 @@ WRITTEN = re.compile(
     r"|(?:расскажи|объясни)(?: мне)?(?: \w+)? (?:про|об?|обо|что|как|почему|зачем))\b")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
 NOBODY, AWAY = "Яндекс сейчас не отвечает.", "Умный дом сейчас не отвечает."
+TIME = re.compile(r"(?:скажи |подскажи )?(?:который (?:сейчас |уже |там )?час"
+                  r"|(?:точное )?время|сколько (?:сейчас |уже |там )?времени)(?: сейчас)?")
+DATE = re.compile(r"(?:скажи |подскажи )?как(?:ое|ой|ая) (?:сегодня |сейчас )?"
+                  r"(?:число|день(?: недели)?|дата)(?: сегодня| сейчас)?")
 ARRIVES_S = 3.0  # Home Assistant's link to the station takes 0.1 s, or 0.5 s if it begins anew:
 LINK_S = 0.8  # Home Assistant knows by then what plays there.
 AFTER_S = 2.0  # Her light after «стоп» begins 0.1-0.5 s later and goes on for 1.1 s.
@@ -524,6 +528,15 @@ class _Connection(socketserver.StreamRequestHandler):
             self.wfile.write(head.encode() + b"\n" + payload)
 
 
+def _clock(words: str, now: datetime) -> str | None:
+    """What anybody asks of a hub first."""
+    if TIME.fullmatch(words):
+        return f"{now:%H:%M}."
+    day = claude.DAYS[now.weekday()]
+    return f"Сегодня {day}, {now.day} {moments.MONTHS[now.month - 1]}." if DATE.fullmatch(
+        words) else None
+
+
 class _Nobody:
     """Stands for the hub while that is away. What she does by herself goes on, and what the hub
     would do is asked of whoever else may know it."""
@@ -543,6 +556,8 @@ class _Nobody:
         if device.replying:
             if (replies := device.replies) is not None:
                 replies.put((said, device.clip))
+        elif told := _clock(" ".join(_spoken(said)), datetime.now()):
+            device.say(told, device.hush)
         elif said:
             threading.Thread(target=device.refer, args=(said, AWAY, device.hush, True),
                              daemon=True).start()
@@ -1601,7 +1616,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 return
         if hers:
             self.refer(hers[0] if len(hers) == 1 and later.AND.search(said) else said,
-                       "Не получилось.", hush, unknown)
+                       AWAY if self.away else "Не получилось.", hush, unknown)
 
     def calm(self, hush: threading.Event) -> bool:
         """Once she has said all that. Not if somebody has called or silenced her before."""
@@ -1834,6 +1849,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Alice answers this unheard. Her words are given back as soon as all of them are known,
         and she ends: nobody needs to wait until she has said them. False if she was not asked."""
         text, here = regret, self.model == station_commands.MINI1
+        only = here and isinstance(self.hub, _Nobody)  # The relay is the hub's.
         order = station_commands.understood(request)
         ends = order in {("stop", None), ("pause", None)}
         music = not ends and bool(order or SLEEPS.search(" ".join(_spoken(request))))
@@ -1871,12 +1887,12 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.mind.until = 0.0  # The light stays, but it must play for that.
                     self.hold(False)
                 written = None
-                if here and WRITTEN.search(" ".join(_spoken(request))):
+                if only or here and WRITTEN.search(" ".join(_spoken(request))):
                     with contextlib.suppress(SafetyError):  # It is too long, or no client is here.
                         written = asked(request, ALICE_S, typed=True)
                 # Only what has been answered, but without a word, may be asked once more.
                 answer = written if written and (
-                    not written.names or written.text or written.plays or hush.is_set()
+                    only or not written.names or written.text or written.plays or hush.is_set()
                 ) else asked(request, ALICE_S)
                 if answer.hidden and not (music or hush.is_set()) and answer.over(end):
                     answer = asked(REPEAT, REPEATS_S)  # That is in the log as a whole.

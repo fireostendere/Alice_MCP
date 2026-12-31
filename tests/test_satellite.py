@@ -5138,17 +5138,20 @@ def test_a_sleep_timer_without_a_time_is_asked_about(
     assert bool(device.music.until) == (says != "Хорошо.")  # type: ignore[union-attr]
 
 
-@pytest.mark.parametrize("reply, seconds, others, wanted", [
-    ("полка", 0, {}, ["включи подкаст полка"]), ("не надо", 0, {}, []),
-    ("полка", 1800, {"others": []}, ["включи подкаст полка на тридцать минут везде"])])
-def test_a_podcast_without_a_name_is_asked_about(
-    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: pytest.MonkeyPatch, reply: str,
-    seconds: int, others: dict[str, Any], wanted: list[str],
+@pytest.mark.parametrize("which, reply, seconds, others, wanted", [
+    (shows.WHICH_PODCAST, "полка", 0, {}, ["включи подкаст полка"]),
+    (shows.WHICH_PODCAST, "не надо", 0, {}, []),
+    (shows.WHICH_PODCAST, "полка", 1800, {"others": []},
+     ["включи подкаст полка на тридцать минут везде"]),
+    (shows.WHICH_BOOK, "вторую", 0, {}, ["включи книгу вторую"])])
+def test_a_podcast_or_a_book_without_a_name_is_asked_about(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: pytest.MonkeyPatch, which: str,
+    reply: str, seconds: int, others: dict[str, Any], wanted: list[str],
 ) -> None:
     done: list[str] = []
     monkeypatch.setattr(device, "both", lambda said, two, hush: done.extend(two))
     heard, _ = listening(room, hub)
-    asks = partial(lambda *_, **__: f"Есть Полка. {shows.WHICH_PODCAST}", None, seconds, **others)
+    asks = partial(lambda *_, **__: f"Есть Полка. {which}", None, seconds, **others)
     threading.Thread(target=device.attune, args=(asks, threading.Event()), daemon=True).start()
     with sounding(heard):
         replies(hub, reply)

@@ -39,7 +39,10 @@ WAITS, NEVER_S, STEADY_S = (0, 1, 3, 10, 30), 10.0, 20.0
 PASSED = 5  # So many stations in a row are passed over: one in sixteen of the list is silent.
 BEGINS_S = 5.0  # A station that takes longer to say anything is left for its next address.
 SLOW_S = 15.0  # The archive of the shows takes its time.
-SPOKEN = {"tale", "part", "episode"}
+SPOKEN = {"tale", "part", "episode", "chapter"}
+# What she says at both ends of what has an order: there is nothing after the last one.
+ENDS = {"episode": ("Это самый новый выпуск.", "Более старых выпусков я не вижу."),
+        "chapter": ("Это конец книги.", "Это начало книги.")}
 PRESSED_S = 3.0  # What Alice plays because of the button has begun by then,
 CALLED_S = 10.0  # and what she was told after her name is known.
 KEEP_S, TICK_S = 30.0, 0.5
@@ -160,14 +163,18 @@ KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напо
 class Item:
     """Something to be played, as she says it. A file and not a stream if it is `whole`. Those of
     shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
-    the last one, after a `tale` there is silence, but not after a `part` of it or an `episode`.
-    A station that nobody has named is passed over if it keeps silent: a `step` in that way."""
+    the last one, after a `tale` there is silence, but not after a `part` of it, an `episode` or a
+    `chapter`: what that is a piece `of` is known by its name, and begins with this one `since` so
+    many seconds. A station that nobody has named is passed over if it keeps silent: a `step` in
+    that way."""
 
     said: str
     sources: tuple[str, ...]
     whole: bool = False
     kind: str = ""
     step: int = 0
+    of: str = ""
+    since: float = 0.0
 
 
 Choice = tuple[str, list[Item], int]  # What she says, all of it, and with which one it begins.
@@ -502,6 +509,7 @@ class Music:
         self.until: float | None = None  # «Выключи музыку через час».
         self.fades, self.fading = FADE_S, 0  # How long it gets softer before, and by how much now.
         self.halted = False  # It waits for the doorbell, not for «продолжи».
+        self.place: tuple[Item, float] | None = None  # What was heard so far, to be written down.
 
     def wish(self, said: str) -> Work | None:
         """What to do about these words: it gives what she says then. None if that is not meant
@@ -536,7 +544,10 @@ class Music:
         if self.library.shows is not None and (show := self.library.shows.search(said)):
             return lambda: partial(self.begin, show)
         ordered = _BARE.match(said) if asked(said)[0] != "radio" else None
-        choice = self.library.found(said[ordered.end():], False) if ordered else None
+        name = said[ordered.end():] if ordered else ""
+        choice = self.library.found(name, False) if name else None
+        if name and not choice and self.library.shows is not None:
+            choice = self.library.shows.titled(name)
         return choice and partial(self.begin, choice)
 
     def wakes(self, words: str, sure: bool) -> Choice | None:
@@ -572,7 +583,7 @@ class Music:
         threading.Thread(target=self.ends_hers, daemon=True,
                          args=(group is not None and group.first is not self,)).start()
         with self.lock:
-            self.play(items, at, group)
+            self.play(items, at, group, items[at].since)
             if seconds:
                 self._ends(seconds)
         self._tuned()
@@ -588,17 +599,33 @@ class Music:
                 self.pause()
             elif order == "resume":
                 self.resume()
+            elif order == "now":
+                return self.now()
+            elif order.startswith("chapter "):
+                if (at := self._chapter(int(order.split()[1]))) is None:
+                    return "Такой главы здесь нет."
+                self.play(self.items, at)
+                return f"{self.item.said}."
             elif order in {"next", "previous", "earlier"} and self.items:
                 step = 1 if order == "next" else -1
-                if self.item.kind == "episode" and order != "previous" and not (
+                if self.item.kind in ENDS and order != "previous" and not (
                         0 <= self.at + step < len(self.items)):
-                    return ("Это самый новый выпуск." if step > 0
-                            else "Более старых выпусков я не вижу.")
+                    return ENDS[self.item.kind][step < 0]
                 self.skip(step, order == "earlier")
                 if self.item.kind or not self.item.whole:
                     self._tuned()
                     return f"{self.item.said[0].upper()}{self.item.said[1:]}."
             return ""
+
+    def _chapter(self, number: int) -> int | None:
+        """Where that one is: «главы 4–7» are one piece. In a book of several parts it is the one
+        of the part that is read."""
+        there = [at for at, each in enumerate(self.items)
+                 for low, high in re.findall(r"глав[аы] (\d+)(?:–(\d+))?", each.said.lower())
+                 if int(low) <= number <= int(high or low)]
+        part = self.item.said.rpartition(",")[0]
+        return next((at for at in there if self.items[at].said.startswith(part)),
+                    there[0] if there else None)
 
     def wind(self, seconds: int) -> str:
         with self.lock:
@@ -679,10 +706,11 @@ class Music:
     def item(self) -> Item:
         return self.items[self.at]
 
-    def play(self, items: list[Item], at: int = 0, group: Group | None = None) -> None:
+    def play(self, items: list[Item], at: int = 0, group: Group | None = None,
+             since: float = 0.0) -> None:
         with self.lock:
             self._stop()
-            self.items, self.at, self.since, self.group = items, at, 0.0, group
+            self.items, self.at, self.since, self.group = items, at, since, group
             self._begin()
 
     def pause(self) -> None:
@@ -738,7 +766,7 @@ class Music:
 
     def run(self) -> None:
         """What the station notes, and what is to be done in time."""
-        rest, late = b"", 0.0
+        rest, late, noted = b"", 0.0, 0.0
         while not self.closing.is_set():
             with contextlib.suppress(queue.Empty):
                 rest += self.voice.journal.get(timeout=TICK_S)
@@ -755,13 +783,24 @@ class Music:
                 fades = 0 <= left < self.fades
                 self.fading = round(FADED * (1 - left / self.fades)) if fades else 0
                 self._settle()
+                if self.playing and now > noted + KEEP_S:
+                    noted, self.place = now, (self.item, self._place())
+            self._note()
             if (self.items or self.voice.mode[1]) and not self.playing and now > late:
                 late = now + KEEP_S
                 # Without it only the button does nothing, or the ring of a Mini 1 is dark.
                 with contextlib.suppress(Exception):
                     self.voice.keep()
         self.forget()
+        self._note()
         self.voice.close()
+
+    def _note(self) -> None:
+        """A tale or a book goes on from there tomorrow, or in another room."""
+        with self.lock:
+            place, self.place = self.place, None
+        if place and place[0].of and self.library.shows is not None:
+            self.library.shows.leaves(*place)
 
     def _noticed(self, event: re.Match[bytes]) -> None:
         now = time.monotonic()
@@ -809,6 +848,7 @@ class Music:
         hush, self.hush = self.hush, None
         if hush is not None:
             self.since, self.began = self._place(), None
+            self.place = self.item, self.since
             hush.set()
             self.voice.cut(hush)
             if self.source is not None:
@@ -872,6 +912,8 @@ class Music:
                         self.at %= len(self.items)
                     elif item.kind == "tale":
                         self.at = len(self.items)
+                    self.place = ((item, -1.0) if self.at == len(self.items)
+                                  else (self.item, 0.0))
                 if not (self.heard or item.whole) and item.step and passed < PASSED and (
                         tries >= len(item.sources)):
                     self.at = (self.at + item.step) % len(self.items)

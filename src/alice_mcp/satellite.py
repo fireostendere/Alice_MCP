@@ -90,7 +90,7 @@ from alice_mcp import voice_lights as vl
 from alice_mcp import wake_listen as wl
 from alice_mcp import wake_stream as ws
 from alice_mcp.core import Controller, SafetyError, run_ssh
-from alice_mcp.shows import WHICH_PODCAST, Shows
+from alice_mcp.shows import WHICH_BOOK, WHICH_PODCAST, Shows
 from alice_mcp.wake_simulate import read_pinned
 
 WORD, MODEL = "вега", "vega"
@@ -1301,7 +1301,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                     return partial(self.attune, partial(work, others=theirs), self.hush)
             step = order[0] if order else ways[0].args[0] if ways else ""
             if step in {"next", "previous"} and self.music.means(step) and (
-                    self.music.item.kind != "episode"):  # After the newest one there is none.
+                    self.music.item.kind not in music.ENDS):  # After the last one there is none.
                 return partial(self.attune, partial(self.music.lead, step, theirs), self.hush)
         if order is None and not any(each.sounds(left) for each in (self, *others)):
             return None
@@ -1401,7 +1401,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if hush.is_set():
                     return  # Somebody has called or silenced her while it was fetched.
                 words = words()
-            if words == music.HOW_LONG or words.endswith(WHICH_PODCAST):
+            if words == music.HOW_LONG or words.endswith((WHICH_BOOK, WHICH_PODCAST)):
                 if (reply := self.ask(words)) is None or not reply[0]:
                     self.mind.put("off")
                     return
@@ -1411,7 +1411,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 elif words == music.HOW_LONG and isinstance(work, partial):
                     words = str(work.func(f"таймер сна {said}", *work.args[1:]))
                 else:
-                    said = f"включи подкаст {said}"
+                    said = f"включи {'книгу' if words.endswith(WHICH_BOOK) else 'подкаст'} {said}"
                     if isinstance(work, partial):  # Whatever else was wanted.
                         said += f" на {moments.length(work.args[1])}" if work.args[1] else ""
                         said += " везде" if "others" in work.keywords else ""
@@ -2971,7 +2971,7 @@ def main(argv: list[str] | None = None) -> int:
     library = None if not (args.radio or args.music or args.shows) else music.Library(
         args.radio and radio.Radio(args.state / "radio.json", args.radio, _log),
         args.music and songs.Songs(args.state / "songs.json", args.music, _log),
-        args.shows and Shows(args.shows, _log))
+        args.shows and Shows(args.shows, _log, args.state / "shows.json"))
     kept = notes.Notes(args.state / "notes.json", _log)
     about = herself.facts(bool(args.claude), args.ask_alice)
     thinker = claude.Claude(key, args.claude, _log, herself.told(about)) if args.claude else None

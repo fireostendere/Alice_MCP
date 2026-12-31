@@ -121,7 +121,7 @@ After the port stands the station's room, in Russian: with it people can speak
 
 `--ask-alice` and `--claude` are choices of their own ([below](#what-nobody-at-home-can-answer)),
 and so are `--radio` and `--music` ([below](#radio-and-the-homes-own-music)), `--shows`
-([below](#sounds-tales-and-podcasts)) and `--places` ([below](#what-is-near)).
+([below](#sounds-tales-books-and-podcasts)) and `--places` ([below](#what-is-near)).
 
 `--client` is the microphone's helper ([IO_CHANNEL.md](IO_CHANNEL.md)) and `--player` the
 loudspeaker's, built with Zig 0.15.1 and pinned as `PLAYER_SHA256` in `voice_player.py`:
@@ -765,10 +765,10 @@ libraries of ffmpeg.
   «хватит» over it; when its decoder was killed the usual ring followed 2.5 s later. Nobody has
   listened to two rooms at once.
 
-### Sounds, tales and podcasts
+### Sounds, tales, books and podcasts
 
 `--shows /PRIVATE/shows` plays these without Yandex and without an account. It needs
-`alice-mcp[music]`, too, and 1.7 GB in that folder.
+`alice-mcp[music]`, too, and 4.5 GB in that folder.
 
 | Say | What happens |
 |---|---|
@@ -776,7 +776,11 @@ libraries of ffmpeg.
 | «включи белый шум», «розовый шум», «коричневый шум» | the same, but ffmpeg makes it |
 | «включи колыбельную», «что-нибудь для сна» | lullabies without words, or Satie and Chopin, in any order and over and over |
 | «расскажи сказку», «другую сказку» | one of twelve gentle ones, and not the last one again |
-| «включи сказку Дюймовочка», «расскажи сказку про Бабу-ягу» | that one. If there is none of it, all is as before: Claude or Alice may know one |
+| «включи сказку Дюймовочка», «расскажи сказку про Бабу-ягу», «включи Дюймовочку» | that one. If there is none of it, all is as before: Claude or Alice may know one |
+| «включи книгу Дубровский», «почитай Евгения Онегина», «включи рассказ Бежин луг», «почитай метель Пушкина» | that book, or that story in it |
+| «почитай Пушкина», «включи аудиокнигу», «другую книгу», «какие книги у тебя есть» | she names some and asks which one |
+| «следующая глава», «глава пять», «какая это глава» | in a book |
+| «продолжи книгу», «читай дальше», «продолжи сказку», «продолжи Дубровского», «продолжи подкаст» | from where it was left, also tomorrow and in another room, and ten seconds before that; «включи книгу Дубровский с начала» does not |
 | «включи подкаст Радио-Т», «последний выпуск подкаста …», «какие подкасты ты знаешь» | the newest episode, after its date and title, or some names |
 | «включи подкаст», «включи любой подкаст» | she names three and asks which one, or takes any of the list |
 | «следующий выпуск», «предыдущий выпуск» | the one that came out after or before this one |
@@ -791,8 +795,11 @@ libraries of ffmpeg.
   counts when all of it has come. If the satellite is root, `nobody` must be able to read that
   folder.
 - **A tale or an episode begins when she has finished speaking.** After a tale there is silence, for
-  somebody may be asleep, and after an episode comes the next newer one. The place in it is
-  forgotten when something else is played.
+  somebody may be asleep, and after an episode comes the next newer one, after a chapter the next.
+- **The books are 23 of LibriVox's in Russian**: Pushkin, Turgenev, Leskov,
+  Dostoevsky and Teffi among them, read by volunteers. How far the last 50 books, tales and podcasts
+  were heard is written every half a minute and at every pause into `shows.json` of the `--state`
+  folder, for all stations together. A chapter begins with LibriVox's own words about itself.
 - **A podcast that is not in the list is looked up in Apple's directory**, which learns the name
   that somebody said. One that is not there either is the one of the list that sounds most like it,
   «волка» is «Полка», or if none does Alice's as before. Of a feed only the titles, dates and

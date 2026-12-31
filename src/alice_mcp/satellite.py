@@ -253,6 +253,7 @@ SPEAK_S = 150  # The light of such an answer, with the gaps that a slow voice ma
 THINK_S = 60  # And that of one still in the making, which a hub may never give.
 CHIME_S = 150  # Longer than a ring; if that goes on, the light begins anew with the next one.
 LOST_S = 5.0  # The rest of an answer is late by then, or will never come.
+SOUNDS_S = 1.5  # The sound of the hub's answer begins within 0.4 s.
 KNOWN_S = 10.0  # And a request that the hub has said nothing about has got lost.
 CALM_S = 0.6  # The music goes on so long after the ring went dark: a question may follow.
 DOOR_S = 1.0  # And so long after the doorbell.
@@ -676,6 +677,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.prompted = ""  # A phrase may begin now without it: the hub's last work on that.
         self.waits = 0.0  # Since when somebody has been waiting for the first sound of an answer.
         self.question, self.turns = False, 0  # Her answer is one; how many she has asked so.
+        self.unvoiced = threading.Timer(0, self.silence)  # Never started: it only can be cancelled.
         self.picture: vl.Picture | None = None  # What the display shows during that answer.
         self.uttered = "", -math.inf  # What she said last, and when,
         self.previous = "", -math.inf  # and what somebody has asked of her last.
@@ -845,7 +847,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 except Exception as error:  # Not worth the connection: the hub answers it.
                     self.log("fault", error=type(error).__name__)
         elif kind == "synthesize":
-            answer = str(data["text"])
+            answer, self.dropped = str(data["text"]), False
             if self.verdict is None or not self.quiet:  # Else she does not say it.
                 self.script, self.picture = _words(answer), vl.weather(answer)
             self.question = answer.rstrip(' "»)').endswith("?")
@@ -868,7 +870,12 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.confirm(sign, self.hush)
             if not self.dropped:
                 self.uttered = answer, time.monotonic()
+                self.unvoiced = threading.Timer(SOUNDS_S, self.instead,
+                                                (answer, self.hush, self.given))
+                self.unvoiced.daemon = True
+                self.unvoiced.start()
         elif kind == "audio-start":
+            self.unvoiced.cancel()
             if (data["width"], data["channels"]) != (2, 1) or not 16000 <= data["rate"] <= 48000:
                 raise ValueError
             self.answer.end()
@@ -891,6 +898,14 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.free.set()  # Else the next question has begun, and waits for its own.
             spoken.end()
             spoken.over.add_done_callback(partial(self.played, peer, question, spoken.hush))
+
+    def instead(self, answer: str, hush: threading.Event, given: int) -> None:
+        """The hub does not tell that its voice has failed: its answer just has no sound."""
+        self.log("no voice of the hub")
+        self.dropped = True  # Should that come after all.
+        if given == self.given:
+            self.free.set()
+        self.say(answer, hush, self.picture)
 
     def played(self, hub: _Connection, question: bool, hush: threading.Event,
                over: Future[bool | None]) -> None:

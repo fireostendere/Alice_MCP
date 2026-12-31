@@ -1885,6 +1885,24 @@ def reply(hub: Hub, pcm: bytes, rate: int = 22050) -> None:
     hub.send("audio-stop", {"timestamp": 1})
 
 
+def test_an_answer_that_the_hub_cannot_voice_is_said_here(
+    device: sat.Satellite, room: Room, hub: Hub, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sat, "SOUNDS_S", 0.2)
+    listening(room, hub)
+    device.free.clear()
+    hub.send("synthesize", {"text": "Девять градусов."})
+    room.speaks(1)
+    assert len(room.played[0][1]) == len("Девять градусов.") * 320 and device.free.is_set()
+    reply(hub, tone(300, 8000, 22050))  # That comes too late.
+    hub.send("synthesize", {"text": "Идёт снег."})
+    snow = tone(500, 8000, 22050)
+    reply(hub, snow)
+    room.speaks(2)
+    time.sleep(0.3)
+    assert len(room.played) == 2 and len(room.played[1][1]) == len(snow)
+
+
 def test_a_whisper_is_answered_in_a_whisper(
     device: sat.Satellite, room: Room, hub: Hub, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

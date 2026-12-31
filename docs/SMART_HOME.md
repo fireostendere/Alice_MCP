@@ -218,7 +218,8 @@ them without asking for them again. What another device sends there, like a phon
     it is there for two minutes and has not asked for this station, the microphone closes.
   - *The recognizer* does not answer: the small one of `--ear` writes down the phrase. Of 49 clear
     requests it wrote 42 word for word.
-  - *The voice* does not answer: the next service of `--voice` speaks.
+  - *The voice* does not answer: the next service of `--voice` speaks. Home Assistant does not say
+    that its own voice has failed: if its answer has no sound after 1.5 s, it is said here.
   - *The internet* is away: what needs it is answered with «Нет связи с интернетом.» as soon as
     Claude cannot be reached, and Alice is not asked then. A radio station that cannot be opened is
     given up after 4 s.

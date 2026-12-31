@@ -176,7 +176,8 @@ shell_command:
 Further services may follow the first one: each speaks only while those before it do not answer.
 What such a voice easily reads wrongly is written in words for it
 ([`aloud.py`](../src/alice_mcp/aloud.py)): years without the word «год» («с 1995 по 2000», «умер
-11 сентября 2001»), Roman numerals in their case («решение XX съезда», «II мировая война»), «ВС
+11 сентября 2001»), days («сегодня четверг, 31 декабря», «полнолуние будет 3 января»), halves («2,5
+часа», «1,5–2 минуты»), Roman numerals in their case («решение XX съезда», «II мировая война»), «ВС
 РФ» and «СБ ООН», which it takes for Sunday and Saturday, «8 км/с», «150 л. с.», «на 0,3 п. п.».
 An answer of Home Assistant with one of these is spoken from here instead of by its own pipeline,
 unless it is a question. It was tried with GigaEdge: it said the sentences into memory, and

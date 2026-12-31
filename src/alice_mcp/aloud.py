@@ -1,9 +1,10 @@
 """Years, Roman numerals and abbreviations as a voice is to say them.
 
 A voice reads «с 1995 года» well, but takes «с 1995 по 2000» for a number of things, «решение XX
-съезда» for «двадцатый съезда» and «ВС РФ» for Sunday. What is easily read wrongly is written in
-words before it is spoken. All of it was tried with GigaEdge: it said a sentence, and a recognizer
-wrote down what it had heard. What it reads correctly by itself is left alone.
+съезда» for «двадцатый съезда» and «ВС РФ» for Sunday, and «2,5 часа» is «две целых пять десятых».
+What is easily read wrongly is written in words before it is spoken. All of it was tried with
+GigaEdge: it said a sentence, and a recognizer wrote down what it had heard. What it reads correctly
+by itself is left alone.
 """
 
 from __future__ import annotations
@@ -44,10 +45,23 @@ _LATE = r"(?<![\d.,])(?:1\d|20)\d\d(?!\d|[.,]\d|-[а-я])"
 _MODERN = _LATE.replace(r"1\d", "1[7-9]")  # Below that it is often a number of things.
 _ROMAN = r"(?<![\w.])(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3})(?![\w'’])"
 _AND = r"(?: ?[—–-] ?|, | (?:и|или) )"
+_DAY = "(?:[1-9]|[12][0-9]|3[01])"
 _IS_OVER = r"(?=[.,;:)»]|$| (?:и|в|на|как) | — (?!\d))"
 _YEARS = {"ах": "ом", "ами": "ым", "ам": "ому", "ов": "ого", "ы": "ый"}
 _MONTH = (r"(?:(?:январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[ьяею]|ем)"
           r"|(?:март|август)(?:[аеу]|ом)?|ма(?:[йяею]|ем))")
+_OF_MONTH = (r"(?:(?:январ|феврал|апрел|ма|июн|июл|сентябр|октябр|ноябр|декабр)я"
+             r"|(?:март|август)а)\b")
+# After these «часа» is «часов», and after «5 с половиной» it is, too.
+_OF = (r"\b(?:[Оо]коло|[Дд]о|[Оо]т|[Бб]олее|[Мм]енее|[Бб]ольше|[Мм]еньше|[Сс]выше|[Пп]орядка"
+       r"|[Пп]осле)")
+_THINGS = dict(each.split() for each in """часа часов, минуты минут, секунды секунд, недели недель,
+    месяца месяцев, года лет, века веков, раза раз, литра литров, грамма граммов, тонны тонн,
+    килограмма килограммов, миллиметра миллиметров, сантиметра сантиметров, метра метров,
+    километра километров, градуса градусов, процента процентов, балла баллов, рубля рублей,
+    доллара долларов, динара динаров, тысячи тысяч, миллиона миллионов, миллиарда миллиардов,
+    ложки ложек, стакана стаканов""".split(","))
+_ONE = {many: one for one, many in _THINGS.items()} | {"%": "процента"}
 # What comes after a Roman numeral tells its case.
 _HE = (r"(?:век|созыв|съезд|класс|ранг|квартал|том|тип|округ|дивизион|легион|\w*фестивал|чемпионат"
        r"|этап|конгресс|саммит|пленум|курс|сезон|турнир|форум|интернационал|рейх|корпус|разряд"
@@ -121,6 +135,21 @@ def _counted(one: str, few: str, many: str, part: str) -> Callable[[re.Match[str
     return said
 
 
+def _half(found: re.Match[str]) -> str:
+    """«2,5 часа» is «2 с половиной часа», «5,5 часа» is «5 с половиной часов»."""
+    whole, one = int(found["whole"]), _ONE.get(found["noun"], found["noun"])
+    few = not found["of"] and 1 < whole % 10 < 5 and whole % 100 not in (12, 13, 14)
+    return f"{found['of'] or ''}{whole} с половиной {one if few else _THINGS[one]}"
+
+
+def _halves(found: re.Match[str]) -> str:
+    """«1,5–2 часа», «1,5–2 минуты», «около 1,5–2 часов», «2,5–3 часа»."""
+    said = f"{found['whole']} с половиной"
+    if found["whole"] == "1":
+        said = "полутора" if found["of"] else "полторы" if found["she"] else "полтора"
+    return f"{found['of'] or ''}{said} — "
+
+
 _NUMBER = r"(\d+(?:[.,/]\d+)?) ?"
 _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = tuple(
     (re.compile(pattern), said) for pattern, said in (
@@ -141,6 +170,18 @@ _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...]
          r"(?! ?(?:год|гг?\b|[—–]))",
          lambda found: f"{found[1]} {nth(int(found[2]), 'ого')}"),
         (rf"\b([Вв]) ({_YEAR})(?= до н\.)", lambda found: f"{found[1]} {nth(int(found[2]), 'ом')}"),
+        # «Сегодня четверг, 31 декабря», but «в четверг, 31 декабря, …».
+        (r"(?i:((?:^|[.!?:—] |\b(?:сегодня|завтра|послезавтра|вчера|позавчера|будет|был[ао]?|это) )"
+         rf"(?:понедельник|вторник|среда|четверг|пятница|суббота|воскресенье), )({_DAY})"
+         rf"(?= {_OF_MONTH}))", lambda found: f"{found[1]}{nth(int(found[2]), 'ое')}"),
+        # «Полнолуние будет 3 января», but «завтра будет 3 января».
+        (rf"(?<!егодня )(?<!автра )(?<!чера )\b([Бб]удет|[Бб]ыл[аои]?) ({_DAY})(?= {_OF_MONTH})",
+         lambda found: f"{found[1]} {nth(int(found[2]), 'ого')}"),
+        (rf"(?P<of>{_OF} )?(?<![\d.,])(?!0,)(?P<whole>\d+),5 ?[–—-] ?"
+         r"(?=\d+(?:,5)?(?![\d,])(?: (?P<she>минут|секунд|недел|тонн|тысяч|лож))?)", _halves),
+        (r"\b([Оо]т|[Сс]) 1,5(?= до\b)", r"\1 полутора"),
+        (rf"(?P<of>{_OF} )?(?<!\b[Сс] )(?<![\d.,])(?!0,)(?P<whole>\d*[02-9]|\d*11),5 ?"
+         rf"(?P<noun>{'|'.join([*_THINGS, *_ONE])})(?!\w)", _half),
         # «В 1230—1240-х годах», «в конце 1970 — начале 1980-х».
         (r"\b(\d{1,3}0) ?[—–-] ?(\d{1,3}0-(х|е))\b", r"\1-\3 — \2"),
         (r"\b(\d{1,3}0)( — (?:начал|конц|середин)\w* )(\d{1,3}0-(х|е))\b", r"\1-\4\2\3"),
@@ -172,6 +213,9 @@ _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...]
         (r"(?<=\d )(?:по )?мск\b", "по Москве"),
         # «Школа № 1 города Омска», «122-мм орудие».
         (r"№ ?(\d+)(?= [а-яё]{3})", r"номер \1,"), (r"(?<=\d)-(?=[мск]м\b)", " "),
+        # «Правильно: тОрты». An accent, as in «то́рты», it knows.
+        (r"\b(?=\w{4})([а-яё]+)([АЕИОУЫЭЮЯ])(?=[а-яё]*\b)",
+         lambda found: f"{found[1]}{found[2].lower()}\u0301"),
         # Read as words otherwise.
         (r"\bОРВИ\b", "о-эр-вэ-и"), (r"\bЭКГ\b", "э-ка-гэ"), (r"\bАССР\b", "а-эс-эс-эр"),
         (r"\bЧЕ\b", "чэ-е"), (r"\bСПб\b", "эс-пэ-бэ")))

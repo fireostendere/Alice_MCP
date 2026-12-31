@@ -56,7 +56,7 @@ def test_the_list_names_who_has_made_each_file_and_on_which_terms(known: shows.S
     assert all(row["reader"] for shelf in ("tales", "books") for row in LIST[shelf])
     names = [known._path(url).name for url in (
         *(row["url"] for row in rows),
-        *(row["url"] + file for row in LIST["books"] for file, _ in row["parts"]))]
+        *(row["url"] + file for row in LIST["books"] for file, *_ in row["parts"]))]
     assert len({*names}) == len(names)  # Each has a place of its own in the folder.
     assert not any(name.endswith("mus.mp3") for name in names)  # Whose music that is, nobody knows.
     assert all(row["feed"].startswith("http") for row in LIST["podcasts"])
@@ -353,7 +353,7 @@ def test_a_book_goes_on_tomorrow_where_somebody_has_broken_off(
     station.sounds(1)
     station.says("следующая глава")
     station.sounds(2)
-    station.music.since += 754
+    station.music.since = 754.0
     assert station.says("останови книгу") == ""
     until(lambda: known.left.get("Дубровский", {}).get("at") == 754)
     station.says("включи сказку дюймовочка")
@@ -380,7 +380,7 @@ def test_a_book_goes_on_tomorrow_where_somebody_has_broken_off(
     assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 3–5."
     assert station.sounds(4).arguments[1] == "744.0"
     station.music.obey("next")
-    assert station.sounds(5).arguments[1] == "0.0"
+    station.sounds(5)
     monkeypatch.setattr(music, "KEEP_S", 0)  # It is written down now and then, too.
     station.music.since += 99
     until(lambda: after.left["Дубровский"]["at"] >= 99)
@@ -411,6 +411,39 @@ def test_what_goes_on_is_what_was_named_and_not_the_last_thing_that_was_played(
     station.sounds(8)
 
 
+def test_nobody_hears_at_every_chapter_who_reads_it_for_whom(
+    station: Station, known: shows.Shows,
+) -> None:
+    book = next(row for row in LIST["books"] if row["said"] == "Поездка в Полесье")
+    one, two, three = (part[2] for part in book["parts"])
+    assert all(5 < start < 40 for row in LIST["books"] for _, _, *starts in row["parts"]
+               for start in starts)
+
+    def begins(turn: int, at: float) -> None:
+        assert float(station.sounds(turn).arguments[1]) == at
+
+    station.says("включи книгу поездка в полесье")
+    begins(1, one)
+    ends(station)
+    begins(2, two)  # That one came by itself.
+    station.music.since += 100
+    station.music.obey("pause")
+    until(lambda: known.left.get("Поездка в Полесье", {}).get("at", 0) > two + 99)
+    station.music.obey("resume")
+    assert two + 100 <= float(station.sounds(3).arguments[1]) < two + 101
+    station.music.wind(-600)
+    begins(4, two)
+    station.music.obey("next")
+    begins(5, three)
+    station.says("включи книгу поездка в полесье с начала")
+    begins(6, one)
+    tale = next(row for row in LIST["tales"] if row["said"] == "Лягушка-путешественница")
+    station.says("включи сказку лягушка путешественница")
+    begins(7, tale["skips"])
+    station.says("включи сказку дюймовочка")  # Who reads that begins with it.
+    begins(8, 0)
+
+
 def test_a_book_that_was_read_to_its_end_begins_anew(station: Station, known: shows.Shows) -> None:
     station.says("включи книгу поездка в полесье")
     for at, says in enumerate(("часть 1", "часть 2", "часть 3"), 1):
@@ -418,7 +451,7 @@ def test_a_book_that_was_read_to_its_end_begins_anew(station: Station, known: sh
         assert station.music.now() == f"Играет Поездка в Полесье, {says}."
         ends(station)
         if at < 3:
-            until(lambda: known.left.get("Поездка в Полесье", {}).get("at") == 0)
+            until(lambda after=f"part{at + 1}_": after in str(known.left))
     until(lambda: not station.music.items and not known.left)
     choice: Any = known.wish("включи книгу поездка в полесье")
     assert choice[0] == "Включаю: Поездка в Полесье, часть 1."

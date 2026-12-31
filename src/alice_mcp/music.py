@@ -166,8 +166,9 @@ class Item:
     shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
     the last one, after a `tale` there is silence, but not after a `part` of it, an `episode` or a
     `chapter`: what that is a piece `of` is known by its name, and begins with this one `since` so
-    many seconds. A station or a streamed song that nobody has named is passed over if it keeps
-    silent: a `step` in that way."""
+    many seconds. The first `skips` of them are no part of it, but who reads that for whom. A
+    station or a streamed song that nobody has named is passed over if it keeps silent: a `step`
+    in that way."""
 
     said: str
     sources: tuple[str, ...]
@@ -176,6 +177,7 @@ class Item:
     step: int = 0
     of: str = ""
     since: float = 0.0
+    skips: float = 0.0
 
     @property
     def streamed(self) -> bool:
@@ -906,6 +908,7 @@ class Music:
         """What is to be played now: what the others of the group do already, if there are any."""
         def new(kind: Callable[[Item, str, float], Any]) -> Any:
             item = self.item
+            self.since = max(self.since, item.skips)
             return kind(item, item.sources[tries % len(item.sources)],
                         self.since if item.whole else 0)
 

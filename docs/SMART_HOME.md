@@ -845,7 +845,10 @@ libraries of ffmpeg.
 - **The books are 23 of LibriVox's in Russian**: Pushkin, Turgenev, Leskov,
   Dostoevsky and Teffi among them, read by volunteers. How far the last 50 books, tales and podcasts
   were heard is written every half a minute and at every pause into `shows.json` of the `--state`
-  folder, for all stations together. A chapter begins with LibriVox's own words about itself.
+  folder, for all stations together.
+- **Nobody hears at every chapter who reads it for whom.** Each file of LibriVox begins with 7 to 37
+  seconds about the project and the reader. `shows.json` says for each of them where the chapter or
+  the tale itself begins.
 - **A podcast that is not in the list is looked up in Apple's directory**, which learns the name
   that somebody said. One that is not there either is the one of the list that sounds most like it,
   «волка» is «Полка», or if none does Alice's as before. Of a feed only the titles, dates and

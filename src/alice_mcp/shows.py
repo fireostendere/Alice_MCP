@@ -223,6 +223,10 @@ class Shows:
         # Whoever says no more than such a name can only mean this.
         self.sure = {name for row in (*rows["tales"], *self.books.values()) if row.get("sure")
                      for name in (row["said"], *row.get("also", ()))}
+        # How long it is told in each file who reads that for whom, before it begins.
+        self.skips = {row["url"]: row.get("skips", 0.0) for row in rows["tales"]} | {
+            row["url"] + file: skips for row in self.books.values()
+            for file, _, *more in row["parts"] for skips in more}
         # What a book is called, or a story in it, also together with its writer.
         self.titles: dict[str, tuple[str, int]] = {}
         self.stories, self.signed, self.writers = set[str](), set[str](), dict[str, list[str]]()
@@ -231,7 +235,7 @@ class Shows:
             for name in {who, row["by"]}:
                 self.writers.setdefault(name, []).append(book)
             named: dict[str, int] = {}  # The first part of each story.
-            for at, (_, part) in enumerate(row["parts"] if row.get("stories") else ()):
+            for at, (_, part, *_) in enumerate(row["parts"] if row.get("stories") else ()):
                 named.setdefault(part.split(":")[0], at)
             self.stories.update(named)
             named |= dict.fromkeys((book, *row.get("also", ())), -1)
@@ -365,7 +369,7 @@ class Shows:
         """From where it was left, or a story from its beginning."""
         row = self.books[book]
         items = [self._item("chapter", f"{book}, {part}" if len(row["parts"]) > 1 else book,
-                            [row["url"] + file], book) for file, part in row["parts"]]
+                            [row["url"] + file], book) for file, part, *_ in row["parts"]]
         choice = f"Включаю: {items[max(at, 0)].said}.", items, max(at, 0)
         return choice if anew or at >= 0 else self._there(choice, book)
 
@@ -477,7 +481,8 @@ class Shows:
 
     def _item(self, kind: str, said: str, urls: list[str], of: str = "") -> music.Item:
         there = [str(path) for path in map(self._path, urls) if path.exists()]
-        return music.Item(said, (*there, *urls), kind != "sound", kind, of=of)
+        return music.Item(said, (*there, *urls), kind != "sound", kind, of=of,
+                          skips=self.skips.get(urls[0], 0.0))
 
     def _path(self, url: str) -> Path:
         return self.folder / unquote(urlsplit(url).path).rpartition("/")[2]
@@ -486,7 +491,7 @@ class Shows:
         """Whatever is in the list and not here yet, one file after the other."""
         urls = [url for shelf in self.shelves.values() for some in shelf.values() for url in some
                 if "://" in url] + [row["url"] + file for row in self.books.values()
-                                    for file, _ in row["parts"]]
+                                    for file, *_ in row["parts"]]
         while missing := [url for url in urls if not self._path(url).exists()]:
             for url in missing:
                 if closing.is_set():

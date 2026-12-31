@@ -160,15 +160,23 @@ intent_script:
     action: *elsewhere
     speech:
       text: >-
-        {% from 'vega.jinja' import weather %}
-        {{ weather(when | default(''), part | default(0) | int, '', action_response | default(none)) }}
+        {% from 'vega.jinja' import by_parts %}
+        {{ by_parts(when | default(''), part | default(0), '', action_response | default(none)) }}
 
   VegaRain:
     action: *elsewhere
     speech:
       text: >-
-        {% from 'vega.jinja' import weather %}
-        {{ weather(when | default(''), part | default(0) | int, ask, action_response | default(none)) }}
+        {% from 'vega.jinja' import by_parts %}
+        {{ by_parts(when | default(''), part | default(0), ask, action_response | default(none)) }}
+
+  VegaWarmer:
+    speech:
+      text: "{% from 'vega.jinja' import warmer %}{{ warmer(when | default('1')) }}"
+
+  VegaIce:
+    speech:
+      text: "{% from 'vega.jinja' import ice %}{{ ice(when | default('')) }}"
 
   VegaOutside:
     action: *elsewhere
@@ -187,7 +195,7 @@ intent_script:
 
   VegaClothes:
     speech:
-      text: "{% from 'vega.jinja' import clothes %}{{ clothes(when | default('')) }}"
+      text: "{% from 'vega.jinja' import clothes %}{{ clothes(when | default(''), wear | default(none)) }}"
 
   # «Какая температура в …»: a room of the home, or else a place of the world.
   VegaInside:

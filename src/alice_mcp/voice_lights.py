@@ -119,6 +119,9 @@ WEATHER = re.compile(
     r"|воскресенье)|во вторник)(?: ночью| утром| дн[её]м| вечером)?(?: во? [^\d,.]+?)? "
     r"(?:от ([+-]?\d+) до ([+-]?\d+)|([+-]?\d+))\b"
     r"(?:(?<=[+-]\d)|(?<=[+-]\d\d)|(?= градус))(?: градус\w*( мороза)?)?")
+# What may stand around that: «Да, завтра …», «Завтра на 5 градусов теплее, чем сегодня: от …».
+BESIDE = re.compile(r"^(?:да|нет), | (?:на \d+ градус\w* (?:теплее|холоднее), чем сегодня"
+                    r"|почти как сегодня|возможен гололёд|гололёда не ожидается):")
 SKY = (("rain", "дожд|лив|морос|гроз"), ("cloudy", "облачн|пасмурн"), ("clear", "ясн"))
 PRAISE = re.compile(
     r"(?:(?:какая )?ты (?:очень |такая |просто |самая |у меня |у нас )*)?"
@@ -263,7 +266,7 @@ def welcome(leds: int) -> Animation:
 def weather(answer: str) -> Picture | None:
     """The temperature in an answer about the weather, of a whole day the highest. A whole week is
     only told."""
-    answer = answer.lower().replace("−", "-")
+    answer = BESIDE.sub("", answer.lower().replace("−", "-"))
     if (said := WEATHER.match(answer)) is None or len(WEATHER.findall(answer)) > 2:
         return None
     low, high, one, frost = said.groups()

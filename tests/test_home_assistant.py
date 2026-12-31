@@ -193,6 +193,45 @@ def test_what_to_put_on_follows_from_the_weather(services: Any, when: str, told:
     assert services.clothes(when) == told
 
 
+@pytest.mark.parametrize(("when", "below", "told"), [
+    ("2", 0, "Да, послезавтра от 5 до 9 градусов мороза: нужны зимняя куртка, шапка, шарф и "
+             "перчатки"),
+    ("1", 0, "Нет, завтра от 13 до 14 градусов тепла: подойдёт лёгкая куртка или свитер, и "
+             "пригодится зонт")])
+def test_whether_something_is_to_be_worn(services: Any, when: str, below: int, told: str) -> None:
+    assert services.clothes(when, below) == told
+
+
+@pytest.mark.parametrize(("when", "told"), [
+    ("1", "Завтра на 7 градусов теплее, чем сегодня: от 13 до 14 градусов тепла"),
+    ("w1", "Послезавтра на 12 градусов холоднее, чем сегодня: от 5 до 9 градусов мороза"),
+    ("w5", "Не знаю: прогноз погоды пока не загрузился")])
+def test_a_day_is_compared_with_today(services: Any, when: str, told: str) -> None:
+    assert services.warmer(when) == told
+
+
+@pytest.mark.parametrize(("when", "told"), [
+    ("", "Сегодня гололёда не ожидается: от 2 до 7 градусов тепла, без осадков"),
+    ("2", "Послезавтра возможен гололёд: от 5 до 9 градусов мороза, осадки"),
+    ("w5", "Не знаю: прогноз погоды пока не загрузился")])
+def test_ice_needs_water_and_a_light_frost(services: Any, when: str, told: str) -> None:
+    assert services.ice(when) == told
+
+
+@pytest.mark.parametrize(("when", "today", "days"), [
+    ("w45", 3, [1, 2]), ("w60", 6, [0, 1]), ("w01234", 5, [2, 3, 4, 5, 6]), ("w2", 2, [0]),
+    ("next", 3, [4, 5, 6, 7]), ("next", 0, [7]), ("next", 6, [1, 2, 3, 4, 5, 6, 7]),
+    ("weekend", 3, [2, 3]), ("week", 1, [0, 1, 2, 3, 4, 5, 6]), ("02", 1, [0, 2]), ("7", 1, [7])])
+def test_which_days_are_meant(services: Any, when: str, today: int, days: list[int]) -> None:
+    assert json.loads(services.days_of(when, today)) == days
+
+
+def test_several_parts_of_a_day_are_told_one_after_the_other(services: Any) -> None:
+    there = {"stdout": json.dumps(MOSCOW)}
+    one, other = (services.weather("1", part, "", there) for part in (3, 4))
+    assert one != other and services.by_parts("1", 34, "", there) == f"{one}. {other}"
+
+
 @pytest.mark.parametrize(("when", "told"), [
     ("2", "Послезавтра ветер 4 метра в секунду, порывы до 12"),
     ("w2", "В среду ветер от 2 до 4 метров в секунду"),
@@ -602,6 +641,7 @@ def listed(*places: tuple[int, str]) -> str:
     ("новом пазаре", "новый пазар", [(67103, "Нови-Пазар")], "в Новом Пазаре"),
     ("врнячкой бане", "врнячкая бан", [(67071, "Врнячка-Баня")], "в Врнячкой Бане"),
     ("крагуевце", "крагуевц", [(3235, "Крагуевац")], "в Крагуевце"),
+    ("кавале", "кавал", [(3300, "Кавала")], "в Кавале"),  # And no «Авала» near home.
     ("череповце", "череповц", [(4285, "Череповец")], "в Череповце"),
     ("вранье", "врань", [(68349, "Врань"), (67200, "Вранье")], "в Вранье"),
     # As the recognizer writes down by its sound what it has never read.
@@ -610,9 +650,8 @@ def listed(*places: tuple[int, str]) -> str:
     ("златиморе", "златимор", [(66783, "Златибор")], "в Златиборе"),
     ("златибор", "златибор", [(66783, "Златибор")], "в Златиборе"),  # «Погода в златибор».
     # But these are other places, or none.
-    ("байкале", "байкал", [(5700, "Байкалово")], None), ("таре", None, [(4530, "Тара")], None),
-    ("горах", "гор", [(4800, "Горки"), (4900, "Горный")], None),
-    ("копаонике", "копаоник", [(50100, "Копаники")], None)])
+    ("байкале", "байкал", [(5700, "Байкалово")], None),
+    ("горах", "гор", [(4800, "Горки"), (4900, "Горный")], None)])
 def test_a_place_is_found_in_whatever_case_it_is_said(
     cities: Any, monkeypatch: Any, said: str, asks: str | None, places: list[tuple[int, str]],
     called: str | None,
@@ -640,6 +679,42 @@ def test_a_place_is_found_in_whatever_case_it_is_said(
         assert cities.weather("на", said)["called"] == "на Златиборе"
     assert (found["called"], found["village"]) == (called, "," in called)
     assert found["fact"]["values"]["@t"] == "-3" and len(found["day"]) == 2
+
+
+@pytest.mark.parametrize(("said", "called"), [
+    ("копаонике", "на Копаонике"), ("капаонике", "на Копаонике"), ("таре", "на Таре"),
+    ("дивчи барах", "на Дивчибаре"), ("фружской горе", "на Фрушкой горе")])
+def test_the_weather_of_a_mountain_comes_from_its_height(
+    cities: Any, services: Any, monkeypatch: Any, said: str, called: str,
+) -> None:
+    hours = [f"2026-12-{day}T{hour:02}:00" for day in (27, 28) for hour in range(24)]
+    snows = [day_hour >= 24 + 12 for day_hour in range(48)]  # Tomorrow from noon on.
+
+    def load(host: Any, path: str, **query: Any) -> bytes:
+        if "cities" in path:
+            return listed((50100, "Копаники")).encode()
+        assert query["elevation"] == cities.HILLS[said if said == "таре" else called[3:].lower()][2]
+        return json.dumps({"utc_offset_seconds": 3600, "current": {
+            "time": "2026-12-27T15:15", "temperature_2m": -2.4, "apparent_temperature": -8.1,
+            "relative_humidity_2m": 84, "weather_code": 3, "surface_pressure": 817.4,
+            "wind_speed_10m": 4.94, "wind_direction_10m": 234}, "hourly": {
+            "time": hours, "temperature_2m": [-0.4 - hour % 24 / 4 for hour in range(48)],
+            "precipitation": [0.4 * snow for snow in snows],
+            "precipitation_probability": [90 * snow for snow in snows],
+            "weather_code": [71 if snow else 3 for snow in snows],
+            "wind_speed_10m": [3.2] * 48, "wind_gusts_10m": [16.3] * 47 + [None]}}).encode()
+
+    monkeypatch.setattr(cities, "load", load)
+    there = {"stdout": json.dumps(cities.weather("на", said) | {"now": "2026-12-27T15:20:00"})}
+    assert services.weather("now", 0, "", there) == (
+        f"{called[0].upper()}{called[1:]} сейчас 2 градуса мороза, пасмурно, ощущается как "
+        "8 градусов мороза")
+    assert services.weather("1", 0, "", there) == (
+        f"{called[0].upper()}{called[1:]} завтра от 0 до 6 градусов мороза, небольшой снег днём и "
+        "вечером, вероятность осадков 90 процентов, порывы ветра до 16 метров в секунду")
+    assert services.weather("1", 2, "rain", there) == (
+        f"Нет, {called} завтра утром осадков не ожидается")
+    assert services.outside("wind", there).endswith("ветер юго-западный, 5 метров в секунду")
 
 
 def test_the_weather_of_a_place_that_was_asked_for_is_there_at_once(

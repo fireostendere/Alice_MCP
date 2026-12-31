@@ -952,6 +952,13 @@ This program and Home Assistant know fixed sentences, and «в зале темн
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
   Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
+- **More about the weather than one day:** «погода сегодня, завтра и послезавтра», «погода на пятницу
+  и субботу», «погода с понедельника по пятницу», «… на следующей неделе», «… через неделю», «погода
+  завтра утром и вечером»; «теплее ли завтра, чем сегодня» compares the highest temperatures, «нужны
+  ли перчатки» and «надевать ли шапку» are answered with «да» or «нет», and «будет ли гололёд» goes
+  by a light frost with rain or snow that day or the day before: a guess, not a road report. Of
+  thirteen mountains around Serbia that Gismeteo does not have, from Копаоник to Космай, the forecast
+  is Open-Meteo's for their height.
 - **The weather of a date is asked by the name of its day**, for the hub knows only those: «погода
   первого января», «на Новый год» or «через три дня» is «в пятницу» if it is one of the next six.
   Other words for the same are put into the hub's, too: «завтра будет холодно», «когда потеплеет»,

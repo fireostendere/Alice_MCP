@@ -87,14 +87,22 @@
 {#- Which days from today on these are, as JSON: digits (012 is three days), w0…w6 (weekday),
     weekend, week. -#}
 {%- macro days_of(when, today) -%}
+{%- if when[:1] == 'w' and when[1:] | int(-1) >= 0 -%}
+{%- set ns = namespace(days=[]) -%}
+{%- for day in when[1:] -%}
+{%- set ns.days = ns.days + [(day | int - today) % 7] -%}
+{%- endfor -%}
+{{- ns.days | sort | to_json -}}
+{%- else -%}
 {{- (range(7) | list if when == 'week' else [0] if when == 'weekend' and today == 6
      else [5 - today, 6 - today] if when == 'weekend'
-     else [(when[1:] | int - today) % 7] if when[:1] == 'w'
+     else range(7 - today, [14 - today, 8] | min) | list if when == 'next'
      else when | list | map('int') | list if when | int(-1) >= 0 else [0]) | to_json -}}
+{%- endif -%}
 {%- endmacro -%}
 
 {%- macro day_name(ahead, today) -%}
-{{- ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else
+{{- ('сегодня', 'завтра', 'послезавтра')[ahead] if ahead < 3 else 'через неделю' if ahead == 7 else
     ('в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу', 'в воскресенье')[(today + ahead) % 7] -}}
 {%- endmacro -%}
 
@@ -212,8 +220,52 @@
     else 'Не знаю: прогноз магнитных бурь пока не загрузился' -}}
 {%- endmacro -%}
 
+{#- The same for several parts of the day, a digit for each: 24 is the morning and the evening. -#}
+{%- macro by_parts(when, parts, ask='', there=none) -%}
+{%- for part in parts | string -%}
+{{- '. ' * (not loop.first) ~ weather(when, part | int, ask, there) -}}
+{%- endfor -%}
+{%- endmacro -%}
+
+{#- One day of the forecast, {} if it is not known. -#}
+{%- macro forecast(ahead) -%}
+{%- set date = (now() + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
+{%- set day = ((state_attr('sensor.vega_facts', 'known') or {}).get('day') or []) | selectattr('@date', 'eq', date) | first | default({}) -%}
+{{- (day if '@tmin' in day else {}) | to_json -}}
+{%- endmacro -%}
+
+{#- Whether a day is warmer than today. -#}
+{%- macro warmer(when) -%}
+{%- set today = now().weekday() -%}
+{%- set ahead = days_of(when, today) | from_json | reject('eq', 0) | first | default(1) -%}
+{%- set day, now_ = forecast(ahead) | from_json, forecast(0) | from_json -%}
+{%- if day and now_ -%}
+{%- set more = day['@tmax'] | int - now_['@tmax'] | int -%}
+{%- set by = more | abs -%}
+{{- sentence(day_name(ahead, today)) ~ (' почти как сегодня' if by < 2 else ' на ' ~ by ~ ' ' ~ plural(by, 'градус', 'градуса', 'градусов')
+     ~ (' теплее' if more > 0 else ' холоднее') ~ ', чем сегодня') ~ ': ' ~ between(day['@tmin'] | int, day['@tmax'] | int) -}}
+{%- else -%}
+Не знаю: прогноз погоды пока не загрузился
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Ice on the streets: it was wet that day or the day before, and it freezes, but not hard. -#}
+{%- macro ice(when) -%}
+{%- set today = now().weekday() -%}
+{%- set ahead = (days_of(when, today) | from_json)[0] if when else 1 if now().hour >= 20 else 0 -%}
+{%- set day, before = forecast(ahead) | from_json, forecast(ahead - 1) | from_json -%}
+{%- if day -%}
+{%- set low, high = day['@tmin'] | int, day['@tmax'] | int -%}
+{%- set wet = day['@pr'] != '0' or before.get('@pr', '0') != '0' -%}
+{{- sentence(day_name(ahead, today)) ~ (' возможен гололёд' if wet and low < 1 and high > -7 else ' гололёда не ожидается')
+     ~ ': ' ~ between(low, high) ~ (', осадки' if day['@pr'] != '0' else ', без осадков') -}}
+{%- else -%}
+Не знаю: прогноз погоды пока не загрузился
+{%- endif -%}
+{%- endmacro -%}
+
 {#- What to put on: by day, or tomorrow when the day is over. -#}
-{%- macro clothes(when) -%}
+{%- macro clothes(when, below=none) -%}
 {%- set today = now().weekday() -%}
 {%- set ahead = (days_of(when, today) | from_json)[0] if when else 1 if now().hour >= 20 else 0 -%}
 {%- set date = (now() + timedelta(days=ahead)).strftime('%Y-%m-%d') -%}
@@ -225,10 +277,11 @@
 {%- set t = steps | map(attribute='values.@t') | map('int') | list or [day['@tmin'] | int, day['@tmax'] | int] -%}
 {%- set wet = steps | rejectattr('values.@pr', 'eq', '0') | list | length > 0 if steps else day['@pr'] != '0' -%}
 {%- set feels = ((t | min) + (t | max)) / 2 - (3 if day.get('@ws', 0) | int > 6 else 0) -%}
-{{- sentence(day_name(ahead, today)) ~ ' ' ~ between(t | min, t | max) ~ ': ' ~ (
+{{- (sentence(day_name(ahead, today)) if below is none
+     else ('Да, ' if feels < below | int else 'Нет, ') ~ day_name(ahead, today)) ~ ' ' ~ between(t | min, t | max) ~ ': ' ~ (
     'хватит самой лёгкой одежды' if feels >= 25 else 'хватит футболки или рубашки' if feels >= 18
     else 'подойдёт лёгкая куртка или свитер' if feels >= 12 else 'нужна куртка' if feels >= 6
-    else 'нужны тёплая куртка и шапка' if feels >= -4 else 'нужны зимняя куртка, шапка, шарф и перчатки')
+    else 'нужны тёплая куртка и шапка' if feels >= 0 else 'нужны зимняя куртка, шапка, шарф и перчатки')
     ~ (', и пригодится зонт' if wet and feels > 0) -}}
 {%- else -%}
 Не знаю: прогноз погоды пока не загрузился

@@ -141,6 +141,7 @@ _SKY = re.compile(
     r"|(?P<wind>вет(?:ер|ра|рен)\w*)|(?P<wet>дождь?|снег)|(?P<warm>температура|градусов)"
     r"|ли|уже|скоро|очень|сильн\w+|не|там|какая|какой|сколько|воздуха|чем (?:сегодня|вчера))"
     r"(?: |$))+")
+_THAN = re.compile(r"\b(?:по)?(?:теплее|теплеет|холоднее|холодает)\b")
 _BY_ROOM = re.compile(
     r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
     r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише)")
@@ -197,6 +198,8 @@ def _weather(words: str) -> str:
         return f"какой ветер {asks['day'] or 'сегодня' * bool(asks['ahead'])}".strip()
     if asks["sky"] and asks["soon"]:
         return "погода на неделю"
+    if _THAN.search(words) and "вчера" not in words and "сегодня" not in (asks["day"] or ""):
+        return f"будет ли {asks['day'] or 'завтра'} теплее"
     if when and (asks["sky"] or asks["part"] and asks["warm"]):
         return f"какая погода {when}"
     if asks["sky"] and (asks["ahead"] or asks["now"]):

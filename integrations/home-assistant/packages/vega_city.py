@@ -5,6 +5,7 @@
 It finds that place in Gismeteo's list, whatever case it is said in, and prints its forecast as
 Home Assistant keeps that of its own city, with Open-Meteo's probability of rain, the time there
 and what to call it. For a place that is not there it prints "", and nothing when it was not told.
+Some mountains that Gismeteo does not have are told from Open-Meteo alone.
 
     python3 vega_city.py
 
@@ -63,7 +64,6 @@ OTHERS = {
     "канаде": "оттава", "мексике": "мехико", "кубе": "гавана", "доминикане": "санто-доминго",
     "бразилии": "бразилиа", "аргентине": "буэнос-айрес", "мире": "", "море": "",
     "марсе": "", "венере": "", "аду": "", "кино": "", "апреле": "",
-    "таре": "",  # The mountain, not the town in Siberia.
     "санторини": "санторини фира", "тенерифе": "санта-крус-де-тенерифе",
     # What the recognizer makes of some names, where Gismeteo's search does not find them.
     "санторине": "санторини фира", "герцег нови": "херцег-нови", "герцегнове": "херцег-нови",
@@ -71,7 +71,23 @@ OTHERS = {
     "вране": "вранье", "пероте": "пирот", "перроте": "пирот", "лизковаце": "лесковац",
     "трибине": "требинье", "оранжеловаце": "аранджеловац", "оранжоваце": "аранджеловац",
     "ахриде": "охрид", "мастаре": "мостар", "темешуаре": "тимишоара", "арне": "варна",
-    "энзбруке": "инсбрук"}
+    "энзбруке": "инсбрук", "фружской горе": "фрушкой горе", "пружской горе": "фрушкой горе",
+    "дипчи баре": "дивчибаре"}
+# Mountains near home where people go: the place there, and how high it lies.
+HILLS = {"копаонике": (43.286, 20.808, 1770), "таре": (43.905, 19.47, 1050),
+         "дивчибаре": (44.104, 19.993, 980), "златаре": (43.42, 19.83, 1230),
+         "авале": (44.688, 20.516, 480), "фрушкой горе": (45.155, 19.85, 480),
+         "старой планине": (43.376, 22.612, 1500), "дурмиторе": (43.154, 19.123, 1450),
+         "яхорине": (43.736, 18.565, 1580), "голии": (43.339, 20.281, 1500),
+         "бьелашнице": (43.704, 18.259, 1300), "космае": (44.472, 20.571, 480),
+         "власине": (42.706, 22.337, 1210)}
+# The weather by its number in the tables of the WMO.
+SKY = {0: "ясно", 1: "малооблачно", 2: "облачно", 3: "пасмурно", 45: "туман", 48: "туман",
+       51: "морось", 53: "морось", 55: "морось", 56: "ледяная морось", 57: "ледяная морось",
+       61: "небольшой дождь", 63: "дождь", 65: "сильный дождь", 66: "ледяной дождь",
+       67: "ледяной дождь", 71: "небольшой снег", 73: "снег", 75: "сильный снег",
+       77: "снежная крупа", 80: "ливень", 81: "ливень", 82: "сильный ливень", 85: "снегопад",
+       86: "сильный снегопад", 95: "гроза", 96: "гроза с градом", 99: "гроза с градом"}
 # Gismeteo has numbered the cities first and then the villages, some of them called «Духовка».
 LAST_CITY, NEAR = 14800, ("Сербия", "Черногория")  # Near home small places count as much.
 # Of each place when somebody last asked for it, when it was loaded, and what was told. Home
@@ -109,12 +125,16 @@ def starts(said: list[str]) -> dict[str, None]:
                           stem(said[0])])
 
 
+def same(one: list[str], other: list[str]) -> float:
+    """How much two names sound the same, whatever their last endings are: 1 is all."""
+    return SequenceMatcher(None, *(re.sub(r"(.)\1", r"\1", "".join(map(stem, name)).translate(
+        SOUNDS)) for name in (one, other))).ratio()
+
+
 def alike(said: list[str], place: dict[str, str]) -> float:
     """How much the name of the place sounds like this, 0 if that is not enough."""
-    one, other = (re.sub(r"(.)\1", r"\1", "".join(map(stem, name)).translate(SOUNDS))
-                  for name in (said, words(place["n"])))
-    same = SequenceMatcher(None, one, other).ratio()
-    return same if same >= (0.8 if place["country_name"] in NEAR else 0.87) else 0
+    how = same(said, words(place["n"]))
+    return how if how >= (0.8 if place["country_name"] in NEAR else 0.87) else 0
 
 
 def load(host: HTTPSConnection, path: str, **query: object) -> bytes:
@@ -148,15 +168,60 @@ def shaped(element: ElementTree.Element) -> dict[str, object]:
         tag: some if len(some) > 1 else some[0] for tag, some in inner.items()}
 
 
+def above(name: str) -> dict[str, object]:
+    """The weather of a mountain, in the shape that Gismeteo's has."""
+    lat, lng, height = HILLS[name]
+    told = json.loads(load(
+        HTTPSConnection("api.open-meteo.com", timeout=4), "/v1/forecast?", latitude=lat,
+        longitude=lng, elevation=height, timezone="auto", forecast_days=8, wind_speed_unit="ms",
+        current="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
+                "surface_pressure,wind_speed_10m,wind_direction_10m",
+        hourly="temperature_2m,precipitation,precipitation_probability,weather_code,"
+               "wind_speed_10m,wind_gusts_10m"))
+    now, hourly = told["current"], told["hourly"]
+
+    def part(since: int, until: int) -> dict[str, str]:
+        warm, rain, codes, wind, gusts = ([some for some in hourly[name][since:until]
+                                           if some is not None] or [0] for name in (
+            "temperature_2m", "precipitation", "weather_code", "wind_speed_10m", "wind_gusts_10m"))
+        wet = sum(rain) >= 0.2
+        codes = [code for code in codes if (code > 48) == wet] or codes
+        return {"@t": str(round(sum(warm) / len(warm))), "@tmin": str(round(min(warm))),
+                "@tmax": str(round(max(warm))), "@pr": f"{sum(rain):.1f}" if wet else "0",
+                "@descr": SKY.get(max(codes) if wet else sorted(codes)[len(codes) // 2], "облачно"),
+                "@ws": str(round(max(wind))), "@gust_speed": str(round(max(gusts)))}
+
+    days = []
+    for first in range(0, len(hourly["time"]), 24):
+        date = hourly["time"][first][:10]
+        steps = [{"@valid": f"{date}T{6 * tod + 3:02}:00:00", "@tod": f"{tod + 1}",
+                  "values": part(first + 6 * tod, first + 6 * tod + 6)} for tod in range(4)]
+        days.append({"@date": date, "forecast": steps} | part(first, first + 24))
+    return {"called": f"на {name.capitalize()}", "village": False, "day": days,
+            "@tzone": told["utc_offset_seconds"] // 60, "hourly": hourly,
+            "fact": {"@valid": f"{now['time']}:00", "values": {
+                "@t": str(round(now["temperature_2m"])), "@tcflt": str(now["apparent_temperature"]),
+                "@descr": SKY.get(now["weather_code"], "облачно"),
+                "@hum": str(now["relative_humidity_2m"]),
+                "@p": str(round(now["surface_pressure"] * 0.75006)),
+                "@ws": str(round(now["wind_speed_10m"])),
+                "@wd": str(round(now["wind_direction_10m"] / 45) % 8 + 1)}}}
+
+
 def weather(at: str, place: str) -> dict[str, object] | None:
     place = " ".join(words(place))
     said, city = words(OTHERS.get(place, place)), None
+    hill = max(HILLS, key=lambda name: same(said, words(name)))
+    if (near := same(said, words(hill))) == 1:
+        return above(hill)
     site, seen = HTTPSConnection("services.gismeteo.ru", timeout=4), []
     for start in starts(said) if said else ():
         if city is None or village(city):  # «Сергиев Посад» begins like no other adjective does.
             listed = load(site, f"{GISMETEO}cities/?", startsWith=start, lang="ru", count=50)
             found = [dict(item.items()) for item in ElementTree.fromstring(listed).iter("item")]
             city, seen = chosen(said, start, found) or city, seen + found
+    if city is None and near > 0.87:  # «Златиборе» is as near as that to «Златаре».
+        return above(hill)
     misheard = max((each for each in seen if city is None and not village(each)),
                    key=lambda each: alike(said, each), default=None)
     if misheard and alike(said, misheard):

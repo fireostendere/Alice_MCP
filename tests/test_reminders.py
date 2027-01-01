@@ -3,7 +3,7 @@
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -175,6 +175,17 @@ def test_when_and_what(said: str, what: str, when: str | None, every: str) -> No
         date = [int(n) for n in day.split(".")] + [12, 2026][day.count("."):]
         then = datetime(date[2], date[1], date[0], *(int(n) for n in clock.split(":")))
     assert moments.understood(said, NOW) == (what, then, every)
+
+
+def test_every_minute_of_a_day_is_said_as_it_is_understood() -> None:
+    for minute in range(1440):
+        at = NOW.replace(hour=0, minute=0) + timedelta(minutes=minute)
+        ends = moments.behind("до", f"до {moments.of(at)}")
+        assert ends and {moments.clock(said.split()) for said in (moments.hours(at), ends[0])} == {
+            (at.hour, at.minute)}
+    at = NOW.replace(hour=20, minute=31)
+    assert (moments.hours(at), moments.of(at)) == (
+        "восемь тридцать одну вечера", "восьми тридцати одной вечера")
 
 
 def test_so_many_hours_are_that_many_when_the_clocks_change(monkeypatch: Any) -> None:
@@ -539,11 +550,11 @@ def test_what_she_has_just_reminded_of_is_put_off(station: Station) -> None:
     station.wall += 61
     until(lambda: station.told == ["Напоминаю: позвонить маме."] and not station.reminders.due)
     for said, answer in (
-        ("отложи на десять минут", "сегодня в три пятьдесят одна дня"),
+        ("отложи на десять минут", "сегодня в три пятьдесят одну дня"),
         ("напомни ещё раз через полчаса", "сегодня в четыре одиннадцать дня"),
         ("напомни об этом завтра в девять", "завтра в девять утра"),
-        ("напомни попозже", "сегодня в три пятьдесят одна дня"),
-        ("перенеси напоминание на час", "сегодня в четыре сорок одна дня"),
+        ("напомни попозже", "сегодня в три пятьдесят одну дня"),
+        ("перенеси напоминание на час", "сегодня в четыре сорок одну дня"),
     ):
         assert station.say(said) == f"Хорошо, напомню {answer}: позвонить маме."
         assert len(station.reminders.due) == 1

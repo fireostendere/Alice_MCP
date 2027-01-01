@@ -371,7 +371,7 @@ def test_she_tells_once_that_a_print_is_ready(home: Home) -> None:
     home.there.server.server_close()  # Its socket is switched off once it has cooled down.
     assert home.looks(minutes=5) == []
     assert home.says("печать закончилась") == (
-        "Принтер выключен. Печать закончилась в пять сорок одна вечера.")
+        "Принтер выключен. Печать закончилась в пять сорок одну вечера.")
     home.at += timedelta(hours=13)
     assert home.says("печать закончилась") == "Принтер выключен."
     assert "Подставка" not in " ".join(home.logged)

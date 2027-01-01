@@ -39,10 +39,10 @@ NUMBERS |= {"сто": 100} | {f"сто {word}": 100 + number for word, number in
                            if number >= 1 and word not in {"пару", "полтора", "полторы"}}
 # As after «с», «до» and «кроме»: «семи», «двух», «часа».
 OF = {re.sub("ь$", "и", word): word for word in NAMES.values() if word.endswith("ь")} | {
-    "часа": "час", "часу": "час", "двух": "два", "трех": "три", "четырех": "четыре",
-    "восьми": "восемь", "сорока": "сорок", "пятидесяти": "пятьдесят", "ноля": "ноль",
-    "полуночи": "двенадцать ночи", "полудня": "двенадцать дня"}
-_OF = {word: form for form, word in OF.items() if word != "ноль"}
+    "часа": "час", "часу": "час", "одной": "одну", "двух": "два", "трех": "три",
+    "четырех": "четыре", "восьми": "восемь", "сорока": "сорок", "пятидесяти": "пятьдесят",
+    "ноля": "ноль", "полуночи": "двенадцать ночи", "полудня": "двенадцать дня"}
+_OF = {word: form for form, word in OF.items() if word != "ноль"} | {"две": "двух"}
 _NO_GREETING = r"(?<!\bс )(?<!добрым )"  # «Поздравить с днём рождения» is at no time.
 PARTS = {"утром": "утра", "днем": "дня", "вечером": "вечера", "ночью": "ночи"}
 # When only a part of the day is said, or only the day.
@@ -67,8 +67,8 @@ def clock(words: list[str]) -> tuple[int, int] | None:
     early = 0
     if len(words) > 2 and words[0] == "без" and words[1] in BEFORE:
         early, words = BEFORE[words[1]], words[2:]
-    if words[:1] == ["час"]:
-        words = ["один", *words[1:]]
+    words = ["один" if word == "одну" or word == "час" and not at else word
+             for at, word in enumerate(words)]
     if not {"час", "часа", "часов"}.isdisjoint(words):  # Otherwise «пять минут» stays a duration.
         words = [word for word in words if not re.fullmatch("час(а|ов)?|минут[аы]?", word)]
     half = re.fullmatch(r"(?:половин[ауеы]|пол) ?(\w+)", " ".join(words))
@@ -100,7 +100,8 @@ def hours(at: datetime) -> str:
     """«семь тридцать утра»: in words, whatever the voice makes of digits."""
     return " ".join([
         HOURS[at.hour % 12],
-        *(["ноль"] if 0 < at.minute < 10 else []), *([_spell(at.minute)] if at.minute else []),
+        *(["ноль"] if 0 < at.minute < 10 else []),
+        *([re.sub("одна$", "одну", _spell(at.minute))] if at.minute else []),
         "ночи" if at.hour < 4 else "утра" if at.hour < 12 else "дня" if at.hour < 17 else "вечера"])
 
 

@@ -148,7 +148,8 @@
     (times(n) ~ (', ' if n == 1 else ': ') if did == 'раз' else '') ~ moments(all, days)) }}
 {%- endmacro -%}
 
-{#- The answer. `found` has what was asked about, and what the recorder told of it. -#}
+{#- The answer. `found` has what was asked about, and what the recorder told of it. That something which was on all the
+    time does not answer any more is nothing that has been done at home. -#}
 {%- macro past(found, ask) -%}
 {%- set how, since, until, name, did, thing, room, who = ask.split('|') -%}
 {%- set since, until = since_of(ask) | float, strptime(until, '%Y%m%d%H%M') | as_timestamp -%}
@@ -165,7 +166,7 @@
 {%- for one in found.things -%}
 {%- set on = told.on[loop.index0] -%}
 {%- set some = (on[-1:] if on and on[-1][1] is none else []) if did == 'now' else on if thing or did == 'ran' else on | rejectattr(1, 'none') | list if did == 'off' else on | rejectattr(0, 'none') | list if did == 'on'
-    else on | reject('eq', [none, none, false]) | list -%}
+    else on | selectattr(0, 'none') | rejectattr(1, 'none') | rejectattr(2) | list + on | rejectattr(0, 'none') | list -%}
 {%- if some -%}{%- set ns.rows = ns.rows + [[[some[-1][0] or 0, some[-1][1] or 0] | max, one, some]] -%}{%- endif -%}
 {%- endfor -%}
 {%- set rows = ns.rows | sort(attribute=0, reverse=true) -%}

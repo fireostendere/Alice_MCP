@@ -1402,7 +1402,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         words = " ".join(_spoken(said))
         if self.waking and self.alarms.ringing and KEEPS.fullmatch(words):
             return partial(self.stay, *self.waking)
-        if (other := self.elsewhere(said, words) or self.everywhere(words)) is not None:
+        if (other := self.moves(words) or self.elsewhere(said, words)
+                or self.everywhere(words)) is not None:
             return other
         if which := routines.meant(words):
             return partial(self.day, which, self.hush)
@@ -1509,6 +1510,29 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Whether «выключи всё» is about our own music, too."""
         return self.music is not None and self.music.means("stop")
 
+    def moves(self, words: str) -> partial[None] | None:
+        """«Перенеси музыку в спальню», «продолжи здесь»: what one station plays another goes on
+        with. None if nothing of ours plays: stock Alice may know what is meant."""
+        if (way := rooms.moved(words, self.home, self.room)) is None:
+            return None
+        if isinstance(way, str):
+            return partial(self.say, way, self.hush) if self.music and self.music.items else None
+        target = self.home[way.target].music if way.target in self.home else None
+        theirs = [each.music for each in (self, *self.home.values()) if each.music is not None
+                  and each.music is not target and way.source in {None, each.room}]
+        here = target is self.music
+        source = next((each for each in theirs if each.playing and (
+            here or way.sure or each is self.music)), None)
+        if source is None and here and target is not None and target.items and not way.sure:
+            return partial(self.obey, "resume", None)
+        if source is None and (here or way.sure):
+            source = next((each for each in theirs if each.items), None)
+        if source is None or target is None:
+            return None
+        goes = partial(source.lead, "", [target]) if way.stays else partial(
+            target.takes, source, here)
+        return partial(self.attune, lambda: goes() or signs.ON, self.hush)
+
     def elsewhere(self, said: str, words: str) -> partial[None] | None:
         """What is meant for another room: words, or what the station there does by itself."""
         if (what := rooms.message(said, self.home)) is not None:
@@ -1554,6 +1578,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         theirs = [each.music for each in others if each.music is not None]
         order = station_commands.understood(left)
         if self.music is not None and not WAITS.search(left):
+            if self.music.playing and rooms.same(left):
+                goes = partial(self.music.lead, "", theirs)
+                return partial(self.attune, lambda: goes() or signs.ON, self.hush)
             ways = [work for wish in (left, f"включи {left}")
                     if isinstance(work := self.music.wish(wish), partial)]
             for work in ways:

@@ -31,6 +31,26 @@ _EVERYWHERE = re.compile(
     r"|(?:по|во) всей квартире|во всех комнатах|на (?:всех|обеих|обоих) (?:колонк|станци)\w+)"
     r"(?: (?:сразу|одновременно))?\b")
 _LIVING = stem("гостиная"), stem("зал")  # Few homes have both.
+# What plays, as people speak of it when it is to go on in another room.
+_IT = (r"(?:(?:(?:эт|мо|вс)\w+ )?(?:музык|песн|трек|радио|станци|альбом|плейлист|(?:аудио)?книг"
+       r"|сказк|подкаст|звук|воспроизведени)\w*|это|ее|его|все)")
+_PLACE = re.compile(
+    r" ?\b(?:на колонк[уе] )?(?:(?P<here>сюда|здесь|тут|ко мне|у меня|обратно|назад"
+    r"|(?:в|на) эт(?:у|ой) (?:комнат|колонк|станци)\w+)|(?P<way>в|во|на|из|с|со) (?P<room>\w+))\b")
+_MOVES = re.compile(
+    r"(?:я (?:пош|уш|ид|перейд)\w+ )?(?:перенес(?:и|ти)|перекинь|переведи|переключи|перемести"
+    rf"|переставь|забери|(?:верни|отправь|передай)(?:те)?(?= {_IT}))(?:те)?(?P<it> {_IT})?"
+    r"(?: туда)?")
+_GOES_ON = re.compile(
+    r"(?:(?:а|и|ну|давай|теперь) )*"
+    rf"(?:продолж(?:и|ай|им|ить)(?:те)?(?: (?:играть|слушать|играй|читать))?(?: {_IT})?"
+    rf"|(?:играй|слушать|читай) дальше(?: {_IT})?|(?:хочу )?дослуша(?:ть|ю|ем)(?: {_IT})?"
+    rf"|пусть(?: (?:дальше|теперь|{_IT}))*(?: продолжает)? (?:игра(?:ет|ть)|звучит)(?: дальше)?)")
+_SAME = re.compile(
+    r"(?:включи|поставь|запусти|играй)(?:те)? (?:(?:то|ту|такую)(?: же)?(?: сам\w+)?"
+    r"(?: (?:музык|песн|станци)\w+)?|эт(?:о|у|от)(?: же)?(?: сам\w+)?"
+    r"(?: (?:музык|песн|трек|радио|станци|альбом|книг|сказк|подкаст)\w*)?)"
+    r"(?: что(?: (?:играет|звучит|сейчас))*)?")
 _NA = re.compile("кухн|балкон|веранд|двор|улиц|чердак|дач")
 
 
@@ -41,6 +61,15 @@ class Message(NamedTuple):
     words: str
     wish: bool = False  # «Чтобы шли ужинать».
     asks: bool = False
+
+
+class Move(NamedTuple):
+    """What plays in the `source`, or wherever it does if that is None, goes on in the `target`."""
+
+    source: str | None
+    target: str
+    sure: bool  # «Продолжи в спальне» may mean what was paused there.
+    stays: bool  # It plays in both then.
 
 
 def known(room: str, rooms: Iterable[str]) -> str | None:
@@ -60,8 +89,7 @@ def message(said: str, rooms: Iterable[str]) -> Message | str | None:
         return None
     room = named and known(named, rooms)
     if named and not room:
-        return (f"Там нет моей колонки. Я есть {_list(rooms)}."
-                if sends and (found["that"] or found["message"]) else None)
+        return _nowhere(rooms) if sends and (found["that"] or found["message"]) else None
     if found["asks"] and not (room and found["words"]):
         return None
     if not (sends or found["words"]):
@@ -84,6 +112,36 @@ def everywhere(words: str) -> str | None:
     return left.strip() or None if there == 1 else None
 
 
+def moved(words: str, rooms: Iterable[str], here: str) -> Move | str | None:
+    """«Перенеси музыку из зала в спальню», «продолжи здесь», «включи тут то же, что в зале»: from
+    where to where, or why that cannot be."""
+    places: dict[str, str | None] = {}
+    left, what = words, re.search(r" что\b", words)
+    for found in _PLACE.finditer(words):
+        room = here if found["here"] else known(found["room"], rooms)
+        if room is None and not _NA.match(found["room"]):
+            continue
+        end = "source" if found["way"] in {"из", "с", "со"} or (
+            what and found.start() > what.start()) else "target"
+        if end in places:
+            return None
+        places[end], left = room, left.replace(found[0], "", 1)
+    left, too = re.subn(r" ?\b(?:и|тоже|также)\b", "", left.strip())
+    moves, same = _MOVES.fullmatch(left), _SAME.fullmatch(left)
+    if None in places.values():
+        return _nowhere(rooms) if moves and moves["it"] else None
+    source, target = places.get("source"), places.get("target") or here
+    if not places or source == target or not (moves or same or _GOES_ON.fullmatch(left) or (
+            "target" in places and re.fullmatch(_IT, left))):
+        return None
+    return Move(source, target, bool(moves or same), bool(too or same))
+
+
+def same(words: str) -> bool:
+    """«Включи эту музыку», and «везде» was said, too."""
+    return bool(_SAME.fullmatch(words) or _GOES_ON.fullmatch(words))
+
+
 def passed(room: str, what: Message) -> str:
     """How that begins in the other room."""
     begin = f"{'С' if _NA.match(room) else 'Из'} {_of(room)}" if room else "Из другой комнаты"
@@ -103,6 +161,10 @@ def silent(room: str) -> str:
 
 def failed(rooms: Iterable[str]) -> str:
     return f"Не получилось передать {' и '.join(map(_into, rooms))}."
+
+
+def _nowhere(rooms: Iterable[str]) -> str:
+    return f"Там нет моей колонки. Я есть {_list(rooms)}."
 
 
 def _of(room: str) -> str:

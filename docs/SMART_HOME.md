@@ -901,6 +901,8 @@ libraries of ffmpeg.
 | «спроси в спальне, кто будет чай» | she asks there, listens without her name, and says here «Из спальни ответили: …» or «В спальне никто не ответил.» |
 | «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь» | the station there does it |
 | «сделай потише везде», «выключи музыку на всех колонках», «стоп везде» | all stations do it, and one answers. [Music](#radio-and-the-homes-own-music) is the same on all of them |
+| «перенеси музыку в спальню», «продолжи в спальне»; there «продолжи здесь», «забери музыку из зала» | what plays goes on in the other room from the same place, and here no more |
+| «включи в спальне то же самое», «включи здесь то, что играет в зале», «пусть музыка играет и в спальне», «включи эту музыку везде» | it goes on in both rooms, or in all, at the same moment |
 
 - The words that stock Alice knows for it are understood, too. Whom «передай жене» means nobody
   knows: it is said on all the other stations. Somebody [whom she has met](#whose-voice-it-is) has
@@ -909,6 +911,10 @@ libraries of ffmpeg.
   answer after silence. A station that is off is named: «Не получилось передать в спальню.»
 - In the hours of `--night` she asks first whether to pass it on, for whoever sleeps there would be
   frightened by a mistake.
+- Radio, songs, tales, books and podcasts of hers can go to another room, and the sleep timer goes
+  with them. With «перенеси» and «продолжи здесь» it need not play: what was paused goes on as well.
+  «Продолжи в спальне» means what was paused there, unless something plays here. What stock Alice
+  plays is left to her.
 - Messages are neither kept nor logged. A lamp «в спальне» or «везде» stays Home Assistant's, and
   what is said about a room without a station, too.
 - Tried aloud from one room to two others.

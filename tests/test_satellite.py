@@ -5915,6 +5915,44 @@ def test_all_stations_play_the_same_and_one_answers(
     assert there.played == [] and other.uttered[0] == ""
 
 
+def test_what_plays_goes_with_whoever_goes_to_another_room(
+    room: Room, device: sat.Satellite, bedroom: tuple[Any, Room], opened: list[Source],
+) -> None:
+    def does(said: str, times: int, plays: music.Music | None, silent: music.Music | None) -> None:
+        work = device.own(said)
+        assert work is not None, said
+        work()
+        pours(opened, times)
+        assert soon(lambda: plays is None or plays.began) and device.uttered[0] == ""
+        assert silent is None or not (silent.playing or silent.items)
+
+    other, _ = bedroom
+    device.signs = {sat.signs.ON: CHIME}
+    tunes(other)
+    here: Any = device.music
+    for said in ("перенеси музыку в спальню", "продолжи здесь", "включи здесь то же что в спальне",
+                 "перенеси музыку сюда", "пусть играет и в спальне"):
+        assert device.moves(said) is None  # Nothing of hers plays, so it may be stock Alice's.
+    here.play([music.Item("Радио DFM", ("x",))])
+    pours(opened, 1)
+    does("перенеси музыку в спальню", 2, other.music, here)
+    room.obeys(("kitchen", "stop", "http://hub/webhook"))  # Nobody has called there.
+    assert other.music.item.said == "Радио DFM"
+    does("продолжи здесь", 3, here, other.music)
+    here.pause()
+    other.music.play([music.Item("Радио Маяк", ("y",))])
+    pours(opened, 4)
+    assert device.moves("продолжи в спальне") is None  # What was paused there, if anything.
+    does("включи здесь то же самое что в спальне", 5, here, None)
+    assert here.item == other.music.item and other.music.playing  # In both of them now.
+    other.music.forget()
+    here.pause()
+    does("продолжи здесь", 6, here, other.music)
+    room.obeys(("kitchen", "stop", "http://hub/webhook"))  # For what was in both.
+    does("включи эту музыку везде", 7, here, None)
+    assert soon(lambda: other.music.began) and here.item == other.music.item
+
+
 def test_stop_everywhere_ends_whatever_sounds(
     room: Room, device: sat.Satellite, bedroom: tuple[Any, Room], opened: list[Source],
 ) -> None:

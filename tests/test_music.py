@@ -1228,6 +1228,45 @@ def test_a_song_goes_on_from_where_all_of_them_were(
         until(lambda: other.music.began is not None)
 
 
+def test_what_plays_in_one_room_goes_on_in_another(two: list[Station]) -> None:
+    one, other = two
+    assert other.says("включи радио маяк")
+    other.sounds(1)
+    one.says("включи альбом группа крови")
+    one.sounds(2)
+    one.music.obey("next")
+    one.sounds(3)
+    one.says("перемотай на минуту вперед")
+    one.sounds(4)
+    one.music.sleeps("выключи музыку через час", datetime.now())
+    ends, named = one.music.until, one.music.item.said
+    assert other.music.takes(one.music, False) == ""
+    until(lambda: other.ended == [False, True])  # Nobody has called that one.
+    assert float(other.sounds(5).arguments[1]) == pytest.approx(60, abs=0.5)
+    assert other.music.item.said == named and other.music.at == 1 and other.music.until == ends
+    assert not one.music.items and one.sources[3].killed and one.sources[0].killed
+    other.music.obey("pause")  # Nor need it play.
+    assert one.music.takes(other.music, True) == ""
+    assert float(one.sounds(6).arguments[1]) == pytest.approx(60, abs=0.5)
+    other.music.forget()
+    assert one.music.takes(other.music, True) == "Сейчас ничего не играет."
+    assert one.music.playing and not any(one.ended)
+
+
+def test_what_plays_in_one_room_goes_on_in_others_as_well(two: list[Station]) -> None:
+    one, other = two
+    one.says("включи альбом группа крови")
+    one.sounds(1)
+    one.says("перемотай на минуту вперед")
+    one.sounds(2)
+    one.music.sleeps("выключи музыку через час", datetime.now())
+    assert one.music.lead("", [other.music]) == ""
+    assert other.music.until and 3590 < other.music.until - time.monotonic() < 3601
+    assert float(one.sounds(3).arguments[1]) == pytest.approx(60, abs=0.5)
+    until(lambda: other.music.began is not None)
+    assert one.music.item.said == other.music.item.said and len(one.sources) == 3
+
+
 def test_a_tale_begins_everywhere_when_she_has_finished_where_it_was_asked_for(
     two: list[Station],
 ) -> None:

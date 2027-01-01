@@ -693,11 +693,28 @@ class Music:
             return ""
 
     def lead(self, order: str, others: Sequence[Music]) -> str:
-        """«Дальше везде»: what it is here is the same there."""
+        """«Дальше везде»: what it is here is the same there. Without an order it goes on."""
         with self.lock:
-            choice = self.obey(order), self.items, self.at
+            said, at, items = self.obey(order), self.at, [*self.items]
+            items[at] = replace(items[at], since=self._place())
+            left = 0 if order or self.until is None else round(self.until - time.monotonic())
             self._stop()  # Before it was opened for this station alone.
-        return self.begin(choice, 0, others)
+        return self.begin((said, items, at), max(left, 0), others)
+
+    def takes(self, other: Music, called: bool) -> str:
+        """What the `other` station plays, or has paused, goes on here and there no more. Whether
+        somebody has `called` here: else stock Alice has not paused."""
+        with other.lock:
+            items, at, since = other.items, other.at, other._place()
+            until, fades = other.until, other.fades
+            other.forget()
+        if not items:
+            return other.now()
+        threading.Thread(target=self.ends_hers, args=(not called,), daemon=True).start()
+        with self.lock:
+            self.play(items, at, None, since)
+            self.until, self.fades = until, fades
+        return ""
 
     def means(self, order: str) -> bool:
         """Whether such an order is meant for this and not for Alice."""

@@ -47,6 +47,8 @@ _NO_GREETING = r"(?<!\bс )(?<!добрым )"  # «Поздравить с дн
 PARTS = {"утром": "утра", "днем": "дня", "вечером": "вечера", "ночью": "ночи"}
 # When only a part of the day is said, or only the day.
 HOUR = {"утра": 9, "дня": 13, "вечера": 19, "ночи": 23, "": 9}
+TILL = {"утра": "девять утра", "обеда": "час дня", "вечера": "семь вечера",
+        "ночи": "одиннадцать вечера"}  # «До утра».
 LEAST_M, REST_M = 5, 180  # Minutes: nothing comes more often, and less often also at night.
 _ONCE = r"(?<!еще )(?<!еще один )(?:один )?раз в"
 _AS_ONE = {"1d": "day", "7d": "week", "1M": "month", "12M": "year"}
@@ -556,7 +558,8 @@ _DAY_OFF = re.compile(r"(?:(?:мне|нам) )?(?:в|во|на) (?:\w+ )?"
                       r"(?:выходн|недел|нов\w+ год|рождеств|пасх|праздник|месяц)")
 # «Тридцать первого в девять», «в понедельник одиннадцатого»: no month, but a day all the same.
 _NTH_ALONE = re.compile(
-    rf"^(?:(?:мне|нам|каждый месяц) )*(?:{_any(NTH)})(?= (?:во?|без|утром|днем|вечером|ночью)\b)"
+    rf"^(?:(?:мне|нам|каждый месяц) )*(?:{_any(NTH)})"
+    r"(?= (?:во?|без|утром|днем|вечером|ночью|\w+(?:ть|ти|чь)(?:ся)?)\b)"
     rf"|\b(?:во?|на) (?:{_any(DAYS)}) (?:{_any(NTH)})(?!\w| (?:числа|{_any(MONTHS)}))")
 _PAST = re.compile(rf"\b(?<!через )(?:({COUNT}) минут[уы]?|четверть) ({_any(HALF)})(?!\w)")
 _ABOUT = re.compile(rf"\b(?:({COUNT}|без \w+|половиной) )?(минуты?|часа|часов|секунды?) "
@@ -630,6 +633,8 @@ def behind(word: str, phrase: str) -> tuple[str, str] | None:
             told = " ".join(OF.get(each, each) for each in words[at + 1:end])
             if clock(told.split()) and words[end:end + 1] not in (["минут"], ["секунд"]):
                 return told, " ".join(words[:at] + words[end:])
+        if word == "до" and (told := TILL.get(" ".join(words[at + 1:]), "")):
+            return told, " ".join(words[:at])
     return None
 
 

@@ -10,8 +10,9 @@ from __future__ import annotations
 import random
 import re
 from datetime import datetime
+from fractions import Fraction
 
-from alice_mcp import moments, router, sums
+from alice_mcp import moments, remarks, router, routines, sums
 
 
 def _ways(words: str) -> str:
@@ -133,7 +134,9 @@ _WEARS = _known(*_TIMES, ("it", rf"(?:{'|'.join(_WORN)})\w*"), also=_TAKE)
 _DRESS = _known(
     *_TIMES, ("it", r"(?:тепл\w+ |легк\w+ )?(?:оде(?:ться|ваться|жда|жду)|шорт\w*|футболк\w*"
                     r"|плать\w*|плащ\w*)|(?:на|о)де(?:ть|вать|ну)\w*"),
-    also=_TAKE + "|" + _ways("тепло легко потеплее полегче что как в какую какая обойтись носить"))
+    also=_TAKE + "|" + _ways(
+        "тепло легко потеплее полегче что как в во какую какая обойтись носить реб+ дет+ малыш*"
+        " дочк+ дочь сына"))
 _TAKEN = re.compile(r"[ео]де|наде|нуж|надо|взять|брать|стоит|долж|треб|добит|пригод|могу|смогу")
 # «Для Нижнего Новгорода», «по Москве»: the hub knows a place as it is behind «в».
 _LIES = [(re.compile(ends), put) for ends, put in (
@@ -141,7 +144,19 @@ _LIES = [(re.compile(ends), put) for ends, put in (
     (r"(?<=[^аеиоуыэюя])[аыуяю]\b", "е"), (r"(?<=[гкх])(?<!хельсинк)и\b", "е"))]
 
 
+_TOWARDS = {"к утру": "утром", "к обеду": "днем", "к вечеру": "вечером", "к ночи": "ночью"}
+_OUTSIDE = re.compile(r"скажи (?:пожалуйста )?на улице (скользко|холодно|тепло|ветрено)")
+
+
+def towards(words: str) -> str:
+    """«К вечеру» is «вечером» if the weather is asked."""
+    return re.sub(rf"\b(?:{'|'.join(_TOWARDS)})\b", lambda part: _TOWARDS[part[0]], words)
+
+
 def _weather(words: str) -> str | None:
+    if outside := _OUTSIDE.fullmatch(words):
+        return f"{outside[1]} ли на улице"
+    words = towards(words)
     warm = re.search(r"\b(?:температур|сколько градусов)", words)
     if (warm or re.search(r"\b(?:погод|прогноз)", words)) and (is_ := _read(words, _WEATHER)):
         if warm and not is_.keys() & {"when", "part", "place", "week"}:
@@ -212,6 +227,10 @@ _FALLS = re.compile(
     rf" (?:{_DAYS}|{_ways('среда пятница суббота')})")
 
 
+_SUN = re.compile(r"(?P<sun>светает|рассвет\w*|темнеет|стемнеет|закат|восход)"
+                  r"(?: (?P<day>сегодня|завтра|послезавтра))? (?P<ask>когда|во сколько)")
+
+
 def _calendar(words: str) -> str | None:
     words = re.sub(r"\bпо московскому времени\b|\bпо москве\b", "в москве", words)
     left = re.fullmatch(r"сколько (дней|недель|часов) (?:еще )?(?:осталось|остается) в этом"
@@ -233,6 +252,8 @@ def _calendar(words: str) -> str | None:
         return f"какое число {day['when'].removeprefix('на ')}"
     if re.search("сегодня|сейчас", words) and _TODAY.fullmatch(words):
         return "какой сегодня день недели"
+    if sun := _SUN.fullmatch(words):
+        return _join(sun["ask"], sun["sun"], sun["day"])
     if falls := _FALLS.fullmatch(words):
         return f"какой день недели {falls['date'] or falls['other'] or falls['is']}"
     return None
@@ -267,8 +288,22 @@ _ONE = re.compile(
     rf"(?P<cash>{_CASH}) (?:во?|на|к) (?P<paid>{_CASH})")
 
 
+_WITH_CASH = re.compile(
+    rf"что (?:там )?со? (?P<cash>{_CASH}|биткоин\w*)"
+    r"(?: (?:там|сейчас|сегодня|опять|не падает|не растет|падает|растет))*")
+_SO_MUCH = re.compile(rf"(?:а |ну )?(?P<sum>.+ {_CASH}) (?:это |будет )*сколько"
+                      rf" (?:в|на) (?:наши\w* )?(?P<into>{_CASH})")
+
+
 def _money(words: str) -> str | None:
     words = _PLAIN_CASH.sub("", words)
+    if asked := _WITH_CASH.fullmatch(words):
+        cash = asked["cash"]
+        return f"курс {'биткоина' if cash.startswith('битк') else _of_cash(cash)}"
+    if much := _SO_MUCH.fullmatch(words):
+        into = {"рубли": "рублях", "динары": "динарах", "доллары": "долларах"}.get(
+            much["into"], much["into"])
+        return f"сколько будет {much['sum']} в {into}"
     if match := _FOR.fullmatch(words) or _ONE.fullmatch(words):
         return f"курс {match['cash']} к {match['paid']}"
     if not re.search(r"\b(?:курс|цена|стоимость|стоит|почем|обмен|соотнош)", words) and (
@@ -285,36 +320,47 @@ def _money(words: str) -> str | None:
     return None
 
 
+def _of_cash(cash: str) -> str:
+    """«С долларом» is about that of the dollar."""
+    return re.sub("ом$", "а", re.sub("ем$", "я", cash))
+
+
 # --- The news ---
 _TOPICS = {"технол": "технологий", "техни": "технологий", "полити": "политики",
            "эконом": "экономики", "финанс": "экономики", "спорт": "спорта", "футбол": "спорта",
            "наук": "науки", "научн": "науки", "войн": "войны", "военн": "войны",
            "сербск": "сербии", "сербии": "сербии", "белград": "белграда", "местн": "города",
            "городск": "города"}
+_BRIEF = r"(?:только )?(?:самое )?главное|коротко|кратко|вкратце|в двух словах|покороче"
 _NEWS = _known(
-    ("news", r"новост\w+|заголов\w+"), ("world", r"(?:во? (?:всем )?|всего )?мир[ае]"),
+    ("brief", _BRIEF), ("news", r"новост\w+|заголов\w+"),
+    ("world", r"(?:во? (?:всем )?|всего )?мир[ае]"),
     ("topic", rf"(?:(?:в|о|об|про|из|по|из раздела|в области) )?(?:{'|'.join(_TOPICS)})\w*"),
     also=_ways(
         "какие какая какой есть что там в о об про последн+ свеж+ текущ+ главн+ важн+ срочн+"
         " сегодняшн+ нов+ сегодня сейчас на_сегодня за_сегодня за_день дня самые все газет прессы"
         " нибудь интересного интересное происходит случилось произошло творится передают пишут"
-        " говорят почитать послушать хочу давай включи принеси обновления сводк+ раздела темы"))
+        " говорят почитать послушать хочу давай включи принеси обновления сводк+ раздела темы"
+        " за_последн+_дни за_последнее_время"))
 _IN_TOWN = re.compile(
     r"(?:что (?:сейчас |сегодня )?(?:происходит|случилось|произошло|творится|нового)|какие новости"
     r"|новости)(?: сейчас| сегодня)? (?:у нас )?в (?:(?:моем|нашем|этом) )?(?:городе|районе)")
 
 
-def _news(words: str) -> str | None:
+def _news(said: str) -> str | None:
+    words = said
     if _IN_TOWN.fullmatch(words):
         return "новости города"
-    if re.search(r"новост|заголов|что (?:сегодня )?(?:происходит|случилось|произошло|творится"
+    if re.search(r"новост|заголов|что (?:\w+ ){0,3}(?:происходит|случилось|произошло|творится"
                  r"|нового)", words):
+        words = re.sub(r" (?:но |только )?без политики$", "", re.sub("^только ", "", words))
         is_ = _read(words, _NEWS)
+        brief = "коротко" * ("brief" in is_)
         if "topic" in is_:
-            return "новости " + next(topic for stem, topic in _TOPICS.items()
-                                     if re.search(rf"\b{stem}", is_["topic"]))
-        if "news" in is_ or "world" in is_:
-            return "новости"
+            return _join("новости", next(topic for stem, topic in _TOPICS.items()
+                                         if re.search(rf"\b{stem}", is_["topic"])), brief)
+        if ("news" in is_ or "world" in is_) and "без политики" not in said:
+            return _join("новости", brief)
     return None
 
 
@@ -327,7 +373,8 @@ _SHOPS = [(re.compile(heard), said) for heard, said in (
      r"|(?:того )?что (?:надо |нужно )?купить)\b", r"\1 покупок"),
     (r"\b(спис\w+) (?:задач|поручений|дел)(?: на (?:сегодня|день))?\b", r"\1 дел"),
     (r"\bк (?:(?:мо|наш|сво)\w+ )?списку\b", "в список"),
-    (r"\b(?:мо(?:й|ем|его|и|их)|наш\w*|сво\w+) (?=спис)", ""))]
+    (r"\b(?:мо(?:й|ем|его|и|их)|наш\w*|сво\w+) (?=спис)", ""),
+    (r"\b(?<=сти )весь (?=список)", ""))]
 _KIND = r"(?P<kind>спис(?:ок|ка|ке)(?: (?:покупок|дел))?)"
 _SHOW = _ways(
     "что какие сколько чего все весь пункты продукты товары позиции вещи покупки дела там у_меня"
@@ -361,6 +408,9 @@ _NEW_LIST = re.compile(
 def _lists(words: str) -> str | None:
     for heard, said in _SHOPS:
         words = heard.sub(said, words)
+    if re.match(rf"(?:за|до|при)?купи |{_PUTS} (?=.*\bсписок покупок\b)", words) and (
+            asks := remarks.without(words)):  # «… хлеб, а то кончился».
+        return _lists(asks) or asks
     if _ALL_LISTS.fullmatch(words):
         return "какие у меня списки"
     if _NEW_LIST.fullmatch(words):
@@ -379,8 +429,9 @@ def _lists(words: str) -> str | None:
     if re.fullmatch(rf"(?:удали|убери|вычеркни|исключи|сотри) (?!(?:{_NOT_A_THING}|все|всё)\b)"
                     r".+ из списка", words):
         return re.sub(r"^исключи ", "убери ", words) + " покупок"
-    if re.fullmatch(r"(?:почисти|обнули|избавься от|опустоши) спис\w+ (?:покупок|дел)", words):
-        return re.sub(r".*спис\w+", "очисти список", words)
+    if clears := re.fullmatch(
+            r"(?:п?очисти|обнули|избавься от|опустоши) спис\w+ (?P<of>покупок|дел)", words):
+        return f"очисти список {clears['of']}"
     if (shown := _SHOWN.fullmatch(words)) and not re.match(
             r"(?:открой|проверь|дай) (?:все )?$", words):
         return ("какие у меня дела" if "дел" in (shown["named"], (shown["kind"] or "")[-3:])
@@ -399,7 +450,8 @@ _NUMBER = rf"""(?:(?:{_ways(
     " восьмидесяти девяносто девяноста сто ста")}|[0-9]+)(?: |\b))+"""
 _ROOMS = rf"(?:{'|'.join(router.ROOMS)})\w{{0,3}}"
 _ROOM = rf"(?:во?|на) (?:(?:мо|наш|эт)\w+ )?{_ROOMS}"
-_IN_HERE = r"здесь|тут|(?:в |во )?(?:(?:мо|наш|эт)\w+ )?(?:комнат[аеуы]|помещени[ие])"
+_IN_HERE = (r"здесь|тут|у (?:нас|меня)(?: в комнате)?"
+            r"|(?:в |во )?(?:(?:мо|наш|эт)\w+ )?(?:комнат[аеуы]|помещени[ие])")
 _LAMPS = r"(?:свет\w{0,2}|освещени\w+|светильник\w*)"  # One with a name of its own is what it is.
 _ALL = (r"весь|всего|всю|все|всех|кажд\w+|везде|всюду|повсюду|во всех комнатах"
         r"|во? (?:всем |всей |моем |моей |нашем |нашей )*(?:доме|квартире)")
@@ -442,7 +494,26 @@ _PAINT = _known(
         _WANT, _ways("на в дай дайте включ+ установи поставь текущ+ этот тоном тон оттенок"))))
 
 
+# «Горит где-нибудь ещё свет».
+_GLOWS = re.compile(
+    r"(?=.*\bсвет\b)(?=.*\bгде\b)(?=.*\b(?:горит|включен)\b)"
+    r"(?:(?:а|ну|где|то|нибудь|еще|ли|у нас|дома|сейчас|какой|свет|горит|включен|остался)(?: |$))+")
+_SURE = re.compile(r"(?P<what>.*\b(?:выключ|погас|потуш)\w* .+) (?P<ask>проверь|посмотри|глянь)")
+# «Пусть горит до одиннадцати», «пусть в коридоре свет горит ещё полчаса».
+_LET = re.compile(
+    rf"пусть(?P<here> {_ROOM})?(?: (?P<what>\w+))??(?P<room> {_ROOM})? (?:еще )?(?:горит|светит)"
+    r"(?: еще)? (?P<till>(?:до|на) .+|(?:\w+ ){0,3}?(?:полчаса|час\w*|минут\w*))")
+
+
 def _light(words: str) -> str | None:
+    if _GLOWS.fullmatch(words):
+        return "где горит свет"
+    if sure := _SURE.fullmatch(words):
+        return f"{sure['ask']} {sure['what']}"
+    if let := _LET.fullmatch(words):
+        till = let["till"] if let["till"].startswith(("до ", "на ")) else f"на {let['till']}"
+        return _join("включи", let["what"] or "свет", (let["here"] or let["room"] or "").strip(),
+                     till)
     if _no_order(words):
         return None
     dark = re.match(rf"{_DARK}(?:темно|ярко|светло|темновато) ", words)
@@ -526,6 +597,7 @@ _HARD_TO_HEAR = re.compile(
     r"(?:не (?:слышу|слышно|расслыш\w+|(?:могу|мог|могла) расслышать)|плохо (?:слышу|слышно))"
     r"(?: (?:тебя|музыку|ничего|почти|что ты говоришь))*"
     r"|(?:(?:слишком|очень|как то|тут|здесь|ты|говоришь|играет|звук|музыка) )+тих(?:о|ий|ая)")
+_LOUDER = re.compile(r"(?:(?:сделай|давай|можно) )?(?:по)?громче (?P<told>.+)")
 _TOO_LOUD = re.compile(
     r"(?:(?:слишком|очень|как то|тут|здесь|ты|говоришь|играет|твой|звук|музыка|это) )+"
     r"громк(?:о|ий|ая)(?: (?:говоришь|играешь|играет|разговариваешь|музыка|звук))?")
@@ -552,7 +624,8 @@ _LEAST = re.compile(
 def _loudness(words: str) -> str | None:
     if _no_order(words):
         return None
-    if _HARD_TO_HEAR.fullmatch(words):
+    louder = _LOUDER.fullmatch(words)
+    if _HARD_TO_HEAR.fullmatch(louder["told"] if louder else words):
         return "громче"
     if _TOO_LOUD.fullmatch(words):
         return "тише"
@@ -637,6 +710,10 @@ _STILL = re.compile(
     r"|(?:забудь|деактивируй|очисти|сотри|отмени|удали|убери|сбрось|выключи|отключи|сними)"
     r"(?P<all> все)?(?: мо[йи])? будильник(?P<many>и?)(?P<two>.*)"
     r"|не буди(?:те)? (?:меня|нас)(?P<three>.*)")
+# «Дай поспать ещё пятнадцать минут».
+_SLEEPS = re.compile(
+    r"(?:(?:дай|дайте|давай|можно|хочу|я|мне|нам|еще|немного|немножко|пожалуйста|поспать|полежать"
+    r"|поваляться|подремать|сна)(?: |$))+")
 _DIARY = rf"""(?:{_ways('календар+ расписани+ ежедневник* планировщик* распорядок* график* повестк+'
                         ' дневник*')})"""
 _MONTHLY = rf"(?:в|на) (?:{'|'.join(moments._IN)}|эт(?:ом|от) месяце?)"
@@ -647,9 +724,11 @@ _AGENDA = _known(
         "какие какой какое какая что сколько когда есть скажи покажи прочитай расскажи перечисли"
         " назови проверь открой мои мое предстоящ+ ближайш+ ли")),
     also=_ways(
-        "у в на о об обо все всех из день дня сегодняшн+ завтрашн+ следующ+ текущ+ нибудь будет"
+        "у в на о об обо по все всех из день дня сегодняшн+ завтрашн+ следующ+ текущ+ нибудь будет"
         " будут должен должна моем моего моих нашем как выглядит остаток оставш+ часть"
         " ближайшее_время в_ближайшее_время запланированн+ сделать делать сейчас я"))
+_MINE = re.compile(rf"(?:а )?что (?:у меня|я (?:буду )?дела(?:ю|ть)) (?P<when>{_WHEN})"
+                   rf"(?: (?P<part>{_PART}))?")
 _WHOSE = r"(?:мо\w+ |наш\w+ |эт\w+ |семейн\w+ |рабоч\w+ )?"
 _ENTER = re.compile(
     r"(?:добавь|внеси|запиши|занеси|поставь|создай|запланируй|назначь|отметь|сделай|установи"
@@ -681,7 +760,31 @@ def _alarm(when: str) -> str | None:
     return f"поставь будильник {when}".strip() if not when or at and not what else None
 
 
+_ABOUT = re.compile(r" (?:(?:как нибудь )?пораньше )?(?:ну )?(?:скажем|где то|примерно|так) (?=в )")
+_ROUSE = re.compile(r"(?P<when>.+ )?буди (?:меня|нас)(?P<behind> .+)?")
+_PUT = re.compile(r"(?:а |ну )?будильник (?:(?:мне|нам|пожалуйста) )*(?:поставь|заведи|установи)"
+                  r"(?: мне| нам| пожалуйста)*(?P<when> .+)")
+_COUNTS = re.compile(r"(?:(?:включи|запусти|начни|сделай|поставь) )?обратн\w+ отсчет (?:на )?"
+                     r"(?P<long>.+)")
+
+
 def _alarms(words: str) -> str | None:
+    words = _ABOUT.sub(" ", words)
+    if put := _PUT.fullmatch(words):
+        return _alarm(remarks.without(f"поставь будильник{put['when']}").removeprefix(
+            "поставь будильник ") or put["when"].strip())
+    if counts := _COUNTS.fullmatch(words):
+        long = moments.duration(counts["long"])
+        return f"поставь таймер на {counts['long']}" if long and not long[1] else None
+    if (rouse := _ROUSE.fullmatch(words)) and not words.startswith("не "):
+        when = _join((rouse["when"] or "").strip(), (rouse["behind"] or "").strip())
+        what, at, _ = moments.understood(when, datetime.now(), alarm=True)
+        return f"разбуди меня {when}" if at and not what else None
+    if words.startswith("разбуди "):
+        return remarks.without(words) or words
+    if re.search(r"\b(?:по(?:спать|лежать|валяться|дремать)|сна)\b", words) and (
+            long := moments.duration(words)) and _SLEEPS.fullmatch(long[1]):
+        return f"разбуди меня через {moments.length(long[0])}"
     if longer := _ALARM.fullmatch(words):
         return _alarm(" ".join("".join(filter(None, longer.groups())).split()))
     if ahead := _AHEAD.fullmatch(words):
@@ -714,10 +817,16 @@ def _alarms(words: str) -> str | None:
     return None
 
 
+def _on(when: str) -> str:
+    return re.sub("^(?=(?:после)?завтра|сегодня)", "на ", when)
+
+
 def _agenda(words: str) -> str | None:
     """There is no calendar here, but reminders are kept for a day, too."""
+    if mine := _MINE.fullmatch(words):
+        return _join("какие у меня напоминания", _on(mine["when"]), mine["part"])
     if (is_ := _read(words, _AGENDA)) and {"ask", "day"} <= is_.keys():
-        return _join("какие у меня напоминания", is_.get("when"), is_.get("part"))
+        return _join("какие у меня напоминания", _on(is_.get("when", "")), is_.get("part"))
     if enter := _ENTER.fullmatch(words):
         what = enter["what"].strip()
         noted = bool(enter["in"] or enter["also"])
@@ -779,9 +888,40 @@ _HELP = re.compile(
     r"|пользоваться тобой)|что (?:с тобой можно|можно с тобой) делать")
 
 
+_GO_ON = re.compile(r"вс[её] (?P<then>продолжай|продолжи|хватит|стоп|спасибо|замолчи)")
+_NEW_YEAR = re.compile(rf"((?:{_ALL}) )?(?:включи|поставь|давай|сыграй)( (?:{_ALL}))?"
+                       rf"(?: (?:что|чего) нибудь)? новогодн(?:ее|юю)(?: нибудь)?( (?:{_ALL}))?")
+_AGAIN = re.compile(r"повтори (?:пожалуйста )?(?:(?P<louder>(?:по)?громче)|(?:по)?медленне[ей])"
+                    r"(?: пожалуйста)?")
+_JOIN = re.compile(r"подключись (?:(?:по|через) (?:блюту[зс]\w?|bluetooth) ?)?"
+                   r"(?:(?:к )?(?:мо\w+ )?(?:телефон|айфон|смартфон|планшет|ноутбук)\w?)?")
+# «Убавь на два градуса».
+_DEGREES = re.compile(
+    rf"(?:(?P<down>убавь|понизь|снизь|уменьши|сбавь|опусти)|прибавь|добавь|подними|повысь|увеличь)"
+    rf"(?P<here> {_ROOM})?(?: (?:температуру|тепло|тепла))?(?P<room> {_ROOM})?"
+    rf" (?:на )?(?P<number>{_COUNT}|пару|[0-9]+) градус\w*(?: тепла)?(?P<there> {_ROOM})?")
+
+
 def _others(words: str) -> str | None:
     if _HELP.fullmatch(words):
         return "что ты умеешь"
+    if routines.ALL.fullmatch(words):
+        return routines.OFF["leaving"]
+    if words == "все ли выключено перед сном":
+        return routines.LEFT["night"]
+    if goes := _GO_ON.fullmatch(words):
+        return goes["then"]
+    if year := _NEW_YEAR.fullmatch(words):
+        return "включи новогоднюю музыку" + " везде" * any(year.groups())
+    if again := _AGAIN.fullmatch(words):
+        return "громче и повтори" if again["louder"] else "повтори"
+    if words != "подключись" and _JOIN.fullmatch(words):
+        return "включи блютуз"
+    if degrees := _DEGREES.fullmatch(words):
+        number = "два" if degrees["number"] == "пару" else degrees["number"]
+        return _join("сделай", "холоднее" if degrees["down"] else "теплее", "на",
+                     _in_degrees(number),
+                     (degrees["here"] or degrees["room"] or degrees["there"] or "").strip())
     if _CLEANS.fullmatch(words):
         return "включи пылесос"
     if tune := _TUNE.fullmatch(words):
@@ -798,13 +938,20 @@ def _others(words: str) -> str | None:
     return None
 
 
+def _in_degrees(number: str) -> str:
+    """«Два градуса»."""
+    _, _, name = sums.amount(Fraction(sums._Reader(number).whole() or 0),
+                             "градус|градуса|градусов").rpartition(" ")
+    return f"{number} {name}"
+
+
 _DOMAINS = (_weather, _calendar, _money, _news, _lists, _light, _loudness, _alarms, _agenda,
             _others)
 
 
 # A request does not end with these: somebody goes on after a pause.
 _OPEN = re.compile(r"(?:^| )(?:на|во?|со?|и|или|ко?|по|от|до|для|за|про|об?|из|у|а|не|через|что"
-                   r"|чтобы|как|как(?:ая|ой|ое|ие)|сколько)$")
+                   r"|чтобы|как|как(?:ая|ой|ое|ие)|(?<!\bво )сколько)$")
 
 
 def known(words: str) -> str:

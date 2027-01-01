@@ -1,0 +1,106 @@
+"""What somebody tells around a request: «поставь пять минут, я в душ», «у нас гости в семь,
+напомни в шесть поставить утку». Nobody at home knows the whole of that, but what it asks for.
+
+A remark tells nothing that the home would do otherwise for: no room, day or number that the rest
+does not hold, no condition, no second order, and no mood if music is asked for. Whatever may be
+one of these leaves the phrase whole, for somebody who understands more.
+"""
+
+from __future__ import annotations
+
+import re
+
+from alice_mcp import moments, router, signs
+
+_ORDER = "|".join(sorted({each for each in signs.ORDERS if not re.search("ть$|домой|у$", each)}
+                         | set("""включай выключай выключайте напомни разбуди засеки запиши добавь
+    допиши внеси вычеркни удали убери сотри отмени покажи расскажи скажи прочитай прочти почитай
+    найди дай загадай узнай посмотри проверь поищи купи закажи вызови позвони спой сыграй придумай
+    переведи посчитай назови объясни перестань замолчи помолчи вырубай давай брось кинь подбрось
+    выбери передай спроси повтори посуши подсуши увлажни согрей остуди""".split())))
+_ASKS = (r"(?P<which>как\w*|что(?! то\b)|чего|кто|где|куда|когда|сколько|во сколько|зачем|почему"
+         r"|чей|котор\w+)|(?:есть|будет|нужен|нужна|идет) ли|(?:дождь|снег)(?= .*\bбудет\b)"
+         r"|на улице")
+_WHO = (r"(?:я|мы|он|она|оно|они|мне|нам|ему|ей|им|меня|нас|у (?:меня|нас|него|нее|них)"
+        r"|ко? (?:мне|нам))\b")
+_WHOM = r"(?:мне|нам|ему|ей|им|меня|нас)\b"
+_VERB = r"\w{2,}(?:[юу]|[еи]м|[еиюуая]т|[еиюуая]тся)\b"
+POLITE = (r"если (?:можно|можешь|умеешь|знаешь|получится|не против|(?:тебе )?не (?:трудно|сложно)"
+          r"|(?:\w+ ){0,3}(?:умн\w+|лов[ия]т|работа[ею]т|подключен\w?|прода[ею]т\w*|есть))\b")
+_FEELS = r"(?:темно|холодно|жарко|душно|сыро|грязно|скучно|шумно|зябко|прохладно|сухо|влажно)"
+_PLAYS = re.compile(r"\b(?:музы|пес(?:н|ен)|радио|трек|мелоди|сказк|подкаст|книг|звук|колыбел"
+                    r"|плейлист|фильм|мульт|кино|стих)")
+# What is told for a reason, whatever is asked for,
+_REASON = (rf"а то (?!же\b|есть\b)|(?:потому что|поскольку|так как|ведь|раз (?={_WHO}|уж))\b"
+           rf"|пока (?={_WHO}|{_VERB})(?!.*\bне\b)|{POLITE}|(?!т\w+ |эт\w+ |так\w* )\w+ же$")
+# and what may also tell which music is meant, or what for.
+_TELLS = (rf"чтобы? (?={_WHO}|не |было )|(?!(?:мне|нам|у \w+) (?:во?|на|с|из|для|про) ){_WHO}"
+          rf"|(?:там|тут|здесь) (?=(?:\w+ )?{_FEELS})")
+_BEHIND = re.compile(rf" (?=(?:{_REASON}|{_TELLS}))")
+_BEFORE = re.compile(
+    rf"(?P<told>(?:(?:что|как) то |кажется |сейчас |очень |там |тут |здесь |уже )*"
+    rf"(?:{_WHO}|{_FEELS}|\w+ (?:хочу|хочется)\b|{_REASON}|чтобы? (?={_WHO}|не )).*?) "
+    rf"(?P<rest>(?:{_ORDER}) .+)")
+_LEADS = re.compile(r"(?:(?:ой|ну|слушай|так|все|блин|ох|ах|эх|вот|короче|кстати|смотри|а) )+")
+_MOOD = re.compile(r"\b(?:сон|сна|спать|спи|спл|усн|усып|засып|засн|груст|весел|споко|тих|громк"
+                   r"|быстр|медлен|танц|романт|нрав|люб|настроен|вечерин|праздн|слуша|слыша)")
+# On a day, at a time or so often, there, on a condition; or what somebody else has said.
+_DAY = (rf"завтра|послезавтра|вчера|утр\w*|днем|вечер\w*|ноч\w*|пол(?:день|ночь)|недел\w*"
+        rf"|месяц\w*|год\w*|выходн\w*|{'|'.join((*moments.DAYS, *moments.MONTHS))}")
+_TIME = rf"{moments.COUNT}|час(?!ы)\w*|минут\w*|секунд\w*|полчаса"
+_DETAIL = re.compile(
+    rf"\b(?:{_DAY}|{_TIME}|(?:{'|'.join(router.ROOMS)})\w{{0,2}}(?:е|ой|ей)|комнат\w*|везде|дома"
+    r"|кроме|только|лишь|если|когда|без|до|нельзя|"
+    r"(?:с|по|рас)?(?:каз|проси|говор|спроси|вел)\w+|кричит|думал\w*|называется|зовут|имени)\b")
+_AT = re.compile(rf"(?:{_TIME})$")
+_OPEN = re.compile(r"\b(?:не|ни|и|а|но|или|что|чтобы?|бы|как|где|когда|если|пока|во?|на|со?|для|ко?"
+                   r"|об?|про|по|за|от|до|из|у|под|над|мо[йяеи]|наш\w?|сам\w+|очень|ли|хоть|чем"
+                   rf"|котор\w+|{_WHO})$")
+_THAT = re.compile(r"\b(?:его|ее|их|эт\w+|туда|оттуда|такой|такую|такое)\b")
+_EMPTY = re.compile(rf"(?:{_WHO}|сейчас|теперь|сегодня|вообще|уже|еще|там|тут|здесь|же|и|опять"
+                    r"|снова|просто|пожалуйста|очень|а|то|потому|что|так|как|ведь|раз|пока|чтобы?)"
+                    r"(?: |$)")
+
+
+def without(words: str) -> str:
+    """This request in plain words without what is told beside it, "" if there is none of that."""
+    said = _LEADS.sub("", words, count=1) if _LEADS.match(words) else words
+    asks = _front(said)
+    for at in _BEHIND.finditer(asks):
+        rest, told = asks[:at.start()], asks[at.end():]
+        if stands(rest, told) and _spare(told, rest):
+            asks = rest
+            break
+    return asks if asks != said and stands(asks, "") else ""
+
+
+def _front(said: str) -> str:
+    """Without what is told before it."""
+    found = _BEFORE.fullmatch(said)
+    if not found or _OPEN.search(found["told"]):
+        return said
+    told, rest = found["told"], found["rest"]
+    return rest if _spare(told, rest, before=True) else said
+
+
+def stands(rest: str, told: str) -> bool:
+    """Whether that is a request by itself. «Какой день» of «какой день мне выбрать» is none."""
+    asks, more = re.match(rf"(?:{_ASKS})\b", rest), len(re.findall(r"\w{3,}", rest))
+    whom = re.match(_WHOM, told) and re.search(rf"(?:\b(?:{_ORDER})|ть|ти)$", rest)
+    return bool(asks or re.match(rf"(?:{_ORDER})\b", rest)) and not (
+        whom or _OPEN.search(rest) or _THAT.search(rest)) and more > (
+            1 + bool(asks and asks["which"] and re.match(_WHO, told)))
+
+
+def _spare(told: str, rest: str, *, before: bool = False) -> bool:
+    """Whether the home would do the same without hearing of it."""
+    if re.fullmatch(POLITE, told):
+        return True
+    if _PLAYS.search(rest) and (_MOOD.search(told) or not before and not re.match(_REASON, told)):
+        return False
+    more = {each[0] for each in _DETAIL.finditer(told)} - {*rest.split(), "везде" * (
+        told.startswith("а то "))}  # «А то крошки везде».
+    if before and any(_AT.match(each) for each in more) and re.search(rf"\b(?:{_TIME})\b", rest):
+        more = {each for each in more if not _AT.match(each)}  # Each has a time of its own.
+    return not more and not re.search(rf"\b(?:{_ORDER})\b", told) and bool(
+        _EMPTY.sub("", told + " ").strip())

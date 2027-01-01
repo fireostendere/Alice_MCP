@@ -22,10 +22,11 @@ DO = {"включи": ("включу", "выключи"), "выключи": ("в
       "опусти": ("опущу", "подними"), "зажги": ("зажгу", "погаси"),
       "погаси": ("погашу", "зажги")}
 # Only the home does: music and the like never wait, and timers have ways of their own.
+_SOUNDS = (r"музык|мелоди|радио|пес[не]|сказк|подкаст|аудио|книг|трек|плейлист|альбом|шум"
+           r"|колыбельн|пение|(?:что|чего) ?нибудь")
 OTHER = re.compile(
-    r"\b(?:таймер|будильник|напомин|музык|мелоди|радио|пес[не]|сказк|звук|громкост|подкаст|аудио"
-    r"|книг|трек|плейлист|альбом|видео|фильм|кино|сериал|мульт|канал|новост|блюту|bluetooth"
-    r"|колонк|станци|шум|погод|колыбельн|пение|(?:что|чего) ?нибудь)")
+    rf"\b(?:{_SOUNDS}|таймер|будильник|напомин|звук|громкост|видео|фильм|кино|сериал|мульт|канал"
+    r"|новост|блюту|bluetooth|колонк|станци|погод)")
 # But these, said like that, are one more thing to switch: «выключи музыку и свет».
 PLAYS = re.compile(r"\w+ (?:всю |эту )?(?:музыку|радио|песню|сказку|подкаст)")
 _DO = "|".join(DO)
@@ -39,12 +40,15 @@ START = re.compile(
     r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
     r"|увеличь|уменьши|позвони|начни|сыграй|переведи|как(?:ая|ой|ое|ие|ого)|сколько|кто|что|где"
     r"|когда|(?:в|вы)ключай|(?:от|за)крывай|запускай|потуши|вруби|приглуши|оставь|закажи|вызови"
-    r"|(?:по)?(?:громче|тише)|запомни|забудь)\b", re.IGNORECASE)
+    r"|(?:по)?(?:громче|тише)|запомни|забудь|повтори)\b", re.IGNORECASE)
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
 _HOW = (rf" на (?:(?:{moments.COUNT}) (?:градус|процент)\w*|\w+ режим\w*|(?:охлажд|обогрев|нагрев"
         r"|тепл|холод|осушен|сушк|вентил|проветр|макс|мин|полную)\w*)")
+# So much, or a time that begins later. A heater may well be meant to heat up to «двадцати двух».
+_TO = re.compile(r"\b(?:процент|градус|(?:через|со?|после)\b)|(?:обогрев|конди|конвек|радиат|бойл"
+                 r"|печ|духов)(?!.* (?:час|утра|дня|вечера|ночи|полу))")
 # «Включи Короля и Шута» is one name: of two things without a verb each the home has one at least.
 THING = re.compile(rf"{router._THING.pattern}|{router.NAMED.pattern}"
                    r"|\b(?:гирлянд|кофе|проектор|бра\b)")
@@ -98,6 +102,12 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
         thing = re.sub(_HOW, "", first.partition(" ")[2])
         if thing and _moment(first, now)[1] is None:
             return [first, f"{DO[verb][1]} {thing} через {moments.length(seconds)}"]
+    if (verb in DO and not _TO.search(said)
+            and (not OTHER.search(said) or re.search(rf"\b(?:{_SOUNDS})", said))
+            and (till := moments.behind("до", said))):  # «Включи свет до одиннадцати».
+        clock, first = till
+        if thing := re.sub(_HOW, "", first.partition(" ")[2]):
+            return [first, f"{DO[verb][1]} {thing} в {clock}"]
     return []
 
 
@@ -136,7 +146,8 @@ class Later(reminders.Reminders):
     @staticmethod
     def asked(phrase: str, now: datetime) -> tuple[str, datetime | None, str]:
         what, at, every = _moment(phrase, now)
-        if at is None or OTHER.search(phrase) or what.partition(" ")[0] not in DO:
+        if (at is None or OTHER.search(phrase) or what.partition(" ")[0] not in DO
+                or re.search(r"\b(?:когда|если|пока|до$)\b", what)):  # Nobody here waits for that.
             return "", None, ""
         return (what, at, every) if " " in what else ("", None, "")
 

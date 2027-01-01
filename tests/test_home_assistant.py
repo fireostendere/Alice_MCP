@@ -153,15 +153,21 @@ def test_a_headline_is_told_once_and_without_its_newspaper(services: Any) -> Non
         "Выборы прошли спокойно", "Мост через Дунай открыли после ремонта"]
 
 
-def answer(intent: str, known: dict[str, Any], **slots: str) -> str:
-    """What packages/vega_services.yaml has for this, if the home's facts are these."""
-    package = (HOME / "packages/vega_services.yaml").read_text(encoding="utf-8")
+def answer(intent: str, known: dict[str, Any], package: str = "services", **slots: Any) -> str:
+    """What this package has for it, if the home's facts are these."""
+    package = (HOME / f"packages/vega_{package}.yaml").read_text(encoding="utf-8")
     text = re.search(rf"^  {intent}:\n(?:    .*\n)*?      text: >-\n((?:        .*\n)+)", package,
                      re.MULTILINE)
     assert text
     env = jinja()
     env.globals["state_attr"] = lambda name, attribute: KNOWN | known
     return " ".join(env.from_string(text[1]).render(slots).split())
+
+
+def test_the_news_are_five_or_as_many_as_somebody_wants() -> None:
+    topics = {"world": [["2026-12-27T10:00:00", f"Новость {each}"] for each in range(8)]}
+    told = [answer("VegaNews", topics, "news", topic="world", **most) for most in ({}, {"most": 3})]
+    assert [text.count("Новость") for text in told] == [5, 3]
 
 
 @pytest.mark.parametrize(("code", "roubles", "told"), [

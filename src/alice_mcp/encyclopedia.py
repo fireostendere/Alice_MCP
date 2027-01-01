@@ -417,7 +417,7 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
         value, names = (value, "") if value.isdecimal() else (
             str(value.count(", ") + 1), f": {value}")
         value = sums.amount(Fraction(value), "ребёнок|ребёнка|детей") + names
-    named = f"{at} {_echo(name, called)}".strip()
+    named = f"{at if at != 'у' else ''} {_echo(name, called)}".strip()  # «Столица Австралии».
     if noun and not alone:
         value = f"{noun} {named} — {value}"
     elif fact in {AGE, "население"} and not alone:

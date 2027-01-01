@@ -14,6 +14,7 @@ import random
 import re
 import threading
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 from typing import NamedTuple
 
@@ -77,7 +78,8 @@ def asked(said: str) -> Wish | None:
     """What these words want of the ring or the display, None if they are about something else. All
     of them must have a meaning: small letters, and «е» for «ё»."""
     lasts = LASTS.search(said)
-    seconds, said = (moments.duration(said) if lasts else None) or (0, said)
+    seconds, said = (moments.duration(said) if lasts else moments.until(
+        said, datetime.now())) or (0, said)
     said, here = _HERE.subn(" ", " ".join(each for each in said.split() if each not in _FILLERS))
     dye, step = _DYE.search(said), _BRIGHTER.search(said)
     colour = COLOURS[router.COLOURS[dye[1]]] if dye else None

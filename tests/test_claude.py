@@ -205,9 +205,10 @@ def test_who_knows_more_answers_and_is_not_asked_later(
 def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
 ) -> None:
-    def meant(*commands: Any, lost: str = "", said: str = "что-то темно, а в 7 гремит") -> Any:
+    def meant(*commands: Any, lost: str = "", said: str = "что-то темно, а в 7 гремит",
+              why: str = "") -> Any:
         vega.begun.clear()  # Nobody has asked that a moment ago.
-        anthropic.does = [("do", {"commands": [*commands], "lost": lost})]
+        anthropic.does = [("do", {"commands": [*commands], "why": why, "lost": lost})]
         return vega.meant("hall", said, threading.Event())
 
     assert meant("Включи свет в зале.", "тише") == ["включи свет в зале", "тише"]
@@ -242,6 +243,17 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     assert meant("включи свет", lost="радио", said="темно и радио") is None
     assert meant("включи пылесос", lost="коридор", said="пропылесось только коридор") is None
     assert meant("громче", lost="на пять", said="звук на пять делений громче") is None
+    # A reason is no loss, unless it is more than that.
+    for order, why, said in (
+            ("включи осушитель", "окна все мокрые", "Включи осушитель, окна все мокрые."),
+            ("выключи чайник", "если он умный", "выключи чайник, если он умный")):
+        assert meant(order, why=why, said=said) == [order]
+    for order, why, said in (
+            ("выключи свет везде", "я спать, кроме ночника", "я спать, гаси всё, кроме ночника"),
+            ("включи радио", "пока не усну", "включи радио, пока не усну"),
+            ("курс доллара", "на завтра", "курс доллара на завтра"),
+            ("поставь будильник на восемь", "только тихо", "меня в восемь, только тихо")):
+        assert meant(order, why=why, said=said) is None
     for given in ({}, {"commands": "тише"}, {"commands": None, "lost": None}):
         anthropic.does = [("do", given)]
         assert ask("темно") is None and not anthropic.does
@@ -393,19 +405,17 @@ def test_whatever_goes_wrong_somebody_else_may_be_asked(
         port = closed.getsockname()[1]
         away = claude.Claude("synthetic", "", anthropic.note, url=f"http://localhost:{port}")
         away.prepare()
-        monkeypatch.setattr(internet, "there", lambda: True)
-        assert away.answer("hall", said, threading.Event()) is None
-        assert anthropic.notes[-2]["error"] == "APIConnectionError"
-        assert len(anthropic.notes) >= 2 and anthropic.notes[-3] == anthropic.notes[-2]
-        monkeypatch.setattr(internet, "there", lambda: False)  # Then Alice knows no more.
-        for each in (said, "подумай почему так", "сочини сказку"):
+        # Without the internet Alice knows no more, and nothing is tried again.
+        for there, each, errors in ((True, said, claude.TRIES + 1), (False, said, 2),
+                                    (False, "подумай почему так", 1), (False, "сочини сказку", 1)):
+            monkeypatch.setattr(internet, "there", lambda there=there: there)
             anthropic.notes.clear()
-            assert away.answer("hall", each, threading.Event()) == internet.LOST
-            # Not tried again, though what the second model says to that may come a moment later.
-            errors, late = 2 if each == said else 1, time.monotonic() + 5
-            while sum("error" in note for note in anthropic.notes) < errors:
-                assert time.monotonic() < late
-            assert sum("error" in note for note in anthropic.notes) == errors
+            assert away.answer("hall", each, threading.Event()) == (
+                None if there else internet.LOST)
+            late = time.monotonic() + 5  # What the second model says to that may come later.
+            while (failed := [note["error"] for note in list(anthropic.notes) if "error" in note]
+                   ) != ["APIConnectionError"] * errors:
+                assert time.monotonic() < late, failed
         assert not away.past.get("hall")
 
 

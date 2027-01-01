@@ -63,6 +63,7 @@ KNOWN = radio.stations(ROWS)
     ("какие радиостанции ты знаешь", ("names", "")),
     ("выключи радио", ("off", "")),
     ("включи эту песню еще раз", ("first", "")),
+    ("начни сначала", ("first", "")), ("перемотай на начало", ("first", "")),
     ("включи музыку", ("any", "")),
     ("музыку", ("any", "")),
     ("хочу послушать какую нибудь хорошую музыку", ("any", "")),
@@ -699,6 +700,7 @@ def station(files: songs.Songs, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sta
 
 
 def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station) -> None:
+    assert station.says("включи радио джаз до утра") is None  # Two requests: later.parts.
     assert station.says("включи радио маяк на полчаса") == (
         "Включаю Радио Маяк на тридцать минут.")
     assert station.music.until and 1790 < station.music.until - time.monotonic() < 1801
@@ -733,7 +735,8 @@ def test_what_plays_is_ended_by_its_name(station: Station, plays: str, ends: str
     station.sounds(1)
     for other in ("выключи свет", "выключи все", "выключи", "выключи тв", "выключи джазовую лампу"):
         assert station.says(other) is None
-    assert station.music.plainly(f"{ends} через час") == "выключи музыку через час"
+    for when in ("через час", "в одиннадцать вечера", "в девять утра"):
+        assert station.music.plainly(f"{ends} {when}") == f"выключи музыку {when}"
     assert station.music.playing and station.says(ends) == ""
     until(lambda: not station.player.turn.locked() and not station.music.playing)
     assert station.says(ends) is None  # It may be stock Alice's that plays now.

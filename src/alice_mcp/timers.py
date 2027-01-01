@@ -57,6 +57,11 @@ NUMBERS = [re.compile(rf"\b(?:{word}|номер {digit}\b)") for word, digit in 
     ("перв", "(?:1|один)"), ("втор", "(?:2|два)"), ("трет", "(?:3|три)"),
     ("четверт", "(?:4|четыре)"), (r"пят(?:ый|ого|ому|ом|ым)\b", "(?:5|пять)"))]
 ORDER = "Первый", "Второй", "Третий", "Четвёртый", "Пятый"
+# «Поставь пять минут».
+BARE = re.compile(r"(?:поставь|отмерь|засекай)(?: (?:мне|нам|на|еще|пожалуйста))*")
+# What is told beside it: «… я в душ», «… и потом сама скажи».
+ASIDE = re.compile(r" (?:я|мы|он|она|они|а то|потому что|чтобы? (?:я|мы|не)"
+                   r"|и (?:потом|сама|скажи|предупреди|не))\b.*")
 # All that is no part of a name.
 PLAIN = re.compile(
     r"(?:таймер|постав|завед|включ|запус|установ|сдела|созда|добав|прибав|накин|засек|засеч|отсчит"
@@ -66,7 +71,7 @@ PLAIN = re.compile(
     r"|назов|назван|имен|называ|запущен|нов|перв|втор|трет|четверт|последн|пожалуйст|как)\w*"
     r"|пят(?:ый|ого|ому|ом|ым)|мне|нам|меня|мой|мои|моего|еще|один|давай|нужен|нужно|надо|под|с|по"
     r"|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|чтобы?|все|всех|оба|обоих|до"
-    r"|к|у|из|от|в|и|конца|там|же|номер|состояние|стоп|отбой|не|больше|спасибо")
+    r"|к|у|из|от|в|и|конца|там|же|номер|состояние|стоп|отбой|не|больше|спасибо|это")
 
 
 @dataclass(frozen=True)
@@ -95,10 +100,12 @@ def said(kept: Kept, phrase: str) -> str | None:
     now = datetime.fromtimestamp(kept.now())
     length, rest = (moments.until(AT.sub("до ", phrase), now) or moments.until(phrase, now)
                     or moments.duration(phrase) or (0, phrase))
-    longer = stand and length and re.fullmatch("(?:добавь|прибавь|накинь)(?: еще)?", rest)
+    longer = stand and length and re.fullmatch(
+        "(?:еще )?(?:добавь|прибавь|накинь)(?: еще)?", rest)
+    bare = BARE.fullmatch(rest) and re.search(r"минут|секунд|полчаса", phrase)
     if HOW.match(phrase):
         return None
-    if not (longer or ABOUT.search(phrase)):
+    if not (longer or bare or ABOUT.search(phrase)):
         name = moments.stems(_WAITS.sub("", phrase)) if WAITS.search(phrase) else set()
         meant = [timer for timer in stand if name and name <= moments.stems(timer.name)]
         return _all(stand, meant) if meant else None
@@ -209,7 +216,7 @@ def _several(phrase: str) -> list[tuple[int, str]]:
 
 
 def _name(rest: str) -> str:
-    words = [word for word in rest.split() if not PLAIN.fullmatch(word)]
+    words = [word for word in ASIDE.sub("", rest).split() if not PLAIN.fullmatch(word)]
     while words and words[-1] in {"на", "для"}:
         words.pop()
     return " ".join(words)

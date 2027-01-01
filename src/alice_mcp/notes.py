@@ -31,6 +31,9 @@ _ASKED = r"(?:(?:а|и|ну|вега|vega|пожалуйста|скажи|рас
 _KEPT = r"(?:(?:я|мы|ты|тебя) )*(?:помнишь|запомнила|просил[аи]?(?: тебя)? запомнить)"
 _WHERE = re.compile(rf"{_ASKED}(?:где|куда) (.+)")
 _WHAT = re.compile(rf"{_ASKED}что {_KEPT}(?: (?:про|обо?|о|насчет) (.+))?")
+# «Какой код от домофона», «напомни пароль от вайфая».
+_WHICH = re.compile(rf"{_ASKED}(?:как(?:ой|ая|ое|ие) )?(?:(?:у|от) (?:нас|меня) )?"
+                    r"(?P<what>(?:код|парол|пин|номер|телефон|адрес)\w* .+)")
 _FORGET = re.compile(rf"{_POLITE}забудь (?:пожалуйста )?(?:про|обо?|о|что|где) (.+)")
 _FORGET_ALL = re.compile(rf"{_POLITE}забудь (?:пожалуйста )?все (?:заметки|что {_KEPT})")
 _YES = re.compile(r"(?:(?:ну|это|все|пожалуйста) )*(?:да|ага|угу|конечно|точно|давай|можно|забудь)"
@@ -107,6 +110,8 @@ class Notes(Kept):
             return (lambda _: _told(found)) if found or not about[1] else None
         if about := _WHERE.fullmatch(phrase):
             return (lambda _: _told(found)) if (found := self.where(about[1])) else None
+        if about := _WHICH.fullmatch(phrase):
+            return (lambda _: _told(found)) if (found := self.about(about["what"])) else None
         return None
 
     def about(self, what: str) -> list[str]:

@@ -25,7 +25,7 @@ from itertools import chain
 from typing import Any
 from urllib.parse import urlencode
 
-from alice_mcp import internet, router, signs
+from alice_mcp import internet, remarks, router, signs
 
 # The small one costs a twentieth of a cent, the middle one a fifth. Of 38 questions about details
 # the small one got 13 wrong, whatever it was told to do, and the middle one none; half had its
@@ -179,6 +179,10 @@ FUNCTIONS = [
               "чём угодно, курсы валют, время, списки, напоминания, радио и громкость. Числа и "
               "время пиши словами: «на семь тридцать».", {
                   "commands": {"type": "array", "items": {"type": "string"}},
+                  "why": {"type": "string", "description":
+                          "Слова из записи, которые только поясняют просьбу и сами ничего не "
+                          "меняют: причина, обстоятельства, оговорка. Например «я в душ», «окна "
+                          "все мокрые», «если он умный», «а то темно». Обычно пусто."},
                   "lost": {"type": "string", "description":
                            "Слова из записи, дословно, которые важны, но не попали в команды: "
                            "число, город, место, прибор, время, режим. Например «на два», «в "
@@ -268,6 +272,10 @@ DOES = re.compile(r"^\W*\w+[йиь] ")
 # Asked for the dehumidifier itself, it had often switched that on in air that was too dry.
 AIR = {"слишком сухо": "выключи осушитель", "слишком сыро": "включи осушитель"}
 IS_IT = re.compile(r"\bне (?:(?:слишком|очень|так|ли) )*(?:сух|сыр|влажн)")  # Only a question.
+# What it takes for a mere reason, but the home would have to do something else for it.
+LIMITS = re.compile(r"\b(?:кроме|только|лишь|без|до|когда|если|пока не|кажд\w+|на ночь|тих\w+"
+                    r"|громк\w+|плавн\w+|постепенн\w+)\b"
+                    r"|^(?:на|во?|по|со?|для|от|за|из|ко?|под|при|через) \w+(?: \w+)?$")
 POLITE = {"а", "и", "ну", "вега", "пожалуйста", "можешь", "ты"}
 SENTENCE = re.compile(r"[.!?…]+[»\")]*\s")
 # Links, marks and little pictures, and letters that her voice does not know.
@@ -553,15 +561,19 @@ def _ending(stream: Any) -> Iterator[None]:
 
 def _orders(said: str, given: dict[str, Any]) -> list[str] | None:
     """These commands, if all are the home's own and nothing is lost of which the model says so
-    itself: words of the phrase that are in none of them in any form."""
+    itself: words of the request that are in none of them in any form."""
     commands = given.get("commands")
     does = [str(each).lower() for each in commands] if isinstance(commands, list) else []
     air = dict.fromkeys(AIR, "какая влажность") if IS_IT.search(said.lower()) else AIR
     orders = [router.known(re.sub("|".join(air), lambda now: air[now[0]], each)) for each in does]
     if not 0 < len(orders) <= MOST or not all(orders):
         return None
-    named, wanted = ({*re.findall(r"\w{3,}|\d+", text.lower().replace("ё", "е"))}
-                     for text in (str(given.get("lost")), DOES.sub("", said, count=1)))
+    lacks, why, plain = (" ".join(re.findall(r"\w+", text.lower().replace("ё", "е")))
+                         for text in (str(given.get("lost")), str(given.get("why")), said))
+    if LIMITS.search(re.sub(remarks.POLITE, "", why)):
+        lacks += " " + why
+    named, wanted = ({*re.findall(r"\w{3,}|\d+", text)}
+                     for text in (lacks, DOES.sub("", plain, count=1)))
     begins = [word[:max(3, len(word) - 2)] for word in named & wanted if not SPARE.match(word)]
     told = " ".join(orders).split()
     lost = not all(any(each.startswith(begin) for each in told) for begin in begins)

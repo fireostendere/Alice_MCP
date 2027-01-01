@@ -18,7 +18,7 @@ among them. No account, no key.
 | «какой сегодня день», «который час и какое число», «какой сейчас месяц», «когда закат» | Home Assistant itself | the same |
 | «сколько времени в Токио», «который час в Самаре» | Home Assistant itself; for places that it does not know by name, Gismeteo's time zone | the same |
 | «какая температура в гостиной», «какая влажность дома», «жарко ли в спальне» | the thermometers and hygrometers in Home Assistant's areas | the same |
-| «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта» | nine RSS feeds, named in the file | `vega_news.yaml` |
+| «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта»; «новости коротко» for three instead of five | nine RSS feeds, named in the file | `vega_news.yaml` |
 | «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «есть ли хлеб в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок», «какие у меня списки» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
@@ -29,6 +29,7 @@ among them. No account, no key.
 | «включи режим сушки белья», «поставь осушитель в автоматический режим» | a dehumidifier that has such a mode | the same |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
 | «привет», «как тебя зовут», «что ты умеешь», «спасибо», «брось монетку», «число от одного до десяти» | the answers in `vega_talk.jinja` | `vega_talk.yaml` |
+| «какой номер скорой», «вызови полицию», «пожар» | the numbers in `vega_talk.jinja`. **They are Serbia's (194, 192, 193): put your own there.** She cannot call anybody, and says so | the same |
 
 The phrases are in `custom_sentences/ru/`, one file for each package, and the wording is in
 `custom_templates/`: weather and news in `vega.jinja`, the others in a file of their own. Alarms,

@@ -39,10 +39,22 @@ def test_what_is_missing_in_a_message_is_told_or_asked() -> None:
     assert rooms.message("отправь сообщение в спальню", HOME) == rooms.Message(["спальня"], "")
 
 
+def test_the_living_room_has_two_names() -> None:
+    what = rooms.message("передай в гостиную что обед готов", HOME)
+    assert isinstance(what, rooms.Message) and what.rooms == ["зал"]
+    assert rooms.elsewhere("включи джаз в зале", ("кухня", "гостиная")) == (
+        "гостиная", "включи джаз")
+    # A home may have both.
+    what = rooms.message("передай в зал что обед готов", ("гостиная", "зал"))
+    assert isinstance(what, rooms.Message) and what.rooms == ["зал"]
+
+
 def test_what_another_station_is_to_do_is_told_without_its_room() -> None:
     assert rooms.elsewhere("включи радио рок в кабинете", HOME) == ("кабинет", "включи радио рок")
     assert rooms.elsewhere("поставь будильник в спальне на семь", HOME) == (
         "спальня", "поставь будильник на семь")
+    assert rooms.elsewhere("выключи музыку только в спальне", HOME) == (
+        "спальня", "выключи музыку")
     assert rooms.elsewhere("включи радио на кухне", HOME) is None
 
 

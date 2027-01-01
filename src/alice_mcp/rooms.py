@@ -25,11 +25,12 @@ _SAID = re.compile(
     rf"{_POLITE}(?P<message>сообщени[ея]\b\W*)?(?:(?:в|во|на) (?P<room>\w+)|(?P<all>{_ALL})"
     rf"|(?P<who>{_FAMILY}))\b(?:\W*\b(?:о том\W+)?(?P<that>что|чтобы)\b)?\W*(?P<words>.*?)\W*",
     re.IGNORECASE)
-_THERE = re.compile(r" ?\b(?:в|во|на) (\w+)\b")
+_THERE = re.compile(r" ?\b(?:только )?(?:в|во|на) (\w+)\b")
 _EVERYWHERE = re.compile(
     r" ?\b(?:(?:сразу|одновременно) )?(?:везде|всюду|повсюду|по всему дому|во всем доме"
     r"|(?:по|во) всей квартире|во всех комнатах|на (?:всех|обеих|обоих) (?:колонк|станци)\w+)"
     r"(?: (?:сразу|одновременно))?\b")
+_LIVING = stem("гостиная"), stem("зал")  # Few homes have both.
 _NA = re.compile("кухн|балкон|веранд|двор|улиц|чердак|дач")
 
 
@@ -44,8 +45,9 @@ class Message(NamedTuple):
 
 def known(room: str, rooms: Iterable[str]) -> str | None:
     """Which of them that is, in whatever case."""
-    return next((each for each in rooms if stem(each) == stem(room.lower().replace("ё", "е"))),
-                None)
+    asked, there = stem(room.lower().replace("ё", "е")), {stem(each): each for each in rooms}
+    other = dict(zip(_LIVING, reversed(_LIVING), strict=True)).get(asked, "")
+    return there.get(asked) or there.get(other)
 
 
 def message(said: str, rooms: Iterable[str]) -> Message | str | None:

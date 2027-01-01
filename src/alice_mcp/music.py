@@ -91,16 +91,16 @@ NAMES = re.compile(
     r"|(?:список )?радиостанци[йи])")
 _OFF = rf"{_POLITE}(?:выключи|останови|выруби|отключи|заглуши|убери) (?:эт\w+ )?"
 OFF = re.compile(rf"{_OFF}(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
-ITS_NAME = re.compile(rf"{_OFF}(?P<it>.+?)(?P<when> через .+)?")  # «Выключи джаз через час».
+ITS_NAME = re.compile(rf"{_OFF}(?P<it>.+)")  # «Выключи джаз».
 _TITLE = rf"(?:{_RADIO}|музыку|песню|песенку|трек|мелодию)"
 OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
                    rf"|(?:переключи|смени|поменяй) {_TITLE})"
                    rf"|{_BARE.pattern}(?:что|чего) нибудь друго(?:е|го)")
 FIRST = re.compile(
-    rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй) )?"
+    rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй|начни) )?"
     r"(?:(?:эту песню|этот трек|ее|его|песню|трек) )?"
     r"(?:еще раз|заново|сначала|с (?:самого )?начала)(?: (?:эту песню|этот трек|песню|трек))?"
-    r"|повтори(?:ть)? (?:эту |этот )?(?:песню|трек)")
+    r"|повтори(?:ть)? (?:эту |этот )?(?:песню|трек)|(?:пере|от)мотай (?:на|в) (?:самое )?начало")
 WIND_S = 30
 WIND = re.compile(rf"{_POLITE}(?:(?:пере|про|от)мота(?:й(?:те)?|ть)(?: (?:еще|немного|чуть чуть))*"
                   r"(?: (?:вперед|назад))?|(?:вперед|назад))")
@@ -546,6 +546,8 @@ class Music:
     def wish(self, said: str) -> Work | None:
         """What to do about these words: it gives what she says then. None if that is not meant
         for this, or nothing here has such a name."""
+        if moments.behind("до", said):
+            return None  # Two requests (later.py), and no station is called so.
         lasts = moments.duration(said) if LASTS.search(said) else None
         plain, shows = lasts[1] if lasts else said, self.library.shows
         if shows is not None and not KEPT.search(said):
@@ -580,10 +582,12 @@ class Music:
 
     def plainly(self, said: str) -> str:
         """«Выключи джаз» or «останови маяк через час»: it is «музыку» if that is what plays."""
-        off = ITS_NAME.fullmatch(said) if self.playing else None
+        what, at, _ = moments.understood(said, datetime.now())
+        what = what if at and said.startswith(f"{what} ") else said
+        off = ITS_NAME.fullmatch(what) if self.playing else None
         if off and (asked(f"включи {off['it']}")[0] or (name := moments.stems(off["it"])) and (
                 name <= moments.stems(re.sub(r"\W+", " ", self.item.said.lower())))):
-            return f"выключи музыку{off['when'] or ''}"
+            return f"выключи музыку{said[len(what):]}"
         return said
 
     def bare(self, said: str) -> Work | None:

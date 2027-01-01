@@ -3574,6 +3574,48 @@ def test_whoever_goes_to_bed_or_out_is_told_what_is_still_on(
         before == "уходом" or reply is not None)
 
 
+@pytest.mark.parametrize("said, asks, greets", [
+    ("Спокойной ночи, выключи свет.", "выключи свет", "ночи"),
+    ("Спокойной ночи, выключи всё.", "выключи свет везде", "ночи"),  # In this room, too.
+    ("Я ухожу, выключи всё.", "выключи все перед уходом", "хорошего")])
+def test_what_is_ordered_with_a_greeting_is_done_before_she_greets(
+    room: Room, device: sat.Satellite, hub: Hub, said: str, asks: str, greets: str,
+) -> None:
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": said})
+        passed_on(device, hub, asks, "Не всё выключено")
+        room.speaks(2)
+    assert greets in device.script
+
+
+def test_a_question_asked_with_a_greeting_is_answered_behind_it(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    listening(room, hub)
+    hub.send("transcript", {"text": "Доброе утро, какая погода?"})
+    passed_on(device, hub, "какая погода", "Сейчас 11 градусов тепла")
+    room.speaks(2)
+    assert len(said) == 1 and said[0].startswith("Добр")  # The other one is the hub's.
+
+
+def test_a_tale_begins_after_the_good_night(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    device.music = SimpleNamespace(  # type: ignore[assignment]
+        items=[], plainly=str, means=lambda order: False, soften=lambda on, by: None,
+        forget=lambda: None,
+        wish=lambda words: (lambda: "Включаю сказку.") if words == "расскажи сказку" else None)
+    listening(room, hub)
+    hub.send("transcript", {"text": "Спокойной ночи, расскажи сказку."})
+    room.speaks(2)
+    assert said == ["Спокойной ночи.", "Включаю сказку."]
+
+
 def test_a_request_for_later_is_kept_here_only_if_the_hub_can_carry_it_out(
     room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
 ) -> None:
@@ -3765,8 +3807,11 @@ def test_what_is_near_and_what_comes_after_that(
     assert "арк" not in capfd.readouterr().err
 
 
+@pytest.mark.parametrize("said, asks", [
+    ("Выключи всё.", "выключи все перед уходом"),
+    ("Спокойной ночи, выключи всё.", "выключи свет везде")])
 def test_everything_that_is_switched_off_is_also_our_own_music(
-    room: Room, device: sat.Satellite, hub: Hub,
+    room: Room, device: sat.Satellite, hub: Hub, said: str, asks: str,
 ) -> None:
     done = list[str]()
     owned: Any = SimpleNamespace(
@@ -3774,8 +3819,11 @@ def test_everything_that_is_switched_off_is_also_our_own_music(
         wish=lambda said: None, plainly=str, obey=lambda order: (done.append(order), "")[1])
     device.music = owned
     listening(room, hub)
-    assert device.do(device.hub, "Выключи всё.")
-    passed_on(device, hub, "Выключи всё.", "Выключено")
+    command: sat.Future[str] = sat.Future()
+    command.set_result(said)
+    device.called = True
+    assert device.do(device.hub, device.asks(command))
+    passed_on(device, hub, asks, "Выключено")
     assert done == ["stop"]
 
 
@@ -4199,6 +4247,40 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
     room.obeys(("kitchen", "сделай синеньким", "http://hub/webhook"))
     told = capfd.readouterr().err
     assert '"event": "understood", "sure": 0.95' in told and "темно" not in told
+
+
+def test_what_is_told_beside_a_request_keeps_nobody_from_doing_it(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.claude = claude = Claude({}, {  # type: ignore[assignment]
+        "сделай уютно к нам гости": ["включи свет"]})
+    device.refers, room.answers = True, {"включи то не знаю что я забыла": "Не знаю."}
+    listening(room, hub)
+
+    def says(request: str) -> None:
+        device.taken = False  # Another phrase,
+        device.free.clear()  # and the hub is at work on it.
+        hub.send("transcript", {"text": request})
+        hub.send("synthesize", {"text": UNKNOWN})
+        reply(hub, tone(300, 8000, 22050))
+
+    says("включи свет а то темно")  # The hub knows it without that,
+    passed_on(device, hub, "включи свет", "Включён свет")
+    room.speaks(1)
+    assert device.previous[0] == "включи свет"  # From that «а в спальне» goes on,
+    says("сделай потише у меня созвон")  # or the station does,
+    room.obeys(("kitchen", "quieter"))
+    says("слушай мы уходим выключи свет и сделай потише")  # and two requests are still two.
+    passed_on(device, hub, "выключи свет", "Выключен свет")
+    room.speaks(2)
+    room.obeys(("kitchen", "quieter"))
+    assert not claude.judged and room.orders == []  # Nobody else has heard of that.
+    says("сделай уютно к нам гости")  # Whoever understands more hears all of it.
+    passed_on(device, hub, "сделай уютно", UNKNOWN)
+    passed_on(device, hub, "включи свет", "Включён свет")
+    room.speaks(3)
+    assert device.previous[0] == "включи свет"  # and from what that has meant.
+    assert [said for said, _ in claude.judged] == ["сделай уютно к нам гости"]
 
 
 def test_an_answer_is_begun_in_the_pause_that_may_end_the_question(

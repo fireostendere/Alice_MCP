@@ -77,6 +77,7 @@ from alice_mcp import (
     owners,
     places,
     radio,
+    remarks,
     reminders,
     rooms,
     router,
@@ -197,7 +198,6 @@ ONWARD_S = 10.0  # and so long after her answer it needs no name for that, like 
 MORE = re.compile(r"(?:(?:а|ну|и|давай|расскажи) )*"
                   r"(?:еще(?: (?:один|одну|одно|раз|разок))?|друг(?:ой|ую|ое))")
 ENOUGH = {"хватит", "ну хватит", "хватит пожалуйста"}  # That ends a mode of the ring, too.
-ALL_OFF = re.compile(r"(?:выключи|отключи|погаси|выруби) все")  # Our own music, too.
 # The timer that ends the music is that of the station's own Alice.
 SLEEPS = re.compile(
     r"\bтаймер\w* (?:для )?сна\b|\bвыключись (?:через|в|во|после|когда)\b|^через .* выключись$"
@@ -1401,6 +1401,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return other
         if which := routines.meant(words):
             return partial(self.day, which, self.hush)
+        if greets := routines.also(words):
+            return partial(self.greet, *greets, self.hush)
         if (game := self.games.begun(said)) is not None:
             return partial(self.play, game, self.hush)
         if self.claude is not None and not self.asleep and claude.TALKS.fullmatch(words):
@@ -1441,8 +1443,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.acquaint, self.people, *wish, self.clip, self.hush)
         if self.lights is not None and (smile := vl.smile(words)) is not None:
             return partial(self.say, smile[0], self.hush, smile[1])
-        if (words in ENOUGH and self.modes is not None and self.modes.on
-                and not (self.music is not None and self.music.means("stop"))):
+        if words in ENOUGH and self.modes is not None and self.modes.on and not self.plays_own():
             return partial(self.attune, self.modes.end, self.hush)
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
@@ -1484,6 +1485,24 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.both(order, [order], self.hush)
         else:
             self.mind.put("off")
+
+    def greet(self, which: str, asks: str, hush: threading.Event) -> None:
+        """«Спокойной ночи, выключи свет», «доброе утро, какая погода». What she answers or plays
+        comes behind her greeting, what is switched before it."""
+        hello, two = self.hails(routines.hello(which, datetime.now().hour)), list[str]()
+        if not asks:
+            asks, two = routines.ALL_OFF[which], ["стоп"] * self.plays_own()
+        asks = wishes.plain(asks)
+        first = claude.ASKS.match(asks) or self.sounds(asks)
+        if first and not self.tell(hello, hush):
+            return
+        self.both(asks, [*two, *(later.parts(asks) or [asks])], hush, True)
+        if not first and self.calm(hush):
+            self.say(hello, hush)
+
+    def plays_own(self) -> bool:
+        """Whether «выключи всё» is about our own music, too."""
+        return self.music is not None and self.music.means("stop")
 
     def elsewhere(self, said: str, words: str) -> partial[None] | None:
         """What is meant for another room: words, or what the station there does by itself."""
@@ -1755,7 +1774,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.sounds(words) or self.everywhere(words))
                         or self.places is not None and places.asked(words)):
                 two = []  # «Включи джаз на полчаса», «где аптека и когда она закроется»: one wish.
-            elif self.music is not None and ALL_OFF.fullmatch(words) and self.music.means("stop"):
+            elif words == routines.OFF["leaving"] and self.plays_own():  # «Выключи всё».
                 two = ["стоп", said]
             work = partial(self.both, said, two, self.hush, True) if two else self.own(said)
         except Exception as error:  # The hub may still know what to do.
@@ -2051,11 +2070,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         for Claude, if the hub did not know it (`unknown`). What is left is asked of the station's
         own Alice, whom nobody hears: the words of either are said here. If they are a question,
         the reply is asked in the same way."""
-        if (work := self.shown(request)) or self.music is not None and (
-                work := self.music.bare(" ".join(_spoken(request)))):
+        if work := self.at_home(request):
             self.attune(work, hush)
             return
         known = self.looked_up(request)
+        if unknown and not known and self.passes_over(request, hush):
+            return
         if self.claude and unknown and not known and self.goes_on_talking(request):
             self.chat(self.claude, request, hush)
             return
@@ -2067,7 +2087,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 return
             self.free.wait(1)  # The sound of its regret has to end first: it would mix with
             if not hush.is_set():  # the answer to these.
-                self.both(" и ".join(orders), orders, hush)
+                self.previous = " и ".join(orders), time.monotonic()
+                self.both(self.previous[0], orders, hush)
             return
         other = self.claude if unknown and orders is None else None
         if known or not (self.refers or other):
@@ -2106,6 +2127,35 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.mind.put("off")
                     return
                 request, hush = reply[0], self.hush
+
+    def at_home(self, request: str) -> music.Work | None:
+        """What the hub has no name for: a mode of the ring, or something to be played."""
+        return self.shown(request) or (
+            self.music.bare(" ".join(_spoken(request))) if self.music is not None else None)
+
+    def passes_over(self, request: str, hush: threading.Event) -> bool:
+        """Whether the home knows this without what was only told beside it, and deals with that."""
+        if not (asks := wishes.plain(remarks.without(" ".join(_spoken(request))))):
+            return False
+        self.free.wait(1)  # The sound of the hub's regret has to end first.
+        if hush.is_set():
+            return True
+        self.previous = asks, time.monotonic()
+        self.mind.put("on")
+        if two := later.parts(asks):
+            self.both(asks, two, hush, True)
+            return True
+        work = self.own(asks)
+        if work is None:
+            if self.hub and self.through(asks) != "":
+                return True
+            if (plays := self.at_home(asks)) is None:
+                return False
+            work = partial(self.attune, plays, hush)
+        if work.func == self.refer:
+            return False  # Whoever knows more than the home shall hear all of it.
+        work()
+        return True
 
     def consult(self, request: str, regret: str, hush: threading.Event,
                 words: queue.SimpleQueue[str]) -> bool:

@@ -10,6 +10,7 @@ from alice_mcp import routines
 @pytest.mark.parametrize(("said", "which"), [
     ("доброе утро", "morning"), ("вега доброе утро", "morning"), ("с добрым утром", "morning"),
     ("я проснулся", "morning"), ("утреннее шоу", "morning"), ("включи сводку дня", "morning"),
+    ("доброе утро что у нас сегодня", "morning"), ("доброе утро что нового", "morning"),
     ("спокойной ночи", "night"), ("всем спокойной ночи", "night"), ("я спать", "night"),
     ("я ложусь спать", "night"), ("мы пошли спать", "night"),
     ("я ухожу", "leaving"), ("мы уходим на работу", "leaving"), ("ну я пошел", "leaving"),
@@ -30,6 +31,26 @@ def test_which_of_them_is_meant(said: str, which: str | None) -> None:
     ("выключи обогреватель", "выключи обогреватель"), ("который час", "который час")])
 def test_what_somebody_wants_who_is_asked(reply: str, does: str) -> None:
     assert routines.wanted(reply, "выключи все перед сном") == does
+
+
+@pytest.mark.parametrize(("said", "asked"), [
+    ("спокойной ночи выключи свет", ("night", "выключи свет")),
+    ("спокойной ночи все выключай", ("night", "")), ("выключи все спокойной ночи", ("night", "")),
+    ("я спать выключи везде свет и все остальное", ("night", "")),
+    ("выключи свет и спокойной ночи", ("night", "выключи свет")),
+    ("я спать разбуди меня в семь", ("night", "разбуди меня в семь")),
+    ("я ухожу выключи все", ("leaving", "")),
+    ("мы уходим запусти пылесос", ("leaving", "запусти пылесос")),
+    ("доброе утро включи свет", ("morning", "включи свет")),
+    ("доброе утро какая сегодня погода", ("morning", "какая сегодня погода")),
+    *((said, None) for said in (
+        "спокойной ночи", "спокойной ночи малыши", "включи песню спокойной ночи",
+        "пожелай маше спокойной ночи", "скажи всем доброе утро", "доброе утро страна",
+        "я пошла гулять с собакой", "выключи все", "доброе утро выключи все"))])
+def test_something_is_asked_for_together_with_a_greeting(
+    said: str, asked: tuple[str, str] | None,
+) -> None:
+    assert routines.also(said) == asked
 
 
 def test_she_greets_by_the_clock() -> None:

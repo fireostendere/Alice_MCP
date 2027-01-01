@@ -500,7 +500,9 @@ def _days(phrase: str, now: datetime) -> str | None:
             if name[:-1] == month[1]:
                 return f"в {month[1]}е {amount(Fraction(monthrange(now.year, number)[1]), DAY)}"
         return None
-    if left := re.fullmatch(r"сколько (?:еще )?(?:осталось )?"
+    if re.fullmatch(r"через сколько(?: \w+)? полночь", phrase):
+        phrase = "сколько времени осталось до полуночи"
+    if left := re.fullmatch(r"сколько (?:еще )?(?:осталось )?(?:(?:спать|ждать) )?"
                             r"(?:(дней|суток|недель|часов|минут|времени) )?"
                             r"(?:еще )?(?:осталось )?до (.+?)(?: осталось)?", phrase):
         if (at := _date(left[2], now)) is None:
@@ -635,6 +637,8 @@ def answer(said: str, now: datetime) -> str | None:
             told = amount(percent, "процент|процента|процентов")
         if told is None:
             rest = AFTER.sub("", rest)
+            if re.search(r"\bпроцент\w* (?:от|из) .+ ", rest):  # «… от двухсот динаров».
+                rest = re.sub(rf" (?:{_MONEY}|(?:кило)?грамм\w*|литр\w*)$", "", rest)
             for order, so in ORDERS:
                 if order.fullmatch(rest):
                     rest = order.sub(so, rest)

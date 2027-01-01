@@ -437,7 +437,7 @@ Home Assistant's.
 | «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «когда будет готова пицца», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
 | «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
-| «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
+| «выключи свет через пятнадцать минут», «включи ночник на полчаса», «включи свет до одиннадцати», «включи ночник до утра», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | «включи лава-лампу», «сделай свечу темнее», «режим ночник», «выключи лава-лампу» | the satellite's own light [on the ring](#lava-lamp-candle-and-night-light), if it has a player for music | the same with `--lights`, and there «погаси экран», «включи экран» |
 | two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
@@ -514,6 +514,8 @@ Home Assistant's.
   requests, or if one verb is for two things or places. They are done in turn, but what only Alice
   can do comes last, for that takes longest; if that is both, she gets the phrase as it was said.
   Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
+- «Включи ночник до утра» is two requests, too: now, and the other way round at that time. «До
+  утра» is nine o'clock, «до обеда» one, «до вечера» seven, «до ночи» eleven.
 - **A reminder is spoken on the station where it was asked for.** The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
@@ -723,7 +725,7 @@ libraries of ffmpeg.
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
 | «выключи джаз», «останови Маяк», «выключи джаз через час» | that ends, if it is what plays here now |
 | «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
-| «выключи радио через час», «включи радио на полчаса», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
+| «выключи радио через час», «включи радио на полчаса», «включи джаз до одиннадцати», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
 | «включи радио везде», «музыку везде», «включи джаз на всех колонках», «дальше везде» | all stations play the same at the same moment |
 | «разбуди меня в семь под радио Маяк», «поставь будильник на семь тридцать по будням с джазом», «… с шумом моря», «… под музыку» | that alarm plays this instead of its ring |
 | «поставь на будильник радио Маяк», «какая музыка на будильнике», «верни обычный будильник» | the alarms that stand, or if none does the next ones |
@@ -869,6 +871,10 @@ libraries of ffmpeg.
 
 - «Да», «только свет» or whatever else somebody wants instead is a reply; «нет» or none ends it, and
   nothing is switched without one.
+- Said together with a request, each is only a greeting: «спокойной ночи, выключи свет», «я ухожу,
+  запусти пылесос» are done before she says «Спокойной ночи.», and «доброе утро, какая погода» is
+  answered behind «Доброе утро!». «Выключи всё» ends her own music as well. Behind «спокойной ночи»
+  it means the light in all rooms, else also whatever heats or cools.
 - What is on Home Assistant tells and switches
   ([`vega_state.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_state.yaml)), and only
   what is exposed to the voice.
@@ -902,6 +908,7 @@ libraries of ffmpeg.
 | «запомни, что ключи от гаража в синей коробке», «запомни код от двери сорок пять» | «Запомнила.» |
 | «где ключи от гаража», «куда я положил паспорт», «напомни, где ключи» | «Ключи от гаража в синей коробке.» or «Вы просили запомнить: я положил паспорт в сейф.» |
 | «что ты помнишь про гараж», «что я просил запомнить» | the notes that have these words, or all of them, the last one first |
+| «какой код от двери», «напомни пароль от вайфая», «телефон сантехника» | the note that has all of these words |
 | «забудь про ключи» | «Забыла: ключи от гаража в синей коробке.» If there are several, or if the note is rather about something else, she tells them and asks first |
 | «забудь всё, что я просил запомнить» | «Точно забыть всё, что вы просили запомнить?», and only then |
 
@@ -1036,6 +1043,14 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   4.0): 16,521 requests to a voice assistant in Russian, many of them for what is not here, such as
   e-mail, taxis or recipes. Of the 2,910 different ones that are kept there for a test, and that
   nobody has looked at here, 915 are now understood at home instead of 682.
+- **What is told beside a request is no part of it** (`remarks.py`): «включи радио, пока завтракаем»,
+  «поставь пять минут, я в душ», «у нас гости в семь, напомни в шесть поставить утку». What the hub
+  does not know with such a remark it is asked without. That is not tried if the remark holds a day,
+  a time, a room, a condition or a second order that the rest lacks, nor for music if it may tell
+  which: «включи музыку, мне грустно». Whoever goes on from it, «а в спальне», goes on from what was
+  done. Of 420 requests that were written as a couple, a child, a teenager and a grandmother might
+  say them, by somebody who did not know this program, its own rules and the hub now answer 146 and
+  about 25 more without the remark; most of the others are questions for Claude.
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
   Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
@@ -1123,7 +1138,9 @@ home's own words, «включи свет в зале», and the home does it as
   - Only commands of that list are carried out, up to four. The model has to name the words that got
     into none of them, too: «по москве», «в сбербанке», «только коридор». If there are any, or if a
     number, a colour or «везде» is lost, or a room was made up, or an alarm or a reminder has another
-    time than was said, the station's own Alice gets the words that were said.
+    time than was said, the station's own Alice gets the words that were said. What only tells why,
+    «я в душ» or «окна все мокрые», it names in a place of its own: before it had one, 57 of 92
+    understood requests of a family were thrown away for such words.
   - Which way a dehumidifier helps it mixed up: of 70 answers about air that was too dry 15 switched
     it on. So it only tells what the air is like, «слишком сухо» or «слишком сыро», and this program
     knows what to do. Then all of 148 answers were right.

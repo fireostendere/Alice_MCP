@@ -80,6 +80,11 @@ def test_what_names_the_mode_or_the_station_is_understood(said: str, wish: Wish 
     assert modes.asked(said) == wish
 
 
+def test_a_mode_may_last_until_a_time() -> None:
+    wish = modes.asked("включи лава лампу до утра")
+    assert wish and wish[:2] == ("on", LAVA) and 0 < wish.seconds <= 86400
+
+
 @pytest.mark.parametrize("said", """включи лампу
 включи свет
 включи ночник

@@ -14,7 +14,7 @@ from alice_mcp import owners
 
 VOICES = {b"sasha": [1.0, 0.1, 0.0, 0.0], b"sasha, later": [0.9, 0.3, 0.1, 0.0],
           b"masha": [0.1, 1.0, 0.0, 0.0], b"both": [1.0, 1.0, 0.0, 0.0],
-          b"guest": [0.0, 0.0, 1.0, 0.2], b"noise": [0.0, 0.0, 0.0, 0.0]}
+          b"guest": [0.0, 0.0, 1.0, 0.2], b"noise": [0.0, 0.0, 0.0, 0.0], b"": [0.0] * 4}
 REPEATED = [phrase.casefold().replace("?", "").replace(",", "").rstrip(".")
             for phrase in owners.PHRASES]  # As the recognizer writes them.
 
@@ -26,9 +26,10 @@ class Home:
         self.asked: list[str] = []
         self.owners = self.started()
 
-    def started(self, kind: str = "model") -> owners.Owners:
+    def started(self, kind: str = "model", common: Any = None) -> owners.Owners:
         return owners.Owners(self.path, lambda pcm: VOICES[pcm], kind,
-                             lambda event, **fields: self.logged.append(f"{event} {fields}"))
+                             lambda event, **fields: self.logged.append(f"{event} {fields}"),
+                             common)
 
     def talk(self, phrase: str, voice: bytes, *replies: tuple[str, bytes] | None) -> str:
         """What she says at last to this phrase, with these replies in turn."""
@@ -45,8 +46,8 @@ class Home:
         assert "вега" not in "".join([said, *self.asked]).casefold()  # A station would hear it.
         return said
 
-    def meet(self, *replies: tuple[str, bytes] | None) -> str:
-        return self.talk("давай познакомимся", b"", *replies)
+    def meet(self, *replies: tuple[str, bytes] | None, voice: bytes = b"") -> str:
+        return self.talk("давай познакомимся", voice, *replies)
 
     def says(self, phrase: str, voice: bytes) -> str:
         """The same without a question of hers, or with a reply in the same voice."""
@@ -76,6 +77,7 @@ def repeats(voice: bytes) -> list[tuple[str, bytes]]:
     ("забудь мой голос", "forget"), ("забудь меня", "forget"),
     ("забудь", None), ("забудь про это", None), ("забудь Сашу", None),  # Nobody is known.
     ("кто я по гороскопу", None), ("познакомь меня с историей Рима", None),
+    ("запомни как меня зовут", None), ("меня зовут", None), ("меня зовут в кино и в гости", None),
     ("запомни мой голос за Петрова", None), ("какая погода", None), ("", None)])
 def test_only_these_phrases_are_about_acquaintance(
     home: Home, phrase: str, wish: str | None,
@@ -83,10 +85,24 @@ def test_only_these_phrases_are_about_acquaintance(
     assert home.owners.wish(phrase) == (None if wish is None else (wish, ""))
 
 
+@pytest.mark.parametrize(("phrase", "wish", "name"), [
+    ("Вега, меня зовут Алёна.", "name", "Алёна"), ("меня зовут сан саныч", "name", "Сан Саныч"),
+    ("давай познакомимся, меня зовут Саша", "meet", "Саша"),
+    ("давай знакомиться я Маша", "meet", "Маша")])
+def test_whoever_says_the_name_at_once_is_not_asked_for_it(
+    home: Home, phrase: str, wish: str, name: str,
+) -> None:
+    assert home.owners.wish(phrase) == (wish, name)
+    assert home.talk(phrase, b"", *repeats(b"sasha")).startswith(f"Готово, {name},")
+    assert home.asked[0].startswith(f"Приятно познакомиться, {name}!")
+    assert home.talk(f"меня зовут {name}", b"sasha") == f"Да, {name}, я вас узнаю."
+
+
 @pytest.mark.parametrize(("said", "name"), [
     ("Саша", "Саша"), ("меня зовут александр", "Александр"), ("я Маша", "Маша"),
     ("зови меня просто Сан Саныч", "Сан Саныч"), ("Оля меня зовут", "Оля"),
     ("да это Алёна очень приятно", "Алёна"), ("Вега, моё имя Пётр.", "Пётр"),
+    ("меня зовут мария алло", "Мария"),
     ("", ""), ("меня зовут", ""), ("я не знаю что сказать тебе", ""), ("4 5", "")])
 def test_the_name_is_what_is_left_of_the_reply(said: str, name: str) -> None:
     assert owners.named(said) == name
@@ -95,7 +111,7 @@ def test_the_name_is_what_is_left_of_the_reply(said: str, name: str) -> None:
 def test_after_a_conversation_the_voice_is_known_by_name(home: Home) -> None:
     assert home.says("кто я", b"sasha").startswith("Я ещё ни с кем не знакома.")
     end = home.meet(("Меня зовут Саша", b"noise"), *repeats(b"sasha"))
-    assert end == "Готово, Саша, я запомнила ваш голос. Можете спросить меня, кто вы."
+    assert end.startswith("Готово, Саша, я запомнила ваш голос. Чем больше вы со мной говорите")
     assert home.asked[0] == "Давайте познакомимся. Как вас зовут?"
     assert "Саша" in home.asked[1] and home.asked[1].endswith(owners.PHRASES[0])
     assert home.asked[2:] == list(owners.PHRASES[1:])
@@ -146,6 +162,50 @@ def test_nobody_is_met_halfway(home: Home, replies: list[Any], end: str) -> None
     assert home.owners.voices == {} and not home.path.exists()
 
 
+def heard(home: Home, name: str) -> float:
+    return sum(count for count, *_ in home.owners.voices[name].values())
+
+
+def test_what_was_said_before_the_phrases_is_learnt_too_if_it_was_that_voice(home: Home) -> None:
+    home.meet(("Саша", b"sasha, later"), *repeats(b"sasha"), voice=b"sasha")
+    home.meet(("Маша", b"masha"), *repeats(b"masha"), voice=b"sasha")  # «Познакомься с Машей».
+    assert (heard(home, "Саша"), heard(home, "Маша")) == (5, 4)
+
+
+def test_the_sound_of_the_station_is_nobodys_own(home: Home, monkeypatch: Any) -> None:
+    station = {b"sasha": [0.9, 0.44, 0.0], b"masha": [0.9, 0.0, 0.44], b"guest": [0.9, -0.3, -0.3],
+               b"": [0.0, 0.0, 0.0]}
+    monkeypatch.setitem(globals(), "VOICES", station)
+    home.meet(("Саша", b""), *repeats(b"sasha"))
+    assert home.says("кто я", b"guest").endswith("вы Саша.")  # All of them sound like it.
+    home.owners = home.started(common={"mini": [0.9, 0.0, 0.0]})
+    sound = home.owners.voices["Саша"].pop("")
+    home.owners.voices["Саша"]["mini"] = sound
+    assert [home.owners.who(voice, "mini") for voice in (b"sasha", b"guest", b"masha")] == [
+        "Саша", "", ""]
+
+
+def test_she_learns_on_from_phrases_that_are_surely_an_owners(
+    home: Home, monkeypatch: Any,
+) -> None:
+    home.meet(("Саша", b""), *repeats(b"sasha"))
+    home.meet(("Маша", b""), *repeats(b"masha"))
+    assert home.owners.who(b"sasha, later", "pro") == "Саша" and heard(home, "Саша") == 3  # Short.
+    monkeypatch.setattr(owners, "LONG_S", 0)
+    monkeypatch.setitem(VOICES, b"nearly", [1.0, 0.85, 0.0, 0.0])
+    for voice, name in ((b"nearly", "Саша"), (b"both", ""), (b"guest", "")):
+        assert home.owners.who(voice, "pro") == name
+        assert (heard(home, "Саша"), heard(home, "Маша")) == (3, 3)  # It may be somebody else.
+    for _ in range(owners.MOST + 5):
+        assert home.owners.who(b"sasha, later", "pro") == "Саша"
+    learnt = home.started().voices
+    assert learnt["Саша"][""][0] == 3 and learnt["Саша"]["pro"][0] == pytest.approx(owners.MOST)
+    assert learnt["Маша"] == {"": learnt["Маша"][""]}
+    home.owners.change({"Саша"})  # While such a phrase was measured.
+    assert not home.owners.change(set(), more=("Саша", "pro", [1.0, *VOICES[b"sasha"]]))
+    assert set(home.started().voices) == {"Маша"}
+
+
 def test_one_voice_has_one_name_and_a_second_meeting_replaces_the_first(home: Home) -> None:
     home.meet(("Паша", b""), *repeats(b"sasha"))
     home.meet(("Маша", b""), *repeats(b"masha"))
@@ -168,6 +228,25 @@ def test_a_voice_is_forgotten_by_itself_or_by_name(home: Home) -> None:
     assert home.started().voices == {}
 
 
+@pytest.mark.parametrize(("name", "whom"), [
+    ("Маша", "Маше"), ("Катя", "Кате"), ("Мария", "Марии"), ("Илья", "Илье"), ("Иван", "Ивану"),
+    ("Андрей", "Андрею"), ("Игорь", "Игорю"), ("Павел", "Павлу"), ("Алёна", "Алёне"),
+    ("Нико", "Нико"), ("Анна Ивановна", "Анне Ивановне")])
+def test_an_owner_is_addressed_in_the_dative(home: Home, name: str, whom: str) -> None:
+    assert owners.to(name) == whom
+    home.owners.change(set(), {name: {"": [1, *VOICES[b"sasha"]]}})
+    words = whom.lower().replace("ё", "е").split()
+    assert home.owners.addressed([*words, "в", "семь"]) == (name, ["в", "семь"])
+
+
+def test_words_like_a_name_mean_nobody(home: Home) -> None:
+    home.owners.change(set(), {name: {"": [1, *VOICES[b"sasha"]]} for name in ("Маша", "Света")})
+    for words in ("машину помыть", "свет выключить", "мама", ""):
+        assert home.owners.addressed(words.split()) == ("", words.split())
+    assert home.owners.wish("забудь машину") is None
+    assert home.owners.wish("забудь Машу") == ("forget them", "Маша")
+
+
 def test_only_what_is_on_disk_is_called_known(home: Home) -> None:
     home.owners.path = home.path.parent / "gone" / "owners.json"
     assert home.meet(("Саша", b""), *repeats(b"sasha")).startswith("Не получилось сохранить")
@@ -179,6 +258,12 @@ def test_only_what_is_on_disk_is_called_known(home: Home) -> None:
 def test_a_broken_file_does_not_stop_the_program(home: Home, content: str) -> None:
     home.path.write_text(content)
     assert home.started().voices == {} and home.logged == ["unreadable {'file': 'owners.json'}"]
+
+
+def test_what_was_kept_before_she_learnt_on_is_still_known(home: Home) -> None:
+    home.path.write_text(json.dumps({"model": "model", "voices": {"Саша": VOICES[b"sasha"]}}))
+    home.owners = home.started()
+    assert home.says("кто я", b"sasha, later") == "Узнаю вас по голосу: вы Саша."
 
 
 def test_numbers_of_another_model_are_not_compared(home: Home) -> None:

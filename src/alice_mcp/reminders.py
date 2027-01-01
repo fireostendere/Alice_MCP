@@ -96,10 +96,15 @@ class Reminders(alarms.Kept):
     def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
                  log: Callable[..., None], closing: threading.Event,
                  now: Callable[[], float] = time.time,
-                 count: Callable[[float], bool | None] | None = None) -> None:
+                 count: Callable[[float], bool | None] | None = None,
+                 who: Callable[[], str] = str,
+                 addressed: Callable[[list[str]], tuple[str, list[str]]] = lambda said: ("", said),
+                 ) -> None:
         super().__init__(path, log, now, self.late)
         self.tell, self.busy, self.closing, self.count = tell, busy, closing, count
-        self.last = "", -math.inf  # What she has reminded of, and when.
+        # The owner who talks to her, and whom such words begin with (owners.py).
+        self.who, self.addressed = who, addressed
+        self.last = "", -math.inf  # What she has reminded of and whom, and when.
 
     def said(self, text: str) -> str | None:
         """The answer to a phrase, None if it is not about reminders."""
@@ -116,8 +121,8 @@ class Reminders(alarms.Kept):
         if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
             before = [word for word in words[:asked] if word not in POLITE]
             if not before or not moments.understood(" ".join(before), datetime.now())[0]:
-                return self.add(" ".join([*before, *words[asked + 1:]]),
-                                words[asked] == "напоминай")
+                whom, rest = self.addressed(words[asked + 1:])
+                return self.add(" ".join([*before, *rest]), words[asked] == "напоминай", whom)
         if named is not None and words[0] in MAKE:
             return self.add(" ".join(words[named + 1:]))
         which = " ".join([*(word for word in words[:named] if word.startswith(LAST)),
@@ -133,8 +138,9 @@ class Reminders(alarms.Kept):
             return self.told(since, until) or f"{named_.capitalize()} напоминаний нет."
         return self.standing()
 
-    def add(self, phrase: str, again: bool = False) -> str:
-        now = datetime.fromtimestamp(self.now())
+    def add(self, phrase: str, again: bool = False, whom: str = "") -> str:
+        now, whom = datetime.fromtimestamp(self.now()), whom or self.who()
+        mine = f"\t{whom}" if whom else ""
         if again:
             phrase = re.sub(r"\bчерез день\b", "каждые два дня", phrase)
 
@@ -153,8 +159,9 @@ class Reminders(alarms.Kept):
                 if at is None or not IT.sub("", what):
                     return WHEN if at is None else WHAT
                 times.append(moments.spoken(at, every, now))
-                due[f"{at.isoformat()} {every or 'once'} {what}"] = at.timestamp()
-            told.append(f"{moments.together(times)}: {what}")
+                key = f"{at.isoformat()} {every or 'once'} {what}{mine}"
+                due[key] = at.timestamp()
+            told.append(f"{moments.together(times)}: {self.text(key)}")
         if len(self.due) + len(due) > MOST:
             return "Напоминаний уже слишком много."
         if self.change(set(), due):
@@ -178,8 +185,9 @@ class Reminders(alarms.Kept):
             at = now + timedelta(seconds=seconds)
         if at is None or other or every:
             return None
-        self.change(set(), {f"{at.isoformat()} once {what}": at.timestamp()})
-        return f"Хорошо, напомню {moments.spoken(at, '', now)}: {what}."
+        key = f"{at.isoformat()} once {what}"
+        self.change(set(), {key: at.timestamp()})
+        return f"Хорошо, напомню {moments.spoken(at, '', now)}: {self.text(key)}."
 
     def counts(self, wanted: bool) -> bool:
         """Whether it is on disk that the last seconds of this year are to be counted, or not."""
@@ -203,7 +211,7 @@ class Reminders(alarms.Kept):
             at, every = datetime.fromtimestamp(due), self.often(key)
             then = moments.following(at, every, since) if every and since and at < since else at
             if then < until and (since is None or then >= since):
-                kept.append(f"{moments.spoken(at, every, now)}: {self.what(key)}")
+                kept.append(f"{moments.spoken(at, every, now)}: {self.text(key)}")
         return f"Напомню {'; '.join(kept)}." if kept else ""
 
     @staticmethod
@@ -212,7 +220,12 @@ class Reminders(alarms.Kept):
 
     @staticmethod
     def what(key: str) -> str:
-        return key.split(" ", 2)[2]
+        return key.split(" ", 2)[2].partition("\t")[0]
+
+    def text(self, key: str) -> str:
+        """What that is about, and whom, if that is not who talks to her."""
+        whom = key.partition("\t")[2]
+        return f"{whom}, {self.what(key)}" if whom and whom != self.who() else self.what(key)
 
     def chosen(self, about: str) -> set[str]:
         """Those that this is about: by their words, or by their time or only the day of that."""
@@ -245,8 +258,7 @@ class Reminders(alarms.Kept):
         if at is None and not shift:
             return "На какое время перенести?"
         key = chosen.pop()
-        every, words, due = every or self.often(key), self.what(key), datetime.fromtimestamp(
-            self.due[key])
+        every, due = every or self.often(key), datetime.fromtimestamp(self.due[key])
         clock = moments.understood(rest, now, alarm=True)[1]
         if shift:
             at = due + timedelta(seconds=shift[0])
@@ -262,8 +274,9 @@ class Reminders(alarms.Kept):
             at = moments.following(at, every, now)
         if at <= now:
             return "Это время уже прошло."
-        self.change({key}, {f"{at.isoformat()} {every or 'once'} {words}": at.timestamp()})
-        return f"Хорошо, напомню {moments.spoken(at, every, now)}: {words}."
+        self.change({key}, {
+            f"{at.isoformat()} {every or 'once'} {key.split(' ', 2)[2]}": at.timestamp()})
+        return f"Хорошо, напомню {moments.spoken(at, every, now)}: {self.text(key)}."
 
     def cancel(self, about: str, every: bool) -> str:
         chosen = self.chosen(about)
@@ -284,7 +297,10 @@ class Reminders(alarms.Kept):
             for key, due in sorted(self.due.items(), key=lambda item: item[1]):
                 if due > self.now() or self.busy() or self.closing.is_set():
                     break
-                what = self.what(key)
+                what, whom = self.what(key), key.partition("\t")[2]
+                says = self.says.format(what)
+                if whom:
+                    says = f"{whom}, {says[0].lower()}{says[1:]}"
                 count = self.count if what == countdown.WHAT else None
                 gone = count and self.now() > due + countdown.EARLY_S + countdown.LATE_S
                 if gone or moments.rests(self.often(key), datetime.fromtimestamp(self.now())):
@@ -292,7 +308,7 @@ class Reminders(alarms.Kept):
                     break
                 try:  # Nobody wants to hear a part of the countdown twice.
                     said = (count(datetime.fromisoformat(key.split()[0]).timestamp()) is not False
-                            if count else self.tell(self.says.format(what)))
+                            if count else self.tell(says))
                 except Exception as error:  # Whatever failed, it is tried again.
                     self.log(f"not {self.done}", error=type(error).__name__)
                     said = False
@@ -303,6 +319,6 @@ class Reminders(alarms.Kept):
                 del unsure[key]
                 self.log(self.done)
                 if not count:
-                    self.last = what, self.now()
+                    self.last = key.split(" ", 2)[2], self.now()
                 if key in self.due:  # Not deleted meanwhile.
                     self.over({key})

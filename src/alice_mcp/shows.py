@@ -70,7 +70,8 @@ GOES_ON = re.compile(
     rf"{music._POLITE}(?:{music._WISH} )?(?:(?:продолж(?:и(?:ть)?|ай|им)|дочита(?:й|ть|ем)"
     r"|дослуша(?:ть|ем))(?: (?:читать|чтение|слушать))?|чита(?:й|ем|ть) (?:дальше|далее)"
     r"|(?:дальше|далее) чита(?:й|ем|ть))"
-    rf"(?: (?P<what>{_BOOK}|сказк[уи]|подкаст|выпуск))?(?: (?P<about>.+))?")
+    rf"(?: (?:(?:мо|сво|наш|эт)\w+ )?(?P<what>{_BOOK}|сказк[уи]|подкаст|выпуск))?"
+    r"(?: (?P<about>.+))?")
 READS = re.compile("чита|чтен|слуша")
 ANEW = re.compile(r" ?\b(?:с (?:самого )?начала|сначала|заново)\b")
 CHAPTER = re.compile(
@@ -213,13 +214,32 @@ def _called(said: str, names: Iterable[str], inside: float = 0, begins: float = 
     return name if best >= least else ""
 
 
+Places = dict[str, dict[str, Any]]
+
+
+def _last(kind: str, left: Places) -> str:
+    """The last one of this kind, or of any, that was broken off."""
+    return next((name for name in reversed(left) if kind in {"", left[name]["kind"]}), "")
+
+
+def _there(choice: music.Choice, left: Places, name: str) -> music.Choice:
+    """The same, but from where somebody has broken off."""
+    place, (_, items, _) = left.get(name, {}), choice
+    for at, item in enumerate(items):
+        if place and item.sources[-1] == place["url"]:
+            items[at] = replace(item, since=max(place["at"] - BACK_S, 0))
+            return f"Продолжаю: {item.said}.", items, at
+    return choice
+
+
 class Shows:
     """The list and the folder with its files, the same for all stations of this program."""
 
     def __init__(self, folder: Path, log: Callable[..., None], places: Path | None = None) -> None:
         self.folder, self.log, self.places = folder, log, places
         # Of each tale, book and podcast that was broken off: what of it, and how much of that was
-        # heard. The last one is the newest.
+        # heard. The last one is the newest. With a tab and the name of an owner behind it, it is
+        # where that one has broken off.
         self.left: dict[str, dict[str, Any]] = {}
         with contextlib.suppress(OSError, ValueError):
             self.left = json.loads(places.read_text(encoding="utf-8")) if places else {}
@@ -273,9 +293,11 @@ class Shows:
                 self.shelves[shelf].setdefault(row["said"], []).append(row["url"])
         self.told = ""  # The last tale without a name: the next one is another.
 
-    def wish(self, said: str) -> music.Choice | Callable[[], music.Choice | str] | None:
+    def wish(self, said: str, who: Callable[[], str] = str
+             ) -> music.Choice | Callable[[], music.Choice | str] | None:
         """What these plain words in small letters want of all this, or how to fetch it. None if
-        it is nothing of this, or has a name that is not in the list."""
+        it is nothing of this, or has a name that is not in the list. `who` of the owners says
+        that, if she knows."""
         said = _straight(said)
         if names := NAMES.fullmatch(said):
             return partial(self.names, names["some"] or names["list"])
@@ -288,7 +310,7 @@ class Shows:
             return partial(self.podcast, *self.podcasts[name]) if name else None
         if (goes := GOES_ON.fullmatch(said)) and (
                 goes["what"] or goes["about"] or READS.search(said)):
-            return self._goes_on(_kind(goes["what"]), goes["about"] or "")
+            return self._goes_on(_kind(goes["what"]), goes["about"] or "", self._left(who))
         if CALM.fullmatch(said):
             return self._pieces("calm", "спокойную музыку")
         said = " ".join(_FOR.sub(" ", said).split())
@@ -306,9 +328,9 @@ class Shows:
         if (asked := BOOK.fullmatch(said)) and (asked["about"] or "кни" in asked["what"]):
             if asked["other"] and not asked["about"]:
                 return self._books
-            return self._book(asked["about"] or "", anew)
+            return self._book(asked["about"] or "", anew, self._left(who))
         if asked := READ.fullmatch(said):
-            return self._book(asked["about"] or "", anew, sure=False)
+            return self._book(asked["about"] or "", anew, self._left(who), sure=False)
         return None
 
     def order(self, said: str, kind: str) -> str:
@@ -351,22 +373,22 @@ class Shows:
         return next((name for name, stem in zip(self.asked, COUNT, strict=False)
                      if re.fullmatch(rf"{stem}\w+", said)), "")
 
-    def _book(self, about: str, anew: bool,
+    def _book(self, about: str, anew: bool, left: Places,
               sure: bool = True) -> music.Choice | Callable[[], str] | None:
         """That one, or a story in it. Without a name it is the last one, if there is any. If it is
         not `sure` that a book is meant, a story needs its writer: «прочитай письма»."""
         if not about:
-            last = self._last("chapter")
-            return self._opened(last, anew=anew) if last else self._books
+            last = _last("chapter", left)
+            return self._opened(last, -1, anew, left) if last else self._books
         if name := self._counted(about):
-            return self._opened(name, anew=anew) if name in self.books else None
+            return self._opened(name, -1, anew, left) if name in self.books else None
         if writer := _called(about, self.writers, 0, 0, 0.9):
             theirs = self.writers[writer]
             return (partial(self.which, theirs) if len(theirs) > 1
-                    else self._opened(theirs[0], anew=anew))
+                    else self._opened(theirs[0], -1, anew, left))
         if name := (sure and _called(about, self.titles, 0.97, 0.98, 0.9)
                     or self._title(about)):
-            return self._opened(*self.titles[name], anew)
+            return self._opened(*self.titles[name], anew, left)
         return self._tale(about)
 
     def _title(self, said: str) -> str:
@@ -386,60 +408,60 @@ class Shows:
         return ("Это народная сказка из собрания Александра Афанасьева."
                 if row["by"] == "Александр Афанасьев" else f"Автор — {row['by']}.")
 
-    def titled(self, said: str) -> music.Choice | None:
+    def titled(self, said: str, who: Callable[[], str] = str) -> music.Choice | None:
         """«Включи Дюймовочку»: nobody says what that is, but it can only be a tale or a book."""
         name = _called(said, self.sure | self.signed, 0, 0, 0.9)
         return (None if not name else self._tale(name) if name in self.tales
-                else self._opened(*self.titles[name]))
+                else self._opened(*self.titles[name], False, self._left(who)))
 
-    def _opened(self, book: str, at: int = -1, anew: bool = False) -> music.Choice:
+    def _opened(self, book: str, at: int = -1, anew: bool = False,
+                left: Places | None = None) -> music.Choice:
         """From where it was left, or a story from its beginning."""
         row = self.books[book]
         items = [self._item("chapter", f"{book}, {part}" if len(row["parts"]) > 1 else book,
                             [row["url"] + file], book) for file, part, *_ in row["parts"]]
         choice = f"Включаю: {items[max(at, 0)].said}.", items, max(at, 0)
-        return choice if anew or at >= 0 else self._there(choice, book)
+        return choice if anew or at >= 0 else _there(
+            choice, self._left(str) if left is None else left, book)
 
-    def _last(self, kind: str) -> str:
-        """The last one of this kind, or of any, that was broken off."""
-        return next((name for name in reversed(self.left)
-                     if kind in {"", self.left[name]["kind"]}), "")
+    def _left(self, who: Callable[[], str]) -> Places:
+        """Where they themselves have broken off, these last, and else where anybody has."""
+        whose, places = who(), dict[str, Places]()
+        for key, place in self.left.items():
+            name, _, one = key.partition("\t")
+            places.setdefault(one, {})[name] = place
+        anybodys, theirs = places.get("", {}), places.get(whose, {}) if whose else {}
+        return {name: anybodys[name] for name in anybodys if name not in theirs} | theirs
 
-    def _there(self, choice: music.Choice, name: str) -> music.Choice:
-        """The same, but from where somebody has broken off."""
-        left, (_, items, _) = self.left.get(name, {}), choice
-        for at, item in enumerate(items):
-            if left and item.sources[-1] == left["url"]:
-                items[at] = replace(item, since=max(left["at"] - BACK_S, 0))
-                return f"Продолжаю: {item.said}.", items, at
-        return choice
-
-    def _goes_on(self, kind: str, about: str) -> music.Choice | Callable[[], Any] | None:
+    def _goes_on(self, kind: str, about: str, left: Places
+                 ) -> music.Choice | Callable[[], Any] | None:
         """With the last one of this kind or, if none is said, of any."""
         if about:
             if kind in {"", "chapter"} and (name := self._title(about)):
-                return self._opened(self.titles[name][0])
-            name = _called(about, [each for each, left in self.left.items()
-                                   if left["kind"] != "chapter"])
-        elif not (name := self._last(kind)):
+                return self._opened(self.titles[name][0], left=left)
+            name = _called(about, [each for each, place in left.items()
+                                   if place["kind"] != "chapter"])
+        elif not (name := _last(kind, left)):
             return self._books if kind == "chapter" else None
         if name in self.books:
-            return self._opened(name)
+            return self._opened(name, left=left)
         if name in self.shelves["tales"]:
             tale = self._tale(name)
-            return tale and self._there(tale, name)
+            return tale and _there(tale, left, name)
         if name:
-            return lambda: self._there(self.podcast(name, self.left[name]["feed"]), name)
+            return lambda: _there(self.podcast(name, left[name]["feed"]), left, name)
         return None
 
     def leaves(self, item: music.Item, seconds: float) -> None:
         """So far somebody has heard this. If `seconds` are less than none, it is over."""
         with self.lock:
-            self.left.pop(item.of, None)
-            if seconds >= 0:
-                self.left[item.of] = {
-                    "kind": "tale" if item.kind == "part" else item.kind, "url": item.sources[-1],
-                    "at": round(seconds), "feed": self.feeds.get(item.of, "")}
+            for name in (item.of, *([f"{item.of}\t{item.whose}"] if item.whose else [])):
+                self.left.pop(name, None)
+                if seconds >= 0:
+                    self.left[name] = {
+                        "kind": "tale" if item.kind == "part" else item.kind,
+                        "url": item.sources[-1], "at": round(seconds),
+                        "feed": self.feeds.get(item.of, "")}
             for name in [*self.left][:-LEFT]:
                 del self.left[name]
             if self.places is not None:

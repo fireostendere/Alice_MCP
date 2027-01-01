@@ -848,7 +848,7 @@ libraries of ffmpeg.
 - **The books are 23 of LibriVox's in Russian**: Pushkin, Turgenev, Leskov,
   Dostoevsky and Teffi among them, read by volunteers. How far the last 50 books, tales and podcasts
   were heard is written every half a minute and at every pause into `shows.json` of the `--state`
-  folder, for all stations together.
+  folder, for all stations together, and for each [owner](#whose-voice-it-is) whom she hears.
 - **Nobody hears at every chapter who reads it for whom.** Each file of LibriVox begins with 7 to 37
   seconds about the project and the reader. `shows.json` says for each of them where the chapter or
   the tale itself begins.
@@ -885,7 +885,8 @@ libraries of ffmpeg.
 | «сделай потише везде», «выключи музыку на всех колонках», «стоп везде» | all stations do it, and one answers. [Music](#radio-and-the-homes-own-music) is the same on all of them |
 
 - The words that stock Alice knows for it are understood, too. Whom «передай жене» means nobody
-  knows: it is said on all the other stations.
+  knows: it is said on all the other stations. Somebody [whom she has met](#whose-voice-it-is) has
+  a name: «передай Маше, что ужин готов».
 - While somebody talks to her there it waits, at most 20 s. A message is never softer than an
   answer after silence. A station that is off is named: «Не получилось передать в спальню.»
 - In the hours of `--night` she asks first whether to pass it on, for whoever sleeps there would be
@@ -1286,17 +1287,24 @@ The voice is always that of «Вега».
 
 ### Whose voice it is
 
-«Вега, давай познакомимся»: she asks for the name, has four phrases repeated, and from then on
-tells this person from the others, on every station of the home. It takes about a minute. The
-replies need no name; the ring shows when she listens. «Нет» corrects a name that she misheard,
-«хватит» ends the conversation.
+«Вега, давай познакомимся», or at once «Вега, меня зовут Маша»: she has three phrases repeated, and
+from then on tells this person from the others, on every station of the home. It takes half a
+minute. The replies need no name; the ring shows when she listens. «Нет» corrects a name that she
+misheard, «хватит» ends the conversation.
 
 | Say | She |
 |---|---|
-| «давай познакомимся», «запомни мой голос» | meets a new owner, or learns a known one anew |
+| «давай познакомимся», «меня зовут Маша», «запомни мой голос» | meets a new owner, or learns a known one anew |
 | «кто я», «как меня зовут», «ты меня узнаёшь» | says the name; if so short a phrase is not enough she asks for a longer one |
 | «кого ты знаешь» | names all owners |
 | «забудь мой голос», «забудь Сашу» | forgets that owner |
+| «привет», «доброе утро», «спокойной ночи», «спасибо» | answers by name: «Доброе утро, Маша!» |
+| «напомни через час выключить духовку» | keeps who has asked: «Маша, напоминаю: выключить духовку.» |
+| «напомни Саше завтра в десять позвонить врачу» | reminds Саша |
+| «передай Маше, что ужин готов», «скажи Маше, чтобы купила хлеб», «передай привет Маше» | says it [in the other rooms](#from-one-room-to-another). Unless somebody answers there, like «спасибо» or «иду», it is kept, and said as soon as she hears Маша on any station |
+| «когда придёт Маша, скажи ей, что суп в холодильнике», «передай Маше потом, что звонил папа» | keeps it at once, as she does with all of them in the hours of `--night` |
+| «есть для меня сообщения»; «отмени сообщение», «не передавай Маше» | says what was left for whoever asks; drops the last one, or those |
+| «продолжи книгу», «включи книгу Дубровский», «продолжи подкаст» | goes on where this owner has broken off, or if there is no such place where anybody has |
 
 It needs one of the
 [speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) for
@@ -1307,18 +1315,20 @@ sherpa-onnx:
 ```
 
 - Without `--owners` these phrases are Home Assistant's, as before.
-- Kept are a name and 192 numbers for each owner, in `owners.json` of the private `--state`
-  folder: no recording, no words, and nothing of it is logged. Another model cannot use the
-  numbers, so after a change of the model everybody has to be met again.
+- **Only whoever wants to is known.** Nobody is learnt without that conversation. Kept are a name
+  and, for each model of a station, 192 numbers, in `owners.json` of the private `--state` folder:
+  no recording and no words. Another model cannot use the numbers, so after a change of the model
+  everybody has to be met again.
+- **She goes on learning.** A phrase of at least 1.4 s that is surely an owner's counts, too, so the
+  voice is known better from week to week, and on each model of a station as it sounds there.
+- Messages wait in `letters.json` of that folder. Neither names nor messages nor who has spoken are
+  logged or told anybody else: not Home Assistant, not Claude, not Alice.
 - **It is no lock.** A similar voice or a recording passes for the owner, so nothing is allowed or
-  refused by voice. Today the name is only said; reminders, lists and Home Assistant do not
-  know who speaks.
+  refused by voice.
 - That model (CAM++ of [3D-Speaker](https://github.com/modelscope/3D-Speaker), 28 MB,
-  SHA-256 `53cab20b…4574b`) was the best of seven on 48 Russian speakers of
-  [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. In a home of three owners
-  2 s of speech were recognized in 89 %, 1.2 s, like «Вега, кто я?», in 74 %; one owner was taken
-  for another in 0.1 %, a stranger for an owner in 3–6 %. Measuring a phrase takes 0.1 s, and the
-  model 90 MB of memory.
+  SHA-256 `53cab20b…4574b`) was the best of ten on 48 Russian speakers of
+  [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. Measuring a phrase takes
+  0.1 s, and the model 90 MB of memory.
 - Rehearsed with synthetic voices, the real Home Assistant, recognizer and voice, and stubs
   instead of the stations: two met her at the same time, each within a minute, one of them was
   then recognized on the other station, and a third voice was not. No person has met her yet.

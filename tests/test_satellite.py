@@ -958,10 +958,12 @@ def test_a_request_is_over_soon_after_its_last_word(
 
 def test_only_what_is_to_be_set_waits_for_the_rest() -> None:
     for words in ("поставь новый таймер", "Таймер.", "добавь в список покупок", "измени громкость",
-                  "перенеси будильник", "разбуди меня", "выключи свет в"):
+                  "перенеси будильник", "разбуди меня", "выключи свет в", "передай Маше",
+                  "напомни Маше", "напомни завтра", "напомни"):
         assert sat.GOES_ON.search(words), words
     for words in ("отмени таймер", "продолжи таймер", "какая громкость", "выключи будильник",
-                  "добавь молоко в список покупок", "Прочитай список покупок."):
+                  "добавь молоко в список покупок", "Прочитай список покупок.",
+                  "передай Маше привет", "напомни завтра позвонить маме"):
         assert not sat.GOES_ON.search(words), words
 
 
@@ -2361,8 +2363,8 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made, about, where, own = list[Any](), list[dict[str, str]](), list[Any](), list[Any]()
     monkeypatch.setattr(sat, "Satellite", lambda *args: (
-        made.append(args[-13:-5]) or about.append(args[-5]) or where.append(args[-4:-2])
-        or own.append(args[-2:]) or SimpleNamespace(
+        made.append(args[-14:-6]) or about.append(args[-6]) or where.append(args[-5:-3])
+        or own.append(args[-3:]) or SimpleNamespace(
             start=lambda: None, stop=lambda: None, join=lambda: None)))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
@@ -2412,7 +2414,8 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     assert "ANTHROPIC_API_KEY" not in sat.os.environ and about[-1]["works"] in told
     assert "Клод" not in about[0]["works"] and "Клод" in about[-1]["works"]
     assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
-    assert own[0] == own[1] and own[0][0].path == Path("/x/notes.json") and own[0][1] is None
+    assert own[0] == own[1] and own[0][0].path == Path("/x/notes.json")
+    assert own[0][1:] == (None, None)
     city = tmp_path / "city.json"
     city.write_text('{"places": {"atm": [[10, 20, "", "", ""]]}}')
     for wrong in ("", "20.25,10.5", "somewhere"):  # That is hundreds of kilometres from there.
@@ -2847,6 +2850,75 @@ def test_a_question_to_another_room_brings_its_answer_back(
     hub_there.close()
 
 
+def test_what_is_left_for_an_owner_waits_until_she_hears_that_voice(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], tmp_path: Path,
+    monkeypatch: Any, capfd: Any,
+) -> None:
+    other, there = bedroom
+    monkeypatch.setattr(other, "ask", lambda text: None)
+    monkeypatch.setattr(sat, "HANDS_S", 0.1)
+    speaks = {"now": [1, 0]}
+    people = owners.Owners(tmp_path / "owners.json", lambda pcm: speaks["now"], "", device.log)
+    people.change(set(), {"Саша": {"": [1, 1, 0]}, "Маша": {"": [1, 0, 1]}})
+    left = sat.letters.Letters(tmp_path / "letters.json", people, device.log)
+    device.people = other.people = people
+    device.letters = other.letters = left
+    hub_there = Hub(other.server_address[1])
+    heard, _ = listening(room, hub)
+    heard_there, _ = listening(room, hub_there)
+    with sounding(heard), sounding(heard_there):
+        hub.send("transcript", {"text": "Передай Маше, что ужин готов."})
+        there.speaks(1)
+        assert other.script == {"маша", "саша", "просит", "передать", "ужин", "готов"}
+        room.speaks(1)  # Nobody has answered there.
+        assert device.script == {"никто", "не", "ответил", "передам", "маше", "как", "только",
+                                 "услышу"}
+        hub_there.send("transcript", {"text": "повтори"})  # Somebody else talks to her there.
+        there.speaks(2)
+        time.sleep(0.5)
+        assert len(there.played) == 2 and len(left.kept) == 1
+        speaks["now"] = [0, 1]
+        hub_there.send("transcript", {"text": "повтори"})
+        there.speaks(4)  # First comes what she was asked for.
+        assert other.script == {"маша", "саша", "просит", "передать", "ужин", "готов"}
+        until = time.monotonic() + 5
+        while left.kept and time.monotonic() < until:
+            time.sleep(0.01)
+        assert left.kept == []
+        hub_there.send("transcript", {"text": "есть для меня сообщения"})
+        there.speaks(5)
+        assert other.script == {"сообщений", "нет"}
+        hub_there.send("transcript", {"text": "передай саше когда он придёт спасибо"})
+        there.speaks(6)
+        hub_there.send("transcript", {"text": "не передавай саше"})
+        there.speaks(7)
+        assert other.script == {"хорошо", "не", "передам"} and left.kept == []
+        assert len(room.played) == 1  # «Когда придёт» was not said here.
+    hub_there.close()
+    log = capfd.readouterr().err.casefold()
+    assert "voice" in log and not any(word in log for word in ("маш", "саш", "ужин"))
+
+
+def test_who_answers_in_another_room_ends_a_message(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], tmp_path: Path, monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    people = owners.Owners(tmp_path / "owners.json", lambda pcm: [1], "", device.log)
+    people.change(set(), {"Маша": {"": [1, 1]}})
+    left = device.letters = sat.letters.Letters(tmp_path / "letters.json", people, device.log)
+    for count, (reply, kept) in enumerate((("иду", 0), ("её нет дома", 1)), 1):
+        monkeypatch.setattr(other, "ask", lambda text, reply=reply: (reply, b""))
+        work = device.own("передай маше что ужин готов")
+        assert work is not None
+        work()
+        room.speaks(count)
+        assert device.script >= {"из", "спальни", "ответили"} and len(left.kept) == kept
+        assert ("передам" in device.script) is bool(kept)
+    monkeypatch.setattr(sat.Satellite, "asleep", True)  # Who sleeps there is not woken.
+    device.post(left, sat.letters.Wish("leave", "Маша", "ужин готов"), device.hush)
+    assert len(left.kept) == 2 and len(there.played) == 2
+
+
 def test_at_night_words_for_another_room_have_to_be_confirmed(
     device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
 ) -> None:
@@ -2942,9 +3014,10 @@ def test_a_new_owner_is_met_in_a_conversation_without_her_name(
         hub.send("transcript", {"text": "Кто я?"})
         room.speaks(len(owners.PHRASES) + 3)
     assert device.script == {"узнаю", "вас", "по", "голосу", "вы", "саша"}
-    assert len(measured) == len(owners.PHRASES) + 1
-    assert len(measured[-1]) >= sat.NAME + sat.SECOND * 2 // 5
-    assert max(map(len, measured[:-1])) < sat.NAME  # Nothing from before she listened.
+    *phrases, wish, name, asked = measured  # Each of them once.
+    assert len(phrases) == len(owners.PHRASES) and wish == b""  # No sound: it was only written.
+    assert len(asked) >= sat.NAME + sat.SECOND * 2 // 5
+    assert max(map(len, [*phrases, name])) < sat.NAME  # Nothing from before she listened.
     log = capfd.readouterr().err
     assert '"event": "met"' in log and "аша" not in log
 
@@ -2953,13 +3026,36 @@ def test_a_question_that_is_too_short_for_the_hub_is_answered_at_once(
     room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path,
 ) -> None:
     measured = known_by(device, tmp_path)
-    assert device.people is not None and device.people.change(set(), {"Саша": [0.4472, 0.8944]})
+    assert device.people is not None and device.people.change(set(), {"Саша": {"": [1, 1, 2]}})
     room.fires, room.words, room.sounds = [1000], "кто я", {800: "кто я"}
     called(room, hub, (300, 100), (400, 800), (500, 100))
     assert [hub.read()[0] for _ in range(2)] == ["detection", "run-pipeline"]
     room.speaks(1)  # Without a word from the hub.
     assert "саша" in device.script and not device.asking
     assert tone(400, 1000) in measured[0] and tone(400, 800) in measured[0]  # With her name.
+
+
+@pytest.mark.parametrize(("voice", "script"), [
+    ([1, 2], {"привет", "саша", "слушаю", "вас"}), ([2, -1], {"привет", "слушаю", "вас"})])
+def test_an_owner_is_greeted_by_name_and_nobody_else(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path, voice: list[float],
+    script: set[str],
+) -> None:
+    device.people = owners.Owners(tmp_path / "owners.json", lambda pcm: voice, "", device.log)
+    assert device.people.change(set(), {"Саша": {"": [1, 1, 2]}})
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Привет!"})
+        hub.send("synthesize", {"text": "Привет, слушаю вас."})
+        reply(hub, tone(300, 8000, 22050))
+        assert hub.read()[0] == "played"
+        room.speaks(1)
+        assert device.script == script and len(room.played) == 1  # Not by the hub, too.
+        hub.send("transcript", {"text": "доброе утро"})
+        passed_on(device, hub, "какое сегодня число", UNKNOWN)
+        passed_on(device, hub, "какая сегодня погода", UNKNOWN)
+        room.speaks(2)
+        assert ("саша" in device.script) is ("саша" in script)
 
 
 def test_the_conversation_ends_when_somebody_calls_her(
@@ -5084,15 +5180,17 @@ def test_a_question_without_a_voice_leaves_no_light(
     room: Room, device: sat.Satellite, hub: Hub,
 ) -> None:
     def away(text: str) -> Iterator[tuple[int, bytes]]:
+        seen.append(soon(lambda: "on" in room.mind))
         raise ConnectionRefusedError
 
+    seen: list[bool] = []
     device.synthesized = away
     room.fires, room.sounds = [1000], {1000: "вега"}
     heard, _ = listening(room, hub)
     said(heard, (600, 100))
     hub.send("voice-stopped", {"timestamp": 1})
     hub.send("transcript", {"text": "поставь таймер"})
-    assert soon(lambda: "on" in room.mind)
+    assert soon(lambda: seen == [True])
     assert soon(lambda: device.unlit() >= 0, 5), "the light still thinks"
 
 

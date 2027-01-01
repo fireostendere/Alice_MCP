@@ -58,8 +58,8 @@ _IDLE = _OF | frozenset(
     " дня дней время раз".split())
 
 
-class Notes:
-    """The notes of one home, the last one at the end."""
+class Kept:
+    """What one home has in a private file, the last one at the end."""
 
     def __init__(self, path: Path, log: Callable[..., None]) -> None:
         self.path, self.log = path, log
@@ -83,6 +83,10 @@ class Notes:
                 return False
             self.kept = kept
             return True
+
+
+class Notes(Kept):
+    """The notes of one home."""
 
     def wish(self, said: str) -> Callable[[Ask], str] | None:
         """What is to be done about a phrase, and said to that. None if it is about something

@@ -225,6 +225,42 @@ def station(tmp_path: Path, monkeypatch: Any) -> Iterator[Station]:
     station.closing.set()
 
 
+def test_a_reminder_calls_whom_it_is_for_by_name(station: Station) -> None:
+    speaks = [""]
+
+    def addressed(words: list[str]) -> tuple[str, list[str]]:
+        return ("Маша", words[1:]) if words[:1] == ["маше"] else ("", words)
+
+    def started() -> None:
+        station.reminders = station.started()
+        station.reminders.who, station.reminders.addressed = lambda: speaks[0], addressed
+
+    started()
+    assert station.say("напомни завтра в восемь полить цветы")  # Nobody knows whose voice it is.
+    speaks[0] = "Саша"
+    assert station.say("напомни завтра в девять позвонить маме") == (
+        "Хорошо, напомню завтра в девять утра: позвонить маме.")
+    assert station.say("напомни Маше завтра в десять забрать посылку") == (
+        "Хорошо, напомню завтра в десять утра: Маша, забрать посылку.")
+    speaks[0] = "Маша"
+    assert station.say("какие напоминания") == (
+        "Напомню завтра в восемь утра: полить цветы; завтра в девять утра: Саша, позвонить маме; "
+        "завтра в десять утра: забрать посылку.")
+    assert station.say("перенеси напоминание про посылку на одиннадцать").endswith(
+        "в одиннадцать утра: забрать посылку.")
+    started()  # A restart forgets nobody.
+    threading.Thread(target=station.reminders.run, daemon=True).start()
+    told = ["Напоминаю: полить цветы.", "Саша, напоминаю: позвонить маме.",
+            "Маша, напоминаю: забрать посылку."]
+    for count, hour in enumerate((8, 9, 11), 1):
+        station.at(24, hour)
+        until(lambda count=count: station.told == told[:count] and not [  # type: ignore[misc]
+            due for due in station.reminders.due.values() if due < station.wall])
+    assert station.say("напомни об этом через час").endswith("в двенадцать дня: забрать посылку.")
+    station.at(24, 12, 30)
+    until(lambda: station.told == [*told, told[-1]])
+
+
 @pytest.mark.parametrize(("said", "answer"), [
     ("Напомни мне завтра в 9:30, позвонить маме.",
      "Хорошо, напомню завтра в девять тридцать утра: позвонить маме."),

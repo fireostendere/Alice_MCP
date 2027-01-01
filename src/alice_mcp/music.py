@@ -167,9 +167,9 @@ class Item:
     shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
     the last one, after a `tale` there is silence, but not after a `part` of it, an `episode` or a
     `chapter`: what that is a piece `of` is known by its name, and begins with this one `since` so
-    many seconds. The first `skips` of them are no part of it, but who reads that for whom. A
-    station or a streamed song that nobody has named is passed over if it keeps silent: a `step`
-    in that way."""
+    many seconds. The first `skips` of them are no part of it, but who reads that for whom. It is
+    known `whose` wish that was, if an owner has said it. A station or a streamed song that nobody
+    has named is passed over if it keeps silent: a `step` in that way."""
 
     said: str
     sources: tuple[str, ...]
@@ -179,6 +179,7 @@ class Item:
     of: str = ""
     since: float = 0.0
     skips: float = 0.0
+    whose: str = ""
 
     @property
     def streamed(self) -> bool:
@@ -515,13 +516,15 @@ class Music:
     `ends_hers` ends what stock Alice plays, or is about to because of the button, if that was
     pressed. `failed` hears of what could not be played, `shows` of «pause», «resume», «next»,
     «previous» and, before the first two, «pressed», and `heeds` of the words without a name that
-    the station has noticed while this plays."""
+    the station has noticed while this plays. `who` is the owner that says what is wished."""
 
     def __init__(self, voice: voice_player.Background, library: Library,
                  ends_hers: Callable[[bool], object], failed: Callable[[Item], object],
                  shows: Callable[[str], object], log: Callable[..., None],
-                 closing: threading.Event, heeds: Callable[[str], object] = str) -> None:
+                 closing: threading.Event, heeds: Callable[[str], object] = str,
+                 who: Callable[[], str] = str) -> None:
         self.voice, self.library, self.ends_hers, self.heeds = voice, library, ends_hers, heeds
+        self.who = who
         self.failed, self.shows, self.log, self.closing = failed, shows, log, closing
         self.lock = threading.RLock()
         self.items: list[Item] = []  # Nothing: whatever is said of music is meant for Alice.
@@ -549,7 +552,7 @@ class Music:
                 return partial(self.obey, order)
             if self.items and (told := shows.credit(plain, self.item)):
                 return lambda: told
-            if show := shows.wish(plain):
+            if show := shows.wish(plain, self.who):
                 seconds = lasts[0] if lasts else 0
                 return (partial(self.begin, show, seconds) if isinstance(show, tuple)
                         else partial(self.fetch, show, seconds))
@@ -587,7 +590,7 @@ class Music:
         name = said[ordered.end():] if ordered else ""
         choice = self.library.found(name, False) if name else None
         if name and not choice and self.library.shows is not None:
-            choice = self.library.shows.titled(name)
+            choice = self.library.shows.titled(name, self.who)
         return choice and partial(self.begin, choice)
 
     def wakes(self, words: str, sure: bool) -> Choice | None:
@@ -617,6 +620,9 @@ class Music:
               group: Group | None = None) -> str:
         """At the same moment on the stations of these `others`, if there are any."""
         said, items, at = choice
+        if group is None and items[at].of and (whose := self.who()):
+            items = [replace(item, whose=whose) for item in items]
+            choice = said, items, at
         if others:
             group = Group(self)
         # Where nobody has called «Вега» stock Alice has not paused.

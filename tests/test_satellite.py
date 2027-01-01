@@ -507,6 +507,7 @@ def voice(text: str) -> Iterator[tuple[int, bytes]]:
 
 @pytest.fixture
 def device(room: Room, tmp_path: Path, request: Any) -> Iterator[sat.Satellite]:
+    sat.Satellite.calls.clear()  # Who was called in the last test.
     controller = SimpleNamespace(station=lambda station_id: SimpleNamespace(
         id="kitchen", model="station-mini3"))
     device = sat.Satellite(("localhost", 0), controller,  # type: ignore[arg-type]
@@ -5655,6 +5656,26 @@ def test_a_recipe_is_read_step_by_step_and_waits_for_other_requests(
     log = capfd.readouterr().err
     assert "Traceback" not in log and not any(
         word in log for word in ("орщ", "рецепт", "Варите", "бульон"))
+
+
+def test_a_recipe_is_told_however_long_it_takes_to_be_written(
+    room: Room, device: sat.Satellite, hub: Hub, cookbook: recipes.Recipes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An answer whose rest does not come ends by itself after some seconds."""
+    def slow() -> Iterator[str]:
+        yield "Сейчас запишу рецепт."
+        time.sleep(1.2)
+        yield "Борщ. Назвать или начинаем?"
+
+    heard, _ = listening(room, hub)
+    monkeypatch.setattr(sat, "LOST_S", 0.3)
+    cooking = recipes.Cooking(cookbook, device, lambda _: (slow(), "names"))
+    with sounding(heard):
+        threading.Thread(target=device.play, args=(cooking, device.hush), daemon=True).start()
+        room.speaks(2)
+        replies(hub, "Потом.")
+        room.speaks(3)
 
 
 def test_an_order_for_the_home_is_carried_out_and_the_recipe_waits(

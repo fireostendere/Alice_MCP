@@ -2272,6 +2272,12 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.previous = "", time.monotonic()
         while (told := game.turn(said)) is not None:
             text, goes_on = told
+            if isinstance(game, recipes.Cooking) and not isinstance(text, str):
+                # The rest may be written for longer than an answer may pause.
+                for part in text:
+                    self.tell(part, hush)
+                    self.mind.put("on")
+                text, goes_on = "", bool(game.asks) and not hush.is_set()
             if not goes_on:
                 self.say(text, hush, ("laugh", "") if game.play is games.joke else None)
                 return

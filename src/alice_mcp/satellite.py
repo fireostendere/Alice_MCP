@@ -677,6 +677,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.command: Future[str] | None = None  # and what was said after it,
         self.asked, self.said = 0, False  # up to there; whether that is anything at all;
         self.before: str | None = None  # and what they had been when it was asked again.
+        self.halved = False  # Whether something still sounded when it was asked.
         self.guessed = 0  # When the small recognizer has heard it with the hint.
         self.known = False  # The name was heard; the phrase begins in a moment.
         self.claims: deque[tuple[int, int]] = deque(maxlen=200)  # 6 s of how sure it was.
@@ -1257,7 +1258,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             free = (ringing or self.talking.is_set()) and not awake
             if not free or now < since:
                 since = now  # What was said before she began is not meant for this.
-            first = name - (LEAD if awake else NAME) if called or awake else since
+            # Most words of one or two syllables it hears only with the name before them.
+            lead = NAME if self.called or not self.asking else LEAD
+            first = name - lead if called or awake else since
             blank = min(blank, now)
             if awake:
                 first = max(first, blank)
@@ -1271,13 +1274,15 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.log("small recognizer failed", error=type(error).__name__)
                 continue
             words = _spoken(text)
-            heard: object = words
             at = start + int(last * wl.RATE) * 2
+            if awake and start == name - NAME and len(words) > 1 and at >= name - LEAD:
+                words, at = words[1:], max(at, name + ECHO)  # The first of them is her name.
+            heard: object = words
             if awake:
                 # It hears words in the noise of a room, too: those do not count.
                 heard = words and (self.stands_out if self.replying else self.near)(
                     at - SECOND // 10, at + SECOND // 5)
-                if not heard or at < name + ECHO:
+                if (not heard or at < name + ECHO) and now - BLANK > name + ECHO:
                     blank = now - BLANK  # Nothing was said up to there.
                 self.words = (at, now, words[-1]) if heard else (self.words[0], now, self.words[2])
             said = " ".join(words) if called else ""
@@ -2289,7 +2294,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.do(hub, said)
         elif now - last >= (OPEN + OVER * bool(said and HESITATES.search(said)) if self.chatting
                             else OPEN if more or said and GOES_ON.search(said) else OVER):
-            if self.loud(2, self.fed - PAUSE, self.fed) and (said is None or said != self.before):
+            if (said is None or said != self.before) and (  # Of the last word it may have half.
+                    self.loud(2, self.fed - PAUSE, self.fed)
+                    or said and (self.halved or GOES_ON.search(said))):
                 if said is not None:  # Whoever goes on is as loud, and so is a television.
                     self.inquire(said)
                 return
@@ -2299,6 +2306,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def inquire(self, before: str | None) -> None:
         """The home's recognizer is to write down all that was said so far."""
         self.asked, self.before = self.fed, before
+        self.halved = self.murmurs(self.fed - PAUSE // 2)
         self.command = self.asker.submit(written, self.recognized, bytes(self.whole))
         self.command.add_done_callback(self.foresee)
 
@@ -2324,10 +2332,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                                   talks=talks)
 
     def looked_up(self, said: str) -> str | None:
-        """What the encyclopedia here has to say to that."""
+        """What the encyclopedia here has to say to that, unless Claude knows more of it."""
         try:
             return encyclopedia.answer(
-                self.book, " ".join(_spoken(said)), datetime.now()) if self.book else None
+                self.book, " ".join(_spoken(said)), datetime.now(),
+                sure=self.claude is not None and not self.claude.lost) if self.book else None
         except sqlite3.Error as error:
             self.log("fault", error=type(error).__name__)
             return None

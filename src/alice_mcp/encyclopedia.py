@@ -12,6 +12,7 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+from difflib import get_close_matches
 from fractions import Fraction
 from math import asin, cos, radians, sin, sqrt
 from os.path import commonprefix
@@ -320,14 +321,15 @@ def _way(file: sqlite3.Connection, start: list[str], end: list[str], between: bo
             f" {sums.amount(Fraction(int(way)), 'километр|километра|километров')} по прямой")
 
 
-def answer(path: Path, said: str, now: datetime) -> str | None:
-    """What a phrase without punctuation asks for; None if it is not to be found there."""
+def answer(path: Path, said: str, now: datetime, *, sure: bool = False) -> str | None:
+    """What a phrase without punctuation asks for; None if it is not to be found there, or is only
+    part of a wider article and somebody else knows more of it (`sure`)."""
     phrase = said.lower().replace("ё", "е").strip()
     if told := today.holidays(phrase, now):
         return told
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as file:
         file.row_factory = sqlite3.Row
-        if (found := _answer(file, phrase, now)) is None:
+        if (found := _answer(file, phrase, now, sure)) is None:
             return None
         told, fact = found
         return f"{told[0].upper()}{told[1:]}" if fact else told  # «iPhone» stays so.
@@ -349,7 +351,8 @@ def asked(phrase: str) -> tuple[str, str, str] | None:
     return None
 
 
-def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, str] | None:
+def _answer(file: sqlite3.Connection, phrase: str, now: datetime, sure: bool
+            ) -> tuple[str, str] | None:
     """The words and the fact that they tell, "" for an article."""
     if way := WAY.fullmatch(phrase):
         told = _way(file, (way["a"] or way["b"]).split(), way["to"].split(), bool(way["b"]))
@@ -397,7 +400,11 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
     # «А какое там население»: a name that stands as it is in the book fits into no answer.
     alone = name == words(called)
     if not fact:
-        return str(row["text"] if story and not asks else row["text"][:row["short"]]), ""
+        # «Синус» leads to all the trigonometric functions, and «максимум» to a radio station.
+        text = str(row["text"] if story and not asks else row["text"][:row["short"]])
+        there = words(f"{row['title']} {text}")
+        return None if sure and not any(
+            get_close_matches(word, there, 1, .75) for word in words(called)) else (text, "")
     facts, since = json.loads(row["facts"]), ""
     value = _age(facts, now) if fact == AGE else facts[fact]
     if value is None:

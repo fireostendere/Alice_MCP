@@ -106,6 +106,10 @@ PAGES: list[tuple[str, list[str], int, str]] = [
     ("Колобок (фильм)", [], 900, page("<p>«Колобок» — фильм.</p>", {"Режиссёр": "Такой-то"})),
     ("Колобок (танк)", [], 200, page("<p>«Колобок» — боевая машина.</p>")),
     ("Колобок", [], 100, page("<p>Колобок — персонаж сказки.</p>")),
+    ("Тригонометрические функции", ["Синус"], 300, page(
+        "<p>Тригонометрические функции — класс элементарных функций.</p>")),
+    ("Многоножки", ["Сороконожка", "Многаношки"], 90, page(
+        "<p>Многоножки, или сороконожки, — надкласс животных.</p>")),
     ("Орёл (значения)", [], 40, page("<p>Орёл:</p><ul><li>птица</li><li>город</li></ul>")),
 ]
 
@@ -277,6 +281,16 @@ def test_a_question_goes_on_without_her_name(
     "что там нового в игровой индустрии"])
 def test_a_question_of_its_own_stays_so(book: Path, said: str) -> None:
     assert follows.known("кто такой илон маск", said, "", book, NOW) == ""
+
+
+def test_an_article_about_something_wider_is_told_only_if_nobody_knows_better(book: Path) -> None:
+    for said, sure in (("что такое синус", None), ("расскажи про синус", None),
+                       ("что такое сороконожка", "Многоножки"), ("что такое многаношки", "Много"),
+                       ("что такое эверест", "Эверест"), ("какая высота джомолунгмы", "Высота")):
+        told = encyclopedia.answer(book, said, NOW)
+        assert told is not None, said
+        known = encyclopedia.answer(book, said, NOW, sure=True)
+        assert known is None if sure is None else known == told and told.startswith(sure), said
 
 
 def test_who_has_only_a_first_name_is_somebody_that_people_know_themselves(

@@ -1195,6 +1195,45 @@ def test_a_last_word_is_heard_to_its_end(
     assert did == ["отмени таймер"] and len(asked) == questions
 
 
+@pytest.mark.parametrize("words, at, did", [
+    ("вега ещё", 0.04, ["ещё"]), ("слушай вега", -0.4, []), ("вегас", 0.04, []),
+])
+def test_the_small_recognizer_notices_a_short_word_only_with_her_name_before_it(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, words: str, at: float,
+    did: list[str],
+) -> None:
+    room.fires, done, asked = [2500], list[str](), list[bytes]()
+    device.quick = lambda pcm, hint="": (words, 0.6 + at) if tone(500, 1000) in pcm else ("", 0.0)
+    device.recognized = lambda pcm: str(asked.append(pcm) or "ещё")
+    monkeypatch.setattr(device, "do", lambda hub, said: bool(done.append(said)) or True)
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 700), (1000, 100))
+    assert done == did and bool(asked) == bool(did) and device.asking != bool(did)
+
+
+@pytest.mark.parametrize("cut, whole, rest", [
+    ("какая высота урез", "какая высота эвереста", [(620, 500), (250, 250)]),
+    ("включи шум дождя до", "включи шум дождя до одиннадцати", [(150, 100), (250, 250)])])
+def test_a_last_word_that_was_cut_is_asked_for_once_more(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any, cut: str, whole: str,
+    rest: list[tuple[int, int]],
+) -> None:
+    did, asked = list[str](), list[int]()
+    room.fires, room.sounds = [2500], {1000: "вега", 800: cut.rpartition(" ")[0]}
+
+    def recognized(pcm: bytes) -> str:
+        asked.append(len(pcm))
+        return whole if tone(200, 250) in pcm else cut
+
+    device.recognized = recognized
+    monkeypatch.setattr(device, "do", lambda hub, said: bool(did.append(said)) or True)
+    heard, _ = listening(room, hub)
+    spoken(heard, (1500, 100), (900, 1000))
+    aloud(heard, (240, 1000), (300, 100), (300, 800), *rest, (1600, 100))
+    assert did == [whole] and len(asked) == 2
+
+
 @pytest.mark.parametrize("level, asked", [(150, 0), (800, 2)])  # Once more: see `written`.
 def test_the_noise_of_a_room_is_no_request_whatever_the_small_recognizer_makes_of_it(
     room: Room, device: sat.Satellite, hub: Hub, level: int, asked: int,
@@ -4003,7 +4042,7 @@ class Claude:
 
     def __init__(self, answers: dict[str, list[str]],
                  orders: dict[str, list[str]] | None = None) -> None:
-        self.answers, self.orders, self.prepared = answers, orders or {}, 0
+        self.answers, self.orders, self.prepared, self.lost = answers, orders or {}, 0, False
         self.begun, self.asked, self.hard = list[str](), list[str](), list[str]()
         self.judged: list[tuple[str, bool]] = []
         self.talks: dict[str, list[str]] = {}
@@ -5126,6 +5165,23 @@ def test_what_goes_on_soon_after_her_answer_needs_no_name(
     time.sleep(0.2)
     assert device.previous[0] == " и ".join(each for each, _ in passes)  # Now that goes on.
     assert '"no name needed", "by": "last phrase"' in capfd.readouterr().err
+
+
+def test_only_part_of_a_wider_article_is_left_to_claude_if_it_can_be_asked(
+    device: sat.Satellite, tmp_path: Path,
+) -> None:
+    device.book = tmp_path / "encyclopedia.db"
+    article = builder.entry(
+        "Тригонометрические функции", ["Синус"], 9,
+        '<div id="mw-content-text"><p>Тригонометрические функции — класс функций.</p></div>')
+    assert article and builder.write([article], device.book, 202610) == 1
+    told, asked = "Тригонометрические функции — класс функций.", "что такое синус"
+    assert device.looked_up(asked) == told
+    claude: Any = Claude({})
+    device.claude = claude
+    assert device.looked_up(asked) is None
+    claude.lost = True  # No internet.
+    assert device.looked_up(asked) == told
 
 
 def test_what_goes_on_from_the_encyclopedias_answer_is_looked_up_there(

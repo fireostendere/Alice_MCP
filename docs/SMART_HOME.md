@@ -305,6 +305,14 @@ them without asking for them again. What another device sends there, like a phon
   were cut too early, two of those at half a second of silence inside, and in 5 only Home
   Assistant's own detector found the end. In a rehearsal with the real Home Assistant and recognizer
   on a busy six-core mini PC seven requests were over 0.74–0.94 s after their last sound.
+  If something still sounded when the recognizer was asked, or if its words end like an unfinished
+  phrase, it is asked again before the phrase is over, for 0.2–0.35 s: «включи шум дождя до
+  одиннадцати» had lost its last word.
+- **One short word behind the name is a request, too**, without a pause between them: «Вега, ещё»,
+  «Вега, время». `--ear` gets the name with it, for alone it knows fewer such words: 98 % instead of
+  90 % of them in one look. As it looks again and again, 119 of 120 such requests in ten synthetic
+  voices and measured rooms are noticed now instead of 117. Behind 261 names that nothing followed
+  it heard nothing.
 - **A command to the station itself is carried out in the first pause**: half of those with nothing
   behind them 0.34 s after their last sound. It waits while something more is said, as in «сделай
   тише везде» or «выключи музыку через час». Without that 6 of 11 such phrases, recorded beside a
@@ -1052,7 +1060,7 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   which: «включи музыку, мне грустно». Whoever goes on from it, «а в спальне», goes on from what was
   done. Of 420 requests that were written as a couple, a child, a teenager and a grandmother might
   say them, by somebody who did not know this program, its own rules and the hub now answer 146 and
-  about 25 more without the remark; most of the others are questions for Claude.
+  about 18 more without the remark; most of the others are questions for Claude.
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
   Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
@@ -1211,7 +1219,9 @@ The voice is always that of «Вега».
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
   Пугачёвой», «кто написал Войну и мир», «сколько километров от Белграда до Москвы» without the
   internet: with the beginning of an article, or with a line of its fact card. What is not there
-  for sure is left to Alice, and without her «Вега» says that she did not understand.
+  for sure is left to Alice, and without her «Вега» says that she did not understand. «Что такое
+  синус» is only a part of the article about all such functions: that is left to Claude, too, while
+  he can be asked.
 - The file is made of an offline copy of the Russian Wikipedia by `scripts/encyclopedia.py`, whose
   first lines say how. It is not in this repository: the text is licensed CC BY-SA 4.0.
 - It knows what was true when the copy was made; Kiwix makes a new one every few months. Who is

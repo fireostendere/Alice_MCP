@@ -28,6 +28,7 @@ MOST, MOST_ACTS, MOST_WORDS = 50, 4, 40  # A recognizer may say one thing again 
 LATE_S, AWAY_S = 300.0, 60.0  # What could not be done for so long is not done any more.
 LOOKS_S = 60.0  # So often the hub is asked about everything that is waited for.
 RESTS_S = 10800.0  # So long nothing measured is told again.
+TALKS_S = 60.0  # So long the next step waits for somebody who talks to her.
 LATELY_S = 600.0  # So long «сегодня не надо» is about what she has just done or promised.
 NONE = "Сценариев пока нет."
 CANNOT = ("За этим я следить не умею: только за температурой, влажностью и за тем, что дома "
@@ -895,6 +896,9 @@ class Scenes(alarms.Kept):
         for key in keys:
             failed = list[str]()
             for act in key.split("\t")[2].split("|"):
+                late = time.monotonic() + TALKS_S  # Somebody may have cut off the last one.
+                while here.busy and time.monotonic() < late:
+                    time.sleep(0.1)
                 try:
                     done = self._do(here, act, news, _hour(key))
                 except Exception as error:

@@ -3,7 +3,8 @@
 
 This program asks a bot for what is new, so nothing of that passes Home Assistant and its history.
 Only who was invited may write to it and gets something from it. What is written is private: none of
-it is logged, and nobody else is told. Only the last message is kept, in memory.
+it is logged, and nobody else is told. Only the last message is kept, in memory; one that has to
+wait does so in the rooms (`peace.py`).
 """
 
 from __future__ import annotations
@@ -14,20 +15,22 @@ import json
 import re
 import secrets
 import threading
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from alice_mcp import alarms, letters, owners
+from alice_mcp import alarms, letters, moments, owners
 
 Tell = Callable[[str, Callable[[str], str]], list[str] | None]
 FAILS = (OSError, ValueError, http.client.HTTPException)
 GONE_S = 15  # Telegram has taken it by then.
 HOLDS_S = 50  # It answers so late if there is nothing new.
+TOO_S = 60.0  # So long after a message «и Маше» sends it to somebody else, too.
 LATELY = timedelta(hours=12)  # So long «ответь, что …» needs no name.
 NIGHT, CALM = "Сейчас ночь, скажу утром.", "Просили не беспокоить, скажу позже."
 LATER = "Сейчас сказать не получается, скажу позже."
@@ -57,8 +60,21 @@ _FILLS = re.compile(rf"(?:(?P<way>{_WAY})|(?P<mobile>{_MOBILE})|(?P<thing>(?:м�
                     r"(?:сообщение|ответ)\b(?! (?:на|в|по)\b(?! теле)))"
                     r"|(?:в ответ|на (?:его |е[её] |это |последнее )?сообщение|для|ка"
                     r"|пожалуйста)\b)\W*", re.IGNORECASE)
-_ORDER = re.compile(rf"\W*{_POLITE}(?P<do>напиши|ответь|отправь|пошли|скинь|кинь|передай|скажи"
-                    r"|сообщи)(?:те)?\b(?P<so>\W*)", re.IGNORECASE)
+# «Можешь написать Саше, что …» is an order, too.
+_BE = {"написать": "напиши", "ответить": "ответь", "отправить": "отправь", "передать": "передай",
+       "отпиши": "напиши", "отписать": "напиши", "сказать": "скажи", "сообщить": "сообщи",
+       "напишем": "напиши", "ответим": "ответь", "отправим": "отправь"}
+_ORDER = re.compile(rf"\W*{_POLITE}(?:(?P<do>напиши|отпиши|ответь|отправь|пошли|скинь|кинь|передай"
+                    r"|скажи|сообщи)(?:те)?|(?:(?:ты|мне|нам)\W+)?(?:можешь|сможешь|могла бы|можно"
+                    r"|надо|нужно|хочу|хотел[аи]? бы|давай)(?:\W+(?:ты|мне|нам|пожалуйста))*\W+"
+                    rf"(?P<be>{'|'.join(_BE)}))\b(?P<so>\W*)", re.IGNORECASE)
+# What follows «что …» for her and not for whom she writes to: «…, и поставь чайник».
+_AND = re.compile(r"(.*\b(?:что|чтобы|пусть)\b.*?),? и (?:(?:потом|заодно|ещ[её]|также) )?"
+                  r"((?:включи|выключи|погаси|зажги|поставь|заведи|засеки|напомни|разбуди|добавь"
+                  r"|открой|закрой|запусти|останови|убавь|прибавь)\b.*)", re.IGNORECASE)
+_MORE = re.compile(r"((?:[\w-]+,? )*?)и ([\w-]+)\b(\W*)", re.IGNORECASE)  # «Саше, Маше и Оле».
+_TOO = re.compile(r"(?:(?:а|и|ну|еще|ещё|также|тоже|напиши|отправь|это) )*(?P<who>\w+)(?: \w+)?"
+                  r"(?: (?:тоже|также|это|то же(?: самое)?))*")
 _THAT = re.compile(r"(что|чтобы|пусть)\b(?!\W(?:нибудь|то|либо)\b)\W*", re.IGNORECASE)
 _ANY = re.compile(r"(?:что\W(?:нибудь|то|либо)|на (?:\w+ )?вопрос\w*)", re.IGNORECASE)
 _HIM = {"ему", "ей", "им"}
@@ -113,19 +129,21 @@ _CALLS = re.compile(r"\b(?:вега|vega)\b\W*|\b(?:алиса|яндекс)\b\s
 
 class Message(NamedTuple):
     chat: str
-    text: str
-    at: datetime
+    text: str  # As she says it.
+    at: datetime  # When it was written, and when somebody at home heard it.
+    heard: datetime
 
 
 class Station(Protocol):
     def ask(self, text: str, *, dictates: bool) -> tuple[str, bytes] | None: ...
     def speaker(self) -> str: ...
     def through(self, words: str, *, quiet: bool = False) -> str | None: ...
+    def unsaid(self, begins: tuple[str, ...], said: bool = False) -> list[tuple[str, datetime]]: ...
 
 
 class Told(NamedTuple):
-    """Words for somebody. `chat` is empty if it is not clear who; `whom` may not be written to."""
-    chat: str
+    """Words for these. No `chats` if it is not clear who; `whom` may not be written to."""
+    chats: list[str]
     text: str
     whom: str = ""
 
@@ -150,6 +168,8 @@ class Phone:
             self.start = ""  # Somebody has, so nobody else may begin.
             log("telegram not read", error=type(error).__name__)
         self.last: Message | None = None
+        self.wrote = "", -TOO_S  # What went out last, and when.
+        self.answers = threading.Lock()
 
     def _keep(self, **changed: Any) -> bool:
         """Whether that outlives this program."""
@@ -205,15 +225,17 @@ class Phone:
         elif not text:
             self.send(chat, ONLY_TEXT)
         else:
-            self.last = Message(chat, text, datetime.fromtimestamp(message["date"]))
+            told, sent = self._told(chat, text), datetime.fromtimestamp(message["date"])
             why = waits()
             self.log("message", way="home", waits=bool(why))
             if why:
                 self.send(chat, why)
-            if tell(self._told(self.last), partial(self.answered, chat)) is None:
+            if tell(told + letters._when(sent, datetime.now()),
+                    partial(self.answered, chat, list[str]())) is None:
                 if not why:
                     self.send(chat, LATER)
             else:
+                self.heard(told, sent)
                 with contextlib.suppress(*FAILS):
                     self._call("setMessageReaction", chat_id=int(chat), reaction=[
                         {"type": "emoji", "emoji": "👍"}], message_id=message["message_id"])
@@ -261,17 +283,24 @@ class Phone:
         else:
             self.send(chat, HELP + MORE_HELP * first)
 
-    def _told(self, message: Message) -> str:
+    def heard(self, told: str, at: datetime) -> None:
+        """Somebody at home has just heard that: «ответь, что …» is for its sender from now on."""
+        for chat in self.chats:
+            if told.startswith(self._from(chat)):
+                self.last = Message(chat, told, at, datetime.now())
+
+    def _from(self, chat: str) -> str:
+        return f"Сообщение из Телеграма от {self._name(chat, owners.of)}: "
+
+    def _told(self, chat: str, text: str) -> str:
         """As she says it: «Сообщение из Телеграма от Саши: буду через час.»"""
-        text = re.sub(r"(?<![.!?,:;])\s*\n\s*", ". ", message.text.strip())
+        text = re.sub(r"(?<![.!?,:;])\s*\n\s*", ". ", text.strip())
         text = _CALLS.sub("", _DUMB.sub(" ", _LINK.sub("ссылка", text)))
         text = (re.sub(r"\s+([.,:;!?…])", r"\1", " ".join(text.split()))
                 if re.search(r"\w", text) else "без слов")
         if len(text) > LONGEST:
             text = f"{text[:LONGEST].rpartition(' ')[0].rstrip('.,:;')}. {LONG}"
-        return (f"Сообщение из Телеграма от {self._name(message.chat, owners.of)}: "
-                f"{text}{'' if text[-1] in '.!?' else '.'}"
-                + letters._when(message.at, datetime.now()))
+        return f"{self._from(chat)}{text}{'' if text[-1] in '.!?' else '.'}"
 
     def _name(self, chat: str, case: Callable[[str], str]) -> str:
         name = self.chats.get(chat, "")
@@ -289,31 +318,73 @@ class Phone:
         self.log("message", way="telegram", sent=sent)
         return sent
 
-    def _sent(self, chat: str, text: str, how: str) -> str:
-        if (sent := self.send(chat, text)) is None:
+    def _sent(self, chats: list[str], text: str, how: str) -> str:
+        sent = {chat: self.send(chat, text) for chat in chats}
+        if None in sent.values():
             return UNSURE
-        return f"{how}: {text}{'' if text[-1] in '.!?' else '.'}" if sent else LOST
+        if not any(sent.values()):
+            return LOST
+        self.wrote = text, time.monotonic()
+        said = f"{how}: {text}{'' if text[-1] in '.!?' else '.'}"
+        if lost := [chat for chat, done in sent.items() if not done]:
+            said += f" {self._names(lost)} отправить не получилось."
+        return said
 
-    def answered(self, chat: str, said: str) -> str:
+    def answered(self, chat: str, sent: list[str], said: str) -> str:
         """What was said at home just after a message from there. Only what is clearly meant as an
-        answer goes out; she says what it was, and nothing to anything else."""
+        answer goes out; she says what it was, and nothing to anything else. What was `sent` from
+        one room may be heard in the next one, too, also from her."""
         found = self._written(said, chat)
-        return self._sent(chat, found.text, "Ответила") if (
-            found and found.chat == chat and found.text) else ""
+        if found is None or found.chats != [chat] or not found.text:
+            return ""
+        words = {*alarms._words(found.text)}
+        with self.answers:
+            if any(words <= {*alarms._words(each)} for each in sent):
+                return ""
+            sent.append(found.text)
+            return self._sent([chat], found.text, "Ответила")
 
     def _called(self, word: str) -> str:
         """The chat of whom this may name, in whatever case."""
         fits = [chat for chat, name in self.chats.items() if owners._called(word, name.split()[0])]
         return fits[0] if len(fits) == 1 else ""
 
+    def _dative(self, word: str) -> str:
+        """The same only for «Маше»: «Маша» may begin what is to be written."""
+        chat = self._called(word)
+        return chat if chat and alarms._words(self._name(chat, owners.to))[:1] == [word] else ""
+
+    def _without(self, chat: str, rest: str) -> str:
+        """What comes behind the first word of a name: «Оле» of «Тёте Оле» is no message."""
+        for other in self.chats[chat].split()[1:]:
+            word, _, more = rest.partition(" ")
+            if owners._called(" ".join(alarms._words(word)), other):
+                rest = ":" * word.endswith(":") + more
+        return rest
+
+    def _others(self, rest: str) -> tuple[list[str], str, str]:
+        """«… и Маше»: who else is to get it, who of them may not, and the rest."""
+        if (found := _MORE.match(rest)) is None:
+            return [], "", rest
+        words = alarms._words(f"{found[1]} {found[2]}")
+        chats = [self._dative(word) for word in words]
+        more = ":" * (":" in found[3]) + rest[found.end():]
+        if all(chats):
+            return chats, "", self._without(chats[-1], more)
+        strange = [word for word, chat in zip(words, chats, strict=True) if not chat]
+        if (_THAT.match(more) or more[:1] == ":") and all(map(_WHOM.fullmatch, strange)):
+            return [], strange[0], more
+        return [], "", rest
+
     def _written(self, said: str, just: str = "") -> Told | None:
         """Whom these words are for and which. `just` has written a moment ago, and nobody has
         called her: then it is less sure that she is meant at all."""
         if just and _SHORTLY.fullmatch(said):
-            return Told(just, said.strip(" .,!"))
+            return Told([just], said.strip(" .,!"))
         if (found := _ORDER.match(said)) is None:
             return None
-        do, rest, seen = found["do"].lower(), said[found.end():], set[str]()
+        do = (found["do"] or found["be"]).lower()
+        do, rest, seen = _BE.get(do, do), said[found.end():], set[str]()
         that = ":" if ":" in found["so"] else ""
 
         def fills(rest: str) -> str:
@@ -326,18 +397,20 @@ class Phone:
         word, _, more = rest.partition(" ")
         word = " ".join(alarms._words(word))
         recent = just or (self.last.chat if self.last is not None
-                          and datetime.now() - self.last.at < LATELY else "")
-        whom, chat = "", self._called(word) if word else ""
+                          and datetime.now() - self.last.heard < LATELY else "")
+        whom, chat, others = "", self._called(word) if word else "", list[str]()
         if word in _HIM:
             chat = just or (self.last.chat if self.last else "")
+        elif word == "всем":
+            chat, *others = self.chats
         elif not (chat or that) and _WHOM.fullmatch(word) and not _WORK.fullmatch(word):
             whom = word
         named = bool(chat or whom or word in _HIM)
         if named:
-            for other in self.chats.get(chat, "").split()[1:]:  # «Тёте Оле».
-                if owners._called(more.partition(" ")[0], other):
-                    more = more.partition(" ")[2]
             that = that or ":" * rest.partition(" ")[0].endswith(":")
+            if chat and word not in {*_HIM, "всем"}:
+                others, whom, more = self._others(self._without(chat, more))
+                that, more = that or ":" * more.startswith(":"), more.removeprefix(":")
             rest = fills(more)
         if (then := _THAT.match(rest)) is not None:
             that, rest = then[1].lower(), rest[then.end():]
@@ -345,6 +418,8 @@ class Phone:
         asks = that == "что" and _ASKS.match(text) is not None
         if that == "чтобы" and text:
             text = f"Просят, чтобы {text}"
+        elif that == "что" and found["be"] and not asks:  # «Можешь написать Саше, что …?»
+            text = text.rstrip(" ?")
         elif that == "пусть" or asks or that == "что" and text.endswith("?"):
             text = f"{that} {text}"
         elif _ANY.fullmatch(text) and named:
@@ -352,29 +427,37 @@ class Phone:
         clear = bool(that or _SHORTLY.fullmatch(text) or _WE.match(text)) and not (
             _SELVES.match(text))
         if just:  # «Скажи папе, чтобы шёл есть», «скажи ему сам», «ответь на звонок».
-            meant = clear and not asks and (chat == just if named else do in {
+            meant = clear and not asks and not others and (chat == just if named else do in {
                 "напиши", "ответь"} or do == "передай" and that != "")
-            return Told(just, text) if meant else None
+            return Told([just], text) if meant else None
         if whom:
-            return Told("", text, whom) if "way" in seen or that and do in {
+            return Told([], text, whom) if "way" in seen or that and do in {
                 "напиши", "ответь"} or "thing" in seen and that else None
         if do in {"передай", "скажи", "сообщи"}:
-            return Told(chat or self._only(recent), text) if (
+            return Told([chat, *others] if chat else self._only(recent), text) if (
                 "way" in seen or chat and "mobile" in seen) else None
         if named:  # «Напиши: Саша плюс Маша» is not for Саша.
-            exact = alarms._words(self._name(chat, owners.to))[:1]
-            return Told(chat or self._only(""), text) if that or seen or not text or (
-                do in {"напиши", "ответь"} and (word in _HIM or [word] == exact)) else None
+            return Told([chat, *others] if chat else self._only(), text) if (
+                that or seen or not text or do in {"напиши", "ответь"} and (
+                    word in {*_HIM, "всем"} or self._dative(word) != "")) else None
         if "way" in seen:
             return Told(self._only(recent), text)
-        if not recent or asks or "mobile" in seen:
+        if asks or "mobile" in seen:
             return None
         answers = do == "ответь" or "ответ" in said.lower()
-        return Told(recent, text) if (
-            answers and (clear or not text) or do == "напиши" and that == "что") else None
+        # Nobody else is to get these words, even if it is not clear whom they are for.
+        return Told(self._only(recent), text) if (
+            answers and (clear or bool(recent) and not text)
+            or do == "напиши" and that == "что") else None
 
-    def _only(self, recent: str) -> str:
-        return next(iter(self.chats)) if len(self.chats) == 1 else recent
+    def _only(self, recent: str = "") -> list[str]:
+        """Whom something without a name is for."""
+        return [*self.chats] if len(self.chats) == 1 else [recent] if recent else []
+
+    def cut(self, said: str) -> list[str]:
+        """«Напиши Саше, что я задержусь, и поставь чайник»: the message, and what she is to do."""
+        found = _AND.fullmatch(said)
+        return [*found.groups()] if found and self.chats and self._written(found[1]) else []
 
     def wish(self, said: str, at: Station) -> Callable[[], str] | None:
         """What a phrase with her name wants of this, None if it is about something else."""
@@ -387,9 +470,13 @@ class Phone:
             return self._lists(found, at)
         who = {word: chat for word in phrase.split() if (chat := self._called(word))}
         found = _READ.fullmatch(" ".join("@" if word in who else word for word in phrase.split()))
-        if found is not None and (self.last is not None or not found["sure"]):
-            return partial(self.read, next(iter(who.values()), ""))
-        told = self._written(said)
+        if found is not None and (self.last is not None or not found["sure"]
+                                  or at.unsaid(tuple(map(self._from, self.chats)))):
+            return partial(self.read, next(iter(who.values()), ""), at)
+        told, (text, then) = self._written(said), self.wrote
+        if told is None and time.monotonic() - then < TOO_S and (found := _TOO.fullmatch(phrase)):
+            if chat := self._dative(found["who"]):  # «И Маше».
+                told = Told([chat], text)
         return None if told is None else partial(self.write, told, at)
 
     def _lists(self, found: re.Match[str], at: Station) -> Callable[[], str] | None:
@@ -403,7 +490,7 @@ class Phone:
         return partial(self.listed, chat, which, at)
 
     def listed(self, chat: str, which: str, at: Station) -> str:
-        if not (chat := chat or self._only("") or self._called(at.speaker() or "?")):
+        if not (chat := chat or "".join(self._only()) or self._called(at.speaker() or "?")):
             return self.allowed()
         if not (text := at.through(f"прочитай список {which}", quiet=True)):
             return LOST
@@ -412,26 +499,43 @@ class Phone:
         return f"Отправила {self._name(chat, owners.to)} список {which}." if sent else LOST
 
     def write(self, told: Told, at: Station) -> str:
+        def asked(what: str) -> str:
+            reply = at.ask(what, dictates=True)
+            return reply[0].strip(" .,!") if reply else ""
+
         if told.whom:
             return f"{told.whom.capitalize()} я написать не могу. {self.allowed()}"
-        if not (chat := told.chat):
-            return self.allowed()
+        if not (chats := told.chats):
+            words = alarms._words(asked("Кому?"))
+            if not words or owners.STOP.search(" ".join(words)) or "никому" in words:
+                return "Хорошо." if words else ""
+            chats = [*self.chats] if "всем" in words else [*dict.fromkeys(
+                chat for word in words if (chat := self._called(word)))]
+            if not chats:
+                return self.allowed()
         if not (text := told.text):
-            reply = at.ask("Что написать?", dictates=True)
-            text = reply[0].strip(" .,!") if reply else ""
+            text = asked("Что написать?")
             if not text or owners.STOP.search(" ".join(alarms._words(text))):
                 return "Хорошо." if text else ""
-        return self._sent(chat, text, f"Написала {self._name(chat, owners.to)}")
+        return self._sent(chats, text, f"Написала {self._names(chats)}")
 
-    def read(self, chat: str) -> str:
+    def read(self, chat: str, at: Station) -> str:
+        """What nobody at home has heard yet, else the last message once more."""
+        chats, now = [chat] if chat else [*self.chats], datetime.now()
+        if new := at.unsaid(tuple(map(self._from, chats)), True):
+            for text, then in new:
+                self.heard(text, then)
+            return " ".join(text + letters._when(then, now) for text, then in new)
         last = self.last
         if last is None or last.chat not in self.chats:
             return NEWS
-        if chat not in {"", last.chat}:
+        if last.chat not in chats:
             return f"От {self._name(chat, owners.of)} новых сообщений нет."
-        return self._told(last)
+        return last.text + letters._when(last.at, now)
+
+    def _names(self, chats: Iterable[str]) -> str:
+        return moments._listed([self._name(chat, owners.to) for chat in chats])
 
     def allowed(self) -> str:
         """Whom she can write to."""
-        names = [self._name(chat, owners.to) for chat in self.chats]
-        return f"Могу написать {', '.join(names[:-1])}{' и ' * bool(names[1:])}{names[-1]}."
+        return f"Могу написать {self._names(self.chats)}."

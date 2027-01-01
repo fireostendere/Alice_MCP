@@ -215,7 +215,7 @@ def test_a_recipe_is_led_through_step_by_step(
     assert says(book, kitchen, "готово", "дальше") == [SECOND, THIRD]
     assert says(book, kitchen, "назад", "что потом") == [SECOND, THIRD]
     assert says(book, kitchen, "дальше") == [recipes.OVER]
-    assert book.recipe is None and says(book, kitchen, "дальше") == ["-"]
+    assert book.recipe(kitchen) is None and says(book, kitchen, "дальше") == ["-"]
     assert writer.asked == ["Блюдо: борща. Порций: 6."]
     assert [(note["event"], note["steps"]) for note in notes] == [("recipe", 3)]
     assert "орщ" not in str(notes)
@@ -399,6 +399,25 @@ def test_a_recipe_is_kept_and_the_open_one_outlives_a_restart(
     assert writer.asked == ["Блюдо: борща."]
 
 
+def test_each_room_has_a_recipe_of_its_own_and_hears_of_the_others(
+    book: Recipes, kitchen: Station, clock: Clock, writer: Writer, tmp_path: Path,
+) -> None:
+    opened(book, kitchen, 0)
+    other = Station("bedroom")
+    assert says(book, other, "дальше") == ["-"]  # Somebody cooks there, but not here.
+    writer.writes = [{**BORSCH, "title": "Блины"}]
+    assert says(book, other, "рецепт блинов", "")[0].startswith("Блины, на шесть")
+    assert says(book, kitchen, "дальше") == [SECOND, "?"]
+    assert says(book, other, "начинаем") == [FIRST]
+    assert says(book, other, "закрой рецепт") == ["Хорошо, рецепт закрыт."]
+    assert says(book, other, "продолжи рецепт")[0].startswith("Борщ, шаг 2 из 3.")
+    clock.now += 10
+    again = Recipes(tmp_path / "recipes.json", None, lambda *args, **fields: None, clock)
+    assert says(again, other, "дальше") == [THIRD]
+    assert says(again, other, "дальше") == [recipes.OVER]  # It is eaten in both rooms.
+    assert again.recipe(kitchen) is None
+
+
 def test_the_newest_ones_are_kept(
     book: Recipes, kitchen: Station, writer: Writer, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -518,7 +537,7 @@ def test_what_nobody_should_eat_is_refused_and_not_kept(
                       "steps": []}]
     assert says(book, kitchen, "как пожарить мухоморы", "спасибо") == [
         "Мухоморы ядовиты.", "Хорошо."]
-    assert book.kept == [] and book.recipe is None
+    assert book.kept == [] and book.recipe(kitchen) is None
 
 
 @pytest.mark.parametrize("wrong", [

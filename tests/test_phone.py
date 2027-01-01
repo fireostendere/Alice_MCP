@@ -6,7 +6,7 @@ import json
 import queue
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -55,6 +55,23 @@ WRITES = {
     напиши саше; напиши саше сообщение; отправь саше сообщение; напиши саше сообщение в телеграм
     ответь саше на вопрос; напиши ему что-нибудь""",
 "Маша|спокойной ночи": "напиши маше спокойной ночи; отправь маше в телеграм спокойной ночи",
+"Маша|я задержусь": """
+    Можешь написать Маше, что я задержусь?; надо написать маше что я задержусь
+    хочу написать маше в телеграм что я задержусь; ты можешь ответить маше что я задержусь
+    мне нужно отправить маше сообщение что я задержусь; отпиши маше что я задержусь
+    напиши-ка Маше, что я задержусь; давай напишем маше что я задержусь
+    напиши, пожалуйста, Маше: я задержусь
+    можно написать маше что я задержусь; нужно передать маше в телеграм что я задержусь""",
+"Маша Саша|ужин в семь": """
+    Напиши Маше и Саше, что ужин в семь.; напиши маше и саше ужин в семь
+    отправь маше и саше в телеграм что ужин в семь; напиши маше и саше: ужин в семь
+    передай в телеграм маше и саше что ужин в семь""",
+"Саша Маша|ужин в семь": """
+    Напиши всем, что ужин в семь.; отправь всем в телеграм что ужин в семь
+    передай всем в телеграм что ужин в семь; напиши всем: ужин в семь""",
+"Саша|маша уже дома": "напиши саше маша уже дома; напиши саше что маша уже дома",
+"Саша|что купить, хлеб или молоко?": "Можешь написать Саше, что купить, хлеб или молоко?",
+"?пете|ужин в семь": "напиши маше и пете что ужин в семь; напиши маше и пете: ужин в семь",
 "?пете|мы вышли": """напиши пете что мы вышли; ответь пете что мы вышли
     напиши в телеграм пете мы вышли
     напиши пете в телеграм что мы вышли; отправь пете сообщение что мы вышли""",
@@ -152,7 +169,7 @@ def letterbox(notes: list[Any], tmp_path: Path) -> phone.Phone:
     made = phone.Phone("1:key", "first", tmp_path / "phone.json",
                        lambda event, **more: notes.append((event, more)), threading.Event())
     made.chats = dict(CHATS)
-    made.last = phone.Message("12345", "буду через час", datetime.now())
+    made.heard(made._told("12345", "буду через час"), datetime.now())
     return made
 
 
@@ -178,9 +195,16 @@ def writes(letterbox: phone.Phone, chat: int, text: str, waits: str = "",
                       "date": datetime.now().timestamp(), **more}, lambda: waits, tell)
 
 
-def at(reply: str | None = None, who: str = "", hub: str | None = None) -> Any:
-    return SimpleNamespace(ask=lambda text, **_: None if reply is None else (reply, b""),
-                           speaker=lambda: who, through=lambda words, quiet: hub)
+def at(*replies: str, who: str = "", hub: str | None = None, waits: Any = ()) -> Any:
+    left, kept = [*replies], [*waits]
+
+    def unsaid(begins: tuple[str, ...], said: bool = False) -> list[tuple[str, datetime]]:
+        found = [each for each in kept if each[0].startswith(begins)]
+        kept[:] = [each for each in kept if not (said and each in found)]
+        return found
+
+    return SimpleNamespace(ask=lambda text, **_: (left.pop(0), b"") if left else None,
+                           speaker=lambda: who, through=lambda words, quiet: hub, unsaid=unsaid)
 
 
 @pytest.mark.parametrize("meant", WRITES)
@@ -190,7 +214,7 @@ def test_whom_she_writes_to_and_what(letterbox: phone.Phone, meant: str) -> None
         work = letterbox.wish(said, at())
         assert work is not None and work.func == letterbox.write, said  # type: ignore[attr-defined]
         told = work.args[0]  # type: ignore[attr-defined]
-        who = f"?{told.whom}" if told.whom else CHATS[told.chat]
+        who = f"?{told.whom}" if told.whom else " ".join(CHATS[chat] for chat in told.chats)
         assert (said, who, told.text) == (said, whom, text)
 
 
@@ -211,10 +235,25 @@ def test_what_goes_out_of_what_is_said_at_home_without_her_name(
 ) -> None:
     for text, phrases in ANSWERS.items():
         for said in filter(None, each(phrases)):
-            assert letterbox.answered("12345", said).startswith("Ответила: "), said
+            assert letterbox.answered("12345", [], said).startswith("Ответила: "), said
             assert telegram.pop() == ("12345", text)
     for said in each(STAYS):
-        assert (said, letterbox.answered("12345", said), telegram) == (said, "", [])
+        assert (said, letterbox.answered("12345", [], said), telegram) == (said, "", [])
+
+
+def test_what_two_rooms_hear_goes_out_once(
+    letterbox: phone.Phone, telegram: list[tuple[str, str]],
+) -> None:
+    """The next room may hear, through the door, who answers or how she repeats that."""
+    answers = list[Callable[[str], str]]()
+    writes(letterbox, 12345, "буду через час", tell=lambda _, asks: answers.append(asks) or [""])
+    assert answers[0]("Хорошо, ждём.") == "Ответила: Хорошо, ждём."
+    assert answers[0]("хорошо") == answers[0]("ответила хорошо ждём") == ""
+    assert answers[0]("Ответь, что ужин в восемь.") == "Ответила: ужин в восемь."
+    writes(letterbox, 12345, "еду", tell=lambda _, asks: answers.append(asks) or [""])
+    assert answers[1]("Хорошо, ждём.") == "Ответила: Хорошо, ждём."
+    assert [text for _, text in telegram if text != "👍"] == [
+        "Хорошо, ждём", "ужин в восемь", "Хорошо, ждём"]
 
 
 def test_nothing_is_hers_while_there_is_no_bot(letterbox: phone.Phone) -> None:
@@ -226,9 +265,10 @@ def test_nothing_is_hers_while_there_is_no_bot(letterbox: phone.Phone) -> None:
 def test_without_a_message_no_answer_is_meant_unless_somebody_is_named(
     letterbox: phone.Phone,
 ) -> None:
-    for letterbox.last in (None, phone.Message("12345", "привет", datetime.now()
-                                               - phone.LATELY - timedelta(seconds=0.5))):
-        for said in ("ответь что купим", "напиши что купим", "ответь"):
+    now = datetime.now()
+    for letterbox.last in (None, phone.Message(
+            "12345", "привет", now, now - phone.LATELY - timedelta(seconds=0.5))):
+        for said in ("ответь что такое дождь", "ответь", "ответь на звонок", "напиши стих"):
             assert letterbox.wish(said, at()) is None
         assert letterbox.wish("напиши саше что купим", at()) is not None
     letterbox.last = None
@@ -240,21 +280,23 @@ def test_without_a_message_no_answer_is_meant_unless_somebody_is_named(
 def test_she_asks_for_words_and_says_what_she_has_sent(
     letterbox: phone.Phone, telegram: list[tuple[str, str]],
 ) -> None:
-    def says(said: str, **more: Any) -> str:
-        work = letterbox.wish(said, at(**more))
+    def says(said: str, replies: Any = (), **more: Any) -> str:
+        work = letterbox.wish(said, at(*replies, **more))
         assert work is not None
         return work()
 
     assert says("Напиши Маше, что мы вышли.") == "Написала Маше: мы вышли."
-    assert says("напиши маше", reply="Мы вышли.") == "Написала Маше: Мы вышли."
+    assert says("напиши маше", replies=["Мы вышли."]) == "Написала Маше: Мы вышли."
     assert telegram == [("23456", "мы вышли"), ("23456", "Мы вышли")]
-    assert says("напиши маше", reply="не надо") == "Хорошо."
-    assert says("напиши маше", reply="") == says("напиши маше") == ""
+    assert says("напиши маше", replies=["не надо"]) == "Хорошо."
+    assert says("напиши маше", replies=[""]) == says("напиши маше") == ""
     assert says("напиши пете что мы вышли") == (
         "Пете я написать не могу. Могу написать Саше и Маше.")
     assert says("напиши в телеграм что мы вышли") == "Написала Саше: мы вышли."  # As the last one.
     letterbox.last = None
-    assert says("напиши в телеграм что мы вышли") == "Могу написать Саше и Маше."
+    for replies, said in ((), ""), (["никому"], "Хорошо."), (
+            ["пете"], "Могу написать Саше и Маше."):
+        assert says("напиши в телеграм что мы вышли", replies) == said
     assert says("пришли мне список покупок", hub="Нужно купить: хлеб.") == (
         "Могу написать Саше и Маше.")
     del telegram[:]
@@ -278,17 +320,83 @@ def test_she_asks_for_words_and_says_what_she_has_sent(
     ("Вега, включи свет", "включи свет."), ("Алиса, открой дверь", "открой дверь."),
     ("Алиса придёт в семь", "Алиса придёт в семь."), ("Вега", "без слов."),
     ("раз два, " * 90, f"{'раз два, ' * 66}раз. {phone.LONG}")])
-def test_a_message_as_she_says_it(letterbox: phone.Phone, text: str, told: str) -> None:
-    letterbox.last = phone.Message("12345", text, datetime.now())
-    assert letterbox.read("") == f"Сообщение из Телеграма от Саши: {told}"
+def test_a_message_as_she_says_it(
+    letterbox: phone.Phone, telegram: list[tuple[str, str]], text: str, told: str,
+) -> None:
+    said = list[str]()
+    writes(letterbox, 12345, text, tell=lambda text, _: said.append(text) or [""])
+    assert said == [f"Сообщение из Телеграма от Саши: {told}"] == [letterbox.read("", at())]
 
 
 def test_the_last_message_is_told_again_with_its_time(letterbox: phone.Phone) -> None:
     at_ = datetime.now().replace(hour=14, minute=5) - timedelta(days=1)
-    letterbox.last = phone.Message("12345", "еду", at_)
-    assert letterbox.read("12345") == (
+    letterbox.heard("Сообщение из Телеграма от Саши: еду.", at_)
+    assert letterbox.read("12345", at()) == letterbox.read("", at()) == (
         "Сообщение из Телеграма от Саши: еду. Сказано вчера в два ноль пять дня.")
-    assert letterbox.read("23456") == "От Маши новых сообщений нет."
+    assert letterbox.read("23456", at()) == "От Маши новых сообщений нет."
+
+
+def test_only_who_has_been_heard_at_home_is_answered(
+    letterbox: phone.Phone, telegram: list[tuple[str, str]],
+) -> None:
+    """Маша's message waits for the morning, or somebody asks for it before."""
+    def answers(home: Any = None) -> str:
+        work = letterbox.wish("Ответь, что ложимся спать.", home or at())
+        assert work is not None
+        return work()
+
+    writes(letterbox, 23456, "купите билет", phone.NIGHT, lambda *_: None)
+    assert answers() == "Написала Саше: ложимся спать."
+    told = letterbox._told("23456", "купите билет")
+    home = at(waits=[(told, datetime.now() - timedelta(hours=13))])
+    work = letterbox.wish("что там писали", home)  # To look at that changes nothing.
+    assert work is not None and answers(home) == "Написала Саше: ложимся спать."
+    assert work().startswith(f"{told} Сказано ") and home.unsaid(("",)) == []
+    assert answers() == "Написала Маше: ложимся спать."
+    letterbox.last = None  # After a restart nobody knows who is meant.
+    work = letterbox.wish("Ответь, что ложимся спать.", at("Маше и Саше."))
+    assert work is not None and work() == "Написала Маше и Саше: ложимся спать."
+    work = letterbox.wish("кто писал", at(waits=[(told, datetime.now())]))
+    assert work is not None and work() == told
+
+
+def test_the_same_goes_to_somebody_else_too(
+    letterbox: phone.Phone, telegram: list[tuple[str, str]], monkeypatch: Any,
+) -> None:
+    assert letterbox.wish("и маше", at()) is None
+    for said, answer in (("напиши саше что ужин готов", "Написала Саше: ужин готов."),
+                         ("и маше", "Написала Маше: ужин готов."),
+                         ("и маше тоже", "Написала Маше: ужин готов.")):
+        work = letterbox.wish(said, at())
+        assert work is not None and work() == answer
+    for said in "и маша", "а маша дома", "маше", "и ей", "и пете":
+        assert (letterbox.wish(said, at()) is None) == (said != "маше")
+    monkeypatch.setattr(phone, "TOO_S", 0.0)
+    assert letterbox.wish("и маше", at()) is None
+
+
+def test_who_did_not_get_it_is_named(letterbox: phone.Phone, monkeypatch: Any) -> None:
+    for got, told in (({"12345": True, "23456": False},
+                       "Написала Саше и Маше: еду. Маше отправить не получилось."),
+                      ({"12345": True, "23456": None}, phone.UNSURE),
+                      ({"12345": False, "23456": False}, phone.LOST)):
+        monkeypatch.setattr(letterbox, "send", lambda chat, text, got=got: got[chat])
+        work = letterbox.wish("напиши всем что еду", at())
+        assert work is not None and work() == told
+
+
+@pytest.mark.parametrize("said, two", [
+    ("Напиши Саше, что я задержусь, и поставь чайник.",
+     ["Напиши Саше, что я задержусь", "поставь чайник."]),
+    ("напиши саше что ужин готов и потом включи свет и музыку",
+     ["напиши саше что ужин готов", "включи свет и музыку"]),
+    ("напиши саше что ужин готов и купи хлеб", []), ("напиши саше: приезжай и включи свет", []),
+    ("напиши кому-нибудь, что ужин готов, и включи свет", []),
+    ("напомни, что ужин готов, и включи свет", [])])
+def test_an_order_behind_a_message_is_hers(
+    letterbox: phone.Phone, said: str, two: list[str],
+) -> None:
+    assert letterbox.cut(said) == two
 
 
 def test_a_message_is_told_and_its_sender_hears_why_it_waits(
@@ -447,6 +555,7 @@ def test_a_name_is_declined_only_in_russian(letterbox: phone.Phone) -> None:
     ("Саша", "Саши"), ("Иван", "Ивана"), ("Андрей", "Андрея"), ("Игорь", "Игоря"),
     ("Мария", "Марии"), ("Анна", "Анны"), ("Ольга", "Ольги"), ("Павел", "Павла"),
     ("Лев", "Льва"), ("Любовь", "Любови"), ("Тётя Оля", "Тёти Оли"), ("Илья", "Ильи"),
-    ("Нико", "Нико")])
+    ("Нико", "Нико"), ("Отец", "Отца"), ("Мать", "Матери"), ("Дочь", "Дочери"),
+    ("Адель", "Адели"), ("Николь", "Николь")])
 def test_whom_something_is_from(name: str, told: str) -> None:
     assert owners.of(name) == told

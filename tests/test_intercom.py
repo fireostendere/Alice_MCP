@@ -266,6 +266,16 @@ def test_it_ends_when_both_have_said_goodbye(call: Any, monkeypatch: Any) -> Non
     assert line.lasts() == "bye" and one.lit and other.lit
 
 
+def test_how_people_say_goodbye() -> None:
+    for said in ("пока мам", "пока солнышко", "ну все давай", "до свидания", "до встречи",
+                 "давай до вечера", "ладно до завтра", "все увидимся", "мам пока",
+                 "ну все мам пока целую", "все все давай пока", "до свидания бабушка"):
+        assert intercom.BYE.fullmatch(said), said
+    for said in ("давай", "ну давай", "ладно давай", "до вечера", "до завтра", "пока нет",
+                 "пока не знаю", "пока готовлю", "все хорошо", "мам", "все", "увидимся где"):
+        assert not intercom.BYE.fullmatch(said), said
+
+
 def test_it_ends_by_itself(call: Any, monkeypatch: Any) -> None:
     line, one, _ = call
     monkeypatch.setattr(intercom, "QUIET_S", 0.1)

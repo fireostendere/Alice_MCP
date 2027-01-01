@@ -113,6 +113,8 @@ def test_more_of_it_and_its_end(home: Home) -> None:
     home.says("не беспокой меня час")
     assert home.says("не беспокой меня еще полчаса") == "Хорошо, не беспокою ещё тридцать минут."
     assert home.says("до скольки не беспокоить") == "Режим «не беспокоить» включён до четырех дня."
+    assert home.says("продли режим не беспокоить на час") == "Хорошо, не беспокою ещё час."
+    assert home.until == "23 17:00"
     assert home.says("я освободилась") == "Хорошо, снова на связи."
     assert not home.until
     assert home.says("режим не беспокоить включен") == "Режим «не беспокоить» сейчас выключен."
@@ -128,6 +130,29 @@ def test_from_then_till_then(home: Home) -> None:
     assert home.until == "23 19:00"
     home.at += timedelta(hours=2)
     assert not home.until
+
+
+@pytest.mark.parametrize("missed", [False, True])
+def test_what_waits_leaves_the_calm_that_is_planned(home: Home, missed: bool) -> None:
+    home.says("не беспокоить сегодня с пяти до семи")
+    home.night = not missed
+    assert home.peace.keep("Сообщение из кухни: ужин готов.", missed=missed)
+    home.passes(seconds=1)
+    assert home.peace.waits and not home.said
+    home.peace.hand_out()
+    assert len(home.said) == 1 and not home.peace.mail
+    assert "с пяти вечера до семи" in home.says("включен ли режим не беспокоить")
+    home.at += timedelta(hours=3)
+    assert home.until == "23 19:00"
+
+
+def test_a_calm_that_begins_while_she_tells_what_has_waited_stays(
+        home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    home.says("не беспокой меня час")
+    home.peace.keep("Сообщение из кухни: ужин готов.")
+    monkeypatch.setattr(home.peace, "tell", lambda text: bool(home.says("тихий час")))
+    home.passes(hours=1)
+    assert home.until == "23 17:30" and not home.peace.mail
 
 
 def test_some_hours_of_every_day(home: Home) -> None:
@@ -175,7 +200,8 @@ def test_a_message_is_told_when_the_time_is_over(home: Home) -> None:
     assert not home.peace.mail
 
 
-def test_who_cuts_it_off_hears_it_behind_an_answer(home: Home) -> None:
+@pytest.mark.parametrize("heard", [0, 1])
+def test_who_cuts_it_off_hears_it_behind_an_answer(home: Home, heard: int) -> None:
     home.says("не беспокой меня час")
     home.peace.keep("Сообщение из кухни: ужин готов.")
     home.heard = [None]
@@ -183,9 +209,10 @@ def test_who_cuts_it_off_hears_it_behind_an_answer(home: Home) -> None:
     home.passes(minutes=5)
     assert len(home.said) == 1
     assert home.peace.waits
+    home.heard = [None] * heard
     home.peace.hand_out()
     assert len(home.said) == 2
-    assert not home.peace.waits
+    assert not home.peace.waits  # Whoever has had enough of it twice hears it no more.
 
 
 @pytest.mark.parametrize(("words", "night"), [

@@ -25,6 +25,7 @@ RETRY_S = 30.0
 # waited is told to the first who says something there; else as soon as it is over. NEWS is for
 # anybody: once it was told in one room, the others keep it no longer.
 TIMED, OPEN, BEGINS, SKIPS = "timed", "open", "begins", "skips"
+CUT = 1.0  # An OPEN end that is long over, and somebody has already cut off what had waited.
 WAITING = MAIL, NEWS, MISSED = "mail ", "news ", "call "
 
 _NAMED = "Режим «не беспокоить»"
@@ -70,6 +71,7 @@ _ASKS = re.compile(
     rf"|{_MODE} {_IS}(?:включен|стоит|работает|действует)(?: ли)?"
     r"|(?:до скольки|до (?:которого|какого) (?:часа|времени)|сколько|на сколько|надолго"
     rf"|когда (?:за)?кончи?(?:тся|вается)) {_IS}{_MODE}")
+_LONGER = re.compile(rf"^(?:продли|увеличь)(?:те)? (?={_MODE})")
 _EACH = re.compile(r"\b(?:(кажд\w+ (?:день|ночь|вечер|утро)|ежедневно|всегда|по ночам)"
                    r"|((?:по|кажд\w+) (?:будн|рабоч)\w+(?: (?:дням|день))?)"
                    r"|((?:по|кажд\w+) выходн\w+(?: дням)?))\b")
@@ -80,15 +82,17 @@ _LONG = re.compile(r"\b(?:до (?:завтра|утра|конца дня|отм
 class Peace(alarms.Kept):
     """Whether people near one station are to be left alone, and what waits until that is over.
     `tell` says it there: whether it was heard to its end, None if it was cut off. `busy` tells
-    whether somebody talks to her, `night` whether it is night."""
+    whether somebody talks to her, `night` whether it is night, and `told` hears which news of when
+    somebody has heard now."""
 
     def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
                  night: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
                  now: Callable[[], float] = time.time,
-                 home: Callable[[], Iterable[Peace]] = tuple) -> None:
+                 home: Callable[[], Iterable[Peace]] = tuple,
+                 told: Callable[[str, datetime], None] = lambda *_: None) -> None:
         super().__init__(path, log, now, math.inf)
         self.tell, self.busy, self.night, self.closing = tell, busy, night, closing
-        self.home = home
+        self.home, self.told = home, told
 
     @property
     def until(self) -> float:
@@ -121,17 +125,26 @@ class Peace(alarms.Kept):
     def keep(self, text: str, news: float = 0, missed: bool = False) -> bool:
         """This from another room waits, or the `news` of then. If they have only `missed` it, it
         waits for somebody who says something there. Whether it is on disk."""
-        now, end = self.now(), self.until
+        now = self.now()
         at = datetime.fromtimestamp(news or now).isoformat(timespec="seconds")
         key = f"{MISSED if missed else NEWS if news else MAIL}{at} {text}"
-        if missed and not end:
+        if missed and not self.until:
             return self.change(set(), {key: now, OPEN: 0})
         # It is told at the end of that, also of some hours of every day.
-        if self.change(set(), {key: now}) if self.due.get(OPEN, 0) > now else (
-                self.change({OPEN}, {key: now, TIMED: end})):
+        end = {} if self._planned() or self.due.get(OPEN, 0) > now else {TIMED: self.until}
+        if self.change(self._over(OPEN), {key: now} | end):
             return True
         self.change({key})
         return False
+
+    def forget_news(self, keys: set[str]) -> None:
+        """Somebody has heard them in another room."""
+        if gone := keys.intersection(self.mail):
+            self.change(gone)
+
+    def _over(self, *kinds: str) -> set[str]:
+        """Those of them that lie behind: what is planned or has just begun stays."""
+        return {kind for kind in kinds if self.due.get(kind, 0) <= self.now()}
 
     def wish(self, words: str) -> Callable[[], str] | None:
         """What these words want, and what she says to that; None if they are about something else.
@@ -152,7 +165,9 @@ class Peace(alarms.Kept):
             if since and till and _ON.fullmatch(till[1]):
                 return partial(self.always, _span(since[0], till[0], "ноч" in each[0]), days)
             return None
-        now, more = datetime.fromtimestamp(self.now()), re.search(r"\bеще ?", words)
+        now = datetime.fromtimestamp(self.now())
+        longer = _LONGER.sub("", words)
+        more, words = longer != words or re.search(r"\bеще ?", words), longer
         since = moments.behind("с", words)
         if since and (till := moments.behind("до", since[1])) and _asks(till[1]):
             begins = moments.understood(f"в {since[0]}", now)[1]
@@ -243,14 +258,19 @@ class Peace(alarms.Kept):
         for key in mail:
             _, at, text = key.split(" ", 2)
             said.append(text + letters._when(datetime.fromisoformat(at), now))
+        cut = self.due.get(OPEN) == CUT
         heard = self.tell(" ".join(said))
-        if heard:
-            self.change({*mail, TIMED, OPEN})
+        if heard or heard is None and cut:
+            self.change({*mail} | self._over(TIMED, OPEN))
+            news = {key for key in mail if key.startswith(NEWS)}
             for each in self.home():
-                if told := {key for key in each.mail if key.startswith(NEWS) and key in mail}:
-                    each.change(told)
+                each.forget_news(news)
+            for key in sorted(news):
+                _, at, text = key.split(" ", 2)
+                self.told(text, datetime.fromisoformat(at))
         elif heard is None:  # Whoever has cut it off is there, and will hear it behind an answer.
-            self.change({TIMED}, {OPEN: 0})
+            if not self.until:
+                self.change(self._over(TIMED), {OPEN: CUT})
         else:
             self.closing.wait(RETRY_S)
 
@@ -260,7 +280,7 @@ class Peace(alarms.Kept):
             if not self.mail or self.until or OPEN in self.due or self.busy():
                 continue
             if TIMED in self.due and self.night():  # Nobody is to be woken by it.
-                self.change({TIMED}, {OPEN: 0})
+                self.change(self._over(TIMED), {OPEN: 0})
             else:
                 try:
                     self.hand_out()

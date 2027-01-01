@@ -444,14 +444,14 @@ class Recipes:
         self.path, self.writer, self.log, self.now = path, writer, log, now
         self.lock = threading.RLock()
         self.kept: list[Recipe] = []
-        self.place: Place | None = None
+        self.places: dict[str, Place] = {}  # By the station where somebody cooks.
         self.drafts: list[_Draft] = []
         try:
             data = json.loads(path.read_text())
             self.kept = [Recipe(**{**each, "steps": [(str(text), int(seconds), str(what)) for
                                                      text, seconds, what in each["steps"]]})
                          for each in data["recipes"]]
-            self.place = data["open"] and Place(**data["open"])
+            self.places = {each["station"]: Place(**each) for each in data["open"]}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError):
@@ -468,33 +468,23 @@ class Recipes:
                     or threading.current_thread() is station.nameless):  # Nobody else hears of it.
                 return None
             return Cooking(self, station, lambda cooking: cooking.opens(dish))
+        recipe = self.recipe(station)
         if _BARE.fullmatch(_FOR.sub("", words)):
-            if self.recipe is not None:
+            if recipe is not None:
                 return Cooking(self, station, lambda cooking: cooking.does(GOES_ON))
             return None if self.writer is None or station.late or (
                 threading.current_thread() is station.nameless) else Cooking(
                     self, station, lambda _: ("Какого блюда?", "dish"))
-        order, shared, things = self.meant(words)
-        if order < 0 or self.recipe is None and order != GOES_ON:
+        order, shared, things = meant(words, recipe)
+        if order < 0 or recipe is None and order != GOES_ON:
             return None
         if order not in {GOES_ON, ENDS} and not self.mine(order, shared, words, station):
             return None
         return Cooking(self, station, lambda cooking: cooking.does(order, things))
 
-    def meant(self, words: str) -> tuple[int, bool, str]:
-        """As `_order`, but what is no product of the recipe is asked of somebody else."""
-        order, shared, things = _order(words)
-        if (order == AMOUNT and _PUT.isdisjoint(words.split())  # «Сколько времени».
-                and not self.measured(things)
-                # «Нет, добавь громкости».
-                or order == LACKS and not re.search("чего|недостающее|спис|покуп", words)
-                and not any(map(self.measured, self.each(things)))):
-            return -1, False, ""
-        return order, shared, things
-
     def mine(self, order: int, shared: bool, words: str, station: Station) -> bool:
         """Whether that is about the recipe: «дальше» goes on with what has sounded last."""
-        place, recipe = self.place, self.recipe
+        place, recipe = self.place(station), self.recipe(station)
         if place is None or recipe is None or self.now() - place.said > OPEN_S:
             return False
         if not shared:
@@ -508,18 +498,24 @@ class Recipes:
         if order == AGAIN:
             told, when = station.uttered
             return (time.monotonic() - when > TOLD_S
-                    or told.endswith((FINE, self.told(place.step)[0])))
+                    or told.endswith((FINE, step_of(recipe, place.step)[0])))
         if station.music is not None and station.music.playing:
             return ago < RECENT_S and place.sounded
         # A pause ends with «продолжай», too, and a book goes on with «читай дальше».
         return ago < RECENT_S or not re.search("продолж|читай", words)
 
-    @property
-    def recipe(self) -> Recipe | None:
+    def place(self, station: Station) -> Place | None:
+        """Where somebody is who speaks there, or has gone there from another room."""
+        places = self.places
+        here = places.get(station.station_id)
+        return here if here and self.now() - here.said < OPEN_S else max(
+            places.values(), key=lambda each: each.said, default=None)
+
+    def recipe(self, station: Station) -> Recipe | None:
         """The open one. Who reads the microphone asks that, too, and waits for no lock: one that
         has just been written is in both lists for a moment, and never in neither."""
         begun = [draft.head.result() for draft in self.drafts if _done(draft.head)]
-        place = self.place
+        place = self.place(station)
         return next((each for each in reversed([*begun, *self.kept]) if place and (
             each.key, each.portions) == (place.key, place.portions)), None)
 
@@ -534,24 +530,18 @@ class Recipes:
         return next((draft for draft in self.drafts
                      if (draft.dish.key, draft.dish.portions) == (dish.key, dish.portions)), None)
 
-    def measured(self, thing: str) -> list[list[str]]:
-        return _meant(thing, self.recipe.products) if self.recipe else []
-
-    def each(self, things: str) -> list[str]:
-        """«Сливочное масло укроп и чеснок»: the recognizer writes no commas."""
-        return [each for part in things.split(" и ")
-                for each in ([part] if self.measured(part) else part.split())]
-
-    def goes(self, place: Place | None) -> None:
-        """There somebody is from now on."""
+    def goes(self, was: Place | None, place: Place | None = None) -> None:
+        """Who `was` there is at this `place` from now on, or nobody cooks that any more."""
         with self.lock:
-            self.place = place
+            self.places = {at: each for at, each in self.places.items() if was is None or (
+                each.key, each.portions) != (was.key, was.portions)} | (
+                    {place.station: place} if place else {})
             self.save()
 
     def save(self) -> None:
         if not alarms.saved(self.path, {
                 "recipes": [asdict(each) for each in self.kept],
-                "open": self.place and asdict(self.place)}):
+                "open": [asdict(each) for each in self.places.values()]}):
             self.log("not saved", file=self.path.name)
 
     def write(self, dish: Dish) -> _Draft:
@@ -614,16 +604,34 @@ class Recipes:
         return f"Без интернета я знаю только рецепты, которые уже рассказывала: " \
                f"{moments._listed(names)}."
 
-    def told(self, at: int) -> Told:
-        """That step of the open recipe, or what it is as a whole."""
-        recipe = self.recipe
-        assert recipe is not None
-        if at < 0:
-            return overview(recipe), "names"
-        text, seconds, _ = recipe.steps[at]
-        last = "Последний шаг. " * (at == len(recipe.steps) - 1 > 0)
-        timed = seconds in TIMED_S
-        return f"{last}{text}{' Поставить таймер?' * timed}", "timer" * timed
+
+def step_of(recipe: Recipe, at: int) -> Told:
+    """That step of it, or what it is as a whole."""
+    if at < 0:
+        return overview(recipe), "names"
+    text, seconds, _ = recipe.steps[at]
+    last = "Последний шаг. " * (at == len(recipe.steps) - 1 > 0)
+    timed = seconds in TIMED_S
+    return f"{last}{text}{' Поставить таймер?' * timed}", "timer" * timed
+
+
+def meant(words: str, recipe: Recipe | None) -> tuple[int, bool, str]:
+    """As `_order`, but what is no product of the open recipe is asked of somebody else."""
+    order, shared, things = _order(words)
+    products = recipe.products if recipe else []
+    if (order == AMOUNT and _PUT.isdisjoint(words.split())  # «Сколько времени».
+            and not _meant(things, products)
+            # «Нет, добавь громкости».
+            or order == LACKS and not re.search("чего|недостающее|спис|покуп", words)
+            and not any(_meant(each, products) for each in _each(things, products))):
+        return -1, False, ""
+    return order, shared, things
+
+
+def _each(things: str, products: list[list[str]]) -> list[str]:
+    """«Сливочное масло укроп и чеснок»: the recognizer writes no commas."""
+    return [each for part in things.split(" и ")
+            for each in ([part] if _meant(part, products) else part.split())]
 
 
 def _done(future: Future[Recipe]) -> bool:
@@ -654,20 +662,20 @@ class Cooking:
         return text, bool(self.asks)
 
     def replied(self, words: str) -> tuple[str | Iterator[str], str] | None:
-        asks = self.asks
+        asks, recipe = self.asks, self.book.recipe(self.station)
         if asks == "dish" and not _NO.fullmatch(words) and (
                 dish := asked(words) or _FOOD.search(words) and asked(f"рецепт {words}")
                 or " " not in words and not station_commands.understood(words)
                 and asked(f"рецепт {words}")):
             return self.opens(dish)
-        if asks != "timer" and self.book.recipe and _BEGINS.fullmatch(words):
+        if asks != "timer" and recipe and _BEGINS.fullmatch(words):
             return self.step(0)
         if asks == "names" and (_YES.fullmatch(words) or _NAMES.fullmatch(words)):
             return self.does(NEEDS)
         if asks and _YES.fullmatch(words):
             return self.does(TIMER) if asks == "timer" else self.step(0)
-        order, _, things = self.book.meant(_REFUSED.sub("", words))  # «Нет, дальше».
-        if order >= 0 and self.book.recipe:
+        order, _, things = meant(_REFUSED.sub("", words), recipe)  # «Нет, дальше».
+        if order >= 0 and recipe:
             return self.does(order, things)
         if _NO.fullmatch(words):
             return "Хорошо, рецепт подождёт." if asks in {"names", "begin"} else FINE, ""
@@ -709,11 +717,12 @@ class Cooking:
 
     def goes(self, recipe: Recipe, step: int) -> None:
         sounds = self.station.music
-        self.book.goes(Place(recipe.key, recipe.portions, step, self.book.now(),
-                             self.station.station_id, sounds is not None and sounds.playing))
+        place = Place(recipe.key, recipe.portions, step, self.book.now(),
+                      self.station.station_id, sounds is not None and sounds.playing)
+        self.book.goes(place, place)
 
     def step(self, at: int) -> tuple[str | Iterator[str], str]:
-        recipe = self.book.recipe
+        recipe = self.book.recipe(self.station)
         if recipe is None:
             return FAILED, ""
         if not recipe.steps and (draft := next((
@@ -723,34 +732,34 @@ class Cooking:
         return self._step(at)
 
     def _step(self, at: int) -> Told:
-        recipe = self.book.recipe
+        recipe = self.book.recipe(self.station)
         if recipe is None or not recipe.steps:
             return FAILED, ""
         if at >= len(recipe.steps):
-            self.book.goes(None)
+            self.book.goes(self.book.place(self.station))
             return OVER, ""
         self.goes(recipe, at)
-        return self.book.told(at)
+        return step_of(recipe, at)
 
     def does(self, order: int, things: str = "") -> tuple[str | Iterator[str], str]:
-        book, recipe, place = self.book, self.book.recipe, self.book.place
+        recipe, place = self.book.recipe(self.station), self.book.place(self.station)
         if recipe is None or place is None:
             return CLOSED, ""
-        at, steps = place.step, len(recipe.steps)
+        at, steps, products = place.step, len(recipe.steps), recipe.products
         if order == ENDS:
-            book.goes(None)
+            self.book.goes(place)
             return "Хорошо, рецепт закрыт.", ""
         if order == NEEDS:
             return (listed(recipe), "") if at >= 0 else (f"{listed(recipe)} Начинаем?", "begin")
         if order == AMOUNT:
-            return ", ".join(": ".join(each) for each in book.measured(things)).capitalize() + "." \
-                if book.measured(things) else "Такого продукта в рецепте нет.", ""
+            amounts = ", ".join(": ".join(each) for each in _meant(things, products))
+            return f"{amounts.capitalize() or 'Такого продукта в рецепте нет'}.", ""
         if order == BUYS:
-            return self.buys([name for name, _ in recipe.products
+            return self.buys([name for name, _ in products
                               if not _WATER.search(_words(name))]), ""
         if order == LACKS:
-            return self.buys([*dict.fromkeys((book.measured(each) or [[each]])[0][0]
-                                             for each in book.each(things))]), ""
+            return self.buys([*dict.fromkeys((_meant(each, products) or [[each]])[0][0]
+                                             for each in _each(things, products))]), ""
         if order == NEXT or at < 0 and order in {BEGIN, ANEW}:
             return self.step(at + 1)
         if order == ANEW or order == BACK and at > 0:
@@ -760,7 +769,7 @@ class Cooking:
             _, seconds, what = recipe.steps[at]
             return self.station.kept(f"поставь таймер {f'на {what} ' * bool(what)}"
                                      f"на {moments.length(seconds)}") or "Не получилось.", ""
-        text, asks = book.told(at)
+        text, asks = step_of(recipe, at)
         if at < 0 or order in {AGAIN, BEGIN, TIMER}:
             return text, asks
         if order == BACK:

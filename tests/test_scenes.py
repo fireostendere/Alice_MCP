@@ -876,6 +876,19 @@ def test_a_file_that_cannot_be_written(home: Home, monkeypatch: pytest.MonkeyPat
     assert home.scenes.due == {}
 
 
+def test_the_next_step_waits_for_who_talks_to_her(home: Home) -> None:
+    """«Вега, хватит» to the weather is no reason to leave the light off."""
+    def perform(words: str, aloud: bool) -> bool:
+        home.done.append((words, home.kitchen.busy))
+        home.kitchen.busy = aloud
+        threading.Timer(0.3, lambda: setattr(home.kitchen, "busy", False)).start()
+        return True
+
+    home.say("по будням в семь говори погоду и включай свет")
+    home.kitchen.perform = perform  # type: ignore[method-assign]
+    assert home.after(days=1) == [("какая погода", False), ("включи свет", False)]
+
+
 def test_one_that_fails_does_not_end_the_clock(home: Home) -> None:
     closing = threading.Event()
 

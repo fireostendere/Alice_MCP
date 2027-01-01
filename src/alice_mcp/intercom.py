@@ -51,9 +51,16 @@ ENDS = re.compile(
     r"|(?:хватит|хорош|закончили|достаточно)(?: (?:говорить|разговаривать|болтать|общаться))?"
     r"|стоп|отбо[йр]|конец связи|отключись|отсоедини(?:сь)?|разъедини|пока)(?: пожалуйста)?")
 # Said on its own in the talk, without her name.
+_DEAR = (r"мам(?:а|очка|уля|уль)?|пап(?:а|очка|уля|уль)?|сын(?:ок|очек|уля)?|доч(?:а|ка|енька|ь)"
+         r"|ба(?:буля|буль|бушка)?|дед(?:а|уля|уль|ушка)?|солнышко|солнце|мил(?:ый|ая)"
+         r"|любим(?:ый|ая)|дорог(?:ой|ая)|родн(?:ой|ая)|малыш(?:ка)?|за(?:й|йка|я)|котик|кот"
+         r"|друзья|ребята|дети|всем")
 BYE = re.compile(
-    r"(?:(?:ну|все|ладно|хорошо|давай|спасибо|окей|ок|тогда|целую|обнимаю|я пошел|я пошла) )*"
-    r"(?:пока(?: пока)*|до связи|до скорого|бывай|чао)(?: (?:пока|целую|обнимаю|все))*")
+    r"(?:(?:ну|все|ладно|хорошо|давай|спасибо|окей|ок|тогда|целую|обнимаю|я пошел|я пошла"
+    rf"|{_DEAR}) )*(?:пока(?: пока)*|до (?:связи|скорого|свидания|встречи)|бывай|чао"
+    # «Давай» agrees to something, and «до вечера» may tell how long.
+    r"|(?<=все )давай|(?<=все |вай |дно )(?:до (?:вечера|завтра)|увидимся))"
+    rf"(?: (?:пока|целую|обнимаю|все|{_DEAR}))*")
 # What may be said where it rings: only whoever agrees is heard in the other room.
 REFUSES = re.compile(r"(?:.* )?(?:не|нет|потом|позже|попозже|занят\w*|некогда|сбрось|сбрасывай"
                      r"|отклони|отклоняй|отмени|отбой|хватит|стоп)(?: .*)?")
@@ -64,6 +71,15 @@ TAKES = re.compile(
     # The television says these, too, but mostly in longer sentences.
     r"|(?:да|ага|угу|привет|говори|говорите|давай|конечно|можно|хорошо|ладно|ок|окей|я здесь"
     r"|я тут)(?: \w+){0,2})")
+# The same behind her name, where anything else is a request of its own.
+_TAKEN = re.compile(
+    r"(?:(?:ну|о|а|ой|да|ага|угу|давай|конечно|хорошо|ладно|пожалуйста|алло|алле|ало|слушаю|ответь"
+    r"|отвечай|отвечу|отвечаю|ответить|прими|принять|принимай|принимаю|возьми|подними|сними|соедини"
+    r"|соединяй|(?:на )?звонок|вызов|трубку|ему|ей|им)(?: |$))+")
+_REFUSED = re.compile(
+    r"(?:(?:ну|ой|нет|не|я|мы|сейчас|пока|потом|позже|попозже|занят\w*|некогда|могу|можем|буду|хочу|надо"
+    r"|говорить|отвечать|отвечай|бери|сбрось|сбрасывай|отклони|отклоняй|отмени|отбой|(?:на )?звонок"
+    r"|вызов|трубку|ему|ей|им|скажи|что|спасибо|пожалуйста)(?: |$))+")
 # How loud each station hears the voice that it plays, in decibels below full scale: at which level
 # of 1 to 10, and how much louder with each more. Measured, and 3 dB over the loudest 0.1 s.
 ECHO = {MINI1: (-72.0, 5, 5.0), "station-mini3": (-54.7, 7, 4.5), loudness.PRO: (-67.6, 6, 6.8)}
@@ -81,6 +97,14 @@ def asked(words: str, home: Iterable[str], here: str) -> tuple[str, str] | None:
         return (room, "") if room != here else ("", HERE)
     return ("", rooms.nowhere([*there, here])) if any(
         found["room"].startswith(each) for each in router.ROOMS) else None
+
+
+def taken(words: str) -> bool | None:
+    """Whether these, with her name, take the call that rings here. None if they are about
+    something else."""
+    if REFUSES.fullmatch(words) and _REFUSED.fullmatch(words):
+        return False
+    return True if _TAKEN.fullmatch(words) else None
 
 
 def rings(room: str, who: str) -> str:
@@ -280,6 +304,7 @@ class Line:
         self.sounds: dict[int, Sound] = {}  # What somebody says there just now.
         self.lock = threading.RLock()
         self.over = threading.Event()
+        self.taken = False  # By somebody who has called her for that.
         self.last = self.parting = 0.0  # When somebody said something, and «пока».
         self.doors = 0.0  # See `doors`.
 

@@ -1067,6 +1067,45 @@ shops, parks, playgrounds, and the stops of buses and trams.
 - Tried aloud on one station: she answers within a second. How well the voice says these names
   nobody has judged yet.
 
+### The 3D printer
+
+| Say | What she says |
+|---|---|
+| «сколько осталось печатать», «когда допечатает принтер», «долго ещё печатать» | «Ещё примерно час двадцать минут, закончит около шести вечера.» |
+| «сколько процентов напечатано» | «Готово 43 процента.» |
+| «как там принтер», «что с печатью», «почему принтер остановился» | that it prints, pauses or has stopped, and why, with the two above |
+| «что печатает принтер» | the name of the file, if it reads like words, and how much of it is ready |
+| «печать закончилась?», «допечатал ли принтер» | «Пока нет. Ещё примерно …» or «Печать закончилась в пять тридцать вечера.» |
+| «какая температура стола», «сопло нагрелось?», «принтер остыл?» | «Стол 41 градус, греется до 60.» |
+| «останови печать», «поставь печать на паузу» | «Печатью я не управляю.» |
+
+- **`--printer URL`** is [Moonraker](https://moonraker.readthedocs.io), the server beside
+  [Klipper](https://www.klipper3d.org) on the printer, such as `http://localhost:7125`. Put the
+  address there as a number: a name that nobody answers for may take longer than the two seconds
+  within which she answers otherwise. If Moonraker asks for a login, she says «Принтер не пускает меня к
+  себе.», and the address of her computer belongs into its `trusted_clients`.
+- **It is only asked**, by this program itself and nobody else: for the state of the print and the
+  temperatures, for the slicer's estimate, which is in the file, and, when a print pauses, for the
+  sensors of the filament. Nothing she can be told starts, stops or changes a print. «Включи
+  принтер» is about its socket and remains Home Assistant's.
+- **How long it takes** is the slicer's estimate for what is left of the file. If the file has none,
+  it is told by how fast it went so far, and not before 3 % are ready. Times are rounded.
+- **By herself she says «Печать закончена.»** in every room, once. At night, and where nobody [wants
+  to be disturbed](#not-to-be-disturbed), it waits. The same for «Печать остановилась: закончился
+  пластик.», an error, an emergency stop, or a Klipper that is gone in the middle; a pause without a
+  reason that she knows is told after two minutes. What somebody has cancelled is not told.
+- She looks every 15 s while it prints, and else every minute. So a printer may switch itself off a
+  few minutes after the end. What she has told is in `printer.json` of the `--state` folder, and
+  nothing is told twice after a restart. If this program was not there at the end, and the printer is
+  off by then, she says so when asked: «Конца печати я не видела.»
+- A printer that does not answer is «выключен» for her, whatever the reason. A print that began and
+  ended while this program was not running is not told.
+- The name of a file is never logged. Claude and Alice get neither the questions nor the answers.
+- Of 182 phrases about it that were written down before the patterns, 176 were understood at first
+  and 180 now; of the 9,274 in `scripts/router.txt` only «посмотри принтер работает» is taken. Tried
+  with an imitated Moonraker that printed, paused, failed, hung and was gone. Not tried with a
+  printer yet.
+
 ### Games, riddles, jokes and poems
 
 | Say | What happens |

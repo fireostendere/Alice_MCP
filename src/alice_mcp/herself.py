@@ -73,6 +73,10 @@ _WAYS = {topic: re.compile(rf"\b(?:{words})\b") for topic, words in {
               r"|прибавить|регулировать) (?:громкость|звук)",
     "light": rf"{_RUN} (?:свет\w*|ламп\w+|подсветк\w+|кондиционер\w*|обогревател\w+|пылесос\w*"
              r"|домом|техникой|устройствами)",
+    "printer": r"(?:(?:следить|узнать|спросить|спрашивать|знать) )?(?:про|за|о|об|у) "
+               r"(?:(?:3d|3д|три дэ?) )?(?:принтер\w*|печат(?:ь|и|ью))"
+               r"|(?:(?:узнать|спросить) )?(?:сколько осталось|когда (?:закончит|допечата)\w*)"
+               r" (?:печатать|печать|принтер\w?)",
     "whisper": r"(?:говорить )?шепот\w*|шептать"}.items()}
 
 
@@ -103,7 +107,8 @@ def facts(claude: bool, asks: bool) -> dict[str, str]:
                  + " А помощница Яндекса слушает в колонке сама по себе."}
 
 
-def ways(talks: bool, plays: bool, reads: bool, rooms: bool, knows: bool) -> dict[str, str]:
+def ways(talks: bool, plays: bool, reads: bool, rooms: bool, knows: bool,
+         prints: bool = False) -> dict[str, str]:
     """What to say for what she can do here. None of it is a word that a station obeys."""
     return {topic: f"Скажите{text}" for topic, here, text in (
         ("timer", True, ", например: «поставь таймер на десять минут» или «таймер на пиццу на"
@@ -137,6 +142,8 @@ def ways(talks: bool, plays: bool, reads: bool, rooms: bool, knows: bool) -> dic
         ("light", True, ", например: «зажги лампу в спальне», «сделай свет теплее» или «яркость"
                         " тридцать процентов»."),
         ("glow", True, ", например: «включи лава-лампу» или «режим ночник»."),
+        ("printer", prints, ", например: «сколько осталось печатать» или «как там принтер»."
+                            " Когда печать закончится, я скажу сама."),
         ("whisper", True, ", например: «спокойной ночи», только шёпотом. Я тоже отвечу шёпотом."),
     ) if here}
 
@@ -144,6 +151,7 @@ def ways(talks: bool, plays: bool, reads: bool, rooms: bool, knows: bool) -> dic
 _CAN = {"timer": "таймеры", "alarm": "будильники", "reminder": "напоминания", "list": "списки",
         "notes": "заметки", "message": "сообщения в другие комнаты", "music": "радио",
         "peace": "режим «не беспокоить»", "call": "звонки между комнатами",
+         "printer": "следить за 3D-принтером",
         "tales": "сказки, книги и подкасты", "games": "игры",
         "voices": "узнавать хозяев по голосу, если они скажут «давай познакомимся»"}
 

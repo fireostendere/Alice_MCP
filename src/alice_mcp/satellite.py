@@ -78,6 +78,7 @@ from alice_mcp import (
     owners,
     peace,
     places,
+    printer,
     radio,
     remarks,
     reminders,
@@ -2070,7 +2071,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         try:
             if two and (not later.AND.search(said) and (self.sounds(words) or self.everywhere(
                     words) or self.elsewhere(said, words))
-                        or self.places is not None and places.asked(words)):
+                        or self.places is not None and places.asked(words)
+                        or any(each.wish(words) for each in self.knows)):
                 two = []  # «Включи джаз на полчаса», «где аптека и когда она закроется»: one wish.
             elif words == routines.OFF["leaving"] and self.plays_own():  # «Выключи всё».
                 two = ["стоп", said]
@@ -3703,6 +3705,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--places", type=Path, metavar="FILE",
                         help="Made by scripts/places.py: the chemists, shops, cafés and the like "
                              "of a city; needs ALICE_HOME_POSITION")
+    parser.add_argument("--printer", metavar="URL",
+                        help="Moonraker of a 3D printer with Klipper, such as "
+                             "http://localhost:7125: how far it is and when it is ready. It is "
+                             "only asked, never told to do anything")
     parser.add_argument("--radio", type=_countries, metavar="COUNTRY[,COUNTRY]",
                         help="Internet radio without Yandex: the stations that radio-browser.info "
                              "knows in these countries, such as RU,RS; needs alice-mcp[music]")
@@ -3794,7 +3800,8 @@ def main(argv: list[str] | None = None) -> int:
     kept = notes.Notes(args.state / "notes.json", _log)
     mail = letters.Letters(args.state / "letters.json", people, _log) if people else None
     about, ways = herself.facts(bool(args.claude), args.ask_alice), herself.ways(
-        bool(args.claude), plays, bool(args.shows), len(args.stations) > 1, people is not None)
+        bool(args.claude), plays, bool(args.shows), len(args.stations) > 1, people is not None,
+        prints=bool(args.printer))
     thinker = claude.Claude(key, args.claude, _log, herself.told(about, ways)
                             ) if args.claude else None
     home: dict[str, Satellite] = {}
@@ -3817,6 +3824,12 @@ def main(argv: list[str] | None = None) -> int:
         library.run(closing)
     for device in devices:
         device.start()
+    if args.printer:
+        prints = printer.Printer(args.printer, args.state / "printer.json", devices[0].tidings,
+                                 _log, closing)
+        for device in devices:
+            device.knows.append(prints)
+        threading.Thread(target=prints.run, daemon=True).start()
     try:
         while True:
             signal.pause()

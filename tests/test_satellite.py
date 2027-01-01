@@ -2479,10 +2479,12 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made, about, where, own = list[Any](), list[dict[str, str]](), list[Any](), list[Any]()
+    devices = list[Any]()
     monkeypatch.setattr(sat, "Satellite", lambda *args: (
         made.append(args[-14:-6]) or about.append(args[-6]) or where.append(args[-5:-3])
-        or own.append(args[-3:]) or SimpleNamespace(
-            start=lambda: None, stop=lambda: None, join=lambda: None)))
+        or own.append(args[-3:]) or devices.append(SimpleNamespace(
+            start=lambda: None, stop=lambda: None, join=lambda: None, tidings=print, knows=[]))
+        or devices[-1]))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
     common = ["--client", "/x", "--player", "/x", "--mww", "/x", "--recognizer", "http://x/",
@@ -2544,6 +2546,13 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     assert sat.main(["--places", str(city), *common]) == 0
     assert own[-1][1] is own[-2][1] and own[-1][1].places["atm"][0].way == 0
     assert "ALICE_HOME_POSITION" not in sat.os.environ
+    looked = queue.SimpleQueue[Any]()
+    monkeypatch.setattr(sat.printer.Printer, "run", lambda prints: looked.put(prints))
+    assert not devices[-1].knows
+    assert sat.main(["--printer", "http://localhost:7125/", *common]) == 0
+    (prints,), (same,) = devices[-2].knows, devices[-1].knows
+    assert prints is same is looked.get(timeout=5) and prints.url == "http://localhost:7125"
+    assert prints.path == Path("/x/printer.json") and prints.tell is print
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:
@@ -3294,6 +3303,18 @@ def test_what_others_know_is_asked_of_them_before_the_hub(device: sat.Satellite)
     work = device.known_here("Сколько ещё печатать?")
     assert work is not None and work.args[0]() == "Ещё час."
     assert device.known_here("Сколько ещё ждать?") is None
+
+
+def test_two_questions_to_one_who_knows_both_are_one(
+    device: sat.Satellite, monkeypatch: Any,
+) -> None:
+    device.knows = [SimpleNamespace(wish=lambda words: (
+        str if words == "что печатает принтер и сколько осталось" else None))]
+    did = queue.SimpleQueue[Any]()
+    monkeypatch.setattr(device, "guarded", did.put)
+    hub = SimpleNamespace(send=lambda *_: None)
+    assert device.do(hub, "Что печатает принтер и сколько осталось?")  # type: ignore[arg-type]
+    assert did.get(timeout=5).func == device.attune
 
 
 def test_the_peace_of_another_room_is_asked_for_and_ended_from_here(

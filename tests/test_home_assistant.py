@@ -114,9 +114,8 @@ KNOWN = {"day": [{"@date": f"2026-12-{date}", "@tmin": low, "@tmax": high, "@pr"
          "Valute": {"EUR": {"Value": 87.6, "Nominal": 1}, "UAH": {"Value": 18.2, "Nominal": 10}}}
 
 
-@pytest.fixture(scope="module")
-def services() -> Any:
-    """custom_templates/vega.jinja, the same way."""
+def jinja() -> Environment:
+    """The home's weather and rates, the same way."""
     env = Environment(loader=FileSystemLoader(HOME / "custom_templates"),
                       extensions=["jinja2.ext.loopcontrols"])
     called = {"living": "Гостиная", "study": "Кабинет", "bedroom": "Спальня"}
@@ -135,7 +134,46 @@ def services() -> Any:
                     "combine": lambda one, other: one | other, "states": env.filters["states"],
                     "state_attr": lambda name, attribute: KNOWN,
                     "now": lambda: datetime(2026, 12, 27, 15, 20)}
-    return env.get_template("vega.jinja").module
+    return env
+
+
+@pytest.fixture(scope="module")
+def services() -> Any:
+    return jinja().get_template("vega.jinja").module
+
+
+def answer(intent: str, known: dict[str, Any], **slots: str) -> str:
+    """What packages/vega_services.yaml has for this, if the home's facts are these."""
+    package = (HOME / "packages/vega_services.yaml").read_text(encoding="utf-8")
+    text = re.search(rf"^  {intent}:\n(?:    .*\n)*?      text: >-\n((?:        .*\n)+)", package,
+                     re.MULTILINE)
+    assert text
+    env = jinja()
+    env.globals["state_attr"] = lambda name, attribute: KNOWN | known
+    return " ".join(env.from_string(text[1]).render(slots).split())
+
+
+@pytest.mark.parametrize(("code", "roubles", "told"), [
+    ("EUR", 87.6, "Евро: 87 рублей 60 копеек, или 117,8 динара"),
+    ("EUR", 88.0, "Евро: 88 рублей, или 117,8 динара"), ("USD", 0.4, "Доллар: 40 копеек")])
+def test_no_kopecks_are_told_if_there_are_none(code: str, roubles: float, told: str) -> None:
+    assert answer("VegaRates", {"Valute": {code: {"Value": roubles, "Nominal": 1}}},
+                  code=code) == told
+
+
+@pytest.mark.parametrize(("when", "begins"), [
+    (None, "Сейчас "), ("now", "Сейчас "), ("0", "Сейчас "), ("1", "Завтра "), ("01", "Сегодня "),
+    ("week", "Сегодня "), ("weekend", "Сегодня "), ("next", "На следующей неделе "),
+    ("7", "Через неделю"), ("d8", "4 января "), ("n56", "Через неделю"), ("r10", "Сегодня "),
+    ("r14", "Сегодня ")])
+def test_every_day_that_can_be_asked_about_has_the_weather_of_that_day(
+    when: str | None, begins: str,
+) -> None:
+    sentences = (HOME / "custom_sentences/ru/vega_services.yaml").read_text(encoding="utf-8")
+    assert when is None or f'"{when}"' in sentences
+    said = answer("VegaWeather", {"fact": FACT}, **({"when": when} if when else {}))
+    assert said.startswith(begins), said
+    assert ("следующей неделе" in said) is (when in {"next", "r10", "r14"})
 
 
 @pytest.mark.parametrize(("name", "state", "unit", "told"), [

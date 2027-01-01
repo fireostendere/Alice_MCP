@@ -174,6 +174,8 @@ VERBS = tuple((re.compile(rf"{_POLITE}(?:{pattern})"), fact) for pattern, fact i
     (r"при какой температуре (?:плавится|плавятся) ", "плавление"),
     (r"при какой температуре (?:кипит|закипает) ", "кипение"),
     (r"сколько (?:сейчас |полных |было )*(?:лет|годиков) ", AGE)))
+# «С 1 сентября 1939 по 2 сентября 1945 года»: whoever asks when it began wants one of them.
+SPAN = re.compile(r"с (?:(\d+ [а-я]+) ?)?(\d{3,4})? ?по (?:(\d+ [а-я]+) )?(\d{3,4}) год\w?")
 WAY = re.compile(
     rf"{_POLITE}(?:(?:какое|сколько|далеко ли|как далеко|километров|км|расстояние|будет) )+"
     "(?:от (?P<a>.+) до|между (?P<b>.+) и) (?P<to>.+)")
@@ -400,6 +402,10 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
     value = _age(facts, now) if fact == AGE else facts[fact]
     if value is None:
         return None
+    if fact == "дата" and (span := SPAN.fullmatch(value)) and (
+            edge := re.search(r" (?:(начал)|закончил|кончил)", phrase)):
+        day, year = (span[1], span[2] or span[4]) if edge[1] else (span[3], span[4])
+        value = f"{day} {year} года" if day else f"{year} год"
     if fact in today.OFFICES:  # Somebody else may be that by now.
         if who := today.holder(row["title"], fact):
             value = who

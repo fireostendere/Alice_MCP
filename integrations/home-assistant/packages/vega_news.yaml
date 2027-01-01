@@ -32,6 +32,7 @@ sensor:
     name: Vega feed belgrade
     feed_url: https://news.google.com/rss/search?q=intitle%3A%D0%91%D0%B5%D0%BB%D0%B3%D1%80%D0%B0%D0%B4%20when%3A4d&hl=ru&gl=RU&ceid=RU:ru
     <<: *feed
+    exclude_match: (?i)страница \d|статистика|расписание|судьи
   - platform: feedparser
     name: Vega feed serbia
     feed_url: https://ruserbia.com/feed/

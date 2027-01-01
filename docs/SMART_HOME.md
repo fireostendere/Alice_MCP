@@ -1165,8 +1165,9 @@ With `--claude`, described below, «Вега, давай поговорим», �
   begun in the first pause and is dropped if somebody goes on. `claude-sonnet-5-6` gives it: its
   first sentence was there after 0.8 s in half of those cases and after 1.1 s in all. An exchange
   costs between a fifth and half of a US cent.
-- Called in the middle of it, or within a minute after a silence, she goes on with it. In the night
-  hours of `--night` she begins none.
+- Called in the middle of it, or within a minute after a silence, she goes on with it. After a
+  silence the home is asked first: what it or its encyclopedia knows is no part of the talk. In the
+  night hours of `--night` she begins none.
 
 ### What nobody at home can answer
 

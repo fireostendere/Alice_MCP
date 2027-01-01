@@ -969,11 +969,15 @@ def test_whoever_talks_has_time_to_think(
 def test_only_what_is_to_be_set_waits_for_the_rest() -> None:
     for words in ("поставь новый таймер", "Таймер.", "добавь в список покупок", "измени громкость",
                   "перенеси будильник", "разбуди меня", "выключи свет в", "передай Маше",
-                  "напомни Маше", "напомни завтра", "напомни"):
+                  "напомни Маше", "напомни завтра", "напомни", "сколько будет", "кто",
+                  "Сколько будет семью?", "сколько будет двести пятьдесят",
+                  "сколько будет сто разделить", "сколько будет двадцать процентов"):
         assert sat.GOES_ON.search(words), words
     for words in ("отмени таймер", "продолжи таймер", "какая громкость", "выключи будильник",
                   "добавь молоко в список покупок", "Прочитай список покупок.",
-                  "передай Маше привет", "напомни завтра позвонить маме"):
+                  "передай Маше привет", "напомни завтра позвонить маме",
+                  "сколько будет семью восемь", "сколько будет два плюс два", "скажи кто",
+                  "сколько будет сто евро в динарах", "яркость двадцать процентов"):
         assert not sat.GOES_ON.search(words), words
 
 
@@ -2593,6 +2597,14 @@ def test_a_command_of_the_station_waits_for_no_other_recognizer(
     assert sat._plain(f"бега {text}") == ("" if order is None else text)
 
 
+@pytest.mark.parametrize(("heard", "said"), [
+    ("г кто такой пушкин", "кто такой пушкин"), ("ego ты меня любишь", "ты меня любишь"),
+    ("эго как звучит корова", "как звучит корова"), ("pega новости", "новости"),
+    ("города на букву а", "города на букву а"), ("его зовут саша", "его зовут саша")])
+def test_the_end_of_her_name_is_no_word_of_a_request(heard: str, said: str) -> None:
+    assert sat.ECHOED.sub("", heard) == said
+
+
 @pytest.mark.parametrize("during", ["her speech", "the name"])
 def test_a_stop_word_does_not_wait_for_a_recognizer_that_hangs(
     room: Room, device: sat.Satellite, hub: Hub, during: str,
@@ -4039,15 +4051,22 @@ def test_a_conversation_goes_on_when_she_is_called_soon_after_it_broke_off(
         time.sleep(0.5)
         assert device.replies is None and not device.chatting
         for said in ("Включи свет.", "Тише.", "Хватит."):
-            assert getattr(device.known_here(said), "func", None) != device.chat
+            assert not device.goes_on_talking(said)
         device.replying = False  # Her name was said.
+        # What the home knows by itself is no part of it.
+        hub.send("transcript", {"text": "Который час?"})
+        hub.send("synthesize", {"text": "Три часа"})
+        reply(hub, tone(300, 8000, 22050))
         hub.send("transcript", {"text": "О море."})
-        assert hub.read()[1] == sat.NOTHING
+        hub.send("synthesize", {"text": UNKNOWN})
+        hub.send("audio-start", sat.SOUND)
+        hub.send("audio-stop")
         replies(hub, "Пока.")
         passed_on(device, hub, "пока", "До встречи")
-        room.speaks(3)
+        room.speaks(4)
         time.sleep(0.3)
-    assert device.known_here("О море.") is None  # That one is over.
+    assert claude.asked == ["Поговорим.", "О море."]
+    assert not device.goes_on_talking("О море.")  # That one is over.
 
 
 def test_in_a_conversation_claude_is_asked_in_the_first_pause(device: sat.Satellite) -> None:
@@ -4066,6 +4085,15 @@ def test_in_a_conversation_claude_is_asked_in_the_first_pause(device: sat.Satell
     device.replying = True
     device.foresee(heard)
     assert claude.begun == ["а почему", "давай поговорим о море"]
+    # One that broke off goes on, but not with what the encyclopedia knows.
+    device.replying, device.talked = False, time.monotonic()
+    device.router = SimpleNamespace(meant=lambda said: ("nobody", 0.9))  # type: ignore[assignment]
+    device.looked_up = {"столица франции": "Париж"}.get  # type: ignore[method-assign]
+    for said in ("столица франции", "какое оно глубокое"):
+        heard = Future()
+        heard.set_result(said)
+        device.foresee(heard)
+    assert claude.begun[2:] == ["какое оно глубокое"]
 
 
 def test_a_conversation_ends_when_only_others_talk(

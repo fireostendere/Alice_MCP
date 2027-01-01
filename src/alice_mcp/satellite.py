@@ -159,13 +159,16 @@ PAUSE, OVER, OPEN = SECOND // 4, SECOND * 3 // 5, SECOND * 6 // 5
 GOES_ON = re.compile(
     r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|про|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
     r"|включи|выключи|поставь|сделай|установи|запомни|мне|меня|скажи|расскажи|добавь"
-    r"|разбуди|прочитай|почитай|выбери|купи|поздравь|(?:передай|напомни)(?: \w+)?)\W*$"
+    r"|разбуди|прочитай|почитай|выбери|купи|поздравь|(?:передай|напомни)(?: \w+)?"
+    rf"|сколько будет(?: \w+|(?: (?:{moments.COUNT}|двести|триста|четыреста|\w+сот|тысяч\w*))+"
+    r"| .+ (?:плюс|минус|умножить|разделить|процент\w*)| \w+ процент\w*)?)\W*$"
+    r"|^\W*(?:кто|где|куда|когда|почему|зачем|чей|чья|чьи)\W*$"
     r"|^\W*(?:(?:поставь|заведи|включи|запусти|установи|сделай|создай|добавь|запиши"
     r"|внеси|измени|перенеси|передвинь|сдвинь|переведи|мне|нужен|новый|еще|ещё|один|на|в|список)"
     r"\W+)*(?:будильник|таймер|список|покупок|громкость)\W*$", re.IGNORECASE)
 ECHO = SECOND * 3 // 20  # So long after her name its last sound may still be taken for a word,
 # like one of these.
-ECHOED = re.compile(r"^\W*(?:[вбм]?е?[гк]а|[vbmpw]?e?ga|g)\b\W*", re.IGNORECASE)
+ECHOED = re.compile(r"^\W*(?:[вбм]?е?[гк]а|эго|[vbmpw]?e?ga|ego|[gг])\b\W*", re.IGNORECASE)
 # Before a request these are the rest of it, too, or only a breath: «да новость», «ну а погода».
 LEADS = re.compile(r"^\W*(?:(?:да(?! будет)|так|вау|ну|а|теперь|тогда)\b\W*)+", re.IGNORECASE)
 NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only cancels.
@@ -1419,11 +1422,6 @@ class Satellite(socketserver.ThreadingTCPServer):
                            self.hush)
         told = (self.about.get(herself.asked(words)) or moon.answer(words, datetime.now())
                 or sums.answer(words, datetime.now()))
-        if told is None and self.claude is not None and not self.asleep and (
-                time.monotonic() - self.talked < TALKS_S and claude.goes_on(words)
-                and threading.current_thread() is not self.nameless
-                and station_commands.understood(said) is None):
-            return partial(self.chat, self.claude, said, self.hush)
         return None if told is None else partial(self.say, told, self.hush)
 
     def own(self, said: str) -> partial[None] | None:
@@ -1986,6 +1984,14 @@ class Satellite(socketserver.ThreadingTCPServer):
         return claude.goes_on(words) and (
             bool(claude.TALKS.fullmatch(words)) or self.known_here(said) is None)
 
+    def goes_on_talking(self, said: str) -> bool:
+        """Whether that goes on with a conversation that has just broken off, if the home does not
+        know it."""
+        return (self.claude is not None and not self.asleep
+                and time.monotonic() - self.talked < TALKS_S
+                and claude.goes_on(" ".join(_spoken(said)))
+                and station_commands.understood(said) is None)
+
     @property
     def further(self) -> bool:
         """Whether anybody is asked what the hub cannot answer."""
@@ -2050,6 +2056,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.attune(work, hush)
             return
         known = self.looked_up(request)
+        if self.claude and unknown and not known and self.goes_on_talking(request):
+            self.chat(self.claude, request, hush)
+            return
         orders = self.meant(request, hush) if unknown and not known else None
         # Commands, or nothing to do. The hub has just refused these very words, if it is they.
         if orders is not None and orders != [" ".join(_spoken(request))]:
@@ -2258,9 +2267,11 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.claude.begin(self.station_id, said, talks=True)
         elif work is None and not self.chatting:
             name, sure = self.router.meant(said)
-            if sure >= router.SURE and name in router.QUESTIONS and not (
+            talks = self.goes_on_talking(said)
+            if (talks or sure >= router.SURE and name in router.QUESTIONS) and not (
                     later.parts(said) or self.looked_up(said)):
-                self.claude.begin(self.station_id, said, name == "think")
+                self.claude.begin(self.station_id, said, name == "think" and not talks,
+                                  talks=talks)
 
     def looked_up(self, said: str) -> str | None:
         """What the encyclopedia here has to say to that."""

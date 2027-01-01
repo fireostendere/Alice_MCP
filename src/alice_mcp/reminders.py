@@ -233,15 +233,24 @@ class Reminders(alarms.Kept):
         return f"{whom}, {self.what(key)}" if whom and whom != self.who() else self.what(key)
 
     def chosen(self, about: str) -> set[str]:
-        """Those that this is about: by their words, or by their time or only the day of that."""
+        """Those that this is about, and of these whose they are who asks, if there are any."""
+        found, who = self._chosen(about), self.who()
+        return {key for key in found
+                if about and who and key.partition("\t")[2] == who} or found
+
+    def _chosen(self, about: str) -> set[str]:
+        """By their words, or by their time or only the day of that."""
         if about.startswith(LAST):
             return self.latest()
-        about = re.sub(r"^(?:о|об|обо|про|что|чтобы) ", "", about)
-        found = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        about = re.sub(r"^(?:о|об|обо|про|что|чтобы|для) ", "", about)
+        # «Напоминание Маше» is one by what it is about, too.
+        stems = {key: moments.stems(" ".join(alarms._words(key.partition(" ")[2])))
+                 for key in self.due}
+        found = {key for key in self.due if moments.stems(about) <= stems[key]}
         what, at, _ = moments.understood(about, datetime.fromtimestamp(self.now()))
         if found or at is None:
             return found
-        there = {key for key in self.due if moments.stems(what) <= moments.stems(self.what(key))}
+        there = {key for key in self.due if moments.stems(what) <= stems[key]}
         return {key for key in there if self.due[key] == at.timestamp()} or {
             key for key in there if datetime.fromtimestamp(self.due[key]).date() == at.date()}
 
@@ -287,7 +296,7 @@ class Reminders(alarms.Kept):
         chosen = self.chosen(about)
         if not chosen:
             return ("Такого напоминания нет. " if self.due else "") + self.standing()
-        names = dict.fromkeys(self.what(key) for key in sorted(chosen, key=self.due.__getitem__))
+        names = dict.fromkeys(self.text(key) for key in sorted(chosen, key=self.due.__getitem__))
         if len(names) > 1 and not (every or about.startswith(LAST)):
             return f"{self.standing()} Какое удалить?"
         self.change(chosen)

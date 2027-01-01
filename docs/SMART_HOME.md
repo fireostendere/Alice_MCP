@@ -1192,8 +1192,10 @@ With `--claude`, described below, «Вега, давай поговорим», �
   asked for that; with each phrase go the last twelve exchanges of this conversation. Nothing else
   that is said without her name ever does.
 - **What only the home knows or does stays there**, and the conversation goes on: «а какая завтра
-  погода», «сделай свет ярче», «напомни завтра позвонить маме», «расскажи анекдот». It is over when
+  погода», «свет выключи», «через час напомни позвонить маме», «расскажи анекдот». It is over when
   something begins to play.
+- **Nothing breaks in while she listens.** A reminder or a message from another room that falls due
+  meanwhile is said after the reply, and the conversation goes on. Alarms and timers do not wait.
 - What is said to somebody else, or by a television, she is told to pass over, and three such
   phrases in a row end it. In 56 exchanges made up for this she passed over the three that were not
   for her and answered the others.
@@ -1373,9 +1375,10 @@ misheard, «хватит» ends the conversation.
 | «забудь мой голос», «забудь Сашу» | forgets that owner |
 | «привет», «доброе утро», «спокойной ночи», «спасибо» | answers by name: «Доброе утро, Маша!» |
 | «напомни через час выключить духовку» | keeps who has asked: «Маша, напоминаю: выключить духовку.» |
-| «напомни Саше завтра в десять позвонить врачу» | reminds Саша |
-| «передай Маше, что ужин готов», «скажи Маше, чтобы купила хлеб», «передай привет Маше» | says it [in the other rooms](#from-one-room-to-another). Unless somebody answers there, like «спасибо» or «иду», it is kept, and said as soon as she hears Маша on any station |
-| «когда придёт Маша, скажи ей, что суп в холодильнике», «передай Маше потом, что звонил папа» | keeps it at once, as she does with all of them in the hours of `--night` |
+| «напомни Саше завтра в десять позвонить врачу», «напомни Саше и Маше …» | reminds them |
+| «отмени напоминание выпить таблетку» | deletes that of who asks, if several people have one in these words; not known by voice, she asks whose |
+| «передай Маше, что ужин готов», «скажи Маше и Саше, чтобы шли домой», «передай привет Маше» | says it [in the other rooms](#from-one-room-to-another). Unless somebody answers there, like «спасибо» or «иду», it is kept for each of them, and said to its end as soon as she hears Маша on any station |
+| «когда придёт Маша, скажи ей, что суп в холодильнике», «передай Маше потом, что звонил папа» | keeps it at once, as she does with all of them in the hours of `--night`. «Скажи Маше, когда приедет такси, пусть спускается» is no such message: that is said now, with its condition |
 | «есть для меня сообщения»; «отмени сообщение», «не передавай Маше» | says what was left for whoever asks; drops the last one, or those |
 | «продолжи книгу», «включи книгу Дубровский», «продолжи подкаст» | goes on where this owner has broken off, or if there is no such place where anybody has. While another owner's book is on or paused there, «продолжи книгу» is about that one, and «продолжи мою книгу» about one's own |
 
@@ -1395,7 +1398,10 @@ sherpa-onnx:
 - **She goes on learning.** A phrase of at least 1.4 s that is surely an owner's counts, too, so the
   voice is known better from week to week, and on each model of a station as it sounds there.
 - Messages wait in `letters.json` of that folder. Neither names nor messages nor who has spoken are
-  logged or told anybody else: not Home Assistant, not Claude, not Alice.
+  logged or told anybody else: not Home Assistant, not Claude, not Alice. Of a reply to a question
+  of hers Home Assistant only learns that there was one.
+- **Each phrase has a voice of its own.** Who said the last one counts for nothing in the next, and
+  a word in the same breath as her name is nobody's.
 - **It is no lock.** A similar voice or a recording passes for the owner, so nothing is allowed or
   refused by voice.
 - That model (CAM++ of [3D-Speaker](https://github.com/modelscope/3D-Speaker), 28 MB,

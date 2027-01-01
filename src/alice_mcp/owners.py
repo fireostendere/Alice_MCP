@@ -215,11 +215,14 @@ class Owners:
         return fits[0] if len(fits) == 1 else ""
 
     def addressed(self, words: list[str]) -> tuple[str, list[str]]:
-        """The owner whom these words begin with, «маше завтра в семь», and the rest of them."""
+        """The owner whom these words begin with, «маше завтра в семь», or «маше и ивану», and the
+        rest of them."""
         for name in self.voices:
             whom = alarms._words(to(name))
             if words[:len(whom)] == whom:
-                return name, words[len(whom):]
+                rest = words[len(whom):]
+                other, left = self.addressed(rest[1:]) if rest[:1] == ["и"] else ("", rest)
+                return (f"{name} и {other}", left) if other else (name, rest)
         return "", words
 
     def who(self, pcm: bytes, at: str = "") -> str:

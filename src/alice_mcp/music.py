@@ -543,25 +543,26 @@ class Music:
         self.halted = False  # It waits for the doorbell, not for «продолжи».
         self.places: dict[str, tuple[Item, float]] = {}  # Heard so far, but not written down yet.
 
-    def wish(self, said: str) -> Work | None:
+    def wish(self, said: str, who: Callable[[], str] | None = None) -> Work | None:
         """What to do about these words: it gives what she says then. None if that is not meant
-        for this, or nothing here has such a name."""
+        for this, or nothing here has such a name. `who` has said them, if not here."""
+        who = who or self.who
         if moments.behind("до", said):
             return None  # Two requests (later.py), and no station is called so.
         lasts = moments.duration(said) if LASTS.search(said) else None
         plain, shows = lasts[1] if lasts else said, self.library.shows
         if shows is not None and not KEPT.search(said):
             # «Продолжи мою книгу» is not about the one that somebody else of them has on here.
-            other = self.items and MINE.search(plain) and self.who() not in {"", self.item.whose}
+            other = self.items and MINE.search(plain) and who() not in {"", self.item.whose}
             if self.items and self.item.kind and not other and (
                     order := shows.order(plain, self.item.kind)):
                 return partial(self.obey, order)
             if self.items and (told := shows.credit(plain, self.item)):
                 return lambda: told
-            if show := shows.wish(plain, self.who):
+            if show := shows.wish(plain, who):
                 seconds = lasts[0] if lasts else 0
-                return (partial(self.begin, show, seconds) if isinstance(show, tuple)
-                        else partial(self.fetch, show, seconds))
+                return (partial(self.begin, show, seconds, who=who) if isinstance(show, tuple)
+                        else partial(self.fetch, show, seconds, who=who))
         what, name = ("", "") if KEPT.search(said) else asked(plain)
         if what in {"radio", "music", "any"}:
             choice = (self.library.tuned(name) if what == "radio" else self.library.found(name)
@@ -619,16 +620,18 @@ class Music:
         return None
 
     def fetch(self, show: Callable[[], Choice | str], seconds: int,
-              others: Sequence[Music] = ()) -> str | Callable[[], str]:
+              others: Sequence[Music] = (), who: Callable[[], str] | None = None,
+              ) -> str | Callable[[], str]:
         """What is not at home takes a while, and may not be wanted any more after that."""
         choice = show()
-        return choice if isinstance(choice, str) else partial(self.begin, choice, seconds, others)
+        return choice if isinstance(choice, str) else partial(
+            self.begin, choice, seconds, others, who=who)
 
     def begin(self, choice: Choice, seconds: int = 0, others: Sequence[Music] = (),
-              group: Group | None = None) -> str:
+              group: Group | None = None, who: Callable[[], str] | None = None) -> str:
         """At the same moment on the stations of these `others`, if there are any."""
         said, items, at = choice
-        if group is None and items[at].of and (whose := self.who()):
+        if group is None and items[at].of and (whose := (who or self.who)()):
             items = [replace(item, whose=whose) for item in items]
             choice = said, items, at
         if others:

@@ -240,6 +240,14 @@ def test_an_owner_is_addressed_in_the_dative(home: Home, name: str, whom: str) -
     assert home.owners.addressed([*words, "в", "семь"]) == (name, ["в", "семь"])
 
 
+def test_two_owners_are_addressed_together(home: Home) -> None:
+    home.owners.voices = {"Маша": {}, "Иван": {}}
+    for said, whom in (("маше и ивану про врача", ("Маша и Иван", "про врача")),
+                       ("маше и про врача", ("Маша", "и про врача"))):
+        name, rest = home.owners.addressed(said.split())
+        assert (name, " ".join(rest)) == whom
+
+
 def test_words_like_a_name_mean_nobody(home: Home) -> None:
     home.owners.change(set(), {name: {"": [1, *VOICES[b"sasha"]]} for name in ("Маша", "Света")})
     for words in ("машину помыть", "свет выключить", "мама", ""):

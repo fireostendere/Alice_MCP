@@ -233,6 +233,28 @@ def station(tmp_path: Path, monkeypatch: Any) -> Iterator[Station]:
     station.closing.set()
 
 
+def test_nobody_deletes_what_somebody_else_is_to_be_reminded_of(station: Station) -> None:
+    speaks = [""]
+    station.reminders.who = lambda: speaks[0]
+    for speaks[0], hour in (("Маша", "девять"), ("Саша", "десять")):
+        assert station.say(f"напомни завтра в {hour} выпить таблетку")
+    speaks[0] = ""  # She does not know whose voice it is.
+    assert station.say("отмени напоминание выпить таблетку") == (
+        "Напомню завтра в девять утра: Маша, выпить таблетку; завтра в десять утра: Саша, выпить "
+        "таблетку. Какое удалить?")
+    speaks[0] = "Маша"
+    assert station.say("отмени напоминание выпить таблетку") == (
+        "Удалила напоминание: выпить таблетку.")
+    assert [key.partition("\t")[2] for key in station.reminders.due] == ["Саша"]
+    assert station.say("отмени напоминание выпить таблетку") == (  # There is no other now.
+        "Удалила напоминание: Саша, выпить таблетку.")
+    for speaks[0], hour in (("Маша", "девять"), ("Саша", "десять")):
+        station.say(f"напомни завтра в {hour} выпить таблетку")
+    assert station.say("отмени напоминание маше") == "Удалила напоминание: Маша, выпить таблетку."
+    assert station.say("отмени все напоминания") == "Все напоминания удалены."
+    assert not station.reminders.due
+
+
 def test_a_reminder_calls_whom_it_is_for_by_name(station: Station) -> None:
     speaks = [""]
 

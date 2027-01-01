@@ -17,14 +17,21 @@ from alice_mcp import alarms, moments, notes, owners
 
 NONE = "Сообщений нет."
 _POLITE = r"(?:(?:а|и|ну|вега|vega|пожалуйста)\b\W*)*"
-_LATER = (r"(?:потом|попозже|позже|(?:когда|как(?: только)?)\b[^,]*?\b"
-          r"(?:прид[её]т|приедет|верн[её]тся|просн[её]тся|встанет|появится|заговорит|(?:услышишь"
-          r"|увидишь)(?: е[её]| его)?)(?: домой| с работы| из школы)?)")
-# With the names of the owners instead of WHOM, as in «Маше».
-_LEAVE = (rf"\W*{_POLITE}(?:(?P<first>{_LATER}[^,]*?)\W+(?:то )?)?"
+_LATER = "потом|попозже|позже"
+_COMES, _SHE_COMES = (
+    rf"(?:когда|как(?: только)?)\b{who}[^,]*?\b"
+    r"(?:прид[её]т|приедет|верн[её]тся|просн[её]тся|встанет|появится|заговорит|(?:услышишь"
+    r"|увидишь)(?: е[её]| его)?)(?: домой| с работы| из школы)?" for who in ("", r"\W+она?\b"))
+# Of whom such a clause is about these say nothing.
+_COMING = {*"""потом попозже позже когда как только придет приедет вернется проснется встанет
+    появится заговорит услышишь увидишь ее его она он домой с работы из школы""".split()}
+# With the names of the owners instead of WHOM, as in «Маше» or «Маше и Ивану».
+_LEAVE = (rf"\W*{_POLITE}(?:(?P<first>(?:{_LATER}|{_COMES})[^,]*?)\W+(?:то )?)?"
           rf"(?:передай|скажи|сообщи|оставь|запиши)(?:те)?\b\W*{_POLITE}(?:сообщение\W+)?"
           r"(?:для (?P<whose>\w+)|(?P<whom>WHOM)|(?P<them>ей|ему))\b\W*(?:сообщение\b\W*)?"
-          rf"(?:(?P<later>{_LATER})\b\W*)?(?:(?P<that>что|чтобы)\b\W*)?(?P<words>.*?)\W*")
+          rf"(?:(?P<later>{_LATER}|{_SHE_COMES}"
+          rf"|{_COMES}(?=\s*(?:,|$|(?:что|чтобы|пусть)\b)))\b\W*)?"
+          r"(?:(?P<that>что|чтобы)\b\W*)?(?P<words>.*?)\W*")
 _GREET = (rf"\W*{_POLITE}(?:передай|скажи)(?:те)?\b\W*{_POLITE}(?P<words>[^,]+?)\W+"
           r"(?P<whom>WHOM)\W*")
 _READ = re.compile(
@@ -46,7 +53,7 @@ HEARD = re.compile(r"(?!.*\b(?:нет|не|ушл[аи]|уш[её]л|спит|с
 
 class Wish(NamedTuple):
     do: str  # leave, read or drop
-    whom: str = ""
+    whom: str = ""  # Or «Маша и Иван».
     words: str = ""
     later: bool = False  # Not at once: whom it is for is not at home.
 
@@ -66,30 +73,46 @@ class Letters(notes.Kept):
         if _READ.fullmatch(phrase):
             return Wish("read")
         if found := _DROP.fullmatch(phrase):
-            whom = self.people.addressed([found["whom"]])[0] or self.people.called(
+            who = self.people.addressed([found["whom"]])[0] or self.people.called(
                 found["whom"]) if found["whom"] else ""
-            return Wish("drop", whom) if whom or not found["whom"] else None
+            return Wish("drop", who) if who or not found["whom"] else None
         names = {" ".join(alarms._words(owners.to(name))): name for name in self.people.voices}
-        whom = "|".join(name.replace("е", "[её]") for name in names)
+        one = rf"(?:{'|'.join(name.replace('е', '[её]') for name in names)})\b"
+        all_ = rf"{one}(?:(?:\W+{one})*\W+и\W+{one})?"
         for pattern in (_LEAVE, _GREET):
-            if found := re.fullmatch(pattern.replace("WHOM", whom), said, re.IGNORECASE):
+            if found := re.fullmatch(pattern.replace("WHOM", all_), said, re.IGNORECASE):
                 break
         else:
             return None
-        parts = found.groupdict()
+        parts = {part: words or "" for part, words in found.groupdict().items()}
+        comes = parts.get("first") or parts.get("later", "")
         if parts["whom"]:
-            name = names[" ".join(alarms._words(parts["whom"]))]
-        elif parts["whose"]:
-            name = self.people.called(parts["whose"])
+            whom = [names[" ".join(alarms._words(each))]
+                    for each in re.findall(one, parts["whom"], re.IGNORECASE)]
         else:  # «Когда придёт Маша, скажи ей …».
-            name = next(filter(None, map(self.people.called, (parts["first"] or "").split())), "")
+            whom = [*filter(None, map(self.people.called, (parts["whose"] or comes).split()))][:1]
+        if not whom:
+            return None
         words_ = "" if parts["words"].lower() == "сообщение" else parts["words"]
-        so = "чтобы " if (parts.get("that") or "").lower() == "чтобы" and words_ else ""
-        return Wish("leave", name, so + words_, bool(parts.get("first") or parts.get("later"))
-                    ) if name else None
+        so = "чтобы " if parts.get("that", "").lower() == "чтобы" and words_ else ""
+        later = bool(comes) and all(word in _COMING or self.people.called(word) in whom
+                                    for word in alarms._words(comes))
+        # «Когда придёт курьер»: that is for her to know.
+        return Wish("leave", " и ".join(whom), (so + words_ + f" {comes}" * (
+            bool(comes) and not later)).strip(), later)
 
     def of(self, whom: str) -> list[str]:
         return [letter for letter in self.kept if letter.partition("\t")[0] == whom]
+
+    @property
+    def last(self) -> list[str]:
+        """What was left last, for one or for several."""
+        return [letter for letter in self.kept
+                if letter.partition("\t")[2] == self.kept[-1].partition("\t")[2]]
+
+
+def to(whom: str) -> str:
+    return " и ".join(map(owners.to, whom.split(" и ")))
 
 
 def letter(whom: str, sender: str, at: datetime, words: str) -> str:

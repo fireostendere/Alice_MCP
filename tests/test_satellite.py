@@ -2280,7 +2280,7 @@ def test_enough_ends_what_sounds_before_it_ends_a_mode(
     work = device.own("включи лава-лампу")
     assert work is not None
     work()
-    plays = SimpleNamespace(means=lambda order: True, wish=lambda said: None, plainly=str)
+    plays = SimpleNamespace(means=lambda order: True, wish=lambda *_: None, plainly=str)
     for music_of_ours, words, does in (
             (plays, "хватит", device.obey), (None, "ну хватит", device.attune),
             (None, "стоп", device.obey)):  # That is for what Alice plays.
@@ -2911,6 +2911,20 @@ def test_a_question_to_another_room_brings_its_answer_back(
     hub_there.close()
 
 
+def family(folder: Path, *stations: Any) -> tuple[sat.letters.Letters, dict[str, list[float]]]:
+    """Саша and Маша are known, and messages are kept for them; whose voice everything has now."""
+    speaks = {"now": SASHA}
+    people = owners.Owners(folder / "owners.json", lambda pcm: speaks["now"], "", stations[0].log)
+    people.change(set(), {"Саша": {"": [1, *SASHA]}, "Маша": {"": [1, *MASHA]}})
+    left = sat.letters.Letters(folder / "letters.json", people, stations[0].log)
+    for each in stations:
+        each.people, each.letters, each.clip = people, left, bytes(2)
+    return left, speaks
+
+
+SASHA, MASHA, GUEST = [1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]
+
+
 def test_what_is_left_for_an_owner_waits_until_she_hears_that_voice(
     device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], tmp_path: Path,
     monkeypatch: Any, capfd: Any,
@@ -2918,12 +2932,7 @@ def test_what_is_left_for_an_owner_waits_until_she_hears_that_voice(
     other, there = bedroom
     monkeypatch.setattr(other, "ask", lambda text: None)
     monkeypatch.setattr(sat, "HANDS_S", 0.1)
-    speaks = {"now": [1, 0]}
-    people = owners.Owners(tmp_path / "owners.json", lambda pcm: speaks["now"], "", device.log)
-    people.change(set(), {"Саша": {"": [1, 1, 0]}, "Маша": {"": [1, 0, 1]}})
-    left = sat.letters.Letters(tmp_path / "letters.json", people, device.log)
-    device.people = other.people = people
-    device.letters = other.letters = left
+    left, speaks = family(tmp_path, device, other)
     hub_there = Hub(other.server_address[1])
     heard, _ = listening(room, hub)
     heard_there, _ = listening(room, hub_there)
@@ -2938,7 +2947,7 @@ def test_what_is_left_for_an_owner_waits_until_she_hears_that_voice(
         there.speaks(2)
         time.sleep(0.5)
         assert len(there.played) == 2 and len(left.kept) == 1
-        speaks["now"] = [0, 1]
+        speaks["now"] = MASHA
         hub_there.send("transcript", {"text": "повтори"})
         there.speaks(4)  # First comes what she was asked for.
         assert other.script == {"маша", "саша", "просит", "передать", "ужин", "готов"}
@@ -2978,6 +2987,138 @@ def test_who_answers_in_another_room_ends_a_message(
     monkeypatch.setattr(sat.Satellite, "asleep", True)  # Who sleeps there is not woken.
     device.post(left, sat.letters.Wish("leave", "Маша", "ужин готов"), device.hush)
     assert len(left.kept) == 2 and len(there.played) == 2
+
+
+def test_a_message_for_two_is_kept_for_both_if_she_has_no_voice_there(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], tmp_path: Path,
+) -> None:
+    other, _ = bedroom
+    left, _ = family(tmp_path, device, other)
+
+    def fails(text: str) -> Any:
+        raise OSError
+
+    other.synthesized = fails
+    work = device.own("передай маше и саше что ужин готов")
+    assert work is not None
+    work()
+    room.speaks(2)
+    assert device.script >= {"передам", "маше", "и", "саше"}
+    assert [sat.letters.told([each], datetime.now()) for each in left.kept] == [
+        "Маша, вам просили передать: ужин готов.", "Саша, вам просили передать: ужин готов."]
+    work = device.own("отмени сообщение")
+    assert work is not None
+    work()
+    assert left.kept == []
+
+
+@pytest.mark.parametrize(("said", "who"), [("кого ты знаешь", GUEST), ("кто я", SASHA)])
+def test_a_message_is_told_to_nobody_else(
+    device: sat.Satellite, room: Room, hub: Hub, tmp_path: Path, monkeypatch: Any, said: str,
+    who: list[float],
+) -> None:
+    monkeypatch.setattr(sat, "HANDS_S", 0.1)
+    left, speaks = family(tmp_path, device)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        speaks["now"] = MASHA  # She asks something and goes.
+        hub.send("transcript", {"text": "сколько будет дважды два"})
+        room.speaks(1)
+        left.change([], [sat.letters.letter("Маша", "", datetime.now(), "подарок в шкафу")])
+        speaks["now"] = who
+        hub.send("transcript", {"text": said})
+        room.speaks(2)
+        time.sleep(0.7)
+    assert len(room.played) == 2 and len(left.kept) == 1
+
+
+def test_an_order_that_ends_a_game_is_of_whoever_gives_it(
+    device: sat.Satellite, tmp_path: Path,
+) -> None:
+    _, speaks = family(tmp_path, device)
+    device.listen_to("загадай загадку", device.clip)
+
+    def asks(text: Any, leisure: int = 1) -> tuple[str, bytes]:
+        speaks["now"] = MASHA
+        return "напомни завтра в девять полить цветы", bytes(2)
+
+    device.ask = asks  # type: ignore[method-assign]
+    work = device.own("загадай загадку")
+    assert work is not None
+    work()
+    assert [key.rpartition("\t")[2] for key in device.reminders.due] == ["Маша"]
+
+
+def test_a_word_in_one_breath_with_her_name_is_nobodys_voice(
+    device: sat.Satellite, room: Room, hub: Hub, tmp_path: Path,
+) -> None:
+    family(tmp_path, device)
+    device.listen_to("который час", device.clip)
+    assert device.speaker() == "Саша"
+    heard, _ = listening(room, hub)
+    heard(tone(10, 100))
+    device.proposed, device.ended = [device.fed], "стоп"  # Before her name is known for sure.
+    heard(tone(10, 100))
+    assert device.request == "стоп" and device.speaker() == ""
+
+
+def test_a_message_that_was_cut_off_waits_for_the_next_time(
+    device: sat.Satellite, room: Room, tmp_path: Path,
+) -> None:
+    left, _ = family(tmp_path, device)
+    left.change([], [sat.letters.letter("Маша", "", datetime.now(), "забери торт")])
+    room.lasts = 5
+    tells = threading.Thread(target=device.deliver, args=(left, left.kept, device.hush))
+    tells.start()
+    room.speaks(1)
+    device.silence()
+    tells.join()
+    assert len(left.kept) == 1
+    room.lasts = 0
+    device.deliver(left, left.kept, device.hush)
+    assert left.kept == []
+
+
+def test_what_nobody_has_asked_for_waits_until_her_question_is_answered(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    told = list[Any]()
+    with sounding(heard):
+        asks = threading.Thread(target=lambda: told.append(device.ask("Кто там?")))
+        asks.start()
+        room.speaks(1)
+        others = [threading.Thread(target=work) for work in (
+            partial(device.announce, "Напоминаю: чай."),
+            partial(device.bring, "Ужин готов.", False))]
+        for each in others:
+            each.start()
+        time.sleep(0.7)
+        assert len(room.played) == 1
+        replies(hub, "Я.")
+        for each in (asks, *others):
+            each.join()
+    assert told[0][0] == "Я." and len(room.played) == 3
+
+
+def test_the_hub_gets_no_words_of_a_reply(
+    device: sat.Satellite, room: Room, hub: Hub, scribe: sat.Scribe,
+) -> None:
+    room.sounds, room.words = {800: "код семь два"}, "Код семь два."
+    heard, _ = listening(room, hub)
+    told = list[Any]()
+    asks = threading.Thread(target=lambda: told.append(device.ask("")))
+    asks.start()
+    with sounding(heard):
+        assert hub.read()[1] == {"start_stage": "asr", "end_stage": "asr"}
+    recorder = Recorder(scribe)
+    aloud(heard, (900, 800), (2500, 100))
+    while (event := hub.read())[0] != "audio-stop":
+        recorder.hears(event[2])
+    written = recorder.writes()
+    hub.send("transcript", {"text": written})
+    asks.join()
+    assert written == sat.ANSWERED and told[0][0] == "Код семь два."
 
 
 def test_at_night_words_for_another_room_have_to_be_confirmed(
@@ -3104,6 +3245,7 @@ def test_an_owner_is_greeted_by_name_and_nobody_else(
 ) -> None:
     device.people = owners.Owners(tmp_path / "owners.json", lambda pcm: voice, "", device.log)
     assert device.people.change(set(), {"Саша": {"": [1, 1, 2]}})
+    device.clip = bytes(2)
     heard, _ = listening(room, hub)
     with sounding(heard):
         hub.send("transcript", {"text": "Привет!"})
@@ -3224,7 +3366,8 @@ def test_only_what_stands_out_of_the_room_is_a_reply_and_all_of_it(
     monkeypatch.setattr(sat, "REPLY", sat.SECOND)
     heard, _ = listening(room, hub)
     aloud(heard, (900, 100))
-    asks = threading.Thread(target=device.ask, args=("",))
+    told = list[Any]()
+    asks = threading.Thread(target=lambda: told.append(device.ask("")))
     asks.start()
     device.recognized = lambda pcm: "нет" if tone(590, 400) in pcm else "да"
     while not device.asking:
@@ -3233,9 +3376,12 @@ def test_only_what_stands_out_of_the_room_is_a_reply_and_all_of_it(
     aloud(heard, (800, 100), *sounds)
     while device.asking:
         aloud(heard, (100, 100))
-    assert device.text.result(2) == written
-    hub.send("error", {"text": "synthetic", "code": "stt-no-text-recognized"})
+    if got := device.text.result(2):
+        hub.send("transcript", {"text": got})
+    else:
+        hub.send("error", {"text": "synthetic", "code": "stt-no-text-recognized"})
     asks.join(5)
+    assert (told[0] or [""])[0] == written and got in {"", sat.ANSWERED}
 
 
 @pytest.mark.parametrize("reply, then", [
@@ -3648,7 +3794,8 @@ def test_a_tale_begins_after_the_good_night(
     device.music = SimpleNamespace(  # type: ignore[assignment]
         items=[], plainly=str, means=lambda order: False, soften=lambda on, by: None,
         forget=lambda: None,
-        wish=lambda words: (lambda: "Включаю сказку.") if words == "расскажи сказку" else None)
+        wish=lambda words, who: (
+            lambda: "Включаю сказку.") if words == "расскажи сказку" else None)
     listening(room, hub)
     hub.send("transcript", {"text": "Спокойной ночи, расскажи сказку."})
     room.speaks(2)
@@ -3855,7 +4002,7 @@ def test_everything_that_is_switched_off_is_also_our_own_music(
     done = list[str]()
     owned: Any = SimpleNamespace(
         items=[1], playing=True, closing=threading.Event(), means=lambda order: order == "stop",
-        wish=lambda said: None, plainly=str, obey=lambda order: (done.append(order), "")[1])
+        wish=lambda *_: None, plainly=str, obey=lambda order: (done.append(order), "")[1])
     device.music = owned
     listening(room, hub)
     command: sat.Future[str] = sat.Future()
@@ -4154,6 +4301,70 @@ def test_a_conversation_goes_on_when_she_is_called_soon_after_it_broke_off(
         time.sleep(0.3)
     assert claude.asked == ["Поговорим.", "О море."]
     assert not device.goes_on_talking("О море.")  # That one is over.
+
+
+def test_in_a_conversation_the_home_keeps_what_whoever_talks_asks_for(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"Поговорим.": ["О чём?"]}
+    _, speaks = family(tmp_path, device)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        speaks["now"] = MASHA
+        hub.send("transcript", {"text": "Поговорим."})
+        assert hub.read()[1] == sat.NOTHING
+        room.speaks(1)
+        speaks["now"] = SASHA
+        replies(hub, "Завтра в девять напомни позвонить врачу.")
+        replies(hub, "Таймер на пять минут.")
+        replies(hub, "Хватит.")
+        room.speaks(4)
+    assert [key.rpartition("\t")[2] for key in device.reminders.due] == ["Саша"]
+    assert len(device.alarms.due) == 1 and claude.asked == ["Поговорим."]
+    for said in ("меня зовут лена", "через час напомни маше про таблетки"):
+        device.talked = time.monotonic()
+        assert not device.goes_on_talking(said) and not device.chats(said)
+
+
+def test_a_conversation_is_over_when_she_is_silenced(device: sat.Satellite, room: Room) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"поговорим": ["О чём?"]}
+    room.lasts = 5
+    talks = threading.Thread(target=device.chat, args=(claude, "поговорим", device.hush))
+    talks.start()
+    room.speaks(1)
+    device.silence()  # «Хватит», over her voice.
+    talks.join()
+    assert not device.goes_on_talking("о море")
+    device.talked = time.monotonic()  # Somebody has called her,
+    device.do(SimpleNamespace(send=lambda *_: None), "хватит")  # type: ignore[arg-type]
+    assert not device.goes_on_talking("о море")  # for that.
+
+
+def test_who_calls_while_claude_thinks_is_not_answered_twice(
+    device: sat.Satellite, room: Room,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+
+    def answer(station: str, said: str, hush: Any, talks: bool) -> Any:
+        device.known = True  # Her name.
+        device.silence()
+        return iter(["Из-за ржавчины."])
+
+    claude.answer = answer  # type: ignore[method-assign]
+    device.chat(claude, "почему он красный", device.hush)  # type: ignore[arg-type]
+    assert room.played == [] and device.goes_on_talking("а почему он красный")
+
+
+def test_a_conversation_begins_behind_the_greeting(device: sat.Satellite, room: Room) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"давай поговорим о море": ["Оно солёное."]}
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    device.ask = lambda text, leisure=1: device.tell(text) and None  # type: ignore
+    device.greet("night", "давай поговорим о море", device.hush)
+    assert said == ["Спокойной ночи.", "Оно солёное."]
 
 
 def test_in_a_conversation_claude_is_asked_in_the_first_pause(device: sat.Satellite) -> None:
@@ -4630,7 +4841,7 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
 
     ours = SimpleNamespace(
         items=[], soften=lambda on, by: did.append("softer" if on else "as before"),
-        plainly=str, wish=lambda said: does(said) if said in wishes else None,
+        plainly=str, wish=lambda said, who: does(said) if said in wishes else None,
         bare=lambda said: does(said) if said == "включи кино" else None,
         means=lambda order: bool(ours.items) and order in {"pause", "next"},
         obey=lambda order: does(order)(), sleeps=lambda said, now: does(said)(),

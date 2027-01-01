@@ -273,6 +273,16 @@ def test_whoever_asks_for_all_of_a_day_gets_all_of_it(said: str) -> None:
     assert look.when.since == datetime(2027, 1, 14)
 
 
+@pytest.mark.parametrize(("said", "days"), [
+    ("предстоящие события", 7), ("ближайшие встречи", 7), ("расскажи о моих планах", 7),
+    ("скажи мне о моих мероприятиях", 7), ("события на завтра", 1), ("встречи в марте", 31),
+    ("события в мире", 0), ("события дня", 0), ("встречи", 0), ("расскажи о событиях в сербии", 0),
+    ("расскажи о планах правительства", 0), ("планы правительства на завтра", 0)])
+def test_a_question_may_be_as_short_as_a_headline(said: str, days: int) -> None:
+    look = agenda.asked(heard(said), NOW)
+    assert (look.when.until - look.when.since).days == days if look else not days
+
+
 @pytest.mark.parametrize("said", [
     "когда я вырасту", "когда мы поженимся", "когда я стану богатым", "когда я был маленьким",
     "во сколько автобус", "где концерт", "сколько дней до нового года", "сколько дней до лета",

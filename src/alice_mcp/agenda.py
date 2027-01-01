@@ -401,6 +401,10 @@ _ANY_OF = re.compile(
 _LEFT = re.compile(  # «Сколько дней до отпуска».
     r"(?:через сколько |сколько (?=(?:еще|дней|недель|месяцев|времени|осталось) ))"
     r"(?:(?:еще|дней|недель|месяцев|времени|осталось|ждать) )*(?:до )?(.+)")
+# «Предстоящие события», «расскажи о моих планах», «встречи на завтра»: «мои …».
+_SHORT = re.compile(
+    r"^(?=\w+ )(?:(?:расскажи )?(?:мне |нам )?(?:об?|про) )?(?:(?:мо|наш)их )?"
+    rf"(?:(?:предстоящ|ближайш|намечен)\w+ )?(?=(?:{_MEETS}|план\w*)(?: (?:на|в)\b|$))")
 # «Когда я вырасту» stands in no calendar.
 _GOING = re.compile(
     r"\b(?:я|мы) (?:\w+ )?(?:(?:к|в|на|с)\b|(?:ид[уе]|ед[уе]|леч|лет|плыв|поед|полет|пойд"
@@ -422,7 +426,7 @@ _NOT_OURS = re.compile(r"\b(?:автобус|матч)")  # Unless somebody says
 
 def asked(words: str, now: datetime) -> Look | None:
     """What somebody wants to know of the calendar. None if it is about something else."""
-    words = _bare(words)
+    words = _SHORT.sub("мои ", _bare(words))
     diary, words = _cut(rf"(?:(?:в|во|на|из|по) )?(?:(?:мо|наш|сво|эт|семейн|общ)\w* )*{_DIARY}",
                         words)
     words, whose = _bare(words) if diary else words, ""

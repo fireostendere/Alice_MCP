@@ -17,6 +17,9 @@ DONE, ALONE = "Передала.", "Других станций у меня не
 YES = re.compile(r"^(?!.*\b(?:нет|не|потом|позже|попозже|утром)\b).*"
                  r"\b(?:да|ага|угу|давай|конечно|передай|передавай|спроси|можно|срочно"
                  r"|(?:по)?звони)\b")
+# What somebody asks who has not understood what was brought.
+UNHEARD = re.compile(r"(?:(?:а|ой|ну|прости|извини) )*(?:а|что(?: что| там| такое)?|че|чего|как"
+                     r"|кто(?: это)?|от кого|еще раз)(?: еще раз)?")
 _POLITE = r"(?:(?:а|и|ну|вега|пожалуйста|там)\b\W*)*"
 _ALL = (r"(?:всем|везде|всему дому|по всему дому|во все комнаты|во всех комнатах"
         r"|на (?:все|других|другие) (?:колонк|станци)\w+|на всех (?:колонк|станци)\w+)")
@@ -26,8 +29,11 @@ _SAID = re.compile(
     rf"\W*{_POLITE}(?:(?P<asks>спроси|узнай)|(?P<sends>передай|сообщи|объяви|отправь|пошли)"
     r"|скажи)(?:те)?\b\W*"
     rf"{_POLITE}(?P<message>сообщени[ея]\b\W*)?(?:(?:в|во|на) (?P<room>\w+)|(?P<all>{_ALL})"
-    rf"|(?P<who>{_FAMILY}))\b(?:\W*\b(?:о том\W+)?(?P<that>что|чтобы)\b)?\W*(?P<words>.*?)\W*",
-    re.IGNORECASE)
+    rf"|(?P<who>{_FAMILY}))\b(?:\W*\bпожалуйста\b)?"
+    r"(?:\W*\b(?:о том\W+)?(?P<that>что|чтобы)\b)?\W*(?P<words>.*?)\W*", re.IGNORECASE)
+# «… и на кухню, что ужин готов».
+_ALSO = re.compile(r"(?P<joins>и )?(?:(?:в|во|на) |(?<=и ))(?P<room>\w+)\b\W*", re.IGNORECASE)
+_THAT = re.compile(r"(?:пожалуйста\W+)?(?:о том\W+)?(что|чтобы)\b\W*", re.IGNORECASE)
 _THERE = re.compile(r" ?\b(?:только )?(?:в|во|на) (\w+)\b")
 _EVERYWHERE = re.compile(
     r" ?\b(?:(?:сразу|одновременно) )?(?:везде|всюду|повсюду|по всему дому|во всем доме"
@@ -88,17 +94,26 @@ def message(said: str, rooms: Iterable[str]) -> Message | str | None:
     if (found := _SAID.fullmatch(said)) is None:
         return None
     named, sends = found["room"], found["sends"] or found["message"]
-    if not (sends or found["asks"] or found["that"] or found["all"]):
+    that, words = found["that"], found["words"]
+    there, left, joins = [named and known(named, rooms)], words, False
+    while there[0] and not that and (more := _ALSO.match(left)):
+        there, left, joins = [*there, known(more["room"], rooms)], left[more.end():], bool(
+            more["joins"])
+    then = _THAT.match(left)
+    if joins and (all(there) or then):  # Else «в зале холодно» is the message.
+        that, words = then[1] if then else None, left[then.end():] if then else left
+    else:
+        there = there[:1]
+    if not (sends or found["asks"] or that or found["all"]):
         return None
-    room = named and known(named, rooms)
-    if named and not room:
-        return nowhere(rooms) if sends and (found["that"] or found["message"]) else None
-    if found["asks"] and not (room and found["words"]):
+    if named and not all(there):
+        return nowhere(rooms) if sends and (that or found["message"]) else None
+    if found["asks"] and not (named and words):
         return None
-    if not (sends or found["words"]):
+    if not (sends or words):
         return None
-    return Message([room] if room else [], found["words"],
-                   (found["that"] or "").lower() == "чтобы", bool(found["asks"]))
+    return Message([room for room in dict.fromkeys(there) if room], words,
+                   (that or "").lower() == "чтобы", bool(found["asks"]))
 
 
 def elsewhere(words: str, rooms: Iterable[str]) -> tuple[str, str] | None:

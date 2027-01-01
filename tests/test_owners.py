@@ -244,7 +244,8 @@ def test_a_voice_is_forgotten_by_itself_or_by_name(home: Home) -> None:
 @pytest.mark.parametrize(("name", "whom"), [
     ("Маша", "Маше"), ("Катя", "Кате"), ("Мария", "Марии"), ("Илья", "Илье"), ("Иван", "Ивану"),
     ("Андрей", "Андрею"), ("Игорь", "Игорю"), ("Павел", "Павлу"), ("Алёна", "Алёне"),
-    ("Нико", "Нико"), ("Анна Ивановна", "Анне Ивановне")])
+    ("Нико", "Нико"), ("Анна Ивановна", "Анне Ивановне"), ("Отец", "Отцу"), ("Мать", "Матери"),
+    ("Дочь", "Дочери"), ("Адель", "Адели"), ("Николь", "Николь")])
 def test_an_owner_is_addressed_in_the_dative(home: Home, name: str, whom: str) -> None:
     assert owners.to(name) == whom
     home.owners.change(set(), {name: {"": [1, *VOICES[b"sasha"]]}})

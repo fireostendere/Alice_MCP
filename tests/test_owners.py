@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from array import array
 from collections.abc import Callable
 from pathlib import Path
@@ -179,11 +180,20 @@ def test_the_sound_of_the_station_is_nobodys_own(home: Home, monkeypatch: Any) -
     monkeypatch.setitem(globals(), "VOICES", station)
     home.meet(("Саша", b""), *repeats(b"sasha"))
     assert home.says("кто я", b"guest").endswith("вы Саша.")  # All of them sound like it.
-    home.owners = home.started(common={"mini": [0.9, 0.0, 0.0]})
-    sound = home.owners.voices["Саша"].pop("")
-    home.owners.voices["Саша"]["mini"] = sound
-    assert [home.owners.who(voice, "mini") for voice in (b"sasha", b"guest", b"masha")] == [
-        "Саша", "", ""]
+    for common in ({"mini": [0.9, 0.0, 0.0]}, {"": [0.9, 0.0, 0.0]}):  # Or not measured there.
+        home.owners = home.started(common=common)
+        sound = home.owners.voices["Саша"].pop("")
+        home.owners.voices["Саша"]["mini"] = sound
+        assert [home.owners.who(voice, "mini") for voice in (b"sasha", b"guest", b"masha")] == [
+            "Саша", "", ""]
+
+
+def test_the_sound_of_each_model_is_known_for_one_speaker_model() -> None:
+    kind = json.loads(owners.COMMON.read_text())["model"]
+    rows = owners.common(kind)
+    assert set(rows) == {"", "station-mini", "station-mini3", "station-mini3-pro"}
+    assert all(len(row) == 192 and 0.4 < math.hypot(*row) < 0.8 for row in rows.values())
+    assert owners.common(f"not {kind}") == {}
 
 
 def test_she_learns_on_from_phrases_that_are_surely_an_owners(

@@ -1408,6 +1408,26 @@ sherpa-onnx:
   SHA-256 `53cab20b…4574b`) was the best of ten on 48 Russian speakers of
   [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. Measuring a phrase takes
   0.1 s, and the model 90 MB of memory.
+- **What a station adds to every voice is taken off first.** One station said 288 sentences of 48
+  people (24 women and 24 men of [Common Voice](https://commonvoice.mozilla.org/), CC0), and those
+  in the next rooms heard them. The mean of their numbers for each model of a station is in
+  `src/alice_mcp/data/voices.json`, for this speaker model only. For a model of a station that is
+  not there the mean of all three is taken.
+- **How well that works**, from those recordings, 7 to 23 dB over the noise: a home of three who
+  have repeated their phrases once, and means made from other people than those tested.
+
+  | Length of a sentence, and where | Called by the right name: before | now | A stranger called by a name: before | now |
+  |---|---|---|---|---|
+  | 3 s, at the station where they met | 91 % | 91 % | 37 % | 19 % |
+  | 3 s, at another one | 69 % | 79 % | 13 % | 9 % |
+  | 2 s, at the station where they met | 86 % | 84 % | 30 % | 16 % |
+  | 2 s, at another one | 55 % | 69 % | 8 % | 7 % |
+  | 1.2 s, at the station where they met | 75 % | 69 % | 25 % | 11 % |
+  | 1.2 s, at another one | 36 % | 49 % | 4 % | 4 % |
+
+  One sentence in a hundred was taken for that of another owner. Once two more sentences were
+  learnt at the other station, 90 % of those of 3 s got the right name there. People who stand near
+  a station have not been measured.
 - Rehearsed with synthetic voices, the real Home Assistant, recognizer and voice, and stubs
   instead of the stations: two met her at the same time, each within a minute, one of them was
   then recognized on the other station, and a third voice was not. No person has met her yet.

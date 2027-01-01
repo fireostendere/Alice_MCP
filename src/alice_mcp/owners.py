@@ -26,11 +26,11 @@ from alice_mcp import wake_listen as wl
 # The numbers of a phrase hold the sound of the station, too, which all voices there have in
 # common: `COMMON` is taken off before voices are compared (docs/SMART_HOME.md: how measured).
 COMMON = Path(__file__).with_name("data") / "voices.json"
-LIKE, LEAD = 0.3, 0.08  # The voice is at least so like the owner's, and more so than others'.
-SURE, SURELY, LONG_S = 0.38, 0.15, 1.4  # And so is a phrase, of so many seconds, learnt from.
+LIKE, LEAD = 0.34, 0.08  # The voice is at least so like the owner's, and more so than others'.
+SURE, SURELY, LONG_S = 0.45, 0.15, 1.4  # And so is a phrase, of so many seconds, learnt from.
 MOST = 50  # Phrases of an owner that count, for each model of a station; older ones fade.
-SAME = 0.05  # A phrase is so like those before it in 95 %, one of somebody else in 30 %.
-ONE = 0.5  # So alike are two learnings of one voice in 85 %, two people in 1 %.
+SAME = 0.15  # A phrase is so like those before it in 98 %, one of somebody else in 45 %.
+ONE = 0.5  # So alike are two learnings of one voice in 80 %, two people in 1 %.
 # What is said to her every day. Without the stations' own quick words, like «громче».
 PHRASES = ("Какая завтра погода и нужен ли мне зонт?",
            "Добавь в список покупок молоко, хлеб и яблоки.",
@@ -129,8 +129,8 @@ def model(path: Path) -> tuple[Callable[[bytes], list[float]], str]:
 
 
 def common(kind: str, path: Path = COMMON) -> dict[str, list[float]]:
-    """What the numbers of all voices have in common at each model of a station, as this speaker
-    model measures them."""
+    """What the numbers of all voices have in common at each model of a station, and "" at any
+    other, as this speaker model measures them."""
     known = json.loads(path.read_text())
     return dict(known["common"]) if known["model"] == kind else {}
 
@@ -187,14 +187,15 @@ class Owners:
 
     def like(self, one: Voice, other: Voice) -> float:
         """How alike two voices are in what is their own, from -1 to 1."""
+        common = self.common
         mine, theirs = ([math.fsum(column) for column in zip(*(
             [number - count * same for number, same in zip(
-                numbers, self.common.get(at) or [0.0] * len(numbers), strict=True)]
+                numbers, common.get(at) or common.get("") or [0.0] * len(numbers), strict=True)]
             for at, (count, *numbers) in voice.items()), strict=True)] for voice in (one, other))
         alike = (sum(a * b for a, b in zip(mine, theirs, strict=True))
                  / (math.hypot(*mine) * math.hypot(*theirs) or 1))
-        # Of a model that is not in `COMMON` a quarter of that is what all voices have in common.
-        return alike if self.common else (alike - 0.25) / 0.75
+        # As another speaker model measures them, a quarter of that is what all have in common.
+        return alike if common else (alike - 0.25) / 0.75
 
     def wish(self, said: str) -> tuple[str, str] | None:
         """What a phrase wants from this, and whom it names. None: it is about something else."""

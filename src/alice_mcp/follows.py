@@ -90,7 +90,8 @@ _KEPT = [(re.compile(way), change, last) for way, change, last in (
     (r"(?:напомни|напоминай|(?:.* )?напоминание)\b", "перенеси", "последнее напоминание"))]
 _ASKED = re.compile(r"(?:как|скольк|когда|есть|что|покаж|отмен|удал|убер)")  # Nothing was set then.
 # What another timer is for, before or behind how long it is.
-_FOR = rf"(?:на|для|под) (?!(?:{moments.COUNT}|час|полчаса|минут|секунд))\w+(?: (?!на |в )\w+)?"
+_NO_LENGTH = rf"(?!(?:{moments.COUNT}|полтор|час|полчаса|минут|секунд))"
+_FOR = rf"(?:на|для|под) {_NO_LENGTH}\w+(?: (?!на |в ){_NO_LENGTH}\w+)?"
 _LONG = re.compile(rf"(?:(?P<one>{_FOR}) )?(?P<long>.+?)(?: (?P<two>{_FOR}))?")
 _DROP = "отмени последнюю отложенную команду"
 _LIST = re.compile(r"\b(?:спис\w+ |из )(?P<a>покупок|дел)\b|\bв (?P<b>покупки|дела)\b"

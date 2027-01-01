@@ -26,7 +26,8 @@ _WHO = (r"(?:я|мы|он|она|оно|они|мне|нам|ему|ей|им|м
 _WHOM = r"(?:мне|нам|ему|ей|им|меня|нас)\b"
 _VERB = r"\w{2,}(?:[юу]|[еи]м|[еиюуая]т|[еиюуая]тся)\b"
 POLITE = (r"если (?:можно|можешь|умеешь|знаешь|получится|не против|(?:тебе )?не (?:трудно|сложно)"
-          r"|(?:\w+ ){0,3}(?:умн\w+|лов[ия]т|работа[ею]т|подключен\w?|прода[ею]т\w*|есть))\b")
+          r"|(?:(?:он[аои]?|ее|его|их|так\w+|тут|там|у (?:нас|вас|тебя)|вообще) ){0,4}"
+          r"(?:умн\w+|лов[ия]т|работа[ею]т|подключен\w?|прода[ею]т\w*|есть))\b")
 _FEELS = r"(?:темно|холодно|жарко|душно|сыро|грязно|скучно|шумно|зябко|прохладно|сухо|влажно)"
 _PLAYS = re.compile(r"\b(?:музы|пес(?:н|ен)|радио|трек|мелоди|сказк|подкаст|книг|звук|колыбел"
                     r"|плейлист|фильм|мульт|кино|стих)")
@@ -53,9 +54,34 @@ _DETAIL = re.compile(
     r"|кроме|только|лишь|если|когда|без|до|нельзя|"
     r"(?:с|по|рас)?(?:каз|проси|говор|спроси|вел)\w+|кричит|думал\w*|называется|зовут|имени)\b")
 _AT = re.compile(rf"(?:{_TIME})$")
+# «… в семь, в девять у меня поезд»: the last one of two times.
+_CLOCK = rf"(?:{_TIME}|половин\w*|{'|'.join(moments.OF)})"
+_LATER = re.compile(
+    rf" (?:в|во|к|с|до|после) {_CLOCK}(?: (?:{_CLOCK}|утра|дня|вечера|ночи))*$")
+# A place that is told may be where: «я в гараже, включи свет», «летим в Стамбул, какая погода».
+_OUT = (r"(?:работ|школ|магазин|аптек|гост|улиц|прогул|учеб|встреч|отпуск|кино|театр|сад|бассейн"
+        r"|спорт|трениров|рын|банк|почт|больниц|врач|обед|ужин|завтрак|урок|лекци|постел|кроват"
+        r"|темнот|меня|него|себя|эт)")
+_PLACE = rf"(?:в|во|из) (?!{_OUT}|{_TIME})\w{{3,}}"
+_WHERE = [(re.compile(things), re.compile(rf"{router._ROOM.pattern}{more}")) for things, more in (
+    (r"\b(?:свет|ламп|люстр|торшер|ночник|подсвет)", rf"|\b{_PLACE}"),
+    (r"\b(?:погод|дожд|снег|ветер|температ|холодно|тепло|жарко|врем(?:я|ени)|который час)",
+     rf"|\b{_PLACE}"),
+    (rf"{router._THING.pattern}(?<!таймер)(?<!будильник)(?<!покупк)(?<!новост)", ""))]
+_MODE = re.compile(r"обогр|охла[жд]|нагре|согре|тепл|холод|прохлад|мерз|зябк|осуш|вентил|режим")
+_ABOUT = re.compile(r"\b(?:про|об?) \w{3,}")
+_TOLD = re.compile(r"\b(?:новост|факт|анекдот|шутк|загад|стих|истори|сказк)")
+# «Мне надо выпить таблетку, напомни в девять» tells of what.
+_MUST = (rf"(?:(?:{_WHOM} )?(?:надо|нужно|пора|необходимо)"
+         r"|(?:я )?(?:забы\w+|долж\w+|хо(?:чу|тел\w?)))"
+         r" (?P<what>\w+(?:ть|ти|чь)(?:ся)?\b.*?)")
+_BARE = (rf"(?P<asks>напомни(?: мне| нам| об этом)?(?: (?:{_DAY}|{_TIME}|в|во|на|за|через|к|утра"
+         r"|дня|позже|потом|пожалуйста))*)")
+_TO_DO = [re.compile(way) for way in (rf"{_MUST} {_BARE}", rf"{_BARE} {_MUST}", _BARE)]
 _OPEN = re.compile(r"\b(?:не|ни|и|а|но|или|что|чтобы?|бы|как|где|когда|если|пока|во?|на|со?|для|ко?"
                    r"|об?|про|по|за|от|до|из|у|под|над|мо[йяеи]|наш\w?|сам\w+|очень|ли|хоть|чем"
                    rf"|котор\w+|{_WHO})$")
+_WAKES = re.compile(r"\b(?:разбуд|будильник|таймер|напомин|напомни)")
 _THAT = re.compile(r"\b(?:его|ее|их|эт\w+|туда|оттуда|такой|такую|такое)\b")
 _EMPTY = re.compile(rf"(?:{_WHO}|сейчас|теперь|сегодня|вообще|уже|еще|там|тут|здесь|же|и|опять"
                     r"|снова|просто|пожалуйста|очень|а|то|потому|что|так|как|ведь|раз|пока|чтобы?)"
@@ -65,9 +91,16 @@ _EMPTY = re.compile(rf"(?:{_WHO}|сейчас|теперь|сегодня|воо
 def without(words: str) -> str:
     """This request in plain words without what is told beside it, "" if there is none of that."""
     said = _LEADS.sub("", words, count=1) if _LEADS.match(words) else words
+    if does := _TO_DO[0].fullmatch(said) or _TO_DO[1].fullmatch(said):
+        return f"{does['asks']} {does['what']}"
     asks = _front(said)
     for at in _BEHIND.finditer(asks):
         rest, told = asks[:at.start()], asks[at.end():]
+        if last := _LATER.search(rest):
+            if re.search(rf"\b(?:{_TIME})\b", rest[:last.start()]):
+                rest, told = rest[:last.start()], f"{last[0][1:]} {told}"
+            elif not _WAKES.search(rest):
+                continue  # «Сделай потише, в десять у меня созвон», or at ten?
         if stands(rest, told) and _spare(told, rest):
             asks = rest
             break
@@ -85,6 +118,8 @@ def _front(said: str) -> str:
 
 def stands(rest: str, told: str) -> bool:
     """Whether that is a request by itself. «Какой день» of «какой день мне выбрать» is none."""
+    if _TO_DO[2].fullmatch(rest):
+        return False  # «Напомни в девять»: of what?
     asks, more = re.match(rf"(?:{_ASKS})\b", rest), len(re.findall(r"\w{3,}", rest))
     whom = re.match(_WHOM, told) and re.search(rf"(?:\b(?:{_ORDER})|ть|ти)$", rest)
     return bool(asks or re.match(rf"(?:{_ORDER})\b", rest)) and not (
@@ -98,9 +133,14 @@ def _spare(told: str, rest: str, *, before: bool = False) -> bool:
         return True
     if _PLAYS.search(rest) and (_MOOD.search(told) or not before and not re.match(_REASON, told)):
         return False
+    if (_TOLD.search(rest) and _ABOUT.search(told)
+            or "кондиц" in rest and _MODE.search(told)
+            or any(things.search(rest) and place.search(told) and not place.search(rest)
+                   for things, place in _WHERE)):
+        return False
     more = {each[0] for each in _DETAIL.finditer(told)} - {*rest.split(), "везде" * (
         told.startswith("а то "))}  # «А то крошки везде».
-    if before and any(_AT.match(each) for each in more) and re.search(rf"\b(?:{_TIME})\b", rest):
+    if any(_AT.match(each) for each in more) and re.search(rf"\b(?:{_TIME})\b", rest):
         more = {each for each in more if not _AT.match(each)}  # Each has a time of its own.
     return not more and not re.search(rf"\b(?:{_ORDER})\b", told) and bool(
         _EMPTY.sub("", told + " ").strip())

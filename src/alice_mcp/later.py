@@ -35,6 +35,9 @@ KEPT = r"(?:таймер|будильник|напоминание)"
 ENDS = re.compile(r"(?:отмени|отключи|выключи|удали|убери|сними|сбрось) (?P<all>все )?.*"
                   r"\b(?:таймер|будильник|напоминани)")
 WAKES = re.compile(rf"(?:разбуди|{SETS} (?:\w+ )*будильник)\b")
+WAITS = {"включи", "открой", "подними", "запусти", "зажги"}  # For who is woken, not for the night.
+_WHEN = (rf"(?:{moments.COUNT}|час\w*|пол|полчаса|полдень|полночь|половин\w+|завтра|послезавтра"
+         rf"|{'|'.join(moments.DAYS)})\b")
 START = re.compile(
     rf"(?:{_DO}|{SETS}|выруби|сделай|выставь|засеки|напомни|разбуди|запиши|удали|убери|отмени|сбрось"
     r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
@@ -48,7 +51,8 @@ _HOW = (rf" на (?:(?:{moments.COUNT}) (?:градус|процент)\w*|\w+ �
         r"|тепл|холод|осушен|сушк|вентил|проветр|макс|мин|полную)\w*)")
 # So much, or a time that begins later. A heater may well be meant to heat up to «двадцати двух».
 _TO = re.compile(r"\b(?:процент|градус|(?:через|со?|после)\b)|(?:обогрев|конди|конвек|радиат|бойл"
-                 r"|печ|духов)(?!.* (?:час|утра|дня|вечера|ночи|полу))")
+                 r"|печ|духов|^подними|^опусти|температур|яркост|влажн|осуш|вентил|тепл\w+ пол)"
+                 r"(?!.* (?:час|утра|дня|вечера|ночи|полу))")
 # «Включи Короля и Шута» is one name: of two things without a verb each the home has one at least.
 THING = re.compile(rf"{router._THING.pattern}|{router.NAMED.pattern}"
                    r"|\b(?:гирлянд|кофе|проектор|бра\b)")
@@ -56,7 +60,8 @@ LONGEST = 4  # Words of a second thing without a verb of its own: «и теле�
 # But this is no thing: «выключи свет и всё» does not want everything switched off.
 NOTHING = re.compile(
     r"(?:все$|не\b|ничего|спасибо|пожалуйста|хватит|спать|спокойной|доброй|(?:по)?быстр|скорее"
-    r"|пусть|пускай|давай|можешь|иди|иду|пошли|пойдем|только|почему|зачем|как|(?:я|мы|ты)\b)")
+    r"|пусть|пускай|давай|можешь|иди|иду|пошли|пойдем|только|почему|зачем|как|проверь|посмотри"
+    r"|(?:я|мы|ты)\b)")
 
 
 def parts(phrase: str, now: datetime | None = None) -> list[str]:
@@ -69,18 +74,19 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
         said, more = _plain(first), _plain(second)
         verb = said.split()[0]
         if START.match(second):
-            if (WAKES.match(said) and more.partition(" ")[0] in DO and not OTHER.search(more)
+            if (WAKES.match(said) and more.partition(" ")[0] in WAITS and not OTHER.search(more)
                     and _moment(more, now)[1] is None and moments.duration(more) is None):
                 at, every = moments.understood(said, now, alarm=True)[1:]
                 if at is not None:  # «Разбуди в семь и включи свет»: not now.
                     return [first, f"{more} {_plain(moments.spoken(at, every, now))}"]
-            bare = re.match(rf"({SETS})(?: его)?(?= (?:на|в|во|через)\b)", more)
+            bare = re.match(rf"({SETS})(?: его)?(?= (?:на|в|во|через) {_WHEN})", more)
             if bare and (kept := re.search(r"\b(?:таймер|будильник)", said)):
                 second = f"{bare[1]} {kept[0]}{more[bare.end():]}"  # «… и поставь на девять».
             return [first, second]
         if (ends := ENDS.match(said)) and re.match(r"(?:все )?(?:таймер|будильник|напомин)", more):
             return [first, f"{verb} {'все ' * bool(ends['all'] and 'все ' not in more)}{more}"]
-        if (verb in DO and not NOTHING.match(more) and THING.search(f"{said} {more}")
+        if (verb in {*DO, "приглуши"} and not NOTHING.match(more)
+                and THING.search(f"{said} {more}")
                 and not re.search(r"(?<!гостин)(?:ую|юю|ые|ие)$", said)  # «Старые и новые песни».
                 and (not OTHER.search(said) or (
                 PLAYS.fullmatch(said) and router._THING.match(more) and not OTHER.search(more)))

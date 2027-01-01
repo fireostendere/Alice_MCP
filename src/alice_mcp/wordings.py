@@ -82,7 +82,7 @@ def _read(words: str, known: _Known) -> dict[str, str]:
         if not (part := known.match(words, at)):
             return {}
         if name := part.lastgroup:
-            if name in found and name in {"when", "part", "place", "colour", "number"}:
+            if name in found and name in {"when", "part", "place", "room", "colour", "number"}:
                 return {}
             found[name] = part[name]
         at = part.end()
@@ -374,7 +374,9 @@ _SHOPS = [(re.compile(heard), said) for heard, said in (
     (r"\b(спис\w+) (?:задач|поручений|дел)(?: на (?:сегодня|день))?\b", r"\1 дел"),
     (r"\bк (?:(?:мо|наш|сво)\w+ )?списку\b", "в список"),
     (r"\b(?:мо(?:й|ем|его|и|их)|наш\w*|сво\w+) (?=спис)", ""),
-    (r"\b(?<=сти )весь (?=список)", ""))]
+    (r"\b(?<=сти )весь (?=список)", ""),
+    # «Купи хлеб, он закончился, и яйца».
+    (r" он[аои]? (?:у нас )?(?:уже |почти )?(?:за)?кончил\w+(?= и )", ""))]
 _KIND = r"(?P<kind>спис(?:ок|ка|ке)(?: (?:покупок|дел))?)"
 _SHOW = _ways(
     "что какие сколько чего все весь пункты продукты товары позиции вещи покупки дела там у_меня"
@@ -394,6 +396,10 @@ _NOT_A_THING = r"(?:это|этот|эту|пункт\w*|что|его|ее|их
 _RUN_OUT = re.compile(
     r"(?:у (?:нас|меня)|дома) (?:закончил|кончил)\w{2,3} (?P<out>(?!ли\b)[^ ]+(?: [^ ]+)?)"
     r"(?<!интернет)(?<!время)(?<!деньги)(?<!терпение)(?<!силы)(?<!свет)(?<!вода)")
+# «Добавь в список покупок, нам нужны яйца».
+_NEEDED = re.compile(
+    rf"(?P<puts>{_PUTS} в список покупок) (?:(?:у )?(?:нас|меня|нам|мне|мы|я) )?(?:(?:уже )?"
+    r"(?:за)?кончил\w+|не хватает|(?:нуж\w+|надо|забыл\w?)(?: (?:купить|взять))?) (?P<out>.+)")
 _BUY = re.compile(r"(?:купи|закупи|докупи|прикупи)(?: (?:мне|нам|еще|пожалуйста))* "
                   r"(?P<out>(?!слона\b|мне$|нам$|еще$|что ).+)")
 _ALL_LISTS = re.compile(
@@ -408,8 +414,11 @@ _NEW_LIST = re.compile(
 def _lists(words: str) -> str | None:
     for heard, said in _SHOPS:
         words = heard.sub(said, words)
+    if needs := _NEEDED.fullmatch(words):
+        return f"{needs['puts']} {needs['out']}"
     if re.match(rf"(?:за|до|при)?купи |{_PUTS} (?=.*\bсписок покупок\b)", words) and (
-            asks := remarks.without(words)):  # «… хлеб, а то кончился».
+            asks := remarks.without(words)) and not re.search(  # «… хлеб, а то кончился».
+            r"\bи\b", words.removeprefix(asks)):
         return _lists(asks) or asks
     if _ALL_LISTS.fullmatch(words):
         return "какие у меня списки"
@@ -498,7 +507,8 @@ _PAINT = _known(
 _GLOWS = re.compile(
     r"(?=.*\bсвет\b)(?=.*\bгде\b)(?=.*\b(?:горит|включен)\b)"
     r"(?:(?:а|ну|где|то|нибудь|еще|ли|у нас|дома|сейчас|какой|свет|горит|включен|остался)(?: |$))+")
-_SURE = re.compile(r"(?P<what>.*\b(?:выключ|погас|потуш)\w* .+) (?P<ask>проверь|посмотри|глянь)")
+_SURE = re.compile(
+    r"(?P<what>.*\b(?:выключ|погас|потуш)\w* .+)(?<! и) (?P<ask>проверь|посмотри|глянь)")
 # «Пусть горит до одиннадцати», «пусть в коридоре свет горит ещё полчаса».
 _LET = re.compile(
     rf"пусть(?P<here> {_ROOM})?(?: (?P<what>\w+))??(?P<room> {_ROOM})? (?:еще )?(?:горит|светит)"
@@ -700,7 +710,7 @@ _MAKES = "(?:поставь|заведи|включи|установи|сдел�
 _ALARM = re.compile(
     rf"(?P<before>.*?)\b{_MAKES}(?:сигнал|звонок) будильника\b(?P<behind>.*)"
     rf"|(?:{_MAKES}|пусть )?будильник (?:который |чтобы он )?"
-    r"(?:(?:про|за)?зв[ео]н|сработа|прозвуч)\w+(?P<when> .+)"
+    r"(?:(?:про|за)?зв[ео]н|сработа|прозвуч)\w+(?<!л)(?<!л[аои])(?P<when> .+)"
     rf"|{_MAKES}будильник(?P<since> через .+) (?:с|от) этого (?:момента|времени)")
 _AHEAD = re.compile(rf"{_MAKES}будильник на (?P<long>.+) вперед")
 _NEEDS = re.compile(
@@ -899,7 +909,7 @@ _JOIN = re.compile(r"подключись (?:(?:по|через) (?:блюту[�
 _DEGREES = re.compile(
     rf"(?:(?P<down>убавь|понизь|снизь|уменьши|сбавь|опусти)|прибавь|добавь|подними|повысь|увеличь)"
     rf"(?P<here> {_ROOM})?(?: (?:температуру|тепло|тепла))?(?P<room> {_ROOM})?"
-    rf" (?:на )?(?P<number>{_COUNT}|пару|[0-9]+) градус\w*(?: тепла)?(?P<there> {_ROOM})?")
+    rf" (?P<by>на )?(?P<number>{_COUNT}|пару|[0-9]+) градус\w*(?: тепла)?(?P<there> {_ROOM})?")
 
 
 def _others(words: str) -> str | None:
@@ -919,7 +929,9 @@ def _others(words: str) -> str | None:
         return "включи блютуз"
     if degrees := _DEGREES.fullmatch(words):
         number = "два" if degrees["number"] == "пару" else degrees["number"]
-        return _join("сделай", "холоднее" if degrees["down"] else "теплее", "на",
+        # «Подними температуру двадцать три градуса» is not by so much.
+        by = degrees["by"] or (sums._Reader(number).whole() or 0) < 10
+        return _join("сделай", f"{'холоднее' if degrees['down'] else 'теплее'} на" if by else "",
                      _in_degrees(number),
                      (degrees["here"] or degrees["room"] or degrees["there"] or "").strip())
     if _CLEANS.fullmatch(words):

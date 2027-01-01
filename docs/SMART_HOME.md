@@ -474,6 +474,10 @@ Home Assistant's.
   «включи» and «выключи», so commands with these, and those that it has not understood, wait for
   `--recognizer`, which is asked 0.25 s after the last word: 0.5 s after the last sound in a
   rehearsal. Anything else waits for the end of the phrase.
+- **If `--recognizer` runs on the ONNX Runtime beside other programs, forbid its threads to spin**
+  while they wait (session option `session.intra_op.allow_spinning` = `0`). On a six-core mini PC a
+  phrase of 1.2–2.3 s then took 0.16 s instead of 0.21 s, and the slowest tenth 0.22 s instead of
+  0.37 s, with the same words.
 - **An order reaches a station over a connection that stays open** for 15 minutes after the last
   one: 0.04–0.08 s instead of the 0.3 s that a new one takes, on all three. Her name opens it.
 - **«Вега, стоп», «хватит», «замолчи» and «пауза» do not wait for `--recognizer`**, not even to

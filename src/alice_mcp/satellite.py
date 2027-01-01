@@ -626,6 +626,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     daemon_threads = True
     # When each station of this program was called last, and how loud.
     calls: ClassVar[dict[str, tuple[float, float]]] = {}
+    dials = threading.Lock()  # Shared by them, too.
 
     def __init__(self, address: tuple[str, int], controller: Controller, station_id: str,
                  client: bytes, voice: voice_player.Voice, detector: Callable[[], Any],
@@ -1645,6 +1646,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.pass_on, what, self.hush)
         if (there := rooms.elsewhere(words, self.home)) is None:
             return None
+        reminds = (found := rooms.REMINDS.match(words)) and rooms.known(found[1], self.home)
         room, words = there
         other = self.home[room]
         if other is not self and peace.MAY.fullmatch(words):  # That asks, and allows nothing.
@@ -1653,13 +1655,15 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.attune, work, self.hush)
         if (order := station_commands.understood(words)) is not None:
             return partial(self.order, other, words, *order)
-        if other is not self and re.search(r"\b(?:будильник|таймер|разбуди)", words):
+        if other is not self and (reminds == room
+                                  or re.search(r"\b(?:будильник|таймер|разбуди)", words)):
             return partial(self.arrange, said, words, other, self.hush)
         return None
 
     def arrange(self, said: str, words: str, other: Satellite, hush: threading.Event) -> None:
-        """An alarm or a timer in another room. What is none of these the hub may know."""
-        if (answer := other.kept(words)) is not None:
+        """An alarm, a timer or a reminder in another room. What is none of these the hub may
+        know."""
+        if (answer := other.kept(words, self)) is not None:
             self.converse(words, answer, hush, other)
         elif self.through(said) == "":
             self.refer(said, "Не получилось.", hush, True)
@@ -1848,15 +1852,18 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.say(told, hush)
             return
         other = self.home[room]
-        if self.line is not None or other.line is not None:
-            self.say(intercom.TALKING, hush)
-            return
         if self.late or other.peace.until:
             reply, hush = self.ask(intercom.sure(room, self.late)), self.hush
             if reply is None or not rooms.YES.search(" ".join(_spoken(reply[0]))):
                 self.say("Хорошо, не звоню." if reply is not None else "", hush)
                 return
-        self.line = other.line = line = intercom.Line(self, other)
+        with self.dials:  # Two may call at the same moment.
+            line = None if self.line or other.line else intercom.Line(self, other)
+            if line is not None:
+                self.line = other.line = line
+        if line is None:
+            self.say(intercom.TALKING, hush)
+            return
         try:
             with ThreadPoolExecutor(1) as pool:
                 there = pool.submit(other.summoned, line, intercom.rings(self.room, self.speaker()))
@@ -2352,20 +2359,31 @@ class Satellite(socketserver.ThreadingTCPServer):
         if work is not None and work.func == self.attune and not aloud:
             told = work.args[0]()
             return not (told if isinstance(told, str) else told()).startswith("Не ")
+        if aloud:  # Until her voice begins: the next step would end what the hub still reads out.
+            self.mind.put("on")
         if work is None:
             done = bool(self.through(words, quiet=not aloud))
         elif done := work.func != self.refer:  # Nobody is there to talk to Alice.
             work()
-        if aloud:
+        if not done:
+            self.mind.put("off")
+        elif aloud:
             self.calm(hush)
         return done
 
-    def kept(self, said: str) -> str | None:
-        """The answer to a phrase about reminders, alarms, timers or what is to be done later."""
-        for those in (self.later, self.reminders):
-            if (answer := those.said(said)) is not None:
-                return answer
-        return self.alarms.said(_ends(said))
+    def kept(self, said: str, heard: Satellite | None = None) -> str | None:
+        """The answer to a phrase about reminders, alarms, timers or what is to be done later. It
+        is of whoever has said that where it was `heard`."""
+        heard, theirs = heard or self, self.whose
+        self.whose = whose = heard.whose
+        try:
+            for those in (self.later, self.reminders):
+                if (answer := those.said(said)) is not None:
+                    return answer
+            return self.alarms.said(_ends(said))
+        finally:
+            if self.whose is whose:  # Else somebody has just spoken here.
+                self.whose = theirs
 
     def converse(self, said: str, answer: str | None, hush: threading.Event,
                  other: Satellite | None = None) -> None:
@@ -2381,7 +2399,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 answer = "Хорошо."
                 break
             said, hush = f"{said} {reply[0]}", self.hush
-            answer = (other or self).kept(said)
+            answer = (other or self).kept(said, self)
         else:
             answer = "Не поняла, всё осталось как было."
         self.say("Не поняла." if answer is None else answer, hush)

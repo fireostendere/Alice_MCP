@@ -3669,6 +3669,28 @@ def test_another_station_does_there_what_it_is_told_from_here(
     assert device.own("включи свет в спальне") is None  # The hub knows which one that is.
 
 
+def test_a_reminder_for_another_room_sounds_there(
+    device: sat.Satellite, bedroom: tuple[Any, Room], tmp_path: Path, monkeypatch: Any,
+) -> None:
+    """It belongs to who has asked for it here, and not to who was heard there last."""
+    other = bedroom[0]
+    _, speaks = family(tmp_path, device, other)
+    other.listen_to("который час", bytes(2))
+    assert other.speaker() == "Саша"
+    speaks["now"] = MASHA
+    monkeypatch.setattr(device, "ask", lambda text, **_: ("через два часа", b""))
+    for said in ("Напомни в спальне через час выключить духовку.",
+                 "напомни мне в спальне закрыть окно", "отмени напоминание в спальне про духовку"):
+        device.listen_to(said, bytes(2))
+        work = device.own(said)
+        assert work is not None
+        work()
+    assert [key.split(" ", 2)[2] for key in other.reminders.due] == ["закрыть окно\tМаша"]
+    assert other.speaker() == "Саша" and not device.reminders.due
+    # Which window that is, not where to say so.
+    assert device.elsewhere("", "напомни через час проверить окно в спальне") is None
+
+
 def test_a_mode_of_another_room_is_asked_for_and_ended_from_here(
     device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
 ) -> None:
@@ -4339,6 +4361,28 @@ def test_what_nobody_asked_for_just_now_is_done_without_a_word(
     monkeypatch.setattr(device, "own", lambda said: partial(device.refer, said, "", device.hush))
     assert device.perform(words, False) is False  # Never by Alice.
     assert room.played == []
+
+
+def test_the_next_step_lets_the_hub_read_out_the_last(
+    device: sat.Satellite, room: Room, hub: Hub,
+) -> None:
+    """«Каждое утро говори погоду и курс доллара»: the hub's voice needs its time, and another
+    request would end that run."""
+    listening(room, hub)
+    steps = threading.Thread(target=lambda: [
+        device.perform(words, True) for words in ("какая погода", "курс доллара")], daemon=True)
+    steps.start()
+    while hub.read()[0] != "audio-stop":
+        pass
+    hub.send("transcript", {"text": "какая погода"})
+    hub.send("synthesize", {"text": "Ясно."})
+    time.sleep(0.3)
+    assert hub.quiet()
+    reply(hub, tone(300, 8000, 22050))
+    passed_on(device, hub, "курс доллара", "Сто семь.")
+    room.speaks(2)
+    steps.join(5)
+    assert not steps.is_alive() and not device.busy
 
 
 @pytest.mark.parametrize("said, on, reply", [
@@ -7150,6 +7194,24 @@ def test_who_sleeps_or_wants_peace_is_called_only_if_it_is_sure(
         assert len(rang) == (times == 2)
         assert times or device.uttered[0] == "Хорошо, не звоню."
     assert answers == [] and len(set(asked)) == 1 and ("ночь" in asked[0]) is night
+
+
+def test_of_two_calls_to_one_room_only_the_first_rings_there(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other = bedroom[0]
+    first: Any = object()
+
+    def sure(text: str, **_: Any) -> tuple[str, bytes]:
+        other.line = first  # Somebody else calls while she asks here whether that is sure.
+        return "Да, позвони.", b""
+
+    monkeypatch.setattr(sat.Satellite, "late", True)
+    monkeypatch.setattr(device, "ask", sure)
+    device.dial("спальня", "", device.hush)
+    room.speaks(1)
+    assert device.uttered[0] == "Там уже разговаривают."
+    assert device.line is None and other.line is first
 
 
 def test_her_name_out_of_the_loudspeaker_of_a_call_is_nobody_here(

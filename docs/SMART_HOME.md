@@ -902,10 +902,10 @@ libraries of ffmpeg.
 
 | Say | What happens |
 |---|---|
-| «передай в спальню, что чай готов», «скажи всем, что я ушёл», «передай детям, чтобы шли ужинать» | a sound there, then «Сообщение с кухни: чай готов.» or «С кухни просят, чтобы шли ужинать.»; here «Передала.», once it was said |
+| «передай в спальню, что чай готов», «передай в спальню и в зал, что …», «скажи всем, что я ушёл», «передай детям, чтобы шли ужинать» | a sound there, then «Сообщение с кухни: чай готов.» or «С кухни просят, чтобы шли ужинать.»; here «Передала.», once it was said |
 | «отправь сообщение в спальню» | she asks «Что передать?» |
 | «спроси в спальне, кто будет чай» | she asks there, listens without her name, and says here «Из спальни ответили: …» or «В спальне никто не ответил.» |
-| «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь» | the station there does it |
+| «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь», «напомни в спальне через час выключить духовку» | the station there does it |
 | «сделай потише везде», «выключи музыку на всех колонках», «стоп везде» | all stations do it, and one answers. [Music](#radio-and-the-homes-own-music) is the same on all of them |
 | «перенеси музыку в спальню», «продолжи в спальне»; there «продолжи здесь», «забери музыку из зала» | what plays goes on in the other room from the same place, and here no more |
 | «включи в спальне то же самое», «включи здесь то, что играет в зале», «пусть музыка играет и в спальне», «включи эту музыку везде» | it goes on in both rooms, or in all, at the same moment |
@@ -933,7 +933,7 @@ libraries of ffmpeg.
 |---|---|
 | «позвони в спальню», «набери кабинет», «соедини меня со спальней» | «Звоню в спальню.» and the tone of a telephone; there «Звонок из кабинета. Ответить?», or the name of [whom she knows](#whose-voice-it-is) |
 | there «да», «алло», «ответь»; or «нет», «я занята», «потом» | both rooms hear each other; or here «В спальне сейчас не могут говорить.» |
-| «ну всё, пока»; by her name also «положи трубку», «закончи звонок», «хватит» | it is over, with three short tones in both rooms |
+| «ну всё, пока», «до свидания», «пока, мам»; by her name also «положи трубку», «закончи звонок», «хватит» | it is over, with three short tones in both rooms |
 | «позвони в спальню и скажи, что ужин готов» | that is a message, and nobody has to answer |
 
 - **Nobody is heard who has not agreed to it.** She asks there three times at most; a long sentence
@@ -954,7 +954,9 @@ libraries of ffmpeg.
   door, she notices it within a few seconds: that room is not heard until it is silent, and softer
   from then on.
 - Music pauses in both rooms. «Вега, …» works in the middle of a call, and the other room hears no
-  more of that than the begin of her name. Timers, alarms, reminders and the doorbell sound as ever.
+  more of that than the begin of her name. Over the ring «Вега, ответь» takes the call, and anything
+  else is carried out instead. Timers, alarms, reminders and the doorbell sound as ever, and
+  «хватит» is for what rings. A message is told, but nobody is asked for an answer.
 - It ends by itself after 90 s without a word, after an hour, and if the microphone of one of them
   is switched off.
 - Stock Alice's calls go over Yandex's servers and have to be allowed in her app. Hers to other
@@ -971,9 +973,11 @@ Somebody on their way writes «буду через час» to a bot of the home
 | Say | What happens |
 |---|---|
 | in the seconds after a message, without her name: «ответь, что ужин в восемь», «скажи ему, что ждём», «передай, чтобы купил хлеб», or only «хорошо», «да», «нет», «спасибо», «ждём» and the like | it is sent to whoever has written, and she says so: «Ответила: ужин в восемь.» |
-| «Вега, ответь, что купим», «ответь Саше: да» | the same later. Without a name it goes to whoever wrote last, for twelve hours |
-| «напиши Саше, что мы вышли», «отправь Маше в телеграм, что …», «напиши Саше» | «Написала Саше: мы вышли.»; without any words she asks for them |
-| «что там писали», «есть ли сообщения в телеграме», «повтори сообщение от Саши» | the last message again |
+| «Вега, ответь, что купим», «ответь Саше: да» | the same later. Without a name it goes to whose message was last heard at home, for twelve hours; else she asks «Кому?» |
+| «напиши Саше, что мы вышли», «можешь написать Маше, что …», «отправь Маше в телеграм, что …», «напиши Саше» | «Написала Саше: мы вышли.»; without any words she asks for them |
+| «напиши Саше и Маше, что …», «напиши всем, что …»; or «и Маше» within a minute after a message | to all of them; who did not get it is named |
+| «напиши Саше, что я задержусь, и поставь чайник» | the message, and the order is carried out here |
+| «что там писали», «есть ли сообщения в телеграме», «повтори сообщение от Саши» | the last message again, or those that still wait, which are not told a second time then |
 | «кому ты можешь написать» | the names |
 | «пришли мне на телефон список покупок», «отправь Саше список дел» | the list as a message; «мне» is known by voice if several people may write |
 
@@ -999,7 +1003,8 @@ To set it up:
 - A 👍 under a message tells that it was said at home. At night and while nobody [wants to be
   disturbed](#not-to-be-disturbed) it waits, and its sender is told: «Сейчас ночь, скажу утром.» or
   «Просили не беспокоить, скажу позже.» When she tells it then, she does not listen for an answer:
-  that needs her name. If this program is not running, Telegram keeps the message for a day.
+  that needs her name. An answer that two rooms hear goes out once. If this program is not running,
+  Telegram keeps the message for a day.
 - «Передай Саше, что …» remains a message [at home](#from-one-room-to-another) and is never sent on.
   For Telegram the phrase has to say so: «передай Саше в телеграм, что …».
 - Only text, and the words under a picture; of a long one the first 600 letters. A message is no
@@ -1038,8 +1043,9 @@ Stock Alice has this only in her app, for the same hours of every day.
 - **A message from another room waits.** If nobody else would hear it, she asks the sender first:
   «В спальне просили не беспокоить. Всё равно передать?» Without a yes it is kept there, in a
   private file, and told as soon as the time is over. If that was not named, or is at night, it is
-  told behind her answer to whoever speaks to her there first. Who cuts it off hears it once more.
-  A question for that room is not kept.
+  told behind her answer to whoever speaks to her there first. Who cuts it off hears it once more,
+  behind the next answer. What was kept in several rooms is told in one. A question for that room is
+  not kept.
 - What is wanted «везде», such as music or a countdown, leaves that room out; «стоп везде» and
   «тише везде» do not. What is wanted «в спальне» is done there.
 - **Alarms, timers, reminders and the doorbell sound as ever**: somebody has set them on purpose.
@@ -1398,7 +1404,8 @@ With `--claude` she leads through a dish while somebody's hands are full (`recip
   more here than the price, which was 2.5 to 4.5 US cents for each of four real ones, and is paid
   once. What does not hold together is thrown away and written once more.
 - **The newest fifty are kept** in the private `recipes.json` of the `--state` folder, with the place
-  in the open one. Such a recipe is the same the next time, at once and without the internet.
+  in the open one of each room: two may cook two dishes. A room without one goes on with the last of
+  the others. Such a recipe is the same the next time, at once and without the internet.
   Without it she says for a new one which she knows: «Без интернета я знаю только рецепты, которые
   уже рассказывала: борщ и плов.» For another number of people a dish is written anew.
 - **Other requests in between are answered as ever**, and the recipe stays where it was. «Дальше»,

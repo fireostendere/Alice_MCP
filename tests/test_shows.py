@@ -141,6 +141,22 @@ def test_a_tale_without_a_name_is_a_gentle_one_and_not_the_last_again(
         last = name
 
 
+def test_who_has_written_a_tale_and_who_reads_it_is_known(station: Station) -> None:
+    asks = ("кто читает", "кто это сейчас читает", "чей это голос", "кто рассказывает эту сказку",
+            "кто написал эту сказку", "кто автор", "чья это сказка")
+    assert {station.says(said) for said in asks} == {None}
+    station.says("включи сказку дюймовочка")
+    station.sounds(1)
+    assert [station.says(said) for said in asks] == ["Читает Юрий Каретин."] * 4 + [
+        "Автор — Ханс Кристиан Андерсен."] * 3
+    assert station.says("кто написал муму") is None
+    station.says("включи шум дождя")
+    station.sounds(2)
+    assert station.says("кто это читает") is None
+    for row in (*LIST["tales"], *LIST["books"]):  # She can say each of these names.
+        assert not re.search("[A-Za-z]", shows.READERS.get(row["reader"], row["reader"])), row
+
+
 def test_what_is_on_the_disk_is_played_from_there_and_comes_first(known: shows.Shows) -> None:
     known.folder.mkdir()
     [url] = urls("tales", "Свинопас")
@@ -337,6 +353,8 @@ def test_the_chapters_of_a_book_are_asked_for_in_many_ways(station: Station) -> 
         station.sounds(len(station.sources) + 1)
     assert station.says("какая это глава") == "Играет Записки из подполья, часть 2, глава 3."
     assert station.says("что ты читаешь") == "Играет Записки из подполья, часть 2, глава 3."
+    assert station.says("кто это читает") == "Читает Валерий Яковлев."
+    assert station.says("а кто автор этой книги") == "Автор — Фёдор Достоевский."
     assert station.says("глава двадцать") == "Такой главы здесь нет."
     assert station.says("включи десятую главу") == "Записки из подполья, часть 2, глава 10."
     station.sounds(len(station.sources) + 1)

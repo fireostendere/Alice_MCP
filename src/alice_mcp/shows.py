@@ -92,6 +92,19 @@ WHICH_PODCAST, WHICH_BOOK = "Какой включить?", "Какую вклю
 COUNT = "перв", "втор", "трет"  # Of those that these questions name.
 EPISODE = re.compile(rf"(?:{music._PLAY.pattern})?(?:(?P<back>предыдущ|прошл)|следующ)\w+ "
                      r"(?:выпуск|эпизод)(?: подкаста)?")
+# Asked while a tale or a book is read.
+_THIS = r"(?: (?:это|ее|его|сейчас|там|нам|эт\w+ \w+|книг\w|сказк\w|рассказ\w?))*"
+READER = re.compile(rf"(?:(?:а|скажи|подскажи) )*(?:кто{_THIS} (?:читает|рассказывает|озвучи\w+"
+                    rf"|диктор|чтец)|чей{_THIS} голос){_THIS}")
+WROTE = re.compile(rf"(?:(?:а|скажи|подскажи) )*(?:кто{_THIS} (?:написал\w?|автор|сочинил)"
+                   rf"|как\w+ автор|чь[яеи] это){_THIS}")
+# For her voice. The list has them as they call themselves there.
+READERS = {
+    "LibriVox Volunteers": "доброволец проекта «Либривокс»", "Mark Chulsky": "Марк Чульский",
+    "Anastasiia Solokha": "Анастасия Солоха", "Yakovlev Valery": "Валерий Яковлев",
+    "Irena Grinberg": "Ирена Гринберг", "Hanna Ponomarenko": "Ханна Пономаренко",
+    "Xenium5": "доброволец под именем Ксениум", "tovarisch": "доброволец под именем Товарищ",
+    "Lika; tovarisch": "Лика и Товарищ"}
 ORDERS = {"stop": "выключи|останови|выруби|отключи|заглуши|убери", "resume": "продолж(?:и|ай)"}
 # What is only there for the eye, links and little pictures among it.
 _MARKS = re.compile(r"https?://\S+|<[^<>]*>|[^\w\s.,:;!?()«»\"'%№+&/–—-]")
@@ -227,6 +240,8 @@ class Shows:
         self.skips = {row["url"]: row.get("skips", 0.0) for row in rows["tales"]} | {
             row["url"] + file: skips for row in self.books.values()
             for file, _, *more in row["parts"] for skips in more}
+        self.rows = {row["url"]: row for row in rows["tales"]} | {
+            row["url"] + file: row for row in self.books.values() for file, *_ in row["parts"]}
         # What a book is called, or a story in it, also together with its writer.
         self.titles: dict[str, tuple[str, int]] = {}
         self.stories, self.signed, self.writers = set[str](), set[str](), dict[str, list[str]]()
@@ -358,6 +373,18 @@ class Shows:
         """A book, or a story or a book that is named together with its writer."""
         return _called(said, self.signed, 0, 0, 0.9) or _called(
             said, self.titles.keys() - self.stories - self.signed, 0.97, 0.98, 0.9)
+
+    def credit(self, said: str, item: music.Item) -> str:
+        """Who reads or has written what is heard, if that is asked."""
+        if (row := self.rows.get(item.sources[-1])) is None:
+            return ""
+        if READER.fullmatch(said):
+            who = READERS.get(row["reader"], row["reader"])
+            return f"Чита{'ют' if ' и ' in who else 'ет'} {who}."
+        if not WROTE.fullmatch(said):
+            return ""
+        return ("Это народная сказка из собрания Александра Афанасьева."
+                if row["by"] == "Александр Афанасьев" else f"Автор — {row['by']}.")
 
     def titled(self, said: str) -> music.Choice | None:
         """«Включи Дюймовочку»: nobody says what that is, but it can only be a tale or a book."""

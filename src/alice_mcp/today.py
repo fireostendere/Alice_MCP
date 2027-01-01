@@ -15,7 +15,7 @@ from http.client import HTTPException, HTTPSConnection
 from typing import Any
 from urllib.parse import urlencode
 
-from alice_mcp import moments, sums
+from alice_mcp import aloud, moments, sums
 
 TIME_S = 2  # For each step of a request.
 OFFICES = {"президент": "P35", "премьер-министр": "P6", "король": "P35", "мэр": "P6",
@@ -30,6 +30,22 @@ FEASTS = {
     (12, 25): "католическое Рождество"}
 NAMED = re.compile("день|дни|праздник|год|ночь|канун|рождество|видовдан", re.I)
 UNSAID = re.compile("минет|бдсм|секс|полов|порно|контрацеп|менструа|свищ", re.I)  # In a family.
+# What a whole month is asked for. Whatever only one of the two countries keeps says which.
+MONTHS: tuple[dict[int, str], ...] = (
+    {1: "Новый год", 7: "Рождество", 14: "Старый Новый год", 19: "Крещение", 25: "Татьянин день",
+     27: "день святого Саввы в Сербии"},
+    {14: "День святого Валентина", 15: "Сретение, а в Сербии ещё и День государственности",
+     23: "День защитника Отечества"},
+    {8: "Международный женский день"},
+    {1: "День смеха", 7: "Благовещение", 12: "День космонавтики"},
+    {1: "Праздник Весны и Труда", 9: "День Победы", 24: "День славянской письменности"},
+    {1: "День защиты детей", 12: "День России", 28: "Видовдан в Сербии"},
+    {7: "день Ивана Купалы", 8: "День семьи, любви и верности"},
+    {14: "Медовый Спас", 19: "Яблочный Спас", 29: "Ореховый Спас"},
+    {1: "День знаний", 15: "День сербского единства"},
+    {5: "День учителя", 14: "Покров", 31: "Хэллоуин"},
+    {4: "День народного единства в России", 11: "День перемирия в Сербии"},
+    {12: "День Конституции в России", 25: "католическое Рождество"})
 MOVABLE = {-7: "Вербное воскресенье", 0: "Пасха", 39: "Вознесение Господне", 49: "Троица"}
 
 DAYS = {"позавчера": -2, "вчера": -1, "": 0, "сегодня": 0, "завтра": 1, "послезавтра": 2}
@@ -105,11 +121,46 @@ def kept(source: str) -> dict[str, list[str]]:
     return found
 
 
+def _month(year: int, month: int) -> dict[datetime, str]:
+    """Its holidays in their order."""
+    feasts = {datetime(year, month, day): name for day, name in MONTHS[month - 1].items()}
+    for days, name in MOVABLE.items():
+        if (at := sums.easter(year) + timedelta(days=days)).month == month:
+            feasts[at] = f"{feasts[at]} и {name}" if at in feasts else name
+    for number, which, name in ((10, 2, "День отца"), (11, -1, "День матери")):
+        if month == number:
+            feasts[sums.sunday(year, month, which)] = f"{name} в России"
+    return dict(sorted(feasts.items()))
+
+
+def _months(name: str, now: datetime) -> str | None:
+    """«В январе», «в этом месяце», and which one comes next; None if it is none of these."""
+    if re.fullmatch(r"(?:когда )?(?:(?:(?:самый )?ближайш|следующ)\w+|скоро|впереди)", name):
+        for ahead in range(2):
+            month = now.month + ahead
+            for at, feast in _month(now.year + month // 13, (month - 1) % 12 + 1).items():
+                if at > now:
+                    return (f"Ближайший праздник — {feast}, "
+                            f"{at.day} {moments.MONTHS[at.month - 1]}")
+    if not (asked := re.fullmatch(r"(?:в|на) (?:(эт|следующ)\w+ месяце|(\w+)е(?: месяце)?)", name)):
+        return None
+    number = now.month + (asked[1] == "следующ") if asked[1] else next(
+        (at for at, each in enumerate(moments.MONTHS, 1) if each[:-1] == asked[2]), 0)
+    if not number:
+        return None
+    number = (number - 1) % 12 + 1
+    told = ", ".join(f"{aloud.nth(at.day, 'ого')} — {feast}" for at, feast in _month(
+        now.year + (number < now.month), number).items())
+    return f"В {moments.MONTHS[number - 1][:-1]}е: {told}"
+
+
 def holidays(phrase: str, now: datetime) -> str | None:
     """«Какой сегодня праздник», «что отмечают двенадцатого июня»; None if that is not asked."""
     if not KEEPS.search(phrase):
         return None
     name = " ".join(LEFT_OUT.sub(" ", KEEPS.sub(" ", phrase)).split())
+    if told_of := _months(name, now):
+        return told_of
     if name in DAYS:
         day, name = now + timedelta(days=DAYS[name]), name or "сегодня"
     else:

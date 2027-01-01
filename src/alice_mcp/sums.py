@@ -419,6 +419,12 @@ def easter(year: int) -> datetime:
     return datetime(year, day // 31, day % 31 + 1) + timedelta(days=13)
 
 
+def sunday(year: int, month: int, which: int) -> datetime:
+    """The first of a month is 0, the last -1."""
+    days = [datetime(year, month, day + 1) for day in range(monthrange(year, month)[1])]
+    return [day for day in days if day.weekday() == 6][which]
+
+
 # The first day of a year there. shortcut: until 2037, then these questions go on to others.
 EASTERN = {2026: (2, 17), 2027: (2, 6), 2028: (1, 26), 2029: (2, 13), 2030: (2, 3), 2031: (1, 23),
            2032: (2, 11), 2033: (1, 31), 2034: (2, 19), 2035: (2, 8), 2036: (1, 28), 2037: (2, 15)}
@@ -443,6 +449,8 @@ HOLIDAYS = tuple((re.compile(name), date) for name, date in (
     (r"видовдана?", (6, 28)), (r"ивана купал[ыа]|(?:ден\w+|дня) ивана купал[ыа]", (7, 7)),
     (r"медов\w+ спаса?", (8, 14)), (r"яблочн\w+ спаса?", (8, 19)),
     (r"орехов\w+ спаса?", (8, 29)), (r"(?:ден\w+|дня) знаний", (9, 1)),
+    (r"(?:ден\w+|дня) матери", {year: (11, sunday(year, 11, -1).day) for year in EASTERN}),
+    (r"(?:ден\w+|дня) отца", {year: (10, sunday(year, 10, 2).day) for year in EASTERN}),
     (r"(?:ден\w+|дня) учителя", (10, 5)), (r"покрова?", (10, 14)), (r"х[эе]лл?оуин\w*", (10, 31)),
     (r"(?:ден\w+|дня) народного единства", (11, 4)),
     (r"маслениц[аы]", -55), (r"(?:великого|великий) поста?", -48),

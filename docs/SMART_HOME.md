@@ -434,7 +434,7 @@ Home Assistant's.
 | «громче», «тише» (while she speaks without the name), «громче на два», «тише на 30 %», «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «какая громкость», «на какой ты громкости» | the satellite says the station's level, of ten | the same |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
-| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
+| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «когда будет готова пицца», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
 | «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
 | «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
 | «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
@@ -828,6 +828,7 @@ libraries of ffmpeg.
 | «включи книгу Дубровский», «почитай Евгения Онегина», «включи рассказ Бежин луг», «почитай метель Пушкина» | that book, or that story in it |
 | «почитай Пушкина», «включи аудиокнигу», «другую книгу», «какие книги у тебя есть» | she names some and asks which one |
 | «следующая глава», «глава пять», «какая это глава» | in a book |
+| «кто это читает», «кто написал эту сказку» | while a tale or a book is read |
 | «продолжи книгу», «читай дальше», «продолжи сказку», «продолжи Дубровского», «продолжи подкаст» | from where it was left, also tomorrow and in another room, and ten seconds before that; «включи книгу Дубровский с начала» does not |
 | «включи подкаст Радио-Т», «последний выпуск подкаста …», «какие подкасты ты знаешь» | the newest episode, after its date and title, or some names |
 | «включи подкаст», «включи любой подкаст» | she names three and asks which one, or takes any of the list |
@@ -975,11 +976,12 @@ shops, parks, playgrounds, and the stops of buses and trams.
 |---|---|
 | «давай поиграем», «во что можно поиграть» | she names her games and asks which one |
 | «сыграем в города» | she names a city and the letter for the next one, and says why she refuses yours |
-| «загадай загадку» | a folk riddle, a hint after the first mistake or «не знаю», then the answer; «давай другую» leads to the next |
+| «загадай загадку», «новогоднюю загадку», «загадку про животных», «загадки про космос» | a riddle, a hint after the first mistake or «не знаю», then the answer; «давай другую» leads to the next about the same |
+| «загадай загадку с подвохом», «на логику», «посложнее», «загадки для взрослых» | one of 37 with a catch |
 | «викторина», «правда или ложь» | five questions and the score; of three choices one is named, or its place, like «второе» |
 | «проверь меня на умножение», «таблица умножения на семь» | ten examples and the score |
 | «загадай число, а я угадаю», «я загадал число», «угадай число» | she tells whether hers is greater or less, or guesses yours; after the last she asks who is to think of one |
-| «расскажи анекдот», «пошути», and up to five minutes later «ещё один» | a joke |
+| «расскажи анекдот», «новогодний анекдот», «анекдот про Вовочку», «пошути про погоду», and up to five minutes later «ещё один» | a joke, and another one about the same |
 | «расскажи стих», «прочитай стихи Есенина», «стих про зиму», «новогодний стих», «стишок для детей», «короткий стих», «басню про обезьяну» | one of 97 poems |
 | «прочитай Бородино», «стихотворение Парус», «прочитай мороз и солнце» | that very one, by its name or its first words |
 | «какие стихи ты знаешь» | whose she knows |
@@ -999,9 +1001,11 @@ shops, parks, playgrounds, and the stops of buses and trams.
   and smaller ones that many know. The 646 that she names herself were picked by hand; one of these
   counts even if the recognizer has written it a little wrong, and she says which she took it for.
   «Ь», «ъ», «ы» and «й» at the end of a name do not count.
-- The names are from [Wikidata](https://www.wikidata.org) (CC0), in `data/cities.json`. The 98
-  riddles are folk riddles; the 87 questions, 47 statements and 60 jokes were made up for this and
-  are in `data/games.json`. None comes again before all the others have, unless the program was
+- The names are from [Wikidata](https://www.wikidata.org) (CC0), in `data/cities.json`. The 212
+  riddles are folk riddles or were written in their manner, and so are the 106 jokes; the 87
+  questions and 47 statements were made up for this. All of them are in `data/games.json`, and there,
+  too, which answers belong to «про животных» and some forty other subjects. A subject that is not
+  there is looked for among the answers and the words of the jokes. None comes again before all the others have, unless the program was
   started anew.
 - **The poems** are by 19 Russian poets from Krylov to Mayakovsky, all in the public domain, with the
   texts of [Wikisource](https://ru.wikisource.org), in `data/poems.json`. None comes again before
@@ -1009,8 +1013,8 @@ shops, parks, playgrounds, and the stops of buses and trams.
   lines are read only to somebody who names that poem or if there is no shorter one. A line that ends
   without a mark gets a comma for the voice, and the lines stay lines: a voice service may read a
   text of several lines more slowly. One that is not among them is left to Claude or Alice.
-- Whatever has a subject stays with Home Assistant or Alice, like «загадай загадку про зиму» or
-  «анекдот про медведя», and so do other games.
+- A riddle about something that she has none of is another one, and she says so. Such a joke Claude
+  makes up, if it is there, or else Alice is asked, and so she is for other games.
 - The words of players are not logged. Tried aloud on one station: a riddle, a joke, the quiz,
   cities and the multiplication table, with replies that need no name.
 
@@ -1162,7 +1166,8 @@ The voice is always that of «Вега».
   Wikipedia then, 0.4 to 0.5 s: it gets the title of the article or the date, nothing else that
   was said, and needs no account. If it cannot be reached, «Вега» names the one in the copy, with
   its month: «По данным октября 2026 года …». Of the holidays those of the world, of Russia and of
-  Serbia are told (`HERE` in `today.py`).
+  Serbia are told (`HERE` in `today.py`). «Какие праздники в январе» and «какой следующий праздник»
+  need nobody: the usual ones of each month are in that file.
 - **`--claude http://localhost:8888/search`** needs `python -m pip install -e '.[claude]'`, a key of
   the [Claude API](https://platform.claude.com/docs/en/api/overview) in `ANTHROPIC_API_KEY` and a
   [SearXNG](https://docs.searxng.org) that answers in JSON, whose address this is. **Every phrase
@@ -1192,7 +1197,8 @@ The voice is always that of «Вега».
     each; all eight puzzles among them were solved. If that model declines, another one of
     Anthropic's may answer in its place (`fallbacks`), and if nothing comes, the middle one does.
   - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from the
-    large one, too, for 1.5 to 2 cents: the small one does not rhyme.
+    large one, too, for 1.5 to 2 cents: the small one does not rhyme. So does a joke about something
+    that none of hers is about.
   - **What may have changed** since they were trained is searched for: the first sentence is there
     after 2.1–2.6 s. The middle one gets twenty results at once. With eight the small one did not find
     out who had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up
@@ -1201,10 +1207,10 @@ The voice is always that of «Вега».
   - **Numbers they write as digits**, if the voice can read them, as that of GigaEdge can: «в 1876
     году», «2:1». In words the small one had written «тысяча sixty четыре».
   - **An order is done at home or is Alice's**: whatever begins with «включи», «позвони», «закажи»
-    and the like and is no command of the home, recorded tales, poems and songs, or a joke or a
-    riddle about something. What the model takes for one it gives back: «какие пробки», «где мой
-    телефон», «другую». Who wrote a song or in which tale somebody lives is a question like others,
-    but «кто поёт эту песню» only Alice can hear.
+    and the like and is no command of the home, and recorded tales, poems and songs. What the model
+    takes for one it gives back: «какие пробки», «где мой телефон», «другую». Who wrote a song or in
+    which tale somebody lives is a question like others, but «кто поёт эту песню» only Alice can
+    hear.
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the

@@ -404,6 +404,8 @@ def test_an_answer_is_begun_while_it_is_found_out_whether_it_is_a_question(
     ("предложи меню на неделю", True), ("предложи сказку", True), ("предложи фильм", False),
     ("расскажи историю о пиратах", True), ("напиши поздравление маме", True),
     ("расскажи сказку колобок", False), ("прочитай стих пушкина", False),
+    ("расскажи анекдот про чукчу", True), ("расскажи анекдот в стиле задорнова", True),
+    ("расскажи шутку про нового русского", True), ("расскажи что такое анекдот", False),
     ("расскажи историю россии", False), ("включи сказку", False), ("что такое тост", False)])
 def test_only_what_nobody_has_written_yet_is_composed(said: str, writes: bool) -> None:
     assert bool(claude.WRITES.search(said)) is writes

@@ -94,6 +94,22 @@ def test_one_timer_needs_no_number(kept: Kept) -> None:
     assert kept.say("удали таймер") == "Таймер отменён." and kept.due == {}
 
 
+def test_a_timer_is_asked_about_by_what_it_is_for(kept: Kept) -> None:
+    asks = ("сколько осталось пасте", "сколько еще вариться пасте", "когда будет готова паста",
+            "паста скоро", "скоро паста будет готова", "сколько там осталось до пасты",
+            "а сколько еще варить пасту", "готова ли паста", "паста готова", "как там паста")
+    assert [kept.say(said) for said in asks] == [None] * len(asks)  # Nobody cooks here.
+    kept.say("поставь таймер на пять минут")
+    kept.say("поставь таймер на пасту на десять минут")
+    for said in asks:
+        assert kept.say(said) == (
+            "Второй, на пасту, на десять минут: осталось десять минут."), said
+    for said in ("сколько варить пасту", "когда будет готов пирог", "сколько осталось рису",
+                 "скоро новый год", "сколько еще будет идти дождь", "где паста", "паста",
+                 "когда будет готова паста болоньезе", "добавь пасту в список покупок"):
+        assert kept.say(said) is None, said
+
+
 def test_several_are_told_apart(kept: Kept) -> None:
     for said in ("на пять минут", "на пиццу на десять минут", "для яиц 3 минуты"):
         assert (kept.say(f"поставь таймер {said}") or "").startswith("Поставила таймер")

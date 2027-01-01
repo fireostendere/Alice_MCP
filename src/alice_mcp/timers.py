@@ -28,6 +28,11 @@ LONG = "Таймер можно поставить не больше чем на
 
 ABOUT = re.compile(r"\bтаймер|^(?:засеки|засечь|отсчитай) "
                    r"|^сколько (?:(?:времени|еще|там|же) )*осталось(?: времени| еще)*$")
+# «Сколько ещё варить пасту», «паста скоро будет готова»: a timer, if one is for that. The rest of
+# the phrase is what for.
+WAITS = re.compile(r"\b(?:осталось|еще|скоро|там|готов\w*)\b")
+_WAITS = re.compile(r"\b(?:а|ну|сколько|когда|скоро|долго|как|там|еще|же|ли|уже|времени|осталось"
+                    r"|буд[еу]т|готов\w*|вар\w+|печ\w+|жар\w+|ждать|до|для|наш\w*|мо[йяеи])\b")
 KINDS = [(kind, re.compile(rf"\b(?:{pattern})")) for kind, pattern in (
     ("resume", r"продолж|возобнов|с паузы"),
     ("pause", r"пауз|приостанов|останов|притормоз|стоп\b"),
@@ -89,7 +94,9 @@ def said(kept: Kept, phrase: str) -> str | None:
     length, rest = moments.until(phrase, now) or moments.duration(phrase) or (0, phrase)
     longer = stand and length and re.fullmatch("(?:добавь|прибавь|накинь)(?: еще)?", rest)
     if not (longer or ABOUT.search(phrase)):
-        return None
+        name = moments.stems(_WAITS.sub("", phrase)) if WAITS.search(phrase) else set()
+        meant = [timer for timer in stand if name and name <= moments.stems(timer.name)]
+        return _all(stand, meant) if meant else None
     if LEAVE.search(phrase):
         return _all(stand) if stand else NONE
     kind = "more" if longer else next(

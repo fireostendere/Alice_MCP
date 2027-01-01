@@ -547,6 +547,8 @@ class Music:
         if shows is not None and not KEPT.search(said):
             if self.items and self.item.kind and (order := shows.order(plain, self.item.kind)):
                 return partial(self.obey, order)
+            if self.items and (told := shows.credit(plain, self.item)):
+                return lambda: told
             if show := shows.wish(plain):
                 seconds = lasts[0] if lasts else 0
                 return (partial(self.begin, show, seconds) if isinstance(show, tuple)

@@ -210,6 +210,7 @@ def test_a_sensor_that_is_away_is_not_told_as_it_is(
 
 @pytest.mark.parametrize(("asked", "told"), [
     (("temperature", "в", "гостиной"), "В гостиной 26,5 градуса"),
+    (("temperature", "в", "зале"), "В зале 26,5 градуса"),  # The same room, if there is only one.
     (("humidity", "в", "гостиной"), "Влажность в гостиной 41 процент"),
     (("temperature",), "Гостиная: 26,5 градуса"),
     (("temperature", "в", "спальне"), "Не знаю: в спальне нет термометра"),

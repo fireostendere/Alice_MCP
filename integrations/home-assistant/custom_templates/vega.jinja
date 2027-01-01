@@ -429,6 +429,15 @@
 {%- endfor -%}
 {%- endmacro -%}
 
+{#- The numbers of that kind there. Few homes have both a «зал» and a «гостиная»: who names the one may mean the other. -#}
+{%- macro gauges(kind, said) -%}
+{%- set ns = namespace(all=[]) -%}
+{%- for each in [said] + (['гостиной'] if said[:3] == 'зал' else ['зале'] if said[:5] == 'гости' else []) if not ns.all and room(each) -%}
+{%- set ns.all = area_entities(room(each)) | select('match', 'sensor\\.') | select('is_state_attr', 'device_class', kind) | list -%}
+{%- endfor -%}
+{{- ns.all | tojson -}}
+{%- endmacro -%}
+
 {%- macro at(said) -%}
 {{- ('на ' if said in ['кухне', 'балконе', 'лоджии', 'веранде', 'улице'] else 'в ') ~ said -}}
 {%- endmacro -%}
@@ -478,9 +487,9 @@
 
 {%- macro inside(kind, at='', said='') -%}
 {%- set ns = namespace(said=[]) -%}
-{%- for id in ([room(said)] if said else areas() | reject('match', 'ulits|dvor|balkon')) -%}
-{%- set known = area_entities(id) | select('match', 'sensor\\.') | select('is_state_attr', 'device_class', kind)
-      | map('states') | select('is_number') | map('float') | list -%}
+{%- for id in ([said] if said else areas() | reject('match', 'ulits|dvor|balkon')) -%}
+{%- set known = (gauges(kind, said) | from_json if said else area_entities(id) | select('match', 'sensor\\.')
+      | select('is_state_attr', 'device_class', kind)) | map('states') | select('is_number') | map('float') | list -%}
 {%- if known -%}
 {%- set n = known[0] | round(1) -%}
 {%- set few = 'градуса' if kind == 'temperature' else 'процента' -%}

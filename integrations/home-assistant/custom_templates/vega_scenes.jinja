@@ -1,13 +1,12 @@
 {#- What the stations wait for (packages/vega_scenes.yaml, scenes.py). One condition is kind|room|what|value: «t|спальне|<|19», «h» for
     the humidity, «s|детской|light|on» for a thing. -#}
-{%- from 'vega.jinja' import room -%}
+{%- from 'vega.jinja' import gauges -%}
 {%- from 'vega_past.jinja' import things -%}
 
 {#- What a thermometer or hygrometer shows there, '' if none tells, 'нет' if there is none. Outside the forecast knows, too. -#}
 {%- macro shown(kind, said) -%}
 {%- set class = {'t': 'temperature', 'h': 'humidity'}[kind] -%}
-{%- set area = room(said) -%}
-{%- set all = area_entities(area) | select('match', 'sensor\\.') | select('is_state_attr', 'device_class', class) | list if area else [] -%}
+{%- set all = gauges(class, said) | from_json -%}
 {%- set known = all | map('states') | select('is_number') | list -%}
 {%- set fact = (state_attr('sensor.vega_facts', 'known') or {}).get('fact') or {} -%}
 {%- if known -%}

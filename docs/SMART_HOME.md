@@ -963,6 +963,61 @@ libraries of ffmpeg.
   loudspeakers and doors were real, and the voices synthetic: they were added to what the
   microphones heard. No people have talked to each other in this way yet.
 
+### Messages from and to Telegram
+
+Somebody on their way writes «буду через час» to a bot of the home, and she says in every room:
+«Сообщение из Телеграма от Саши: буду через час.» What is answered there goes back.
+
+| Say | What happens |
+|---|---|
+| in the seconds after a message, without her name: «ответь, что ужин в восемь», «скажи ему, что ждём», «передай, чтобы купил хлеб», or only «хорошо», «да», «нет», «спасибо», «ждём» and the like | it is sent to whoever has written, and she says so: «Ответила: ужин в восемь.» |
+| «Вега, ответь, что купим», «ответь Саше: да» | the same later. Without a name it goes to whoever wrote last, for twelve hours |
+| «напиши Саше, что мы вышли», «отправь Маше в телеграм, что …», «напиши Саше» | «Написала Саше: мы вышли.»; without any words she asks for them |
+| «что там писали», «есть ли сообщения в телеграме», «повтори сообщение от Саши» | the last message again |
+| «кому ты можешь написать» | the names |
+| «пришли мне на телефон список покупок», «отправь Саше список дел» | the list as a message; «мне» is known by voice if several people may write |
+
+To set it up:
+
+1. Make a bot with [@BotFather](https://t.me/botfather), `/newbot`. Its key belongs into the private
+   file with the other variables, as `TELEGRAM_BOT_KEY`, and beside it a random word as
+   `TELEGRAM_START`. Without a key there is none of this.
+2. Write `/start` and that word to the bot. It asks what you are called at home; write that in
+   Russian, for she has to say it and to understand it in any case: «Саша», «тётя Оля».
+3. Whoever did this first lets others in with `/invite`: the bot answers with a link for one person
+   that works for a day. `/remove Маша` takes that back, `/name` changes one's own name.
+
+- **Only who was invited can write or gets anything.** To everybody else, and in groups, the bot is
+  silent. It takes one program to ask a bot for what is new, so it must be used for nothing else.
+- This program asks Telegram itself. Nothing at home has to be open to the internet, and nothing
+  passes Home Assistant, whose history would keep the words.
+- **What is said at home is not sent by accident.** Without her name only the forms in the first row
+  count, and nothing behind a name other than the sender's. To anything else, like «опять он
+  опаздывает», «скажи папе, чтобы шёл есть», «спасибо, что помыл посуду» or «ответь на звонок», she
+  says nothing. Yet a «хорошо» that was meant for somebody in the room does go out, and she says so.
+  Whoever calls her then asks for something else: «Вега, который час?»
+- A 👍 under a message tells that it was said at home. At night and while nobody [wants to be
+  disturbed](#not-to-be-disturbed) it waits, and its sender is told: «Сейчас ночь, скажу утром.» or
+  «Просили не беспокоить, скажу позже.» When she tells it then, she does not listen for an answer:
+  that needs her name. If this program is not running, Telegram keeps the message for a day.
+- «Передай Саше, что …» remains a message [at home](#from-one-room-to-another) and is never sent on.
+  For Telegram the phrase has to say so: «передай Саше в телеграм, что …».
+- Only text, and the words under a picture; of a long one the first 600 letters. A message is no
+  order: «Вега, выключи свет» is told as «выключи свет». A link is read as «ссылка», emoji are left
+  out. What is edited afterwards is not told again.
+- **Who gets what.** Whatever goes to or from the bot passes through Telegram's servers, and a bot's
+  chat is not encrypted end to end: Telegram can read it. At home the [voice](#every-station-as-a-home-assistant-device)
+  gets the words: if that is a service on the internet, it does, too. Neither Claude nor Alice does,
+  and the journal holds no name and no word. Only the last message is kept, in memory; one that
+  waits lies in the private file of its station until it has been told.
+- Of 130 phrases with her name that were written down before the patterns, 129 were understood at
+  first, and of 92 things said at home after a message 90 were sent or not as they should be. None
+  of 98 that only sound alike was taken, nor any of the 9,274 in `scripts/router.txt`. Tried with an
+  imitated Telegram that refused, hung and was gone, and with one that got its messages said by a
+  Mini 1, a Mini 3 and a Mini 3 Pro at once, where synthetic voices were mixed into the microphones:
+  eight messages, and six things to send, one of them with a misheard word. They went out within a
+  second and a half of the last word. Not tried with Telegram itself yet.
+
 ### Not to be disturbed
 
 Stock Alice has this only in her app, for the same hours of every day.
@@ -1052,8 +1107,8 @@ Stock Alice has this only in her app, for the same hours of every day.
   `scripts/router.txt` she takes 30, nearly all of which ask about plans.
 - Tried in a throw-away Home Assistant and with imitated stations: whole days, several days,
   repeated things, a day with a hundred of them, midnight, the change of the clocks, a calendar that
-  can only be read and one that fails. The answers came within half a second. Not tried with Google's
-  calendar, nor aloud.
+  can only be read and one that fails. The answers came within half a second. Aloud only while there
+  was no calendar yet: then she says so, and offers to remind one instead. Not tried with Google's.
 
 ### What has been at home
 
@@ -1086,8 +1141,9 @@ Stock Alice has this only in her app, for the same hours of every day.
 - Of 228 phrases made up for this, 177 before the program and 51 after it, 168 and 48 were
   understood at first, and 225 are now.
 - Tried in a throw-away Home Assistant with invented devices and with imitated stations: the answers
-  came within 0.1 s, the first after loading within 0.6 s. Not tried aloud, nor with another
-  database than SQLite, where she says «Не получилось заглянуть в историю приборов».
+  came within 0.1 s, the first after loading within 0.6 s. Aloud, at a real home, she answered 0.9 to
+  1.3 s after the question; the whole of a day took 15 s to tell. Not tried with another database than
+  SQLite, where she says «Не получилось заглянуть в историю приборов».
 
 ### What she does by herself
 
@@ -1143,8 +1199,9 @@ Stock Alice has this only in her app, for the same hours of every day.
   sound like it none is taken, and of the 9,213 in `scripts/router.txt` one, which is an order with a
   condition and is refused.
 - Tried in a throw-away Home Assistant with invented thermometers, lamps, heaters and a vacuum, and
-  with imitated stations: thirty conditions were answered within 0.02 s. Not tried aloud, on a real
-  station, nor over a whole day.
+  with imitated stations: thirty conditions were answered within 0.02 s. Said aloud to a Mini 1, 12 of
+  13 phrases were understood at first, and one that was set for 19:08 told the time and the weather
+  at 19:08. Not tried over a whole day, nor has one waited for the sun or a thermometer yet.
 
 ### What is near
 
@@ -1232,8 +1289,8 @@ shops, parks, playgrounds, and the stops of buses and trams.
 - The name of a file is never logged. Claude and Alice get neither the questions nor the answers.
 - Of 182 phrases about it that were written down before the patterns, 176 were understood at first
   and 180 now; of the 9,274 in `scripts/router.txt` only «посмотри принтер работает» is taken. Tried
-  with an imitated Moonraker that printed, paused, failed, hung and was gone. Not tried with a
-  printer yet.
+  with an imitated Moonraker that printed, paused, failed, hung and was gone. Of a real printer only
+  tried while it was switched off.
 
 ### How far something long is
 

@@ -176,6 +176,7 @@ def test_a_correction_an_addition_or_the_next_step(before: str, said: str, means
     ("включи свет", "и все"), ("включи свет", "нет, спасибо"), ("включи свет", "ещё раз"),
     ("разбуди меня в семь", "ещё раз"), ("громкость на пять", "нет"),
     ("во сколько закат", "а тридцать"), ("поставь таймер на пять минут", "нет, в спальне"),
+    ("какая погода", "?"),  # The recognizer writes that, too.
 ])
 def test_what_begins_anew(before: str, said: str) -> None:
     assert follows.known(before, said, now=NOW) == ""

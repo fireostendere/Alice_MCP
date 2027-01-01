@@ -183,6 +183,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
     own. The book is the encyclopedia."""
     before, said = (wishes._corrected(" ".join(wishes._words(each)), wishes._MISHEARD)
                     for each in (before, said))
+    if not said:
+        return ""  # «?» is all that the recognizer has written.
     now = now or datetime.now()
     if (two := later.parts(before, now)) and later.AND.search(before) and not (
             places.asked(before)):  # «Где аптека и когда она закроется» is one question.

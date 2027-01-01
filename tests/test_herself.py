@@ -68,6 +68,9 @@ def test_a_question_about_herself_is_known_from_any_other(topic: str, phrases: s
     ("light", """ты умеешь управлять светом; как включить свет; как управлять кондиционером
         ты умеешь управлять домом"""),
     ("glow", "как включить лава лампу; как включить ночник на колонке"),
+    ("telegram", """как написать в телеграм; ты умеешь писать в телеграм
+        как отправить сообщение в телеграм; как ответить на сообщение в телеграме
+        как прочитать сообщения из телеграма"""),
     ("printer", """как узнать сколько осталось печатать; как спросить про принтер
         ты умеешь следить за печатью; что сказать чтобы узнать когда закончится печать"""),
     ("whisper", "ты понимаешь шепот; с тобой можно говорить шепотом; ты умеешь шептать"),
@@ -79,6 +82,7 @@ def test_a_question_about_herself_is_known_from_any_other(topic: str, phrases: s
         как сказать свет по английски; ты меня узнаешь; ты знаешь кто я
         как подключить телефон к телевизору; как включить компьютер
         ты любишь музыку; как сделать свечу своими руками; как дела; как тебя зовут; что ты умеешь
+        как удалить телеграм; как создать бота в телеграме; как скачать телеграм
         как включить принтер; как подключить принтер; как напечатать документ на принтере
         как сварить рис; как пройти к музею; как добраться до аэропорта; как включить свет в машине
         ты можешь позвонить маме; как называется эта песня; как сделать сайт; как спать лучше"""),
@@ -89,9 +93,9 @@ def test_whoever_asks_how_is_told_what_to_say(topic: str, phrases: str) -> None:
 
 
 def test_what_she_advises_fits_this_home_and_no_station_obeys_it() -> None:
-    everything = herself.ways(*[True] * 6)
+    everything = herself.ways(*[True] * 7)
     assert herself.ways(*[False] * 5).keys() == everything.keys() - {
-        "talk", "music", "tales", "message", "voices", "call", "printer", "recipe"}
+        "talk", "music", "tales", "message", "voices", "call", "printer", "recipe", "telegram"}
     for said in everything.values():
         # The station's own ears take these from any voice, also from hers in another room.
         assert not re.search(r"(?i)стоп|хватит|громче|тише|дальше|продолж|пауз|следующ|ключи свет"

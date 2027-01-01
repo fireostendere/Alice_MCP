@@ -94,6 +94,21 @@ def to(name: str) -> str:
     return " ".join(words).title()
 
 
+_OF = {"павел": "павла", "лев": "льва", "петр": "петра", "пётр": "петра", "любовь": "любови"}
+
+
+def of(name: str) -> str:
+    """«От Маши», «от Ивана»: whom something comes from."""
+    words = []
+    for word in name.split():
+        stem, last = word[:-1], word[-1].lower()
+        ends = {"а": stem + ("и" if stem[-1:].lower() in {*"гкхжшщч"} else "ы"), "я": stem + "и",
+                "й": stem + "я", "ь": stem + "я"}
+        words.append(_OF.get(word.lower(), ends.get(
+            last, word + "а" * (last in "бвгджзклмнпрстфхцчшщ"))))
+    return " ".join(words).title()
+
+
 def greeted(answer: str, who: Callable[[], str]) -> str:
     """«Привет, Саша!» instead of «Привет!», if that is who was greeted."""
     found = GREETING.match(answer)

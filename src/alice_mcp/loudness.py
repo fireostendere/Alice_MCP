@@ -91,18 +91,23 @@ def clear(pcm: bytes) -> bytes:
 
 class Apart:
     """Notices a word of its own in what a microphone hears: a short sound with silence before it
-    and after it."""
+    and after it. Or a phrase, which may have such silences in it: then it is told again with each
+    part that follows. Of what was heard before only the silence counts."""
 
     BEFORE, AFTER = 25, 19  # So many windows of 16 ms are these silences at least,
-    LEAST, MOST = 14, 94  # and so many such a word itself.
+    LEAST, MOST = 14, 94  # and so many such a word itself,
+    PHRASE, WITHIN = 280, 50  # or such a phrase at most, and a silence in it.
 
-    def __init__(self) -> None:
+    def __init__(self, before: bytes = b"") -> None:
         self.power: deque[float] = deque(maxlen=375)  # Of the last six seconds.
         self.rest = b""
         self.silent = self.since = 0  # For how long now, and since when it is no longer.
+        self.whole = 0  # Since when there is a phrase.
         self.after = False  # Whether there was silence before that.
+        self.heard(before)
+        self.since = self.whole = 0
 
-    def heard(self, pcm: bytes) -> int:
+    def heard(self, pcm: bytes, phrase: bool = False) -> int:
         """How many bytes ago such a sound began, if it is known just now, else 0."""
         self.rest += pcm
         whole = len(self.rest) // (2 * WINDOW) * 2 * WINDOW
@@ -112,15 +117,22 @@ class Apart:
             loud = sum(list(self.power)[-6:]) / 6 > RISE * sorted(self.power)[
                 int(len(self.power) * QUIETEST)]
             self.since += bool(self.since or loud)
+            self.whole += bool(self.whole)
             if loud:
                 if self.since == 1:
-                    self.after = self.silent >= self.BEFORE
+                    self.after = self.silent >= self.BEFORE or self.whole > 0
                 self.silent = 0
                 continue
             self.silent += 1
+            if self.silent > self.WITHIN:
+                self.whole = 0
             if self.since and self.silent == self.AFTER:
-                if self.after and self.LEAST <= self.since - self.AFTER <= self.MOST:
-                    began = self.since * 2 * WINDOW
+                if self.after:
+                    lasts = phrase and self.whole or self.since
+                    fits = lasts - self.AFTER <= (self.PHRASE if phrase else self.MOST)
+                    self.whole = lasts if phrase and fits else 0
+                    if fits and self.since - self.AFTER >= self.LEAST:
+                        began = lasts * 2 * WINDOW
                 self.since = 0
         self.rest = self.rest[whole:]
         return began and began + len(self.rest)

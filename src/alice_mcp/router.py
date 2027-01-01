@@ -86,6 +86,13 @@ _IN_ROOM = re.compile(r"^((?:включи|выключи|сделай|откро
 DAYS = {"послезавтра": "послезавтра", "завтра": "завтра", "выходн": "на выходных",
         **{day[:-1]: ("во " if day == "вторник" else "в ") + day for day in moments.DAYS}}
 _DAY = re.compile(rf"\b({'|'.join(DAYS)})\w{{0,3}}\b")
+# All that a question about the weather at home may hold: in «погода златибор» a place is left.
+_HERE = re.compile(
+    rf"{_DAY.pattern}|\b(?:погод\w*|прогноз\w*|как(?:ая|ой|ую|ое|ие)?|что|чего|че|там|тут|здесь"
+    r"|сейчас|теперь|нынче|сегодня\w*|будет|ждет|нас|нам|мне|меня|на|во?|у|за|со?|по|об?|про|ну|а|и"
+    r"|же|ли|то|день|дня|днем|утр(?:о|ом|а)|вечер\w{0,2}|ноч[ьи]ю?|недел[яюие]|улице?|окном|дома"
+    r"|город[еу]?|дворе|(?:под|рас)?скажи|покажи|узнай|глянь|посмотри|хочу|знать|можешь|вообще"
+    r"|пожалуйста|такая|творит(?:ся|ься)|происходит|делается|подробн\w+|ближайш\w+|эт\w{1,2}|весь)\b")
 COINS = {"евр": "евро", "доллар": "доллара", "бакс": "доллара"}
 _COIN = re.compile(rf"\b({'|'.join(COINS)})\w{{0,3}}\b")
 COLOURS = {re.sub("(ый|ой|ий)$", "", colour): colour for colour in (  # All that the hub knows.
@@ -107,7 +114,7 @@ _WORSE = {name: re.compile(r"^(?!.*\b(?:сдела|включ|вруб|выст�
 _STRAYS = re.compile(
     r"^(?:я (?:уже |только что )?\w+(?:лся|лась|л|ла)$|(?:подо|обо|по)жди|сколько (?:можно|ждать)"
     r"|что (?:тут |там |у вас |у нас )?(?:случилось|произошло)$|(?:за|от)крой (?:холод|мороз)ильник"
-    r"|(?:пере|про|от)мота"
+    r"|(?:пере|про|от)мота|.*\bлунный (?:день|календарь)"
     r"|во сколько (?!.*(?:будильник|разбуд|встав|вста[тн]|подъем|просып))"
     r"|(?:робот )?пылесос (?:\w+ )?\w+(?:ый|ся|л|ит)$)")
 # To the model that looks like «потише» and «погромче».
@@ -219,7 +226,8 @@ def phrase(name: str, said: str, now: datetime,
     if form is None or MORE.search(said) or name != "night_on" and NAMED.search(said) or (
             name != "cool_on" and _STRAYS.search(said)) or (  # «Я вспотела»: that is an order.
             name in {"louder", "quieter"} and _NOT_LOUD.search(said)) or (
-            name in _WORSE and _WORSE[name].search(said)):
+            name in _WORSE and _WORSE[name].search(said)) or (
+            name.startswith("weather") and "погод" in said and _HERE.sub("", said).strip()):
         return None
     wanted = set(re.findall(r"\{(\w+)\}", form))
     if (_LEVEL.search(said) and not wanted & {"length", "moment", "money"}
@@ -264,13 +272,16 @@ def named(said: str) -> set[str]:
 
 # «Не включай» must not become «включи».
 _NOT = re.compile(r"\bне (?:надо |нужно )?(включ|выключ|откр|закр|постав|останов)")
+# «Создать список» must not empty the one that is there.
+_EMPTIES = re.compile(r"\b(?:по)?(?:чист|очист|удал|убер|убра|стер|сотр|сброс|вычерк|обнул|опусто)")
 
 
 def garbles(said: str, orders: list[str]) -> bool:
     """Whether whoever has understood this as these commands has lost a detail or made one up."""
     said, does = " ".join(_words(said)), " ".join(orders)
     kept = _NOT.search(said)
-    if _SETS.search(said) and not _LEVEL.search(does) or (
+    if any(each.startswith("очисти") for each in orders) and not _EMPTIES.search(said) or (
+            _SETS.search(said) and not _LEVEL.search(does)) or (
             {*_ROOM.findall(does)} != {*_ROOM.findall(said)}) or kept is not None and (
             any(each.startswith(kept[1]) for each in orders)):
         return True

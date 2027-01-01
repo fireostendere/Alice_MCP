@@ -331,6 +331,22 @@ def answer(path: Path, said: str, now: datetime) -> str | None:
         return f"{told[0].upper()}{told[1:]}" if fact else told  # «iPhone» stays so.
 
 
+def asked(phrase: str) -> tuple[str, str, str] | None:
+    """How that asks, for which fact ("" for an article), and the name behind it."""
+    if start := ABOUT.match(phrase) or STORY.match(phrase):
+        return phrase[:start.end()], "", phrase[start.end():]
+    for verb, fact in VERBS:
+        if start := verb.match(phrase):
+            return phrase[:start.end()], fact, phrase[start.end():]
+    at = start.end() if (start := NOUN.match(phrase)) else 0
+    name = phrase[at:].split()
+    for size in (3, 2, 1):
+        if known := NOUNS.get(key(" ".join(name[:size]))):
+            return phrase[:at] + "".join(f"{word} " for word in name[:size]), known[1], " ".join(
+                name[size:])
+    return None
+
+
 def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, str] | None:
     """The words and the fact that they tell, "" for an article."""
     if way := WAY.fullmatch(phrase):
@@ -376,6 +392,8 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
         rest = re.search(r"[.!?](?= |$)", found[1]["text"][number.end():])
         return str(found[1]["text"][:number.end() + rest.end() if rest else None]), ""
     called, row = found
+    # «А какое там население»: a name that stands as it is in the book fits into no answer.
+    alone = name == words(called)
     if not fact:
         return str(row["text"] if story and not asks else row["text"][:row["short"]]), ""
     facts, since = json.loads(row["facts"]), ""
@@ -387,15 +405,16 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
             value = who
         else:
             year, month = divmod(file.execute("PRAGMA user_version").fetchone()[0], 100)
-            since = f"по данным {moments.MONTHS[month - 1]} {year} года {'' if noun else '— '}"
+            since = (f"по данным {moments.MONTHS[month - 1]} {year} года "
+                     f"{'' if noun and not alone else '— '}")
     if fact == "дети" and (value.isdecimal() or not noun):  # Their number, or their names.
         value, names = (value, "") if value.isdecimal() else (
             str(value.count(", ") + 1), f": {value}")
         value = sums.amount(Fraction(value), "ребёнок|ребёнка|детей") + names
     named = f"{at} {_echo(name, called)}".strip()
-    if noun:
+    if noun and not alone:
         value = f"{noun} {named} — {value}"
-    elif fact in {AGE, "население"}:
+    elif fact in {AGE, "население"} and not alone:
         value = f"{named} {value}"
     else:
         value = re.sub(r"^(\d{3,4}) год$", r"в \1 году", value)

@@ -4,7 +4,7 @@
 Quasar. It is given the station's own animations, which are read there and kept nowhere else;
 where Alice is purple they are cyan. Only what she draws from an answer of Yandex is made here,
 with the times that were measured on her: a temperature, the time of an alarm, her eyes, the
-lights that follow her music.
+lights that follow her music. The faces with a mouth are our own.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from array import array
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
-from itertools import groupby
+from itertools import dropwhile, groupby
 
 from alice_mcp import alarms, controls, timers, voice_player
 from alice_mcp import device_runtime as rt
@@ -91,6 +91,39 @@ HAPPY: list[Move] = [
     *OPENING, (835, 895, "G0 G3", 0), (3254, 3314, "G0 G3", 255),
     (4094, 4154, BOTH, 0), (4174, 4234, "G0 G3", 0), (4780, 4780, "", 0)]
 FACES = {"shy": SHY, "wink": WINK, "glances": GLANCES, "happy": HAPPY}
+
+
+def _face(*moves: Move) -> list[Move]:
+    """One of her own: her eyes open, it does this, and all of it goes."""
+    return [*OPENING, *moves, (4112, 4172, " ".join(NODES[:28]).replace("G0", "").replace(
+        "G3", ""), 0), (4192, 4252, "G0 G3", 0), (4800, 4800, "", 0)]
+
+
+def _shuts(ms: int, nodes: str = BOTH) -> list[Move]:
+    """These are gone for a moment, and only her lids are there."""
+    return [(ms, ms, nodes, 0), (ms, ms, "G0 G3", 255), (ms + 180, ms + 180, nodes, 255),
+            (ms + 180, ms + 180, "G0 G3", 0)]
+
+
+SMILES, FROWNS, WIDE = "E1 D1 D2 C2", "E1 G1 G2 C2", f"{BOTH} C0 D0 E0 C3 D3 E3"
+OWN = {
+    "smile": _face((600, 700, "D1 D2", 255), (700, 800, "E1 C2", 255), (800, 860, "G0 G3", 0),
+                   *_shuts(2300)),
+    "laugh": _face((500, 600, SMILES, 255), (600, 660, "G0 G3", 0),
+                   *(move for ms in range(800, 3800, 260) for move in (
+                       (ms, ms, "G1 G2", 255), (ms + 130, ms + 130, "G1 G2", 0)))),
+    "sad": _face((600, 760, FROWNS, 255), (1500, 1700, "E0", 255), (1900, 2100, "E0", 0),
+                 (1900, 2100, "D0", 255), (2400, 2700, "D0", 0)),  # A tear.
+    "angry": _face((600, 700, "A0 B0 A3 F3", 0), (700, 800, "D1 D2", 255),
+                   *(move for ms in range(1400, 3000, 400) for move in (
+                       (ms, ms, "D1 D2", 60), (ms + 200, ms + 200, "D1 D2", 255)))),
+    "surprised": _face((700, 700, "G0 G3", 0), (700, 700, WIDE, 255),
+                       (740, 840, f"{SMILES} G1 G2", 255), *_shuts(2300, WIDE)),
+    "asleep": [*OPENING, (700, 1000, BOTH, 0), (1400, 1700, "B0 F0 B3 F3", 120),
+               (2000, 2300, "B0 F0 B3 F3", 0), (2700, 3500, "G0 G3", 40),
+               (3500, 4300, "G0 G3", 255), (4500, 5300, "G0 G3", 40), (5300, 6100, "G0 G3", 255),
+               (6300, 7100, "G0 G3", 0), (7400, 7400, "", 0)]}
+WAKES = "wakes"  # The station's own eyes at its start, or these.
 # A text comes in from the right, column by column, and leaves to the left.
 COLUMNS = ("DEGREE", "B3 C3", "A3 D3 G3", "E3 F3 B2 C2", "A2 D2 G2", "E2 F2", "DH DL", "B1 C1",
            "A1 D1 G1", "E1 F1 B0 C0", "A0 D0 G0", "E0 F0")
@@ -116,9 +149,13 @@ GOLD, STRIKES, SECOND = (0.05, 0.5, 1.0), 1600, 400
 WEATHER = re.compile(
     r"(?:(?:во?|на) [^\d.:]+? )?"
     r"(?:сейчас|сегодня|завтра|послезавтра|в (?:понедельник|среду|четверг|пятницу|субботу"
-    r"|воскресенье)|во вторник)(?: ночью| утром| дн[её]м| вечером)?(?: во? [^\d,.]+?)? "
+    r"|воскресенье)|во вторник|(?:через неделю, )?\d\d? [а-я]+[ая],?)"
+    r"(?: ночью| утром| дн[её]м| вечером)?(?: во? [^\d,.]+?)? "
     r"(?:от ([+-]?\d+) до ([+-]?\d+)|([+-]?\d+))\b"
     r"(?:(?<=[+-]\d)|(?<=[+-]\d\d)|(?= градус))(?: градус\w*( мороза)?)?")
+# What may stand around that: «Да, завтра …», «Завтра на 5 градусов теплее, чем сегодня: от …».
+BESIDE = re.compile(r"^(?:да|нет), | (?:на \d+ градус\w* (?:теплее|холоднее), чем сегодня"
+                    r"|почти как сегодня|возможен гололёд|гололёда не ожидается):")
 SKY = (("rain", "дожд|лив|морос|гроз"), ("cloudy", "облачн|пасмурн"), ("clear", "ясн"))
 PRAISE = re.compile(
     r"(?:(?:какая )?ты (?:очень |такая |просто |самая |у меня |у нас )*)?"
@@ -127,6 +164,23 @@ PRAISE = re.compile(
     r"|крутая|хорошая|лучшая|милая|прекрасная|замечательная)"
     r"|(?:я )?(?:тебя (?:очень )?люблю|(?:очень )?люблю тебя)")
 EYES = re.compile(r"покажи (?:мне )?(?:свои )?глаз\w+|подмигни(?: мне)?")
+# How somebody asks for a face, or how they call it behind «покажи», and what she says.
+FACE = r"(?:морд[ао][чш]к|рожиц|лицо|личик|гримас|эмоци|смайлик|глазк)\w*"
+SHOW = r"(?:покажи|сделай|изобрази|сострой)(?: мне| нам)?(?: сво\w+)?"
+WISHES = {
+    "smile": ("улыбнись", "улыб|вес[её]л|радост|радуе|счастлив|добр", "Вот так!"),
+    "laugh": ("(?:по|за|рас)смейся", "сме[её]ш|смех|смеющ|смешн", "Ха-ха-ха!"),
+    "sad": ("по ?грусти|поплачь|заплачь", "груст|печал|плач|обиж", "Мне немного грустно."),
+    "angry": ("разозлись|рассердись|позлись", "зл[оиу]|серди", "Я уже злюсь!"),
+    "surprised": ("удивись", "удив", "Ничего себе!"),
+    "asleep": ("поспи", "спишь|спящ|сонн|засып", "Я уже сплю.")}
+KNOWS = re.compile(rf"как\w+ (?:у тебя )?(?:есть |ты (?:\w+ )?)?{FACE}(?: ты| у тебя| есть| \w+ть"
+                   r"| умеешь| знаешь| можешь)*")
+# And what her face does while she says this herself.
+MOODS = ((WAKES, "доброе утро"), ("asleep", "спокойной ночи|доброй ночи|сладких снов"),
+         ("smile", "(?:спасибо! )?(?:и вас )?с (?:новым годом|рождеством|дн[её]м рождения"
+                   "|наступающим|праздником)|привет|здравствуйте|рада помочь|верно|правильно"),
+         ("laugh", "ха-ха"), ("sad", "не получилось|нет связи|яндекс сейчас не отвечает"))
 
 
 def rendered(text: str, leds: int, cyan: bool) -> Animation:
@@ -198,8 +252,8 @@ def drawn(moves: list[Move], *, waits: bool = False) -> Animation:
 
 def drawing(what: str, pro: bool) -> Animation:
     """«4°» outdoors, «=17°» or «=67» in the room, «14:35» or her eyes."""
-    if what in FACES:
-        return drawn(FACES[what])
+    if what in (faces := {WAKES: HAPPY} | FACES | OWN):
+        return drawn(faces[what])
     room, degrees = what[0] == "=", what[-1] == "°"
     leaves = (5925 if pro else 2940) if degrees else 1950
     lit = {f"{letter}{at}" for at, sign in enumerate(what.strip("=°").replace(":", "").rjust(4))
@@ -263,7 +317,7 @@ def welcome(leds: int) -> Animation:
 def weather(answer: str) -> Picture | None:
     """The temperature in an answer about the weather, of a whole day the highest. A whole week is
     only told."""
-    answer = answer.lower().replace("−", "-")
+    answer = BESIDE.sub("", answer.lower().replace("−", "-"))
     if (said := WEATHER.match(answer)) is None or len(WEATHER.findall(answer)) > 2:
         return None
     low, high, one, frost = said.groups()
@@ -271,12 +325,27 @@ def weather(answer: str) -> Picture | None:
     return f"{degrees}°", next((sky for sky, words in SKY if re.search(words, answer)), "")
 
 
+def face(answer: str) -> Picture | None:
+    """What the display shows while she says this, if it is anything special."""
+    return weather(answer) or next(((mood, "") for mood, words in MOODS if re.match(
+        rf"(?:{words})\b", answer, re.IGNORECASE)), None)
+
+
 def smile(said: str) -> tuple[str, Picture] | None:
-    """What she answers to praise and to «покажи глазки», and the eyes that go with it."""
+    """What she answers to praise and to whoever wants to see her eyes or a face, and that."""
     if PRAISE.fullmatch(said):
         return "Спасибо, мне очень приятно.", ("shy", "")
     if EYES.fullmatch(said):
         return "Вот, смотрите.", (random.choice(("wink", "glances", "happy")), "")
+    if KNOWS.fullmatch(said):
+        return ("Я умею улыбаться, смеяться, грустить, удивляться, злиться, спать и подмигивать.",
+                ("smile", ""))
+    for what, (order, words, answer) in WISHES.items():
+        if re.fullmatch(rf"(?:{order})(?: мне| нам)?|{SHOW} (?:как ты (?:умеешь )?)?"
+                        rf"(?:{words})\w*(?: {FACE})?", said):
+            return answer, (what, "")
+    if re.fullmatch(rf"{SHOW} {FACE}", said):
+        return "Вот такая.", (random.choice([*FACES, *OWN]), "")
     return None
 
 
@@ -308,6 +377,7 @@ class Lights:
         self.stock: list[tuple[int, int, Animation]] = []
         self.night = False
         self.skies: dict[str, int] = {}
+        self.wakes: Animation | None = None
         self.lit: dict[str, float] = {}  # Which effects are on, and until when at most.
         self.scene, self.marks = "", [0.0, 0.0]  # What the station was told last.
         self.sky, self.drawn = 0, False  # What belongs to the next answer.
@@ -419,7 +489,8 @@ class Lights:
         self.sky, self.drawn = 0, picture is not None
         if picture is not None:
             self.sky = self.skies.get(picture[1], 0)
-            self._learn(_packed(DRAWING, CLOCK, drawing(picture[0], self.pro)))
+            self._learn(_packed(DRAWING, CLOCK, self.wakes if self.wakes and picture[0] == WAKES
+                                else drawing(picture[0], self.pro)))
 
     def _followed(self, rate: int, pieces: Iterable[bytes]) -> Iterator[bytes]:
         """How bright her voice is: the station's own program follows it by itself."""
@@ -492,7 +563,7 @@ class Lights:
         found = self._fetched(
             station, PATTERNS, *(f"{folder}/{name}.led" for _, folder, _ in outputs
                                  for name in rings),
-            *(f"clock/{name}.binscled.zst" for name in EFFECTS.values() if name))
+            *(f"clock/{name}.binscled.zst" for name in (*EFFECTS.values(), "boot") if name))
         stock: list[tuple[int, int, Animation]] = []
         for number, (effect, name) in enumerate(EFFECTS.items(), FIRST):
             for output, (_, folder, leds) in enumerate(outputs):
@@ -514,11 +585,15 @@ class Lights:
                     if any(any(levels) for _, levels in animation[1]):  # So does a Mini 3 Pro.
                         stock.append((number, CLOCK, after(1000, animation)
                                       if effect == THINKS else animation))
-        if not self.pro:  # The music's steps, from the lowest: they get as high as it is loud.
-            stock.append((MUSIC, CLOCK, (0, [
-                (1000, bytes(255 * (node in {f"{letter}{digit}" for digit in range(4)})
-                             for node in NODES)) for letter in "DGA"])))
-        else:
+        with contextlib.suppress(KeyError, ModuleNotFoundError):
+            again, frames = displayed(found["clock/boot.binscled.zst"])  # Up to 3 s of it are dark.
+            self.wakes = again, [*dropwhile(lambda frame: not any(frame[1]), frames)]
+        # The music's steps, from the lowest: they get as high as it is loud. Stock Alice has them
+        # only on a Mini 3.
+        stock.append((MUSIC, CLOCK, (0, [
+            (1000, bytes(255 * (node in {f"{letter}{digit}" for digit in range(4)})
+                         for node in NODES)) for letter in "DGA"])))
+        if self.pro:
             stock.append((MUSIC, RING, wandering()))
             stock.append((VOICE, RING, (0, [(1000, b"\xff\xff\0" * 16)])))
             if (text := found.get("ring/timer_countdown.led")) is not None:

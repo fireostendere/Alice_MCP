@@ -1,4 +1,5 @@
-"""Sounds to fall asleep to, recorded tales and podcasts, beside the radio and the home's music.
+"""Sounds to fall asleep to, recorded tales, books and podcasts, beside the radio and the home's
+music.
 
 What there is stands in shows.json: one line is one file, with who has made it and on which terms.
 Their archive takes up to eight seconds to begin, so they are fetched once, into a folder of the
@@ -18,9 +19,10 @@ import socket
 import threading
 import urllib.request
 from collections.abc import Callable, Collection, Iterable
+from dataclasses import replace
 from datetime import datetime
 from email.utils import parsedate_to_datetime
-from functools import partial
+from functools import lru_cache, partial
 from http.client import HTTPException
 from importlib.resources import files
 from pathlib import Path
@@ -28,7 +30,7 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree
 
-from alice_mcp import moments, music, radio, songs
+from alice_mcp import alarms, encyclopedia, internet, moments, music, radio, songs
 
 DIRECTORY = "https://itunes.apple.com/search?media=podcast&country=ru&limit=8&term="
 TIME_S, RETRY_S = 10, 3600.0
@@ -36,6 +38,7 @@ PIECE = 1 << 16
 MOST = 200_000_000  # Bytes of a file: the longest tale of the list has 148 MB.
 FEED = 8_000_000  # And of a feed: more is left out. Few begin with the oldest episode.
 EPISODES, TITLE = 100, 150  # The newest ones, and so many letters of a title.
+LEFT, BACK_S = 50, 10  # So many places are kept, and so much is said again after a break.
 
 _TELL = r"(?:расскажи(?:те)?|рассказать|(?:по|про)чита(?:й|ть)|прочти)"
 _BEGINS = (rf"(?:{music._PLAY.pattern}|{music._POLITE}(?:{music._WISH} )?{_TELL} )?"
@@ -55,16 +58,53 @@ TALE = re.compile(
 PODCAST = re.compile(
     rf"(?:{music._PLAY.pattern})?(?P<newest>(?:самый )?(?:последн|нов|свеж|крайн)\w+ "
     r"(?:выпуск|эпизод) )?(?P<podcast>подкаст\w? )?(?P<name>.+?)(?: последний (?:выпуск|эпизод))?")
+_BOOK = r"(?:аудио ?)?(?:книг|книжк)[уи]|роман|повесть|рассказы?|поэму|пьесу|комедию"
+BOOK = re.compile(
+    rf"{_BEGINS}(?:начни )?(?:(?:как(?:ую|ой|ие) ?нибудь|эту|(?:мо|наш|люб|хорош|интересн|нов"
+    rf"|коротк|(?P<other>друг|следующ))\w+) )*(?P<what>{_BOOK})"
+    r"(?: (?:(?:про|об?) )?(?P<about>.+))?")
+READ = re.compile(rf"{music._POLITE}(?:{music._WISH} )?(?:(?:по|про)чита(?:й|ть|ем)|прочти)"
+                  r"(?: (?:мне|нам|вслух|что ?нибудь|интересное))*(?: (?P<about>.+))?")
+# Where somebody has broken off, maybe yesterday and in another room.
+GOES_ON = re.compile(
+    rf"{music._POLITE}(?:{music._WISH} )?(?:(?:продолж(?:и(?:ть)?|ай|им)|дочита(?:й|ть|ем)"
+    r"|дослуша(?:ть|ем))(?: (?:читать|чтение|слушать))?|чита(?:й|ем|ть) (?:дальше|далее)"
+    r"|(?:дальше|далее) чита(?:й|ем|ть))"
+    rf"(?: (?P<what>{_BOOK}|сказк[уи]|подкаст|выпуск))?(?: (?P<about>.+))?")
+READS = re.compile("чита|чтен|слуша")
+ANEW = re.compile(r" ?\b(?:с (?:самого )?начала|сначала|заново)\b")
+CHAPTER = re.compile(
+    rf"(?:{music._PLAY.pattern}|{music._POLITE}(?:(?:про|по)?читай|начни|перейди (?:на|к)) )?"
+    r"(?:(?:(?P<back>предыдущ|прошл)|следующ)\w+ глав\w+|(?P<nth>[\w ]+) глав[ауые]"
+    r"|глав[ауые] (?:номер )?(?P<number>[\w ]+))")
+IS_ON = re.compile(rf"{music._POLITE}(?:(?:какая|какую|какой|на какой|что за)"
+                   r"(?: (?:это|сейчас|мы|ты))* (?:глав|книг)\w+(?: (?:это|сейчас|мы|читаешь"
+                   r"|слушаем|играет|идет))*"
+                   r"|что (?:(?:ты|мы|сейчас) )*(?:читаешь|слушаем)(?: сейчас)?)")
 NAMES = re.compile(
-    rf"{music._POLITE}(?:(?:назови|перечисли|скажи) )?(?:какие (?:(?:есть|ты|у тебя|знаешь) )*"
-    r"подкасты(?: (?:есть|ты|знаешь|у тебя|можешь|включить))*|(?:список )?подкастов)")
+    rf"{music._POLITE}(?:(?:назови|перечисли|скажи) )?(?:какие (?:(?:есть|ты|у тебя|знаешь|еще) )*"
+    r"(?P<some>подкасты|сказки|(?:аудио ?)?книги)(?: (?:есть|ты|знаешь|у тебя|можешь|включить"
+    r"|прочитать))*|(?:список )?(?P<list>подкастов|сказок|(?:аудио ?)?книг))")
 _ANY = (r"(?:люб|друг|интересн)(?:ой|ый|ого|ую|[ыи]е)|как\w+ ?нибудь|(?:сам\w? )?выбери(?: сам\w?)?"
         r"|на твой (?:выбор|вкус)|все равно")
 SOME = re.compile(rf"{_BEGINS}(?:(?P<any>{_ANY}) )*подкаст\w?(?: (?P<rather>{_ANY}))?")
-WHICH_PODCAST = "Какой включить?"
-COUNT = "первый", "второй", "третий"  # Of those that this question names.
+WHICH_PODCAST, WHICH_BOOK = "Какой включить?", "Какую включить?"
+COUNT = "перв", "втор", "трет"  # Of those that these questions name.
 EPISODE = re.compile(rf"(?:{music._PLAY.pattern})?(?:(?P<back>предыдущ|прошл)|следующ)\w+ "
                      r"(?:выпуск|эпизод)(?: подкаста)?")
+# Asked while a tale or a book is read.
+_THIS = r"(?: (?:это|ее|его|сейчас|там|нам|эт\w+ \w+|книг\w|сказк\w|рассказ\w?))*"
+READER = re.compile(rf"(?:(?:а|скажи|подскажи) )*(?:кто{_THIS} (?:читает|рассказывает|озвучи\w+"
+                    rf"|диктор|чтец)|чей{_THIS} голос){_THIS}")
+WROTE = re.compile(rf"(?:(?:а|скажи|подскажи) )*(?:кто{_THIS} (?:написал\w?|автор|сочинил)"
+                   rf"|как\w+ автор|чь[яеи] это){_THIS}")
+# For her voice. The list has them as they call themselves there.
+READERS = {
+    "LibriVox Volunteers": "доброволец проекта «Либривокс»", "Mark Chulsky": "Марк Чульский",
+    "Anastasiia Solokha": "Анастасия Солоха", "Yakovlev Valery": "Валерий Яковлев",
+    "Irena Grinberg": "Ирена Гринберг", "Hanna Ponomarenko": "Ханна Пономаренко",
+    "Xenium5": "доброволец под именем Ксениум", "tovarisch": "доброволец под именем Товарищ",
+    "Lika; tovarisch": "Лика и Товарищ"}
 ORDERS = {"stop": "выключи|останови|выруби|отключи|заглуши|убери", "resume": "продолж(?:и|ай)"}
 # What is only there for the eye, links and little pictures among it.
 _MARKS = re.compile(r"https?://\S+|<[^<>]*>|[^\w\s.,:;!?()«»\"'%№+&/–—-]")
@@ -146,14 +186,29 @@ def _straight(said: str) -> str:
     return re.sub(rf"^(.+) ({music._ORDER}|{_TELL}|давай)$", r"\2 \1", said)
 
 
+def _kind(what: str | None) -> str:
+    """Of what somebody has named: a `tale`, an `episode`, a `chapter`, or "" for nothing."""
+    return next((kind for way, kind in (("сказ", "tale"), ("подкаст|выпуск", "episode"),
+                                        (".", "chapter")) if re.match(way, what or "")), "")
+
+
+@lru_cache(4096)
+def _keys(name: str) -> tuple[str, str]:
+    """As in songs.py, but no word ends with a voice: «луг» is heard as «лук»."""
+    whole, bare = songs._keys(name)
+    for voiced, dull in ("bp", "vf", "gk", "dt", "zs"):
+        whole, bare = (re.sub(rf"{voiced}\b", dull, key) for key in (whole, bare))
+    return whole, bare
+
+
 def _called(said: str, names: Iterable[str], inside: float = 0, begins: float = 0.92,
             least: float = 0.85) -> str:
     """Which of these names sounds like that, in whatever case, "" if none does so at `least`. Of
     a part of a name see radio.py."""
-    whole, bare = songs._keys(said)
+    whole, bare = _keys(said)
     best, _, name = max(((max(radio.like(whole, keys[0], inside, begins),
                               radio.like(bare, keys[1], inside, begins)), -place, name)
-                         for place, name in enumerate(names) for keys in [songs._keys(name)]),
+                         for place, name in enumerate(names) for keys in [_keys(name)]),
                         default=(0.0, 0, ""))
     return name if best >= least else ""
 
@@ -161,15 +216,52 @@ def _called(said: str, names: Iterable[str], inside: float = 0, begins: float = 
 class Shows:
     """The list and the folder with its files, the same for all stations of this program."""
 
-    def __init__(self, folder: Path, log: Callable[..., None]) -> None:
-        self.folder, self.log = folder, log
+    def __init__(self, folder: Path, log: Callable[..., None], places: Path | None = None) -> None:
+        self.folder, self.log, self.places = folder, log, places
+        # Of each tale, book and podcast that was broken off: what of it, and how much of that was
+        # heard. The last one is the newest.
+        self.left: dict[str, dict[str, Any]] = {}
+        with contextlib.suppress(OSError, ValueError):
+            self.left = json.loads(places.read_text(encoding="utf-8")) if places else {}
+        self.lock = threading.Lock()
         rows = json.loads(files("alice_mcp").joinpath("shows.json").read_text(encoding="utf-8"))
         # Their addresses, by any of their names, and what else there is a sound of.
         self.podcasts = {name: (row["said"], row["feed"]) for row in rows.pop("podcasts")
                          for name in (row["said"], *row.get("also", ()))}
+        self.feeds = {name: feed for name, feed in self.podcasts.values()}
+        self.asked = self._named  # What she has named when she asked which one.
+        self.books = {row["said"]: row for row in rows.pop("books")}
+        self.tales = {name: row["said"] for row in rows["tales"]
+                      for name in (row["said"], *row.get("also", ()))}
+        # Whoever says no more than such a name can only mean this.
+        self.sure = {name for row in (*rows["tales"], *self.books.values()) if row.get("sure")
+                     for name in (row["said"], *row.get("also", ()))}
+        # How long it is told in each file who reads that for whom, before it begins.
+        self.skips = {row["url"]: row.get("skips", 0.0) for row in rows["tales"]} | {
+            row["url"] + file: skips for row in self.books.values()
+            for file, _, *more in row["parts"] for skips in more}
+        self.rows = {row["url"]: row for row in rows["tales"]} | {
+            row["url"] + file: row for row in self.books.values() for file, *_ in row["parts"]}
+        # What a book is called, or a story in it, also together with its writer.
+        self.titles: dict[str, tuple[str, int]] = {}
+        self.stories, self.signed, self.writers = set[str](), set[str](), dict[str, list[str]]()
+        for book, row in self.books.items():
+            who = row["by"].split()[-1]
+            for name in {who, row["by"]}:
+                self.writers.setdefault(name, []).append(book)
+            named: dict[str, int] = {}  # The first part of each story.
+            for at, (_, part, *_) in enumerate(row["parts"] if row.get("stories") else ()):
+                named.setdefault(part.split(":")[0], at)
+            self.stories.update(named)
+            named |= dict.fromkeys((book, *row.get("also", ())), -1)
+            for name, at in named.items():
+                signed = f"{name} {who}", f"{who} {name}"
+                self.signed.update(signed)
+                self.titles |= dict.fromkeys((name, *signed), (book, at))
         self.of = {row["said"]: row["of"] for row in rows["sounds"]}
         # «Выключи звук» alone is about the loudspeaker.
-        this = (r"(?:эт\w+ )?(?:сказк[уи]|подкаст|выпуск|колыбельн\w+|шум|звуки|пение|"
+        this = (r"(?:эт\w+ )?(?:сказк[уи]|(?:аудио ?)?(?:книг|книжк)[уи]|чтение|читать|рассказ"
+                r"|подкаст|выпуск|колыбельн\w+|шум|звуки|пение|"
                 rf"{'|'.join(self.of)}|{_OF} (?:природы|{'|'.join(self.of.values())}))")
         self.orders = [(order, re.compile(rf"{music._POLITE}(?:{ways}) {this}"))
                        for order, ways in ORDERS.items()]
@@ -185,17 +277,18 @@ class Shows:
         """What these plain words in small letters want of all this, or how to fetch it. None if
         it is nothing of this, or has a name that is not in the list."""
         said = _straight(said)
-        if NAMES.fullmatch(said):
-            return self.names
+        if names := NAMES.fullmatch(said):
+            return partial(self.names, names["some"] or names["list"])
         if some := SOME.fullmatch(said):
             return (partial(self.podcast, *random.choice([*self.podcasts.values()]))
                     if some["any"] or some["rather"] else self.which)
         asked = PODCAST.fullmatch(said)
         if asked and (asked["podcast"] or asked["newest"]):
-            name = asked["name"]
-            name = (self._named[COUNT.index(name)] if name in COUNT
-                    else _called(name, self.podcasts))
+            name = self._counted(asked["name"]) or _called(asked["name"], self.podcasts)
             return partial(self.podcast, *self.podcasts[name]) if name else None
+        if (goes := GOES_ON.fullmatch(said)) and (
+                goes["what"] or goes["about"] or READS.search(said)):
+            return self._goes_on(_kind(goes["what"]), goes["about"] or "")
         if CALM.fullmatch(said):
             return self._pieces("calm", "спокойную музыку")
         said = " ".join(_FOR.sub(" ", said).split())
@@ -207,20 +300,150 @@ class Shows:
                 return self._sound(name, name)
         if NATURE.fullmatch(said):
             return self._sound(sounds[0], "звуки природы")
-        tale = TALE.fullmatch(said)
-        return self._tale(tale["about"] or "") if tale else None
+        if tale := TALE.fullmatch(said):
+            return self._tale(tale["about"] or "")
+        anew, said = bool(ANEW.search(said)), ANEW.sub("", said)
+        if (asked := BOOK.fullmatch(said)) and (asked["about"] or "кни" in asked["what"]):
+            if asked["other"] and not asked["about"]:
+                return self._books
+            return self._book(asked["about"] or "", anew)
+        if asked := READ.fullmatch(said):
+            return self._book(asked["about"] or "", anew, sure=False)
+        return None
 
     def order(self, said: str, kind: str) -> str:
         """What is to become of something of this `kind` that is on, "" if this is not about it."""
+        kind = "tale" if kind == "part" else kind
         if kind == "episode" and (episode := EPISODE.fullmatch(said)):
             return "earlier" if episode["back"] else "next"
+        if kind == "chapter":
+            if IS_ON.fullmatch(said):
+                return "now"
+            if (asked := CHAPTER.fullmatch(said)) and (nth := asked["nth"] or asked["number"]):
+                number = encyclopedia.key(nth)
+                return f"chapter {number}" if number.isdecimal() else ""
+            if asked:
+                return "earlier" if asked["back"] else "next"
+        if (goes := GOES_ON.fullmatch(said)) and (what := _kind(goes["what"])):
+            return "resume" if what == kind and not goes["about"] else ""
+        if goes and kind in music.SPOKEN and not goes["about"] and READS.search(said):
+            return "resume"
         return next((order for order, way in self.orders if way.fullmatch(said)), "")
 
-    def names(self) -> str:
-        return f"Например, {', '.join(self._named[:6])}."
+    def names(self, of: str = "подкасты") -> str:
+        some = (self._named if "подкаст" in of else random.sample(sorted(self.gentle), 6)
+                if "сказ" in of else [*self.books])
+        more = f" Всего книг {len(some)}." if some == [*self.books] else ""
+        return f"Например, {', '.join(some[:6])}.{more}"
 
-    def which(self) -> str:
-        return f"Есть {', '.join(self._named[:len(COUNT)])} и другие. {WHICH_PODCAST}"
+    def which(self, some: list[str] | None = None) -> str:
+        """These, or else podcasts."""
+        self.asked, asks = some or self._named, WHICH_BOOK if some else WHICH_PODCAST
+        named, more = self.asked[:len(COUNT)], len(self.asked) > len(COUNT)
+        return (f"Есть {', '.join(named if more else named[:-1])} и "
+                f"{'другие' if more else named[-1]}. {asks}")
+
+    def _books(self) -> str:
+        return self.which(random.sample([*self.books], len(self.books)))
+
+    def _counted(self, said: str) -> str:
+        """«Вторую»: the second of those that she has just named."""
+        return next((name for name, stem in zip(self.asked, COUNT, strict=False)
+                     if re.fullmatch(rf"{stem}\w+", said)), "")
+
+    def _book(self, about: str, anew: bool,
+              sure: bool = True) -> music.Choice | Callable[[], str] | None:
+        """That one, or a story in it. Without a name it is the last one, if there is any. If it is
+        not `sure` that a book is meant, a story needs its writer: «прочитай письма»."""
+        if not about:
+            last = self._last("chapter")
+            return self._opened(last, anew=anew) if last else self._books
+        if name := self._counted(about):
+            return self._opened(name, anew=anew) if name in self.books else None
+        if writer := _called(about, self.writers, 0, 0, 0.9):
+            theirs = self.writers[writer]
+            return (partial(self.which, theirs) if len(theirs) > 1
+                    else self._opened(theirs[0], anew=anew))
+        if name := (sure and _called(about, self.titles, 0.97, 0.98, 0.9)
+                    or self._title(about)):
+            return self._opened(*self.titles[name], anew)
+        return self._tale(about)
+
+    def _title(self, said: str) -> str:
+        """A book, or a story or a book that is named together with its writer."""
+        return _called(said, self.signed, 0, 0, 0.9) or _called(
+            said, self.titles.keys() - self.stories - self.signed, 0.97, 0.98, 0.9)
+
+    def credit(self, said: str, item: music.Item) -> str:
+        """Who reads or has written what is heard, if that is asked."""
+        if (row := self.rows.get(item.sources[-1])) is None:
+            return ""
+        if READER.fullmatch(said):
+            who = READERS.get(row["reader"], row["reader"])
+            return f"Чита{'ют' if ' и ' in who else 'ет'} {who}."
+        if not WROTE.fullmatch(said):
+            return ""
+        return ("Это народная сказка из собрания Александра Афанасьева."
+                if row["by"] == "Александр Афанасьев" else f"Автор — {row['by']}.")
+
+    def titled(self, said: str) -> music.Choice | None:
+        """«Включи Дюймовочку»: nobody says what that is, but it can only be a tale or a book."""
+        name = _called(said, self.sure | self.signed, 0, 0, 0.9)
+        return (None if not name else self._tale(name) if name in self.tales
+                else self._opened(*self.titles[name]))
+
+    def _opened(self, book: str, at: int = -1, anew: bool = False) -> music.Choice:
+        """From where it was left, or a story from its beginning."""
+        row = self.books[book]
+        items = [self._item("chapter", f"{book}, {part}" if len(row["parts"]) > 1 else book,
+                            [row["url"] + file], book) for file, part, *_ in row["parts"]]
+        choice = f"Включаю: {items[max(at, 0)].said}.", items, max(at, 0)
+        return choice if anew or at >= 0 else self._there(choice, book)
+
+    def _last(self, kind: str) -> str:
+        """The last one of this kind, or of any, that was broken off."""
+        return next((name for name in reversed(self.left)
+                     if kind in {"", self.left[name]["kind"]}), "")
+
+    def _there(self, choice: music.Choice, name: str) -> music.Choice:
+        """The same, but from where somebody has broken off."""
+        left, (_, items, _) = self.left.get(name, {}), choice
+        for at, item in enumerate(items):
+            if left and item.sources[-1] == left["url"]:
+                items[at] = replace(item, since=max(left["at"] - BACK_S, 0))
+                return f"Продолжаю: {item.said}.", items, at
+        return choice
+
+    def _goes_on(self, kind: str, about: str) -> music.Choice | Callable[[], Any] | None:
+        """With the last one of this kind or, if none is said, of any."""
+        if about:
+            if kind in {"", "chapter"} and (name := self._title(about)):
+                return self._opened(self.titles[name][0])
+            name = _called(about, [each for each, left in self.left.items()
+                                   if left["kind"] != "chapter"])
+        elif not (name := self._last(kind)):
+            return self._books if kind == "chapter" else None
+        if name in self.books:
+            return self._opened(name)
+        if name in self.shelves["tales"]:
+            tale = self._tale(name)
+            return tale and self._there(tale, name)
+        if name:
+            return lambda: self._there(self.podcast(name, self.left[name]["feed"]), name)
+        return None
+
+    def leaves(self, item: music.Item, seconds: float) -> None:
+        """So far somebody has heard this. If `seconds` are less than none, it is over."""
+        with self.lock:
+            self.left.pop(item.of, None)
+            if seconds >= 0:
+                self.left[item.of] = {
+                    "kind": "tale" if item.kind == "part" else item.kind, "url": item.sources[-1],
+                    "at": round(seconds), "feed": self.feeds.get(item.of, "")}
+            for name in [*self.left][:-LEFT]:
+                del self.left[name]
+            if self.places is not None:
+                alarms.saved(self.places, self.left)
 
     @property
     def _named(self) -> list[str]:
@@ -228,9 +451,10 @@ class Shows:
 
     def podcast(self, name: str, feed: str) -> music.Choice:
         """Its episodes, beginning with the newest."""
+        self.feeds[name] = feed
         found = episodes(_read(feed))
         public = {host for host in {urlsplit(url).hostname for *_, url in found} if _public(host)}
-        items = [music.Item(f"выпуск от {_day(when)}: {title}", (url,), True, "episode")
+        items = [music.Item(f"выпуск от {_day(when)}: {title}", (url,), True, "episode", of=name)
                  for when, title, url in found if urlsplit(url).hostname in public]
         if not items:
             raise ValueError
@@ -266,13 +490,15 @@ class Shows:
     def _tale(self, about: str) -> music.Choice | None:
         """That one, or else a gentle one. «Дальше» leads to others of these."""
         shelf = self.shelves["tales"]
-        name = _called(about, shelf, 0.97, 0.98, 0.9) if about else ""
+        name = self.tales.get(_called(about, self.tales, 0.97, 0.98, 0.9), "") if about else ""
         if about and not name:
-            return None
+            title = _called(about, [title for title, (book, _) in self.titles.items()
+                                    if self.books[book].get("tales")], 0.97, 0.98, 0.9)
+            return self._opened(*self.titles[title]) if title else None
         names = [name] * bool(name) + self._mixed("tales", self.gentle - {name, self.told})
         self.told = names[0]
         return f"Включаю сказку {names[0]}.", [
-            self._item("tale" if url == shelf[each][-1] else "part", each, [url])
+            self._item("tale" if url == shelf[each][-1] else "part", each, [url], each)
             for each in names for url in shelf[each]], 0
 
     def _mixed(self, shelf: str, names: Collection[str]) -> list[str]:
@@ -280,9 +506,10 @@ class Shows:
         return sorted(random.sample(sorted(names), len(names)), key=lambda name: not self._path(
             self.shelves[shelf][name][0]).exists())
 
-    def _item(self, kind: str, said: str, urls: list[str]) -> music.Item:
+    def _item(self, kind: str, said: str, urls: list[str], of: str = "") -> music.Item:
         there = [str(path) for path in map(self._path, urls) if path.exists()]
-        return music.Item(said, (*there, *urls), kind != "sound", kind)
+        return music.Item(said, (*there, *urls), kind != "sound", kind, of=of,
+                          skips=self.skips.get(urls[0], 0.0))
 
     def _path(self, url: str) -> Path:
         return self.folder / unquote(urlsplit(url).path).rpartition("/")[2]
@@ -290,7 +517,8 @@ class Shows:
     def run(self, closing: threading.Event) -> None:
         """Whatever is in the list and not here yet, one file after the other."""
         urls = [url for shelf in self.shelves.values() for some in shelf.values() for url in some
-                if "://" in url]
+                if "://" in url] + [row["url"] + file for row in self.books.values()
+                                    for file, *_ in row["parts"]]
         while missing := [url for url in urls if not self._path(url).exists()]:
             for url in missing:
                 if closing.is_set():
@@ -299,6 +527,8 @@ class Shows:
                     self._fetch(url, closing)
                 except (OSError, HTTPException, ValueError) as error:
                     self.log("a show was not fetched", error=type(error).__name__)
+                    if not internet.there():
+                        break
             closing.wait(RETRY_S)
         self.log("shows", files=len(urls))
 

@@ -47,11 +47,19 @@ CANCEL = {"отмени", "отключи", "выключи", "удали", "у�
 ASK = {"какие", "какой", "сколько", "когда", "есть", "стоит", "стоят", "покажи", "проверь"}
 PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "установи", "сделай", "создай", "добавь",
          "разбуди", "разбудить", "разбудишь", "меня", "мне", "нас", "еще", "один", "все", "всех",
-         "мой", "мои", "пожалуйста", "переведи", "перенеси", "передвинь", "измени"}
+         "мой", "мои", "пожалуйста", "время", "который", "тот", "переведи", "перенеси",
+         "передвинь", "измени", "сдвинь", "подвинь", "отложи"}
 DAY = re.compile(rf"\b(?:завтра|послезавтра|числа|{'|'.join(moments.DAYS + moments.MONTHS)})\b")
-MOVE = {"переведи", "перенеси", "передвинь", "измени"}
-LEFT = {"на", "в", "с", "к"}  # What may remain of a phrase that was understood.
-SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b"
+MOVE = {"переведи", "перенеси", "передвинь", "измени", "сдвинь", "подвинь", "отложи"}
+WAY = re.compile(r" ?\b(?:по)?(?:(раньше|назад)|позже|позднее|вперед)\b")
+ORDER = "первый", "второй", "третий", "четвертый", "пятый"
+OF = moments.OF | {"выходных": "по выходным", "будней": "по будням"} | dict(  # Behind «кроме».
+    zip(moments.HALF, ORDER, strict=False))
+PARTS = {"утра", "дня", "вечера", "ночи"}
+LAST = "последний"
+LEFT = {"на", "в", "с", "к", LAST}  # What may remain of a phrase that was understood.
+SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b|\bотложи\b"
+                    r"|\b(?:пере|с|по)(?:неси|двинь)\b.* (?:минут\w*|полчаса|час)\b"
                     r"|\bразбуди\w* .*(?:позже|через)\b"
                     r"|^(?:вега |vega )?(?:ну )?(?:дай |давай |можно )?(?:мне )?еще (?:\w+ ){0,3}"
                     r"(?:минут\w*|полчас\w*|час\w*|чуть чуть|немно\w+|чуток)$")
@@ -92,6 +100,22 @@ def _often(key: str) -> str:
     return key[len(ALARM):].partition(" ")[2]
 
 
+def _shift(said: str) -> tuple[int, str] | None:
+    """The seconds of «на полчаса раньше», below zero for that, and the phrase without them.
+    Without such a word «на восемь часов» is a time, but nobody rises «на два часа»."""
+    way = WAY.search(said)
+    before, *parts = re.split(r"(?:^| )на ", WAY.sub("", said))
+    for part in reversed(parts):
+        lasts = moments.duration(part)
+        if lasts and lasts[1].split(" ")[0] not in PARTS and (
+                way or part in {"час", "два часа", "три часа"}
+                or not moments.clock(part.split())):
+            others = [f"на {each}" for each in parts if each is not part]
+            return (-lasts[0] if way and way[1] else lasts[0],
+                    " ".join(filter(None, [before, *others, lasts[1]])))
+    return None
+
+
 def _entry(key: str, sound: Sound) -> str:
     return "\t".join((f"{SOUND}{key}", *sound))
 
@@ -123,6 +147,7 @@ class Kept:
         self.path, self.log, self.now, self.late = path, log, now, late
         self.lock = threading.Lock()
         self.due: dict[str, float] = {}  # Replaced, never changed: any thread may read it.
+        self.newest: set[str] = set()  # What was asked for last, maybe several at once.
         try:
             self.due = {key: float(due) for key, due in json.loads(path.read_text()).items()}
             self.miss()
@@ -133,12 +158,21 @@ class Kept:
 
     def change(self, drop: set[str], add: dict[str, float] | None = None) -> bool:
         """Whether it is on disk. If not it is due all the same, but not after a restart."""
+        add = add or {}
         with self.lock:
-            self.due = {key: due for key, due in self.due.items() if key not in drop} | (add or {})
+            self.newest = {*add} - {*self.due} or self.newest
+            # What comes again keeps its place: the last one stays the last.
+            self.due = {key: add.get(key, due) for key, due in self.due.items()
+                        if key not in drop or key in add} | add
             if saved(self.path, self.due):
                 return True
             self.log("not saved", file=self.path.name)
             return False
+
+    def latest(self, kind: str = "") -> set[str]:
+        """What was asked for last: «отмени последний будильник»."""
+        keys = [key for key in self.due if key.startswith(kind)]
+        return self.newest.intersection(keys) or {*keys[-1:]}
 
     def miss(self) -> None:
         if missed := {key for key, due in self.due.items() if due <= self.now() - self.late}:
@@ -149,7 +183,7 @@ class Kept:
         """These have had their time. What comes again is due then."""
         now, again = datetime.fromtimestamp(self.now()), {}
         for key in keys:
-            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d+[mdM]?)\b", key):
+            if match := re.match(r"(?:alarm )?(\d{4}-\S+) (day|week|month|year|\d\S*)(?!\S)", key):
                 first = datetime.fromisoformat(match[1])
                 again[key] = moments.following(first, match[2], now).timestamp()
         return self.change(keys, again)
@@ -207,35 +241,43 @@ class Alarms(Kept):
             return ""
         if not any(word.startswith(("будильник", "разбуд")) for word in words):
             return None
-        rest = " ".join(word for word in words if word not in PLAIN | CANCEL
-                        and not word.startswith("будильник"))
+        old = ""
+        if not MOVE.isdisjoint(words) and (cut := moments.behind("с", named)):
+            old, named = cut  # «С семи на восемь».
+        rest = re.sub(r"\bзавтрашн\w+", "завтра", " ".join(
+            word for word in named.replace(" тот что ", " ").split() if word not in PLAIN | CANCEL
+            and not word.startswith("будильник")))
         if re.search(r"громкост\w* (?:(?:у|для|звука) )*будильник|будильник (?:по)?(?:громче|тише)"
                      r"|(?:громче|тише) будильник", phrase):
             return self.volume(rest)
         if ASKS.search(phrase):
             return self.tuned()
-        what, at, every = moments.understood(rest, now, alarm=True)
         if not CANCEL.isdisjoint(words):
-            rest = re.sub(r"\bзавтрашн\w+", "завтра", rest)
-            day = now if "сегодня" in words else None if every or not DAY.search(
-                rest) else moments.understood(rest, now)[1]
-            return self.cancel(at, "все" in words, day, every)
+            return self.cancel(rest, not {"все", "оба"}.isdisjoint(words), now)
         stand = self.alarms()
         if "осталось" in words and stand:
             left = round(min(stand.values()).timestamp() - self.now())
             return f"До будильника {moments.length(left, within=True)}."
         if not ASK.isdisjoint(words):
             return self.standing()
+        moves = not MOVE.isdisjoint(words)
+        shift = _shift(rest) if moves or WAY.search(rest) else None
+        if (moves or shift) and not rings and (moved := self.move(old, rest, shift, now)):
+            return moved
+        if not moves:
+            rest = re.sub(r"^(?:два|три|пару|второй|третий|новый|другой) ", "", rest)
+        what, at, every = moments.understood(rest, now, alarm=True)
         plays = None
-        rows = moments.apart(re.sub("^(?:два|три|пару) ", "", rest))
-        if len(rows) > 1 and not rings and MOVE.isdisjoint(words):
+        rows = moments.apart(rest, alarm=True)
+        if len(rows) > 1 and not rings and not moves:
             times = [(when, often) for left, when, often in (
                 moments.understood(each, now, alarm=True) for each in rows)
                 if when and LEFT.issuperset(left.split())]
             if len(times) == len(rows):
-                sound = self.sound()
+                sound, before = self.sound(), {*self.due}
                 if not all(self.add(*each, sound=sound) for each in times):
                     return UNSAVED
+                self.newest = {*self.due} - before
                 told = moments.together(moments.spoken(*each, now) for each in times)
                 return f"Разбужу {told}{_under(sound)}."
         if not LEFT.issuperset(what.split()):
@@ -245,19 +287,89 @@ class Alarms(Kept):
             sound, at, every = plays
         if at is None:
             return "На какое время поставить будильник?"
-        old: set[str] = set()
+        gone: set[str] = set()
         if rings:
             self.hush("moved")
-        elif not MOVE.isdisjoint(words) and stand:
+        elif moves and stand:
             if len(stand) > 1:
                 return f"{self.standing()} Отмените ненужный и поставьте новый."
-            old = set(stand)
-            every = every or _often(*old)
-            sound = sound if plays else self.sound(*old)
+            gone = set(stand)
+            every = every or _often(*gone)
         elif plays is None:
             sound = self.sound()
-        if not self.add(at, every, old, sound):
+        if not self.add(at, every, gone, sound):
             return UNSAVED
+        return f"Разбужу {moments.spoken(at, every, now)}{_under(sound)}."
+
+    def which(self, said: str, now: datetime, *, clock: bool = True,
+              ) -> tuple[dict[str, datetime], datetime | None]:
+        """The alarms that «на семь», «по будням», «завтра», «на выходные» or «первый» means, and
+        until when if it is only for these days."""
+        _, at, every = moments.understood(said, now, alarm=True)
+        words, stand = said.split(), [*self.alarms().items()]
+        day = now if "сегодня" in words else None if every or not DAY.search(
+            said) else moments.understood(said, now)[1]
+        since, until = datetime.min, None
+        if day is not None:
+            since = day.replace(hour=0, minute=0, second=0, microsecond=0)
+            until = since + timedelta(days=1)
+        elif not every and (within := moments.within(said, now)):
+            _, since, until = within
+        for number, name in enumerate(ORDER):
+            if name in words:
+                stand = stand[number:number + 1]
+        if LAST in words:
+            stand = [each for each in stand if each[0] in self.latest(ALARM)]
+        return {key: due for key, due in stand
+                if (at is None or not clock or (due.hour, due.minute) == (at.hour, at.minute))
+                and since <= due < (until or datetime.max)
+                and (not every or every == _often(key))}, until
+
+    def move(self, old: str, said: str, shift: tuple[int, str] | None,
+             now: datetime) -> str | None:
+        """«С семи на восемь», «по будням на полчаса раньше», «на десять на семь»: the last after
+        the question which one. None if there is more in it, or nothing to be moved to a time."""
+        stand, new = self.alarms(), "" if shift else said
+        if not stand:
+            return NONE if shift else None
+        rows = [] if shift or old else moments.apart(said, alarm=True)
+        if len(rows) == 2:
+            old, new = rows if self.which(rows[0], now)[0] else reversed(rows)
+        elif shift:
+            old = old or shift[1]
+        chosen, once = self.which(old, now) if shift or old else self.which(said, now, clock=False)
+        if not (chosen or old):  # Another day than its own is a new one.
+            chosen, once = self.which(LAST, now)[0] if LAST in said.split() else stand, None
+        if not (LEFT | {*ORDER}).issuperset(" ".join(
+                moments.understood(each, now, alarm=True)[0] for each in (old, new)).split()):
+            return None
+        if len(chosen) != 1:
+            return (f"{self.standing()} Какой перенести?" if chosen
+                    else f"Такого будильника нет. {self.standing()}")
+        ((key, due),) = chosen.items()
+        often, sound, dated = _often(key), self.sound(key), DAY.search(new) or "сегодня" in new
+        _, at, every = moments.understood(new, now, alarm=True)
+        if shift:
+            at = due + timedelta(seconds=shift[0])
+        elif at is None:
+            day = moments.understood(new, now)[1] if dated and not once else None
+            if day is None:
+                return "На какое время перенести будильник?"
+            at = datetime.combine(day, due.time())
+        elif not (every or dated) and (often or due - now > timedelta(days=1)):
+            at = datetime.combine(due, at.time())
+        # «По будням», but only that one: the others stay.
+        single = bool(often) and (once is not None or bool(dated) and not every and (
+            often == "day" or often.isdigit()))
+        every = "" if single else every or often
+        if at <= now and every:
+            at = moments.following(at, every, now)
+        if at <= now:
+            return "Это время уже прошло."
+        if not self.add(at, every, () if single else {key}, sound):
+            return UNSAVED
+        if single:
+            self.change({key}, {key: moments.following(due, often, due).timestamp()})
         return f"Разбужу {moments.spoken(at, every, now)}{_under(sound)}."
 
     def _musical(self, phrase: str,
@@ -343,27 +455,36 @@ class Alarms(Kept):
         self.change({key}, old)
         return False
 
-    def cancel(self, wanted: datetime | None, every: bool, day: datetime | None = None,
-               often: str = "") -> str:
+    def cancel(self, said: str, every: bool, now: datetime) -> str:
+        """«На семь и на восемь», «все, кроме девяти тридцати»."""
         stand = self.alarms()
-        chosen = {key: at for key, at in stand.items()
-                  if (wanted is None or (at.hour, at.minute) == (wanted.hour, wanted.minute))
-                  and (day is None or at.date() == day.date())
-                  and (not often or often == _often(key))}
-        if not chosen:
-            return ("Такого будильника нет. " if stand else "") + self.standing()
-        if len(chosen) > 1 and not every:
+        said, but, spared = said.partition("кроме ")
+        rows = moments.apart(" ".join(OF.get(word, word) for word in spared.split()) or said,
+                             alarm=True)
+        found = [self.which(row, now) for row in rows]
+        named = {key for keys, _ in found for key in keys}
+        if but and all(keys for keys, _ in found):
+            named = stand.keys() - named
+        elif but:
+            named = set()
+        elif not (every or LAST in said.split()) and max(len(keys) for keys, _ in found) > 1:
             return f"{self.standing()} Какой отменить?"
-        now = datetime.fromtimestamp(self.now())
-        names = [moments.spoken(at, _often(key) if day is None else "", now)
-                 for key, at in chosen.items()]
+        if not named:
+            return ("Такого будильника нет. " if stand else "") + self.standing()
+        chosen = {key: at for key, at in stand.items() if key in named}
         # «По будням», but not tomorrow: only that one.
-        self.change(set(chosen), {key: moments.following(at, _often(key), at).timestamp()
-                                  for key, at in chosen.items() if day and _often(key)})
-        if len(names) == 1:
-            return f"Будильник {names[0]} отменён."
-        return ("Все будильники отменены." if len(chosen) == len(stand) and day is None
-                else f"Будильники {' и '.join(names)} отменены.")
+        dated = {key: only for keys, only in found if only and not but for key in keys}
+        self.change(named, {
+            key: moments.following(at, _often(key), dated[key] - timedelta(seconds=1)).timestamp()
+            for key, at in chosen.items() if key in dated and _often(key)})
+        told = moments._listed([moments.spoken(at, "" if key in dated else _often(key), now)
+                                for key, at in chosen.items()])
+        missing = "".join(f" {row[0].upper()}{row[1:]} его нет."
+                          for row, (keys, _) in zip(rows, found, strict=True) if not keys)
+        if len(chosen) == 1:
+            return f"Будильник {told} отменён.{missing}"
+        return ("Все будильники отменены." if len(chosen) == len(stand) and not dated
+                else f"Будильники {told} отменены.{missing}")
 
     @property
     def loudest(self) -> int:

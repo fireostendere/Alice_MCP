@@ -1,6 +1,7 @@
 """What sounds at an address or in a file, for voice_player.py: mono S16 at 48 kHz.
 
     python -m alice_mcp.decoder SOURCE SECONDS [again]   its sound from there on, over and over
+    python -m alice_mcp.decoder SOURCE SECONDS whole     the same, but first all of it is fetched
     python -m alice_mcp.decoder                  the tags of the files that are named on the input
 
 A process of its own, without any rights: it opens whatever somebody has put on the internet, and
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import io
 import json
 import os
 import re
@@ -20,6 +22,7 @@ import resource
 import ssl
 import subprocess
 import sys
+import urllib.request
 from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
@@ -35,6 +38,7 @@ AT_FIRST, LATER = 0.8, 0.05  # and so much every 0.1 s: soon in the first second
 FIRST_S = 4.0
 MEMORY = 256 << 20  # Mostly it needs 12 MB.
 NOBODY = 65534
+SONG = 64 << 20  # No song has more bytes.
 WEB = {"user_agent": "Mozilla/5.0", "reconnect": "1", "reconnect_streamed": "1",
        "reconnect_delay_max": "4", "protocol_whitelist": "http,https,tcp,tls,crypto",
        "ca_file": ssl.get_default_verify_paths().cafile or ""}
@@ -53,9 +57,18 @@ def started(*arguments: str, stdin: int = subprocess.DEVNULL) -> subprocess.Pope
         **rights)
 
 
-def sound(source: str, seconds: float, again: bool = False) -> Iterator[bytes]:
+def fetched(source: str) -> io.BytesIO:
+    """A song begins sooner that way: ffmpeg asks for its end, too, before it gives a sound. And
+    nobody would keep a connection open until the song before it has ended."""
+    with urllib.request.urlopen(urllib.request.Request(
+            source, headers={"User-Agent": WEB["user_agent"]}), timeout=12) as reply:
+        return io.BytesIO(reply.read(SONG))
+
+
+def sound(source: str, seconds: float, again: bool = False, whole: bool = False) -> Iterator[bytes]:
     av = importlib.import_module("av")
-    with (av.open(source, options=WEB, timeout=(8, 12)) if "://" in source
+    with (av.open(fetched(source)) if whole
+          else av.open(source, options=WEB, timeout=(8, 12)) if "://" in source
           else av.open(source, format="lavfi") if source.startswith(NOISE)
           else av.open(Path(source))) as file:
         stream = file.streams.audio[0]
@@ -139,9 +152,9 @@ def main(argv: list[str]) -> int:
         for line in sys.stdin:
             print(json.dumps(tags(json.loads(line))), flush=True)
         return 0
-    source, seconds, *again = argv
+    source, seconds, *way = argv
     with contextlib.suppress(BrokenPipeError):
-        for piece in sound(source, float(seconds), bool(again)):
+        for piece in sound(source, float(seconds), "again" in way, "whole" in way):
             sys.stdout.buffer.write(piece)
             sys.stdout.buffer.flush()
     return 0

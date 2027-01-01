@@ -66,6 +66,22 @@ command_line:
         Europe/Istanbul Asia/Tbilisi Asia/Yerevan Asia/Almaty Asia/Yekaterinburg Asia/Novosibirsk Asia/Vladivostok
       value_template: "{{ value_json.offsets | length }}"
       json_attributes: [offsets]
+  - sensor:
+      # Gismeteo knows seven days, and this the nine after them. The coordinates of the city.
+      name: Vega source far
+      unique_id: vega_source_far
+      icon: mdi:calendar-range
+      scan_interval: 7200
+      command: python3 /config/packages/vega_city.py --far 44.82 20.46
+      value_template: "{{ value_json.far | length }}"
+      json_attributes: [far]
+  - sensor:
+      # Other places that somebody has asked about of late are loaded before the next question.
+      name: Vega source places
+      unique_id: vega_source_places
+      icon: mdi:map-marker
+      scan_interval: 1800
+      command: python3 /config/packages/vega_city.py
 
 shell_command:
   # The place in the words of whoever asks. It becomes arguments, never a command of a shell.
@@ -81,6 +97,7 @@ template:
         entity_id:
           - sensor.vega_source_gismeteo
           - sensor.vega_source_rain
+          - sensor.vega_source_far
           - sensor.vega_source_roubles
           - sensor.vega_source_dinars
           - sensor.vega_source_bitcoin
@@ -93,7 +110,7 @@ template:
         attributes:
           known: >-
             {% set ns = namespace(known=this.attributes.get('known') or {}) %}
-            {% for source in ['gismeteo', 'rain', 'roubles', 'dinars', 'bitcoin', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
+            {% for source in ['gismeteo', 'rain', 'far', 'roubles', 'dinars', 'bitcoin', 'clocks'] if has_value('sensor.vega_source_' ~ source) %}
               {% set ns.known = combine(ns.known, states['sensor.vega_source_' ~ source].attributes) %}
             {% endfor %}
             {{ ns.known }}
@@ -111,12 +128,15 @@ intent_script:
         {% set t = now() + timedelta(days=day | int) %}
         {% set days = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'] %}
         {% set months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'] %}
+        {% if clock is defined %}{{ now().hour }}:{{ '%02d' | format(now().minute) }}. {% endif %}
         {{ {-1: 'Вчера', 0: 'Сегодня', 1: 'Завтра', 2: 'Послезавтра'}[day | int] }}
         {{ ['был', 'был', 'была', 'был', 'была', 'была', 'было'][t.weekday()] ~ ' ' if day | int == -1 }}{{ days[t.weekday()] }}, {{ t.day }} {{ months[t.month - 1] }}
 
   VegaYear:
     speech:
-      text: "Сейчас {{ now().year }} год"
+      text: >-
+        {% set months = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'] %}
+        Сейчас {{ months[now().month - 1] if ask is defined else now().year ~ ' год' }}
 
   VegaWorldTime:
     action: &elsewhere
@@ -153,15 +173,24 @@ intent_script:
     action: *elsewhere
     speech:
       text: >-
-        {% from 'vega.jinja' import weather %}
-        {{ weather(when | default(''), part | default(0) | int, '', action_response | default(none)) }}
+        {% from 'vega.jinja' import by_parts, weeks %}
+        {% if (when | default(''))[:1] in ['r', 'n'] and when != 'n56' %}{{ weeks(when, action_response | default(none)) }}{% else
+        %}{{ by_parts(when | default(''), part | default(0), '', action_response | default(none)) }}{% endif %}
 
   VegaRain:
     action: *elsewhere
     speech:
       text: >-
-        {% from 'vega.jinja' import weather %}
-        {{ weather(when | default(''), part | default(0) | int, ask, action_response | default(none)) }}
+        {% from 'vega.jinja' import by_parts %}
+        {{ by_parts(when | default(''), part | default(0), ask, action_response | default(none)) }}
+
+  VegaWarmer:
+    speech:
+      text: "{% from 'vega.jinja' import warmer %}{{ warmer(when | default('1')) }}"
+
+  VegaIce:
+    speech:
+      text: "{% from 'vega.jinja' import ice %}{{ ice(when | default('')) }}"
 
   VegaOutside:
     action: *elsewhere
@@ -171,8 +200,13 @@ intent_script:
         {{ outside(what, action_response | default(none)) }}
 
   VegaWind:
+    action: *elsewhere
     speech:
-      text: "{% from 'vega.jinja' import wind, outside %}{{ wind(when) if when != '0' else outside('wind') }}"
+      text: >-
+        {% from 'vega.jinja' import wind, outside %}
+        {% set there = action_response | default(none) %}
+        {% if part is not defined and when == '0' %}{{ outside('wind', there) }}{% else
+        %}{% for each in part | default(0) | string %}{{ '. ' * (not loop.first) ~ wind(when | default(''), each | int, there) }}{% endfor %}{% endif %}
 
   VegaStorm:
     speech:
@@ -180,7 +214,9 @@ intent_script:
 
   VegaClothes:
     speech:
-      text: "{% from 'vega.jinja' import clothes %}{{ clothes(when | default('')) }}"
+      text: >-
+        {% from 'vega.jinja' import clothes %}
+        {% for each in part | default(0) | string %}{{ '. ' * (not loop.first) ~ clothes(when | default(''), wear | default(none), each | int) }}{% endfor %}
 
   # «Какая температура в …»: a room of the home, or else a place of the world.
   VegaInside:

@@ -49,3 +49,13 @@ intents:
       - sentences:
           - "(очисти|сотри|удали|сбрось) [весь|все] {vega_list:list}"
           - "(удали|убери|сотри|вычеркни) вс(е|ё) (в|из) {vega_list:list}"
+  VegaListHas:
+    data:
+      - sentences:
+          - "[а] (есть|записан[а|о|ы]) [ли] {vega_text:item} в {vega_list:list}"
+          - "[а] (есть|записан[а|о|ы]) [ли] в {vega_list:list} {vega_text:item}"
+  VegaLists:
+    data:
+      - sentences: ["[скажи] (какие|сколько) [у (меня|нас)] [есть] (списки|списков) [есть]"]
+      - sentences: ["(создай|сделай|начни|заведи) [новый] список"]
+        slots: {ask: "new"}

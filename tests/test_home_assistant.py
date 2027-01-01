@@ -6,6 +6,7 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -83,10 +84,12 @@ def test_entries_are_found_by_their_text_or_a_part_of_it(vega: Any) -> None:
         "uids": [2, 1], "names": ["Хлеб", "Два литра кефира"], "missing": ["Сыр"]}
 
 
-FACT = {"values": {"@t": "-3", "@tflt": "-8", "@descr": "Пасмурно", "@hum": "86", "@p": "750",
-                   "@ws": "2", "@wd": "7"}, "@valid": "2026-12-27T15:00:00"}
+FACT = {"values": {"@t": "-3", "@tflt": "-3.2", "@tcflt": "-8.1", "@descr": "Пасмурно",
+                   "@hum": "86", "@p": "750", "@ws": "2", "@wd": "7"},
+        "@valid": "2026-12-27T15:00:00"}
 STEP = {"@valid": "2026-12-28T12:00:00", "@tod": "3",
-        "values": {"@t": "-1", "@pr": "0.5", "@descr": "Пасмурно, снег"}}
+        "values": {"@t": "-1", "@pr": "0.5", "@descr": "Пасмурно, снег", "@ws": "6",
+                   "@gust_speed": "11"}}
 MOSCOW = {"now": "2026-12-27T17:20:00", "called": "в Москве", "village": False, "fact": FACT,
           "day": [{"@date": "2026-12-28", "@tmin": "-3", "@tmax": "-1", "@pr": "0.5",
                    "@descr": "Пасмурно, снег", "forecast": [STEP]}],
@@ -100,6 +103,12 @@ DAYS = [("27", "2", "7", "0", "3", "4"), ("28", "13", "14", "0.4", "5", "4"),
 KNOWN = {"day": [{"@date": f"2026-12-{date}", "@tmin": low, "@tmax": high, "@pr": rain,
                   "@ws": "2", "@grademax": storm, "@wsmin": storm, "@wsmax": "4",
                   "@gust_speed": gusts} for date, low, high, rain, storm, gusts in DAYS],
+         "far": [{"@date": f"2027-01-{date:02}", "@tmin": str(low), "@tmax": str(low + 3),
+                  "@pr": rain, "@descr": sky, "@ws": "3", "@gust_speed": "8"}
+                 for date, low, rain, sky in ((3, -2, "0.4", "небольшой снег"),
+                                              (4, 1, "0", "ясно"), (5, 1, "3", "дождь"),
+                                              (6, 0, "1", "облачно, снежные зёрна"),
+                                              (11, -7, "0.5", "снег"))],
          "rates": [{"code": "EUR", "parity": 1, "exchange_middle": 117.78},
                    {"code": "HUF", "parity": 100, "exchange_middle": 32.1}],
          "Valute": {"EUR": {"Value": 87.6, "Nominal": 1}, "UAH": {"Value": 18.2, "Nominal": 10}}}
@@ -119,7 +128,7 @@ def services() -> Any:
                     **dict.fromkeys(("regex_findall", "difference", "intersect"), str)}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
-                  "is_number": lambda text: text.replace(".", "").isdigit(),
+                  "is_number": lambda text: text.lstrip("-").replace(".", "").isdigit(),
                   "is_state_attr": lambda name, _, kind: state[name][0] == kind}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get, "timedelta": timedelta,
                     "area_entities": lambda area: list(SENSORS[area]), "zip": zip,
@@ -127,6 +136,20 @@ def services() -> Any:
                     "state_attr": lambda name, attribute: KNOWN,
                     "now": lambda: datetime(2026, 12, 27, 15, 20)}
     return env.get_template("vega.jinja").module
+
+
+@pytest.mark.parametrize(("name", "state", "unit", "told"), [
+    ("температура на улице", "5.3", " °C", "Температура на улице 5,3 градуса тепла"),
+    ("температура на улице", "-12.04", " °C", "Температура на улице 12 градусов мороза"),
+    ("температура на улице", "unavailable", "", "Не знаю: свежих данных о погоде пока нет"),
+    ("влажность в ванной", "unavailable", "", "Влажность в ванной сейчас не отвечает"),
+    ("влажность в ванной", "61", " %", "Влажность в ванной 61 %"),
+    ("дверь", "open", "", "Открыто"), ("принтер", "off", "", "Выключено")])
+def test_a_sensor_that_is_away_is_not_told_as_it_is(
+    services: Any, name: str, state: str, unit: str, told: str,
+) -> None:
+    said = services.stated(name, SimpleNamespace(state=state, state_with_unit=state + unit))
+    assert said == told
 
 
 @pytest.mark.parametrize(("asked", "told"), [
@@ -191,12 +214,110 @@ def test_what_to_put_on_follows_from_the_weather(services: Any, when: str, told:
     assert services.clothes(when) == told
 
 
+@pytest.mark.parametrize(("when", "below", "told"), [
+    ("2", 0, "Да, послезавтра от 5 до 9 градусов мороза: нужны зимняя куртка, шапка, шарф и "
+             "перчатки"),
+    ("1", 0, "Нет, завтра от 13 до 14 градусов тепла: подойдёт лёгкая куртка или свитер, и "
+             "пригодится зонт")])
+def test_whether_something_is_to_be_worn(services: Any, when: str, below: int, told: str) -> None:
+    assert services.clothes(when, below) == told
+
+
+@pytest.mark.parametrize(("when", "told"), [
+    ("1", "Завтра на 7 градусов теплее, чем сегодня: от 13 до 14 градусов тепла"),
+    ("w1", "Послезавтра на 12 градусов холоднее, чем сегодня: от 5 до 9 градусов мороза"),
+    ("w5", "Не знаю: прогноз погоды пока не загрузился")])
+def test_a_day_is_compared_with_today(services: Any, when: str, told: str) -> None:
+    assert services.warmer(when) == told
+
+
+@pytest.mark.parametrize(("when", "told"), [
+    ("", "Сегодня гололёда не ожидается: от 2 до 7 градусов тепла, без осадков"),
+    ("2", "Послезавтра возможен гололёд: от 5 до 9 градусов мороза, осадки"),
+    ("w5", "Не знаю: прогноз погоды пока не загрузился")])
+def test_ice_needs_water_and_a_light_frost(services: Any, when: str, told: str) -> None:
+    assert services.ice(when) == told
+
+
+@pytest.mark.parametrize(("when", "today", "days"), [
+    ("w45", 3, [1, 2]), ("w60", 6, [0, 1]), ("w01234", 5, [2, 3, 4, 5, 6]), ("w2", 2, [0]),
+    ("next", 3, [4, 5, 6, 7, 8, 9, 10]), ("next", 6, [1, 2, 3, 4, 5, 6, 7]),
+    ("d9", 3, [9]), ("n56", 3, [9, 10]), ("r3", 5, [0, 1, 2]),
+    ("weekend", 3, [2, 3]), ("week", 1, [0, 1, 2, 3, 4, 5, 6]), ("02", 1, [0, 2]), ("7", 1, [7])])
+def test_which_days_are_meant(services: Any, when: str, today: int, days: list[int]) -> None:
+    assert json.loads(services.days_of(when, today)) == days
+
+
+@pytest.mark.parametrize(("when", "ask", "told"), [
+    ("d9", "", "5 января от 1 до 4 градусов тепла, дождь, но так далеко вперёд прогноз неточный"),
+    ("7", "", "Через неделю, 3 января, от -2 до +1 градуса, небольшой снег"),
+    ("7", "snow", "Да, через неделю, 3 января, небольшой снег"),
+    ("7", "water", "Нет, через неделю, 3 января, не дождь, а небольшой снег"),
+    ("d9", "snow", "Нет, 5 января не снег, а дождь"), ("d9", "rain", "Да, 5 января дождь"),
+    ("d8", "snow", "Нет, 4 января снега не ожидается"),
+    ("next", "snow", "Через неделю, 3 января, небольшой снег"),
+    ("r12", "snow", "Через неделю, 3 января, небольшой снег. 6 января снежные зёрна"),
+    ("0", "water", "Нет, сегодня дождя не ожидается"), ("01", "snow", "Снега не ожидается")])
+def test_snow_is_no_rain_and_the_weather_is_known_for_two_weeks(
+    services: Any, when: str, ask: str, told: str,
+) -> None:
+    assert services.weather(when, 0, ask) == told
+
+
+def test_many_days_are_told_by_weeks(services: Any) -> None:
+    later = ("На следующей неделе от -9 до +31 градуса, дождь в понедельник и во вторник, снег в "
+             "воскресенье")
+    assert services.weeks("next") == later
+    assert services.weeks("r14") == (
+        f"Сегодня от 2 до 7 градусов тепла, без осадков. {later}. Потом от 0 до 4 градусов тепла, "
+        "дождь 5 января, снег 6 января. Дальше недели прогноз неточный")
+
+
+def test_several_parts_of_a_day_are_told_one_after_the_other(services: Any) -> None:
+    there = {"stdout": json.dumps(MOSCOW)}
+    one, other = (services.weather("1", part, "", there) for part in (3, 4))
+    assert one != other and services.by_parts("1", 34, "", there) == f"{one}. {other}"
+
+
 @pytest.mark.parametrize(("when", "told"), [
     ("2", "Послезавтра ветер 4 метра в секунду, порывы до 12"),
     ("w2", "В среду ветер от 2 до 4 метров в секунду"),
+    ("d8", "4 января ветер 3 метра в секунду, порывы до 8"),
     ("w5", "Не знаю: прогноз погоды пока не загрузился")])
 def test_the_wind_of_another_day(services: Any, when: str, told: str) -> None:
     assert services.wind(when) == told
+
+
+EVENING = [{"@valid": f"2026-12-{day}T{hour}:00:00", "@tod": part, "values": {
+    "@t": warm, "@pr": rain, "@ws": wind, "@gust_speed": gusts, "@descr": "Ясно"}}
+    for day, hour, part, warm, rain, wind, gusts in (
+        (27, "13", "3", "7", "0", "1", "3"), (27, "19", "4", "3", "0", "5", "9"),
+        (27, "22", "4", "2", "0", "8", "14"), (28, "01", "1", "-4", "0", "2", "2"),
+        (28, "10", "2", "9", "0", "0", "0"), (28, "19", "4", "11", "1", "3", "3"))]
+
+
+@pytest.mark.parametrize(("when", "part", "wind", "clothes"), [
+    ("", 4, "Сегодня вечером ветер от 5 до 8 метров в секунду, порывы до 14",
+     "Сегодня вечером от 2 до 3 градусов тепла: нужны тёплая куртка и шапка"),
+    ("0", 1, "Сегодня ночью ветер 2 метра в секунду",
+     "Сегодня ночью 4 градуса мороза: нужны зимняя куртка, шапка, шарф и перчатки"),
+    ("", 2, "Завтра утром ветра нет", "Завтра утром 9 градусов тепла: нужна куртка"),
+    ("1", 4, "Завтра вечером ветер 3 метра в секунду",
+     "Завтра вечером 11 градусов тепла: нужна куртка, и пригодится зонт")])
+def test_the_wind_and_the_clothes_of_a_part_of_the_day(
+    services: Any, monkeypatch: pytest.MonkeyPatch, when: str, part: int, wind: str, clothes: str,
+) -> None:
+    monkeypatch.setitem(KNOWN, "day", [
+        day | {"forecast": [step for step in EVENING if step["@valid"][:10] == day["@date"]]}
+        for day in KNOWN["day"]])
+    assert services.wind(when, part) == wind and services.clothes(when, None, part) == clothes
+
+
+def test_the_wind_of_another_place(services: Any) -> None:
+    there = {"stdout": json.dumps(MOSCOW)}
+    assert services.wind("1", 3, there) == (
+        "В Москве завтра днём ветер 6 метров в секунду, порывы до 11")
+    assert services.wind("1", 0, {"stdout": '""'}) == "Не знаю такого места"
 
 
 def test_what_else_is_known_of_another_place(services: Any) -> None:
@@ -214,6 +335,14 @@ def test_an_amount_of_money_is_exchanged_by_a_table_that_has_both(
     services: Any, amount: float, code: str, into: str, worth: str,
 ) -> None:
     assert services.money(services.exchanged(amount, code, into), into) == worth
+
+
+def test_every_currency_that_is_understood_has_a_name(services: Any) -> None:
+    said = (HOME / "custom_sentences/ru/vega_services.yaml").read_text(encoding="utf-8")
+    codes = re.findall(r'^      - \{in: .+, out: "([A-Z]{3})"\}$', said, re.MULTILINE)
+    assert len(codes) == len({*codes}) and {*codes} == {*services.MONEY}
+    assert {*services.HALF} < {*codes}
+    assert services.money(2.5, "PLN") == "2,5 злотого"
 
 
 def test_a_currency_without_a_rate_is_not_exchanged(services: Any) -> None:
@@ -255,16 +384,18 @@ def home(file: str, things: dict[str, tuple[str, dict[str, Any]]], **rooms: list
     states = States({kind: [{"entity_id": name, "state": state, "attributes": known,
                              "name": known.get("friendly_name", name)}
                             for name, (state, known) in things.items() if name.startswith(kind)]
-                     for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum")})
+                     for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum",
+                                  "lock", "binary_sensor", "media_player")})
     env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
                     "from_json": json.loads,
                     "regex_findall": lambda text, pattern: re.findall(pattern, text),
+                    "regex_replace": lambda text, find, put: re.sub(find, put, text),
                     **dict.fromkeys(("difference", "intersect", "states", "as_datetime"), str)}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
                   "contains": lambda some, one: one in some,
                   "is_state": lambda name, state: states(name) == state,
-                  **dict.fromkeys(("is_number", "is_state_attr"), bool)}
+                  "is_number": str.isdigit, "is_state_attr": bool}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get,
                     "area_entities": lambda area: rooms.get(area, []), "states": states,
                     "area_id": lambda name: next((area for area, some in rooms.items()
@@ -455,6 +586,14 @@ OFF = {name: ("off" if state in {"on", "heat"} else state, known)
 IDLE, GONE = ({name: (state, known) for name, (_, known) in STATE.items()}
               for state in ("off", "unavailable"))
 WARMS = "Кондиционер в зале включён: обогрев, 30 градусов"
+CELLS = {"sensor.a": ("12", {"friendly_name": "TS0601 Батарея", "device": "one",
+                             "device_class": "battery"}),
+         "sensor.b": ("21", {"friendly_name": "Термометр", "device": "one"}),
+         "sensor.c": ("90", {"friendly_name": "Кнопка", "device": "two",
+                             "device_class": "battery"}),
+         "sensor.d": ("5", {"friendly_name": "Пылесос", "device": "robot",
+                            "device_class": "battery"}),  # That one charges itself.
+         "vacuum.robot": ("docked", {"friendly_name": "Пылесос", "device": "robot"})}
 
 
 @pytest.mark.parametrize(("things", "thing", "name", "said", "here", "told"), [
@@ -541,6 +680,25 @@ def test_what_is_left_on_by_somebody_who_leaves_or_goes_to_bed(
     assert state.still(heard, before, here) == told
 
 
+@pytest.mark.parametrize(("things", "ask", "told"), [
+    (STATE, "", "Не отвечают: в спальне лампочка, ночник и кондиционер, в кабинете обогреватель. "
+                "Остальное на связи"),
+    (IDLE, "", "Все устройства на связи"),
+    # A device is told once, by the first of its names that can be said.
+    ({"sensor.a": ("unavailable", {"friendly_name": "TS0601 Battery", "device": "one"}),
+      "sensor.b": ("unavailable", {"friendly_name": "Термометр", "device": "one"})}, "",
+     "Не отвечает: термометр. Остальное на связи"),
+    ({"sensor.a": ("unavailable", {"friendly_name": "TS0041-M008"}),
+      "media_player.b": ("unavailable", {"friendly_name": "Яндекс Лайт 0a1f"})}, "",
+     "Не отвечают: устройство и яндекс Лайт. Остальное на связи"),
+    (CELLS, "", "Все устройства на связи. Садится батарейка: термометр, 12 процентов"),
+    (CELLS, "battery", "Садится батарейка: термометр, 12 процентов"),
+    (IDLE, "battery", "Батареек я не вижу"),
+    ({"sensor.c": CELLS["sensor.c"]}, "battery", "Все батарейки в порядке")])
+def test_what_does_not_answer_is_told(things: Any, ask: str, told: str) -> None:
+    assert home("vega_state.jinja", things, **STANDS).away(ask) == told
+
+
 def test_what_is_on_has_the_gender_of_its_name() -> None:
     state = home("vega_state.jinja", STATE)
     for on, names in (("включён", ("обогреватель", "верхний свет", "3d printer")),
@@ -580,7 +738,8 @@ def cities() -> Any:
 
 def listed(*places: tuple[int, str]) -> str:
     items = "".join(f'<item id="{number}" n="{name}" lat="1" lng="2" tzone="180" country_name='
-                    f'"Россия" district_name="Курганская область, Район"/>'
+                    f'"{"Сербия" if 66000 < number < 68000 else "Россия"}" '
+                    f'district_name="Курганская область, Район"/>'
                     for number, name in places)
     return f"<document>{items}</document>"
 
@@ -594,7 +753,22 @@ def listed(*places: tuple[int, str]) -> str:
     ("питере", "санкт петербург", [(4079, "Санкт-Петербург")], "в Санкт-Петербурге"),
     ("турции", "анкар", [(5168, "Анкара")], "в Анкаре"),
     ("духовке", "духовк", [(159061, "Духовка")], "в Духовке, Курганская область,"),
-    ("абракадабре", "абракадабр", [], None), ("марсе", None, [(3601, "Марса")], None)])
+    ("абракадабре", "абракадабр", [], None), ("марсе", None, [(3601, "Марса")], None),
+    # In the cases of Serbia's names, and of those with a vowel that comes and goes.
+    ("новом пазаре", "новый пазар", [(67103, "Нови-Пазар")], "в Новом Пазаре"),
+    ("врнячкой бане", "врнячкая бан", [(67071, "Врнячка-Баня")], "в Врнячкой Бане"),
+    ("крагуевце", "крагуевц", [(3235, "Крагуевац")], "в Крагуевце"),
+    ("кавале", "кавал", [(3300, "Кавала")], "в Кавале"),  # And no «Авала» near home.
+    ("череповце", "череповц", [(4285, "Череповец")], "в Череповце"),
+    ("вранье", "врань", [(68349, "Врань"), (67200, "Вранье")], "в Вранье"),
+    # As the recognizer writes down by its sound what it has never read.
+    ("златеборе", "златебор", [(66783, "Златибор"), (66782, "Ужице")], "в Златиборе"),
+    ("златиборье", "златиборь", [(66783, "Златибор")], "в Златиборе"),
+    ("златиморе", "златимор", [(66783, "Златибор")], "в Златиборе"),
+    ("златибор", "златибор", [(66783, "Златибор")], "в Златиборе"),  # «Погода в златибор».
+    # But these are other places, or none.
+    ("байкале", "байкал", [(5700, "Байкалово")], None),
+    ("горах", "гор", [(4800, "Горки"), (4900, "Горный")], None)])
 def test_a_place_is_found_in_whatever_case_it_is_said(
     cities: Any, monkeypatch: Any, said: str, asks: str | None, places: list[tuple[int, str]],
     called: str | None,
@@ -605,8 +779,8 @@ def test_a_place_is_found_in_whatever_case_it_is_said(
         if "cities" in path:
             asked.append(query["startsWith"])
             return listed(*places).encode()
-        if "precipitation" in path:
-            raise OSError  # Only the probability of rain is missing, then.
+        if "v1" in path:
+            raise OSError  # Only the probability of rain and the later days are missing, then.
         asked.append(query["city"])
         name = f' name_r="{called.split(",")[0]}"' if called and query["city"] != "2911" else ""
         return (f'<weather><location id="1"{name}><fact valid="x"><values t="-3"/></fact>'
@@ -618,6 +792,103 @@ def test_a_place_is_found_in_whatever_case_it_is_said(
     if called is None:
         assert found is None
         return
+    if "златиб" in called.lower():
+        assert cities.weather("на", said)["called"] == "на Златиборе"
     assert (found["called"], found["village"]) == (called, "," in called)
     assert found["fact"]["values"]["@t"] == "-3" and len(found["day"]) == 2
-    assert datetime.fromisoformat(found["now"]) - datetime.now() < timedelta(hours=26)
+
+
+@pytest.mark.parametrize(("said", "called"), [
+    ("копаонике", "на Копаонике"), ("капаонике", "на Копаонике"), ("таре", "на Таре"),
+    ("дивчи барах", "на Дивчибаре"), ("фружской горе", "на Фрушкой горе")])
+def test_the_weather_of_a_mountain_comes_from_its_height(
+    cities: Any, services: Any, monkeypatch: Any, said: str, called: str,
+) -> None:
+    hours = [f"2026-12-{day}T{hour:02}:00" for day in (27, 28) for hour in range(24)]
+    snows = [day_hour >= 24 + 12 for day_hour in range(48)]  # Tomorrow from noon on.
+
+    def load(host: Any, path: str, **query: Any) -> bytes:
+        if "cities" in path:
+            return listed((50100, "Копаники")).encode()
+        assert query["daily"]
+        assert query["elevation"] == cities.HILLS[said if said == "таре" else called[3:].lower()][2]
+        return json.dumps({"utc_offset_seconds": 3600, "current": {
+            "time": "2026-12-27T15:15", "temperature_2m": -2.4, "apparent_temperature": -8.1,
+            "relative_humidity_2m": 84, "weather_code": 3, "surface_pressure": 817.4,
+            "wind_speed_10m": 4.94, "wind_direction_10m": 234}, "hourly": {
+            "time": hours, "temperature_2m": [-0.4 - hour % 24 / 4 for hour in range(48)],
+            "precipitation": [0.4 * snow for snow in snows],
+            "precipitation_probability": [90 * snow for snow in snows],
+            "weather_code": [71 if snow else 3 for snow in snows],
+            "wind_speed_10m": [3.2] * 48, "wind_gusts_10m": [16.3] * 47 + [None]},
+            "daily": {"time": ["2027-01-05", "2027-01-06"], "temperature_2m_min": [-6.4, None],
+                      "temperature_2m_max": [-0.6, None], "precipitation_sum": [0.3, None],
+                      "weather_code": [71, None], "wind_speed_10m_max": [4.2, None],
+                      "wind_gusts_10m_max": [9.7, None]}}).encode()
+
+    monkeypatch.setattr(cities, "load", load)
+    there = {"stdout": json.dumps(cities.weather("на", said) | {"now": "2026-12-27T15:20:00"})}
+    assert services.weather("now", 0, "", there) == (
+        f"{called[0].upper()}{called[1:]} сейчас 2 градуса мороза, пасмурно, ощущается как "
+        "8 градусов мороза")
+    assert services.weather("1", 0, "", there) == (
+        f"{called[0].upper()}{called[1:]} завтра от 0 до 6 градусов мороза, небольшой снег днём и "
+        "вечером, вероятность осадков 90 процентов, порывы ветра до 16 метров в секунду")
+    assert services.weather("1", 2, "rain", there) == (
+        f"Нет, {called} завтра утром осадков не ожидается")
+    assert services.outside("wind", there).endswith("ветер юго-западный, 5 метров в секунду")
+    assert services.weather("d9", 0, "snow", there) == f"Да, {called} 5 января небольшой снег"
+
+
+def test_the_days_after_the_next_seven_are_known_in_short(
+    cities: Any, monkeypatch: Any, capsys: Any,
+) -> None:
+    monkeypatch.setattr(cities, "load", lambda host, path, **query: json.dumps({"daily": {
+        "time": ["2027-01-05", "2027-01-06", "2027-01-07"], "temperature_2m_min": [-0.4, 1, None],
+        "temperature_2m_max": [2.6, 3, 4], "precipitation_sum": [0.1, 2, 3],
+        "weather_code": [51, 73, 3], "wind_speed_10m_max": [4.2, 3, 2],
+        "wind_gusts_10m_max": [9.7, None, 5]}}).encode())
+    cities.main(["--far", "44.82", "20.46"])
+    assert json.loads(capsys.readouterr().out) == {"far": [
+        {"@date": "2027-01-05", "@tmin": "0", "@tmax": "3", "@pr": "0", "@ws": "4",
+         "@descr": "морось", "@gust_speed": "10"},
+        {"@date": "2027-01-06", "@tmin": "1", "@tmax": "3", "@pr": "2.0", "@ws": "3",
+         "@descr": "снег", "@gust_speed": "0"}]}
+
+
+def test_the_weather_of_a_place_that_was_asked_for_is_there_at_once(
+    cities: Any, monkeypatch: Any, tmp_path: Path, capsys: Any,
+) -> None:
+    clock, loads = [1000.0], []
+
+    def weather(at: str, place: str) -> dict[str, object] | None:
+        loads.append(f"{at} {place}")
+        if place == "нигде":
+            return None
+        if clock[0] > 80000:
+            raise OSError
+        return {"called": place, "@tzone": "60", "loaded": clock[0]}
+
+    def told(*asked: str) -> Any:
+        cities.main([*asked])
+        return json.loads(capsys.readouterr().out)
+
+    monkeypatch.setattr(cities, "KEPT", tmp_path / "kept.json")
+    monkeypatch.setattr(cities, "weather", weather)
+    monkeypatch.setattr(cities, "time", SimpleNamespace(time=lambda: clock[0]))
+    assert told("в", "новом", "саде")["loaded"] == 1000
+    assert (tmp_path / "kept.json").stat().st_mode & 0o777 == 0o600
+    clock[0] += cities.FRESH - 1
+    known = told("в", "новом", "саде")
+    assert known["loaded"] == 1000 and loads == ["в новом саде"]
+    assert known["now"] == "1970-01-01T01:56:39"  # The time there goes on.
+    assert told("в", "нигде") == "" and told("в", "нигде") == ""  # Nothing to keep.
+    clock[0] += 2
+    del loads[:]
+    assert told() == 1 and loads == ["в новом саде"]  # As Home Assistant does every half hour.
+    assert told("в", "новом", "саде")["loaded"] == clock[0] and len(loads) == 1
+    clock[0] = 90000.0  # Without the internet it is the last one that is told.
+    assert told("в", "новом", "саде")["loaded"] == 1000 + cities.FRESH + 1
+    clock[0] += cities.ASKED + 1  # Nobody has asked for it any more.
+    del loads[:]
+    assert told() == 0 and not loads

@@ -974,8 +974,7 @@ def test_the_homes_own_music_has_alices_signs_and_lights(home: Home) -> None:
                 assert min(lit) < 12
                 break
             assert time.monotonic() < late
-        if not home.pro:
-            home.shows(dark, bars((90, 90, 90), *[(0, 0, 0)] * 3))
+        home.station.shows(CLOCK, bars((90, 90, 90), *[(0, 0, 0)] * 3))
     home.shows(dark, minute, 2)
     assert (home.opened, home.failed) == (1, [])
 
@@ -1141,7 +1140,7 @@ def shown(animation: vl.Animation, at: int) -> set[str] | None:
     return None
 
 
-EYES = "A0 B0 F0 G0 A3 B3 F3 G3"
+EYES, SMILING = "A0 B0 F0 G0 A3 B3 F3 G3", "A0 B0 F0 A3 B3 F3"
 
 
 @pytest.mark.parametrize("what, pro, seen", [
@@ -1158,7 +1157,16 @@ EYES = "A0 B0 F0 G0 A3 B3 F3 G3"
     ("wink", False, {500: EYES, 1500: "A0 B0 F0 G0 G3", 2000: EYES, 3600: None}),
     ("happy", False, {500: EYES, 2000: "A0 B0 F0 A3 B3 F3", 4000: EYES, 4300: "", 4780: None}),
     ("glances", True, {500: EYES, 1100: "G0 G3", 1500: "A0 F0 A3 F3", 2000: "A0 B0 A3 B3",
-                    5500: EYES, 6540: None})])
+                    5500: EYES, 6540: None}),
+    # Her own have a mouth.
+    ("smile", True, {500: EYES, 1500: f"{SMILING} E1 D1 D2 C2", 2400: "G0 G3 E1 D1 D2 C2",
+                     4500: "", 4820: None}),
+    ("laugh", False, {1230: f"{SMILING} E1 D1 D2 C2", 1100: f"{SMILING} E1 D1 D2 C2 G1 G2"}),
+    ("sad", False, {1000: f"{EYES} E1 G1 G2 C2", 1800: f"{EYES} E1 G1 G2 C2 E0",
+                    2200: f"{EYES} E1 G1 G2 C2 D0", 4820: None}),
+    ("angry", True, {1000: "F0 G0 B3 G3 D1 D2", 4500: ""}),
+    ("surprised", True, {1000: f"{SMILING} C0 D0 E0 C3 D3 E3 E1 D1 D2 C2 G1 G2", 4500: ""}),
+    ("asleep", False, {500: EYES, 1200: "G0 G3", 5300: "G0 G3", 7350: "", 7420: None})])
 def test_a_drawing_comes_and_goes_as_on_alice(
     what: str, pro: bool, seen: dict[int, str | None],
 ) -> None:
@@ -1195,6 +1203,12 @@ def test_a_voice_is_a_light_that_swells_with_each_syllable(home: Home) -> None:
     ("Сейчас 4 градуса, ясно. Сегодня от 1 до 5 градусов, дождь.", ("4°", "rain")),
     ("В Нью-Йорке сейчас 3 градуса мороза, пасмурно.", ("-3°", "cloudy")),
     ("В Москве завтра от 1 до 3 градусов мороза, пасмурно, снег.", ("-1°", "cloudy")),
+    ("Да, завтра от 0 до 4 градусов: нужны тёплая куртка и шапка", ("4°", "")),
+    ("Завтра на 5 градусов холоднее, чем сегодня: от 1 до 3 градусов мороза", ("-1°", "")),
+    ("В субботу почти как сегодня: от 2 до 6 градусов", ("6°", "")),
+    ("Сегодня возможен гололёд: от -2 до +3 градусов, осадки", ("3°", "")),
+    ("Через неделю, 7 января, от -2 до +1 градуса, пасмурно", ("1°", "cloudy")),
+    ("9 марта от 2 до 13 градусов тепла, ясно", ("13°", "clear")),
     ("В гостиной 26,5 градуса", None), ("Гостиная: 26 градусов", None),
     ("Сто градусов по фаренгейту это 38 градусов по Цельсию", None),
     ("Сегодня от 1 до 5 градусов, ясно. Завтра от 2 до 6 градусов, ясно. Послезавтра от 0 до 3"
@@ -1212,10 +1226,38 @@ def test_the_weather_has_a_temperature_and_a_sky(answer: str, picture: Any) -> N
     ("ты супер", "shy"), ("какая ты у меня умница", "shy"), ("я тебя очень люблю", "shy"),
     ("молодец", "shy"), ("покажи глазки", "glances happy wink"),
     ("подмигни мне", "glances happy wink"), ("красивая", ""),
-    ("люблю музыку", ""), ("покажи погоду", ""), ("молодец включи свет", "")])
+    ("люблю музыку", ""), ("покажи погоду", ""), ("молодец включи свет", ""),
+    ("улыбнись", "smile"), ("покажи весёлую мордочку", "smile"), ("посмейся", "laugh"),
+    ("сделай грустное лицо", "sad"), ("покажи как ты злишься", "angry"),
+    ("покажи удивление", "surprised"), ("покажи мне сонную рожицу", "asleep"),
+    ("покажи мордочку", "angry asleep glances happy laugh sad shy smile surprised wink"),
+    ("какие эмоции ты умеешь показывать", "smile"), ("какие у тебя есть мордочки", "smile"),
+    ("покажи радугу", ""), ("покажи сердце", ""), ("сделай грустную музыку", ""),
+    ("весело", ""), ("покажи время", "")])
 def test_praise_has_eyes_for_an_answer(said: str, eyes: str) -> None:
     smiles = [smile for _ in range(100) if (smile := vl.smile(said))]
     assert {picture[0] for _, picture in smiles} == set(eyes.split())
+
+
+@pytest.mark.parametrize("answer, face", [
+    ("Доброе утро! Сейчас 4 градуса тепла.", "wakes"), ("Спокойной ночи.", "asleep"),
+    ("И вас с Новым годом! Пусть сбудется то, что вы загадали.", "smile"),
+    ("Верно, это правда. Дальше?", "smile"), ("Не получилось включить джаз.", "sad"),
+    ("Нет связи с интернетом.", "sad"), ("Ха-ха-ха!", "laugh"),
+    ("Сейчас 4 градуса тепла, пасмурно.", "4°"), ("Верность нужна в дружбе.", None),
+    ("Сейчас 12 часов 4 минуты.", None), ("С новыми силами.", None)])
+def test_what_she_says_has_a_face(answer: str, face: str | None) -> None:
+    assert (vl.face(answer) or (None,))[0] == face
+
+
+def test_the_morning_has_the_stations_own_waking_eyes(home: Home, tmp_path: Path) -> None:
+    (tmp_path / "patterns/clock/boot.binscled.zst").write_bytes(
+        record(bytes(32), 3000) + record(segments("-  -"), 100))
+    list(home.lights.speaks(16000, [], ("wakes", "")))
+    home.wishes((vl.SPEAKS, "on"))
+    home.station.shows(CLOCK, segments("-  -", 90))
+    home.station.shows(CLOCK, segments("33:33", 90) if not home.pro else Minute())
+    home.wishes((vl.SPEAKS, "off"))
 
 
 def test_a_frame_that_did_not_get_through_leaves_no_light_on(station: Station) -> None:

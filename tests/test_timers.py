@@ -58,6 +58,8 @@ def test_about_so_long_is_said_the_other_way_round(said: str, seconds: int) -> N
     ("таймер на восемь часов вечера", "сорок семь минут"),
     ("заведи таймер до семи утра", "одиннадцать часов сорок семь минут"),
     ("поставь таймер до полуночи", "четыре часа сорок семь минут"),
+    ("поставь таймер до двух часов ночи", "шесть часов сорок семь минут"),
+    ("поставь таймер до восьми тридцати вечера", "час семнадцать минут"),
     ("поставь таймер на восемь часов", "восемь часов")])
 def test_a_timer_runs_until_the_clock_shows_that(kept: Kept, said: str, length: str) -> None:
     kept.wall = datetime(2026, 12, 28, 19, 13).timestamp()
@@ -92,6 +94,22 @@ def test_one_timer_needs_no_number(kept: Kept) -> None:
     assert kept.say("удали таймер") == "Таймер отменён." and kept.due == {}
 
 
+def test_a_timer_is_asked_about_by_what_it_is_for(kept: Kept) -> None:
+    asks = ("сколько осталось пасте", "сколько еще вариться пасте", "когда будет готова паста",
+            "паста скоро", "скоро паста будет готова", "сколько там осталось до пасты",
+            "а сколько еще варить пасту", "готова ли паста", "паста готова", "как там паста")
+    assert [kept.say(said) for said in asks] == [None] * len(asks)  # Nobody cooks here.
+    kept.say("поставь таймер на пять минут")
+    kept.say("поставь таймер на пасту на десять минут")
+    for said in asks:
+        assert kept.say(said) == (
+            "Второй, на пасту, на десять минут: осталось десять минут."), said
+    for said in ("сколько варить пасту", "когда будет готов пирог", "сколько осталось рису",
+                 "скоро новый год", "сколько еще будет идти дождь", "где паста", "паста",
+                 "когда будет готова паста болоньезе", "добавь пасту в список покупок"):
+        assert kept.say(said) is None, said
+
+
 def test_several_are_told_apart(kept: Kept) -> None:
     for said in ("на пять минут", "на пиццу на десять минут", "для яиц 3 минуты"):
         assert (kept.say(f"поставь таймер {said}") or "").startswith("Поставила таймер")
@@ -114,6 +132,27 @@ def test_several_are_told_apart(kept: Kept) -> None:
     kept.say("засеки три минуты")
     # The reply to «Какой из них?».
     assert kept.say("отмени таймер все") == "Таймеры отменены." and kept.due == {}
+
+
+@pytest.mark.parametrize(("said", "answer", "minutes"), [
+    ("поставь два таймера на пять и на десять минут", "ы на пять минут и на десять минут", [5, 10]),
+    ("поставь таймер на пять минут и на полчаса", "ы на пять минут и на тридцать минут", [5, 30]),
+    ("заведи три таймера на пять двадцать пять и сто минут",
+     "ы на пять минут, на двадцать пять минут и на час сорок минут", [5, 25, 100]),
+    ("поставь на десять и на двенадцать минут два таймера",
+     "ы на десять минут и на двенадцать минут", [10, 12]),
+    ("поставь таймеры на час двадцать и на два",
+     "ы на час двадцать минут и на два часа", [80, 120]),
+    ("поставь таймер на пиццу на десять минут и на пасту на пять",
+     "ы на пиццу на десять минут и на пасту на пять минут", [10, 5]),
+    ("поставь два таймера на час и двадцать минут", "ы на час и на двадцать минут", [60, 20]),
+    ("поставь два таймера на пять минут", "ы на пять минут и на пять минут", [5, 5]),
+    # But these are one.
+    ("поставь таймер на час и двадцать минут", " на час двадцать минут", [80]),
+    ("поставь второй таймер на двадцать пять минут", " на двадцать пять минут", [25])])
+def test_several_are_set_at_once(kept: Kept, said: str, answer: str, minutes: list[int]) -> None:
+    assert kept.say(said) == f"Поставила таймер{answer}."
+    assert [timer.length for timer in timers.standing(kept)] == [60 * each for each in minutes]
 
 
 @pytest.mark.parametrize(("said", "answer"), [
@@ -145,3 +184,32 @@ def test_a_timer_that_is_not_to_end_goes_on(kept: Kept, said: str) -> None:
 def test_a_timer_ends_in_fewer_words(kept: Kept, said: str, left: int) -> None:
     kept.say("поставь таймер на десять минут")
     assert "На сколько" not in str(kept.say(said)) and len(timers.standing(kept)) == left
+
+
+@pytest.mark.parametrize(("said", "answer", "left"), [
+    ("измени таймер на десять минут", "Теперь таймер на десять минут.", 600),
+    ("поменяй таймер на полчаса", "Теперь таймер на тридцать минут.", 1800),
+    ("переставь мне таймер на две минуты", "Теперь таймер на две минуты.", 120),
+    ("измени таймер", "На сколько?", 240)])
+def test_a_timer_gets_another_length(kept: Kept, said: str, answer: str, left: int) -> None:
+    assert kept.say("измени таймер на десять минут") == timers.NONE
+    kept.say("поставь таймер на пять минут")
+    kept.wall += 60
+    assert kept.say(said) == answer
+    assert [timer.left for timer in timers.standing(kept)] == [left]
+
+
+def test_the_last_timer_is_the_one_that_was_set_last(kept: Kept) -> None:
+    kept.say("поставь таймер на пиццу на десять минут")
+    kept.wall += 1
+    kept.say("поставь таймер на пять минут")
+    assert kept.say("измени таймер на семь минут").endswith(" Какой из них?")
+    assert kept.say("измени последний таймер на семь минут") == (
+        "Теперь второй таймер на семь минут.")
+    assert kept.say("измени таймер на пиццу на час") == "Теперь таймер на пиццу на час."
+    # One that has been changed is the last one, too.
+    assert kept.say("отмени последний таймер") == "Таймер на пиццу отменён."
+    kept.wall += 1
+    kept.say("поставь таймеры на две и на три минуты")
+    assert kept.say("отмени последний таймер") == "Таймеры отменены."
+    assert [timer.length for timer in timers.standing(kept)] == [420]

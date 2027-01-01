@@ -10,7 +10,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from alice_mcp import places, wishes
+from alice_mcp import follows, places, wishes
 from scripts import places as builder
 
 NOW = datetime(2026, 12, 29, 15)  # A Tuesday.
@@ -93,9 +93,10 @@ def test_whatever_says_more_is_asked_of_others(said: str) -> None:
     ("где ближайшая аптека", "А ещё?", 1), ("Где ближайшая аптека?", "ещё", 1),
     ("какие кафе рядом", "а какие ещё есть", 1), ("какие кафе рядом а еще", "а ещё какие", 2),
     ("где ближайшая аптека а еще а еще", "еще одна", 3),
+    ("где ближайшая аптека и когда она закрывается", "а еще", 1),
 ])
 def test_another_one_follows(before: str, said: str, more: int) -> None:
-    after = places.asked(wishes.follow(before, said))
+    after = places.asked(follows.known(before, said))
     first = places.asked(" ".join(wishes._words(before)))
     assert after is not None and first is not None
     assert after == first._replace(more=more)
@@ -105,7 +106,7 @@ def test_another_one_follows(before: str, said: str, more: int) -> None:
     ("расскажи анекдот", "а еще"), ("где ближайшая аптека", "а еще погромче"),
     ("ближайшая аптека в москве", "еще"), ("где ближайшая аптека", "спасибо"), ("", "еще")])
 def test_another_one_of_something_else_does_not(before: str, said: str) -> None:
-    assert wishes.follow(before, said) == ""
+    assert follows.known(before, said) == ""
 
 
 def _at(day: int, time: str, month: int = 12, year: int = 2026) -> datetime:

@@ -26,6 +26,8 @@ OTHER = re.compile(
     r"\b(?:таймер|будильник|напомин|музык|мелоди|радио|пес[не]|сказк|звук|громкост|подкаст|аудио"
     r"|книг|трек|плейлист|альбом|видео|фильм|кино|сериал|мульт|канал|новост|блюту|bluetooth"
     r"|колонк|станци|шум|погод|колыбельн|пение|(?:что|чего) ?нибудь)")
+# But these, said like that, are one more thing to switch: «выключи музыку и свет».
+PLAYS = re.compile(r"\w+ (?:всю |эту )?(?:музыку|радио|песню|сказку|подкаст)")
 _DO = "|".join(DO)
 SETS = r"(?:поставь|заведи|установи|создай|добавь)"
 KEPT = r"(?:таймер|будильник|напоминание)"
@@ -68,7 +70,8 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
             return [first, second]
         if (ends := ENDS.match(said)) and re.match(r"(?:все )?(?:таймер|будильник|напомин)", more):
             return [first, f"{verb} {'все ' * bool(ends['all'] and 'все ' not in more)}{more}"]
-        if (verb in DO and not OTHER.search(said) and not NOTHING.match(more)
+        if (verb in DO and not NOTHING.match(more) and (not OTHER.search(said) or (
+                PLAYS.fullmatch(said) and router._THING.match(more) and not OTHER.search(more)))
                 and len(more.split()) <= LONGEST
                 and moments.duration(more) is None and _moment(more, now)[1] is None
                 and re.match(r"\d", more) is None):
@@ -142,7 +145,8 @@ class Later(reminders.Reminders):
         return f"{kept[0].upper()}{kept[1:]}." if kept else NONE
 
     def cancel(self, about: str, every: bool) -> str:
-        chosen = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        chosen = self.latest() if about.startswith(reminders.LAST) else {
+            key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
         if not chosen:
             return self.standing()
         if len(chosen) > 1 and not every:

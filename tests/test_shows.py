@@ -33,7 +33,7 @@ def urls(shelf: str, said: str) -> tuple[str, ...]:
 
 @pytest.fixture
 def known(tmp_path: Path) -> shows.Shows:
-    return shows.Shows(tmp_path / "shows", lambda *_, **__: None)
+    return shows.Shows(tmp_path / "shows", lambda *_, **__: None, tmp_path / "places.json")
 
 
 @pytest.fixture
@@ -49,12 +49,14 @@ def station(known: shows.Shows, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sta
 def test_the_list_names_who_has_made_each_file_and_on_which_terms(known: shows.Shows) -> None:
     rows = [row for shelf in ("sounds", "lullabies", "calm", "tales") for row in LIST[shelf]
             if not row["url"].startswith("anoisesrc=")]
-    for row in rows:
+    for row in [*rows, *LIST["books"]]:
         assert row["url"].startswith("https://") and "?" not in row["url"] and row["by"]
         assert re.fullmatch(r"https://creativecommons\.org/(?:licenses/by/[34]\.0"
                             r"|publicdomain/(?:mark|zero)/1\.0)/", row["licence"])
-    assert all(row["reader"] for row in LIST["tales"])
-    names = [known._path(row["url"]).name for row in rows]
+    assert all(row["reader"] for shelf in ("tales", "books") for row in LIST[shelf])
+    names = [known._path(url).name for url in (
+        *(row["url"] for row in rows),
+        *(row["url"] + file for row in LIST["books"] for file, *_ in row["parts"]))]
     assert len({*names}) == len(names)  # Each has a place of its own in the folder.
     assert not any(name.endswith("mus.mp3") for name in names)  # Whose music that is, nobody knows.
     assert all(row["feed"].startswith("http") for row in LIST["podcasts"])
@@ -88,6 +90,9 @@ def test_the_list_names_who_has_made_each_file_and_on_which_terms(known: shows.S
      "Стойкий оловянный солдатик"),
     ("сказку про бабу ягу расскажи", "сказку Баба-Яга", "Баба-Яга"),
     ("расскажи сказку о розе", "сказку Жаба и роза", "Жаба и роза"),
+    ("включи сказку царевна лягушка", "сказку Царевна-лягушка", "Царевна-лягушка"),
+    ("расскажи сказку про кащея бессмертного", "сказку Кощей Бессмертный", "Кощей Бессмертный"),
+    ("включи аудиокнигу русалочка", "сказку Русалочка", "Русалочка"),
 ])
 def test_what_is_in_the_list_is_known_in_other_words_too(
     known: shows.Shows, said: str, says: str, first: str | None,
@@ -105,9 +110,12 @@ OTHERS = [
     # Somebody else tells these, and a word more may be what matters.
     "расскажи сказку про колобка", "включи сказку гадкий утенок", "расскажи сказку о царе салтане",
     "расскажи сказку про морозко", "расскажи сказку про волка и семерых козлят",
-    "включи сказку три поросенка", "включи сказку царевна лягушка", "расскажи короткую сказку",
+    "включи сказку три поросенка", "расскажи короткую сказку",
     "сочини сказку", "придумай сказку про лису", "расскажи страшную сказку", "сказка",
-    "какая сказка самая длинная", "расскажи историю", "включи аудиокнигу русалочка",
+    "какая сказка самая длинная", "расскажи историю",
+    "включи аудиокнигу мастер и маргарита", "почитай новости", "прочитай сообщение",
+    "прочитай список покупок", "почитай стихи пушкина", "включи роман", "включи комедию", "книга",
+    "продолжи сказку", "продолжи подкаст", "следующая глава",
     "включи мой любимый подкаст", "включи подкаст про космос", "дальше",
     "включи последний выпуск новостей", "следующий выпуск", "предыдущий выпуск",
     "что такое подкаст"]
@@ -133,6 +141,22 @@ def test_a_tale_without_a_name_is_a_gentle_one_and_not_the_last_again(
         last = name
 
 
+def test_who_has_written_a_tale_and_who_reads_it_is_known(station: Station) -> None:
+    asks = ("кто читает", "кто это сейчас читает", "чей это голос", "кто рассказывает эту сказку",
+            "кто написал эту сказку", "кто автор", "чья это сказка")
+    assert {station.says(said) for said in asks} == {None}
+    station.says("включи сказку дюймовочка")
+    station.sounds(1)
+    assert [station.says(said) for said in asks] == ["Читает Юрий Каретин."] * 4 + [
+        "Автор — Ханс Кристиан Андерсен."] * 3
+    assert station.says("кто написал муму") is None
+    station.says("включи шум дождя")
+    station.sounds(2)
+    assert station.says("кто это читает") is None
+    for row in (*LIST["tales"], *LIST["books"]):  # She can say each of these names.
+        assert not re.search("[A-Za-z]", shows.READERS.get(row["reader"], row["reader"])), row
+
+
 def test_what_is_on_the_disk_is_played_from_there_and_comes_first(known: shows.Shows) -> None:
     known.folder.mkdir()
     [url] = urls("tales", "Свинопас")
@@ -140,7 +164,7 @@ def test_what_is_on_the_disk_is_played_from_there_and_comes_first(known: shows.S
     path.write_bytes(b"synthetic")
     choice = known.wish("расскажи сказку")
     assert isinstance(choice, tuple) and choice[1][0] == music.Item(
-        "Свинопас", (str(path), url), True, "tale")
+        "Свинопас", (str(path), url), True, "tale", of="Свинопас")
     assert choice[1][1].sources[0].startswith("https://")  # Not there yet.
 
 
@@ -260,6 +284,197 @@ def test_a_tale_begins_when_she_has_finished(station: Station) -> None:
     station.sounds(2)  # A sound has no words to be missed.
 
 
+@pytest.mark.parametrize("said, says", [
+    ("включи книгу дубровский", "Дубровский, главы 1–2"),
+    ("включи аудиокнигу евгений онегин", "Евгений Онегин, глава 1"),
+    ("почитай евгения онегина", "Евгений Онегин, глава 1"),
+    ("давай почитаем горе от ума", "Горе от ума, действие 1, явления 1–4"),
+    ("включи книгу предложение", "Предложение"),
+    ("включи рассказ бежин луг", "Записки охотника, Бежин луг"),
+    ("почитай метель пушкина", "Повести Белкина, Метель"),
+    ("прочитай мне рассказ про лягушку путешественницу",
+     "Рассказы для детей и взрослых, Лягушка-путешественница"),
+    ("включи рассказ зверь лескова", "Святочные рассказы, Зверь: главы 1–9"),
+    ("почитай тэффи", "Карусель, Маляр"),
+    ("почитай льва толстого", "Детство, глава 1. Учитель Карл Иваныч"),
+    ("расскажи сказку про щелкунчика", "Щелкунчик и мышиный король, Рождественский вечер"),
+    ("расскажи сказку о диком помещике", "Сказки Салтыкова-Щедрина, Дикий помещик"),
+])
+def test_a_book_is_known_by_its_name_a_story_in_it_or_its_writer(
+    known: shows.Shows, said: str, says: str,
+) -> None:
+    choice = known.wish(said)
+    assert isinstance(choice, tuple) and choice[0] == f"Включаю: {says}."
+    assert choice[1][choice[2]].said == says and choice[1][choice[2]].since == 0
+
+
+def test_a_bare_name_is_enough_if_nothing_else_can_be_meant(known: shows.Shows) -> None:
+    for said, says in (("дюймовочку", "сказку Дюймовочка"), ("онегина", "Евгений Онегин, глава 1"),
+                       ("метель пушкина", "Повести Белкина, Метель")):
+        choice = known.titled(said)
+        assert choice and choice[0].endswith(f" {says}.")
+    for said in ("метель", "детство", "карусель", "снежная королева", "свет", "сказку"):
+        assert known.titled(said) is None, said
+
+
+def test_a_book_without_a_name_is_asked_about(known: shows.Shows) -> None:
+    for said in ("включи аудиокнигу", "почитай мне книгу", "почитай", "давай почитаем",
+                 "включи другую книгу", "продолжи книгу"):
+        asks: Any = known.wish(said)
+        words = asks()
+        assert words.startswith("Есть ") and words.endswith(f" и другие. {shows.WHICH_BOOK}")
+        second: Any = known.wish("включи книгу вторую")
+        assert known.asked[1] in words and second[1][0].of == known.asked[1]
+    asks = known.wish("почитай пушкина")
+    assert asks() == f"Есть Евгений Онегин, Повести Белкина и Дубровский. {shows.WHICH_BOOK}"
+    third: Any = known.wish("включи книгу третью")
+    assert third[0] == "Включаю: Дубровский, главы 1–2."
+
+
+def test_what_there_is_to_be_heard_is_named(station: Station) -> None:
+    books = played(station, "какие книги у тебя есть")
+    assert "Евгений Онегин" in books and books.endswith(f" Всего книг {len(LIST['books'])}.")
+    tales = played(station, "какие сказки ты знаешь").removeprefix("Например, ").rstrip(".")
+    assert len(GENTLE & {*tales.split(", ")}) == 6
+
+
+def test_the_chapters_of_a_book_are_asked_for_in_many_ways(station: Station) -> None:
+    station.says("включи книгу записки из подполья")
+    station.sounds(1)
+    for said, says in (
+            ("следующая глава", "часть 1, главы 3–4"),
+            ("включи следующую главу", "часть 1, глава 5"),
+            ("предыдущая глава", "часть 1, главы 3–4"), ("включи седьмую главу", None),
+            ("глава десять", "часть 1, главы 9–10"), ("включи главу номер одиннадцать", None),
+            ("следующую главу", "часть 2, глава 1"), ("пятая глава", "часть 2, глава 5"),
+            ("перейди к третьей главе", "часть 2, глава 3")):
+        words = station.says(said)
+        assert says is None or words == f"Записки из подполья, {says}.", said
+        station.sounds(len(station.sources) + 1)
+    assert station.says("какая это глава") == "Играет Записки из подполья, часть 2, глава 3."
+    assert station.says("что ты читаешь") == "Играет Записки из подполья, часть 2, глава 3."
+    assert station.says("кто это читает") == "Читает Валерий Яковлев."
+    assert station.says("а кто автор этой книги") == "Автор — Фёдор Достоевский."
+    assert station.says("глава двадцать") == "Такой главы здесь нет."
+    assert station.says("включи десятую главу") == "Записки из подполья, часть 2, глава 10."
+    station.sounds(len(station.sources) + 1)
+    assert station.says("следующая глава") == "Это конец книги."
+    assert station.says("хватит читать") is None  # The station's program knows that by itself.
+    assert station.says("останови книгу") == ""
+    assert not station.music.playing
+
+
+def test_a_book_goes_on_tomorrow_where_somebody_has_broken_off(
+    station: Station, known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station.says("включи книгу дубровский")
+    station.sounds(1)
+    station.says("следующая глава")
+    station.sounds(2)
+    station.music.since = 754.0
+    assert station.says("останови книгу") == ""
+    until(lambda: known.left.get("Дубровский", {}).get("at") == 754)
+    station.says("включи сказку дюймовочка")
+    station.sounds(3)
+    station.music.since += 5
+    station.music.forget()  # Something else is played there.
+    assert known.places
+    until(lambda: "Дюймовочка" in json.loads(known.places.read_bytes()))
+    assert known.places.stat().st_mode & 0o77 == 0
+    after = shows.Shows(known.folder, known.log, known.places)  # The program was started anew.
+    for said, name, since in (("продолжи книгу", "Дубровский, главы 3–5", 744),
+                              ("включи книгу", "Дубровский, главы 3–5", 744),
+                              ("включи книгу дубровский", "Дубровский, главы 3–5", 744),
+                              ("продолжи дубровского", "Дубровский, главы 3–5", 744),
+                              ("продолжи сказку", "Дюймовочка", 0),
+                              ("читай дальше", "Дюймовочка", 0)):  # The last of all.
+        choice: Any = after.wish(said)
+        assert choice[0] == f"Продолжаю: {name}.", said
+        assert choice[1][choice[2]].since == since
+    for said in ("включи книгу дубровский с начала", "почитай дубровского сначала"):
+        choice = after.wish(said)
+        assert choice[0] == "Включаю: Дубровский, главы 1–2." and choice[1][0].since == 0
+    station.music.library.shows = after
+    assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 3–5."
+    assert station.sounds(4).arguments[1] == "744.0"
+    station.music.obey("next")
+    station.sounds(5)
+    monkeypatch.setattr(music, "KEEP_S", 0)  # It is written down now and then, too.
+    station.music.since += 99
+    until(lambda: after.left["Дубровский"]["at"] >= 99)
+
+
+def test_what_goes_on_is_what_was_named_and_not_the_last_thing_that_was_played(
+    station: Station, known: shows.Shows,
+) -> None:
+    station.says("включи книгу дубровский")
+    station.sounds(1)
+    station.says("включи сказку дюймовочка")
+    station.sounds(2)
+    station.says("выключи сказку")
+    until(lambda: len(known.left) == 2)
+    assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 1–2."
+    station.sounds(3)
+    assert station.says("продолжи сказку") == "Продолжаю: Дюймовочка."
+    station.sounds(4)
+    station.music.obey("pause")
+    assert station.says("продолжи сказку") == station.says("читай дальше") == ""
+    station.sounds(5)
+    station.says("включи шум дождя")
+    station.sounds(6)
+    station.music.obey("pause")
+    assert station.says("продолжи шум дождя") == ""
+    station.sounds(7)
+    assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 1–2."
+    station.sounds(8)
+
+
+def test_nobody_hears_at_every_chapter_who_reads_it_for_whom(
+    station: Station, known: shows.Shows,
+) -> None:
+    book = next(row for row in LIST["books"] if row["said"] == "Поездка в Полесье")
+    one, two, three = (part[2] for part in book["parts"])
+    assert all(5 < start < 40 for row in LIST["books"] for _, _, *starts in row["parts"]
+               for start in starts)
+
+    def begins(turn: int, at: float) -> None:
+        assert float(station.sounds(turn).arguments[1]) == at
+
+    station.says("включи книгу поездка в полесье")
+    begins(1, one)
+    ends(station)
+    begins(2, two)  # That one came by itself.
+    station.music.since += 100
+    station.music.obey("pause")
+    until(lambda: known.left.get("Поездка в Полесье", {}).get("at", 0) > two + 99)
+    station.music.obey("resume")
+    assert two + 100 <= float(station.sounds(3).arguments[1]) < two + 101
+    station.music.wind(-600)
+    begins(4, two)
+    station.music.obey("next")
+    begins(5, three)
+    station.says("включи книгу поездка в полесье с начала")
+    begins(6, one)
+    tale = next(row for row in LIST["tales"] if row["said"] == "Лягушка-путешественница")
+    station.says("включи сказку лягушка путешественница")
+    begins(7, tale["skips"])
+    station.says("включи сказку дюймовочка")  # Who reads that begins with it.
+    begins(8, 0)
+
+
+def test_a_book_that_was_read_to_its_end_begins_anew(station: Station, known: shows.Shows) -> None:
+    station.says("включи книгу поездка в полесье")
+    for at, says in enumerate(("часть 1", "часть 2", "часть 3"), 1):
+        station.sounds(at)
+        assert station.music.now() == f"Играет Поездка в Полесье, {says}."
+        ends(station)
+        if at < 3:
+            until(lambda after=f"part{at + 1}_": after in str(known.left))
+    until(lambda: not station.music.items and not known.left)
+    choice: Any = known.wish("включи книгу поездка в полесье")
+    assert choice[0] == "Включаю: Поездка в Полесье, часть 1."
+
+
 NOWHERE = "http:" + "//[/4.mp3"
 FEED = f"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
@@ -348,6 +563,35 @@ def test_episodes_follow_each_other_by_their_dates(station: Station, net: dict[s
     station.sources[-1].sound.put(b"")  # It ends, and the next newer one begins.
     assert station.sounds(5).arguments[0] == "https://x.test/2.mp3?a=1&b=2"
     assert station.says("выключи подкаст") == ""
+
+
+def test_a_podcast_goes_on_with_the_episode_that_was_broken_off(
+    station: Station, known: shows.Shows, net: dict[str, Any],
+) -> None:
+    net[LIST["podcasts"][0]["feed"]] = (FEED + END).encode()
+    played(station, "включи подкаст радио т")
+    station.sounds(1)
+    station.says("предыдущий выпуск")
+    station.sounds(2)
+    station.music.since += 600
+    station.music.forget()
+    until(lambda: known.left.get("Радио-Т", {}).get("at") == 600)
+    for at, said in enumerate(("продолжи подкаст", "продолжи радио т", "дослушаем подкаст"), 3):
+        assert played(station, said) == "Продолжаю: выпуск от седьмого марта: Выпуск 2."
+        since = str(610.0 - 10 * (at - 1))  # A little is said again each time.
+        assert station.sounds(at).arguments == ("https://x.test/2.mp3?a=1&b=2", since)
+        station.music.forget()
+        until(lambda since=since: known.left["Радио-Т"]["at"] == float(since))
+
+
+def test_only_so_many_places_are_kept(known: shows.Shows, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shows, "LEFT", 2)
+    for name in ("Дубровский", "Детство", "Дубровский", "Белые ночи"):
+        known.leaves(music.Item(name, ("https://x.test/a.mp3",), True, "chapter", of=name), 7)
+    assert [*known.left] == ["Дубровский", "Белые ночи"]
+    assert known.places
+    known.places.write_text("{broken")  # Then nothing was broken off.
+    assert shows.Shows(known.folder, known.log, known.places).left == {}
 
 
 def test_what_comes_too_late_is_not_begun() -> None:
@@ -496,11 +740,13 @@ def test_the_files_of_the_list_are_fetched_once_and_whole(
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://localhost:{server.server_port}"
     names = ["%D0%B0.mp3", "many.mp3", "broken.mp3", "no.mp3", "unknown.mp3", "b.mp3"]
-    known.shelves = {"sounds": {"шум": [f"{base}/{name}" for name in names],
+    known.shelves = {"sounds": {"шум": [f"{base}/{name}" for name in names[:-1]],
                                 "белый шум": ["anoisesrc=color=white"]}}
+    known.books = {"Книга": {"url": f"{base}/", "parts": [[names[-1], "глава 1"]]}}
     monkeypatch.setattr(shows, "_checked", lambda url: url)
     monkeypatch.setattr(shows, "MOST", 500)
     monkeypatch.setattr(shows, "RETRY_S", 0.05)
+    monkeypatch.setattr(shows.internet, "there", lambda: True)
     monkeypatch.setattr(Archive, "asked", [])
     monkeypatch.setattr(Archive, "broken", {"/broken.mp3"})
     told, closing = [], threading.Event()
@@ -522,6 +768,24 @@ def test_the_files_of_the_list_are_fetched_once_and_whole(
         server.server_close()
     assert Archive.asked.count("/b.mp3") == 1 and not [*known.folder.glob("*.part")]
     assert known._item("sound", "шум", [f"{base}/b.mp3"]).sources[0] == str(known.folder / "b.mp3")
+
+
+def test_without_the_internet_only_the_first_of_the_files_is_tried(
+    known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    told: list[str] = []
+    closing = threading.Event()
+
+    def fetch(url: str, closing: threading.Event) -> None:
+        closing.set()  # After this round.
+        raise OSError
+
+    monkeypatch.setattr(known, "log", lambda what, **more: told.append(what))
+    monkeypatch.setattr(known, "_fetch", fetch)
+    monkeypatch.setattr(shows.internet, "there", lambda: closing.clear())
+    monkeypatch.setattr(closing, "wait", lambda seconds: closing.set())
+    known.run(closing)
+    assert told == ["a show was not fetched"]
 
 
 def test_the_decoder_goes_on_with_a_file_from_its_beginning_and_makes_noise(

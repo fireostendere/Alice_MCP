@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from alice_mcp import decoder, music, radio, songs
+from alice_mcp import audius, decoder, music, radio, songs
 
 
 def row(name: str, tags: str = "", url: str = "") -> dict[str, Any]:
@@ -159,9 +159,8 @@ def test_a_kind_of_music_is_on_the_radio_if_the_home_has_none(
     stations.known = KNOWN
     choice = music.Library(stations, None).any(wish)
     assert (choice and choice[0]) == (plays and f"Включаю {plays}.")
-    files = SimpleNamespace(
-        stirred=threading.Event(), names=[],
-        all=[SimpleNamespace(said="Своя песня", path="/music/1.mp3")])
+    files = SimpleNamespace(stirred=threading.Event(), names=[], all=[
+        songs.Song("/music/1.mp3", "Своя песня", "", "", "", 0)])
     own = music.Library(stations, files).any(wish)  # type: ignore[arg-type]
     assert own == choice if wish else own and own[1][0].said == "Своя песня"
     assert music.Library(None, None).any(wish) is None
@@ -256,8 +255,8 @@ def files(tmp_path: Path) -> songs.Songs:
     ("песни земфиры", "Включаю Земфира.", "/m/Земфира - Хочешь.flac", 1),
     ("песню хочешь", "Включаю: Земфира, Хочешь.", "/m/Земфира - Хочешь.flac", 1),
     ("дэдди кул", "Включаю: Boney M., Daddy Cool.", "/m/Boney M/Daddy Cool.m4a", 1),
-    ("бони эм", "Включаю Boney M..", "/m/Boney M/Daddy Cool.m4a", 1),
-    ("музыку рок", "Включаю Рок.", "/m/Кино/Группа крови/01.mp3", 1),
+    ("бони эм", "Включаю: Boney M..", "/m/Boney M/Daddy Cool.m4a", 1),
+    ("музыку рок", "Включаю рок.", "/m/Кино/Группа крови/01.mp3", 1),
     ("альбом земфира", None, None, 0), ("свет", None, None, 0), ("звонок", None, None, 0),
 ])
 def test_a_file_is_found_by_its_tags_or_its_name(
@@ -290,6 +289,222 @@ def test_people_are_called_by_a_part_of_their_name_but_songs_only_if_it_is_clear
     for sure in (True, False):
         assert songs.find(known, "высоцкого", sure=sure)[0] == "Владимир Высоцкий"
     assert songs.find(known, "о друге")[0] and songs.find(known, "о друге", sure=False)[1] == []
+
+
+def test_the_homes_own_music_is_known_by_its_kind_and_nobody_is_heard_all_the_time(
+    files: songs.Songs,
+) -> None:
+    files.all = [songs.Song(f"/m/{genre}/{artist}/{number}", f"{number}", artist, "", genre, 0)
+                 for genre, artist, many in (
+                     ("Классическая музыка", "Фредерик Шопен", 90),
+                     ("Классическая музыка", "Александр Бородин", 2), ("Джаз", "A", 3),
+                     ("Эмбиент", "B", 3), ("Хип-хоп", "C", 3), ("Фортепиано", "D", 3))
+                 for number in range(many)]
+    files.names = songs.names(files.all)
+    library = music.Library(None, files)
+
+    def kinds(wish: str) -> tuple[str, set[str]] | None:
+        choice = library.any(wish)
+        return choice and (choice[0], {item.sources[0].split("/")[2] for item in choice[1]})
+
+    assert kinds("классику") == ("Включаю классическую музыку.", {"Классическая музыка"})
+    assert kinds("джазовую") == ("Включаю джаз.", {"Джаз"})
+    assert kinds("рэп") == kinds("хип хоп") == ("Включаю хип-хоп.", {"Хип-хоп"})
+    assert kinds("спокойную") == ("Включаю эмбиент.", {"Эмбиент"})
+    assert kinds("фортепианную") == ("Включаю фортепиано.", {"Фортепиано"})
+    assert kinds("спокойный джаз") is kinds("регги") is None
+    everything = library.any("")
+    assert everything and len(everything[1]) == 104
+    first = [item.sources[0].split("/")[2:4] for item in everything[1][:15]]
+    assert all(sorted(kind for kind, _ in first[at:at + 5]) == [
+        "Джаз", "Классическая музыка", "Фортепиано", "Хип-хоп", "Эмбиент"] for at in (0, 5, 10))
+    assert {who for _, who in first[:10]} >= {"Фредерик Шопен", "Александр Бородин"}
+    chopin = library.found("шопена")
+    assert chopin and chopin[0] == "Включаю: Фредерик Шопен." and len(chopin[1]) == 90
+
+
+def heard(number: int, title: str = "", **other: Any) -> dict[str, Any]:
+    """A song as Audius tells of it."""
+    who = {"name": "Label \U0001f525", "is_verified": True, "follower_count": 0,
+           **other.pop("user", {})}
+    return {"id": f"s{number}", "title": title or f"Song {number}", "duration": 200, "user": who,
+            "is_streamable": True, "is_stream_gated": False, "favorite_count": 0, **other}
+
+
+def test_songs_of_each_kind_are_asked_for_once_a_week_and_nobody_learns_what_was_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    rows = [heard(1, "C\u0327ag\u0306r\u0131 - Blue (feat. Leo) [Remix]"), heard(2, duration=3600),
+            heard(3, is_stream_gated=True), heard(4, user={"is_verified": False}),
+            heard(5, user={"is_verified": False, "follower_count": 900}, favorite_count=50),
+            heard(6, duration=None)]
+
+    def answer(request: Any, timeout: float) -> io.BytesIO:
+        asked.append(request.full_url)
+        if "genre=Metal" in request.full_url:
+            raise http.client.IncompleteRead(b"synthetic")
+        return io.BytesIO(json.dumps({"data": rows}).encode())
+
+    monkeypatch.setattr(audius.urllib.request, "urlopen", answer)
+    told: list[dict[str, Any]] = []
+    closing = threading.Event()
+    streams = audius.Audius(tmp_path / "audius.json", lambda _, **more: told.append(more))
+    threading.Thread(target=streams.run, args=(closing,), daemon=True).start()
+    until(lambda: told)
+    closing.set()
+    assert told == [{"songs": 2 * (len(audius.KINDS) - 1), "lost": 1}]
+    assert len(asked) == audius.PAGES * (len(audius.KINDS) - 1) + 1
+    assert -3700 < streams.since + radio.WEEK_S - time.time() - 7200 < 0  # Once more in an hour.
+    again = audius.Audius(streams.path, print)
+    assert again.all == streams.all and [each.said for each in again.all[:2]] == [
+        "Çağrı, Blue", "Label, Song 5"]
+    library = music.Library(None, None, None, again)
+    choice = library.any("что нибудь спокойное")
+    assert choice and choice[0] == "Включаю спокойную музыку." and len(choice[1]) == 2
+    assert all(item.sources[0].startswith("https://") and item.whole and item.step == 1
+               for item in choice[1])
+
+
+@pytest.mark.parametrize("kind", audius.KINDS)
+def test_a_kind_is_known_by_what_she_calls_it(kind: str, tmp_path: Path) -> None:
+    streams = audius.Audius(tmp_path / "audius.json", print)
+    streams.all = [songs.Song(f"https://a.test/{each}", "", "", "", each, 0)
+                   for each in audius.KINDS]
+    assert kind in {song.genre for song in streams.choice(kind.replace("-", " "))[1]}
+
+
+def test_streamed_songs_come_before_files_and_these_before_the_radio(
+    files: songs.Songs, tmp_path: Path,
+) -> None:
+    streams = audius.Audius(tmp_path / "audius.json", print)
+    streams.all = [songs.Song(f"https://a.test/{kind}/{number}", "A", "B", "", kind, 0)
+                   for kind in ("джаз", "рок", "метал") for number in range(3)]
+    stations = SimpleNamespace(known=KNOWN, last="", chosen=print)
+    library = music.Library(stations, files, None, streams)  # type: ignore[arg-type]
+
+    def first(said: str) -> str:
+        what, kind = music.asked(said)
+        choice = library.any(kind) if what == "any" else library.found(kind)
+        assert choice
+        return choice[0]
+
+    assert first("включи джаз") == "Включаю джаз." and first("включи музыку") == "Включаю музыку."
+    everything = library.any("")
+    assert everything and len(everything[1]) == 6  # No metal, unless somebody wants that.
+    assert first("включи мою музыку") == "Включаю вашу музыку."
+    assert first("включи классику") == "Включаю Classic FM."
+    assert everything[1][0].kind == "" and library.instead(everything[1][0])
+    assert first("включи джаз") == "Включаю Радио JAZZ." and first("включи музыку") == (
+        "Включаю вашу музыку.")  # Audius has not answered, so it is left alone for a while.
+    streams.back = 0.0
+    assert first("включи джаз") == "Включаю джаз."
+    assert library.instead(music.Item("Радио", ("http://radio.test/",))) is None
+
+
+def streamed(station: Station, kind: str, path: Path) -> list[str]:
+    """It plays such songs, and these are their addresses."""
+    streams = station.music.library.streams = audius.Audius(path / "audius.json", print)
+    streams.all = [songs.Song(f"https://a.test/{number}", f"{number}", "B", "", kind, 0)
+                   for number in range(20)]
+    assert station.says(f"включи {kind}") == f"Включаю {kind}."
+    return [item.sources[0] for item in station.music.items]
+
+
+def test_the_next_song_is_opened_before_it_is_its_turn(station: Station, tmp_path: Path) -> None:
+    known = streamed(station, "рок", tmp_path)
+
+    def plays(turn: int) -> None:
+        """This one, and the one after it is there already."""
+        until(lambda: len(station.sources) == turn + 1)
+        assert station.sources[turn].arguments == (known[turn], "0.0", "whole")
+        assert station.music.items[station.music.at].sources == (known[turn - 1],)
+
+    station.sounds(1)
+    plays(1)
+    station.sources[1].sound.put(b"\1" * 100)
+    station.music.obey("next")
+    plays(2)
+    assert station.sources[0].killed and not station.sources[1].killed
+    station.sources[2].sound.put(b"\1" * 100)
+    station.sources[1].ends()  # And so it goes on.
+    plays(3)
+    assert [fields for event, fields in station.logged if event == "plays"] == 2 * [
+        {"after_ms": pytest.approx(500, abs=500)}]  # The first one, and what was asked for.
+    station.music.obey("pause")
+    assert station.sources[3].killed
+    station.music.obey("resume")
+    until(lambda: len(station.sources) == 5)
+    assert station.sources[4].arguments[0] == known[2]
+    station.sources[4].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 6)
+    station.says("включи радио")
+    until(lambda: len(station.sources) == 7)
+    assert station.sources[5].killed and not station.sources[6].killed
+
+
+def test_a_streamed_song_that_does_not_open_is_passed_over(
+    station: Station, tmp_path: Path,
+) -> None:
+    known = streamed(station, "рок", tmp_path)
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"broken")
+    until(lambda: len(station.sources) == 2)
+    assert station.sources[1].arguments[:2] == (known[1], "0.0")
+    station.sources[1].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 3)
+    station.sources[1].sound.put(b"broken")  # It breaks off: once more from there.
+    until(lambda: len(station.sources) == 4)
+    assert station.sources[3].arguments[0] == known[1]
+    station.sources[3].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 5)
+    station.sources[4].sound.put(b"broken")  # The one after it is not there, either.
+    station.sources[3].ends()
+    until(lambda: len(station.sources) == 6)
+    assert station.sources[5].arguments[:2] == (known[3], "0.0")
+    assert not station.failed and station.music.playing
+
+
+def test_music_goes_on_from_elsewhere_if_the_catalogue_does_not_answer(
+    station: Station, tmp_path: Path,
+) -> None:
+    streamed(station, "джаз", tmp_path)
+    tried = 0
+    while len(station.sources) == tried or "a.test" in station.sources[tried].arguments[0]:
+        if len(station.sources) > tried:
+            station.sources[tried].sound.put(b"broken")
+            tried += 1
+        time.sleep(0.001)
+    assert tried == music.PASSED + len(music.WAITS)
+    assert station.sounds(tried + 1).arguments[0] == KNOWN[7].sources[0]
+    assert not station.failed and station.music.now() == "Играет Радио JAZZ."
+
+
+def test_without_the_internet_only_the_first_song_is_tried(
+    station: Station, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music.internet, "there", lambda: False)
+    streamed(station, "джаз", tmp_path)
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"broken")
+    until(lambda: len(station.sources) == 2)
+    station.sources[1].sound.put(b"broken")
+    until(lambda: station.failed)
+    assert [source.arguments[0] for source in station.sources][1:] == [KNOWN[7].sources[0]]
+
+
+def test_songs_that_come_no_more_are_followed_by_others_of_that_kind(
+    station: Station, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    streamed(station, "джаз", tmp_path)
+    until(lambda: station.sources)
+    station.sources[0].sound.put(b"\1" * 100)
+    until(lambda: len(station.sources) == 2)
+    monkeypatch.setattr(music.internet, "there", lambda: False)
+    station.sources[1].sound.put(b"broken")
+    station.sources[0].ends()
+    assert station.sounds(3).arguments[0] == KNOWN[7].sources[0]
+    assert not station.failed
 
 
 def test_new_files_are_read_once_and_one_that_ends_the_reader_costs_no_other(
@@ -444,6 +659,7 @@ class Station:
             lambda event, **fields: self.logged.append((event, fields)), self.closing,
             self.heard.append)
         monkeypatch.setattr(decoder, "started", self.started)
+        monkeypatch.setattr(music.internet, "there", lambda: True)
         self.thread = threading.Thread(target=self.music.run)
         self.thread.start()
 
@@ -505,6 +721,22 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     assert station.signs == ["pause", "resume", "next", "previous", "pause"]
 
 
+@pytest.mark.parametrize(("plays", "ends"), [
+    ("включи радио маяк", "выключи маяк"), ("включи радио маяк", "выключи радио маяк"),
+    ("включи джаз", "выключи джаз"), ("включи группу кино", "останови кино"),
+    ("включи песню хочешь", "выключи эту земфиру"), ("включи музыку рок", "выруби рок")])
+def test_what_plays_is_ended_by_its_name(station: Station, plays: str, ends: str) -> None:
+    assert station.says(ends) is None  # That is somebody else's.
+    assert station.says(plays)
+    station.sounds(1)
+    for other in ("выключи свет", "выключи все", "выключи", "выключи тв", "выключи джазовую лампу"):
+        assert station.says(other) is None
+    assert station.music.plainly(f"{ends} через час") == "выключи музыку через час"
+    assert station.music.playing and station.says(ends) == ""
+    until(lambda: not station.player.turn.locked() and not station.music.playing)
+    assert station.says(ends) is None  # It may be stock Alice's that plays now.
+
+
 def test_the_player_waits_there_for_a_mode_of_the_ring_too(
     station: Station, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -526,6 +758,18 @@ def test_a_stream_that_breaks_off_begins_anew_at_another_address(station: Statio
     station.sources[-1].sound.put(b"broken")
     until(lambda: not station.music.playing)
     assert not station.failed and not station.music.items  # Music may play for hours: silently.
+
+
+def test_nobody_waits_in_silence_for_one_more_attempt(
+    station: Station, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(music, "WAITS", (0, 0, music.NEVER_S + 1, 0))
+    station.says("включи радио маяк")
+    for at in range(2):
+        until(lambda at=at: len(station.sources) > at)  # type: ignore[misc]
+        station.sources[at].sound.put(b"")
+    until(lambda: station.failed)
+    assert len(station.sources) == 2 and not station.music.items
 
 
 def test_a_station_that_never_answers_is_given_up_aloud(station: Station) -> None:

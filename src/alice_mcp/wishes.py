@@ -2,8 +2,7 @@
 
 Every parser here, the router and the hub know orders as orders. So whatever asks for one in another
 way is turned into it once, before any of them. Only at the beginning of a phrase, and only before
-these verbs: «можешь ли ты петь» and «надо подумать» stay what they are. So is what goes on from the
-last phrase: «а в спальне?», «а завтра?».
+these verbs: «можешь ли ты петь» and «надо подумать» stay what they are.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from alice_mcp import later, moments, places, router
+from alice_mcp import moments, wordings
 
 _ENDS = {"ить": "(?:ить|ишь|им|ил[аи]?)", "ать": "(?:ать|аешь|аем|ал[аи]?)"}
 # An order, and the same verb in «можешь …», «… ли ты», «давай …» and «хочу, чтобы ты …».
@@ -38,6 +37,9 @@ ORDERS = {
     "посчитай": f"посчит{_ENDS['ать']}", "прочитай": f"прочит{_ENDS['ать']}",
     "почитай": f"почит{_ENDS['ать']}", "загадай": f"загад{_ENDS['ать']}",
     "переведи": "переве(?:сти|дешь|дем|л[аи]?)", "найди": "най(?:ти|дешь|дем)|наш(?:ел|л[аи])",
+    "создай": "созда(?:ть|шь|дим|л[аи]?)", "составь": f"состав{_ENDS['ить']}",
+    "измени": f"измен{_ENDS['ить']}", "поменяй": "поменя(?:ть|ешь|ем|л[аи]?)",
+    "очисти": f"очист{_ENDS['ить']}", "вычеркни": "вычерк(?:нуть|нешь|нем|нул[аи]?)",
 }
 _KIND = (r"(?:(?:а|ну|и|эй|ка|слушай|послушай|пожалуйста|будь (?:так )?добр[аы]?|будь другом"
          r"|будьте (?:так )?добры) )*")
@@ -53,7 +55,7 @@ _OWN = "|".join((
     r"(?:мне |нам )?хо(?:чется|телось бы)", r"давай(?:те)?(?: ка\b)?(?: мы\b)?"))
 THEIRS = {"открой", "закрой", "сделай", "убери", "запиши", "расскажи", "подскажи", "скажи",
           "покажи", "спроси", "передай", "посчитай", "прочитай", "почитай", "загадай", "переведи",
-          "найди", "запомни"}
+          "найди", "запомни", "создай", "составь", "измени", "поменяй"}
 _FRAME = re.compile(rf"{_KIND}(?:{_ASKS}|(?P<own>{_OWN})) ?"
                     r"(?:(?:пожалуйста|мне|нам|сейчас|просто|лучше|еще) )*"
                     r"(?P<verb>\w+)(?: ли)?(?: (?:ты|вы))?\b *(?P<rest>.*)")
@@ -66,6 +68,11 @@ _MISHEARD = [(re.compile(heard), said) for heard, said in (
      r"|даемся|покойной|мени)\b)", "с"), (r"^сначало$", "сначала"),
     (r"^(?:вегас|vegas) (?=(?:когда|как(?:ой|ая|ое|ие|ого)?|кто|что|чей|почему|во сколько|включи"
      r"|выключи|поставь|добавь|напомни|разбуди)\b)", ""),
+    # Called from the next room, the end of her name stays before a short word, or takes its place.
+    (r"^(?:(?:я|это|видео|время|[вбмпл][еи]\w{1,2}) )?\w{0,5}[пмх]ауза$", "пауза"),
+    (r"^(?:я|это|видео|время|[вбмпл][еи]\w{1,2}) (?=(?:стоп|хватит|замолчи)$)", ""),
+    (r"^(?:я )?замолчу$", "замолчи"),
+    (r"^(?:(?:вегас|vegas) ?с?[тt]?[оo]?[пp]?|сто|софт)$", "стоп"),
     (r"^погаси кран\b", "погаси экран"), (r"^(добавь|запиши) в дело ", r"\1 в дела "),
     (r"^(добавь|запиши) список ", r"\1 в список "), (r"\bзвуки лиса\b", "звуки леса"),
     (r"^буди (?=меня|нас)", "разбуди "), (r"^напомина(?:ю|ет) ", "напоминай "),
@@ -74,7 +81,11 @@ _MISHEARD = [(re.compile(heard), said) for heard, said in (
     (r"^цвет (?=на \w+ процент)", "свет "),
     (r"^(брать|взять|нужен) [лр][ие]зонт?\b", r"\1 ли зонт"), (r"^(?:в )?сочине ", "сочини "),
     (r"^((?:давай )?(?:по|сы)?играем) гордо$", r"\1 в города"), (r"^игра (?=еще )", "играй "),
-    (r"^мена$", "отмена"), (r"\blo?una\b", "луна"), (r"\bщас\b", "сейчас"),
+    (r"^мена$", "отмена"), (r"^отмене$", "отмени"),
+    (r"^(?:в )?раздел(?:е|е?но|ино|ена|ина) (?:на )?(?=\w+$)", "раздели на "),
+    (r"^лучш(?:е|ий) (?:ro(?:c|ck|ac|th)|рок?)$", "лучше рок"), (r"^лучше just$", "лучше джаз"),
+    (r"^нет надеюсь$", "нет на десять"),
+    (r"\blo?una\b", "луна"), (r"\bщас\b", "сейчас"),
     (r"\bвысокосн", "високосн"), (r"\bмаслян?иц", "маслениц"),
     (r"^когда тро[ие]тся$", "когда троица"),
     (r"\bbitcoin\b", "биткоин"), (r"\bтемнея\b", "темнее"), (r"\bпод кастом\b", "подкастом"),
@@ -95,27 +106,15 @@ _REMINDS = re.compile(
 _JOKES = {"включи тишину": "выключи звук", "включи темноту": "выключи свет"}
 
 _NTH = rf"(?:{moments._any(moments.NTH)})(?: (?:числа|{moments._any(moments.MONTHS)}))?"
-_ANYWHERE = rf"(?:во?|на) \w*(?:{'|'.join(router.ROOMS)})\w{{0,3}}|на улице|дома"
-_DAY = (rf"(?:на )?(?:сегодня|завтра|послезавтра)|утром|днем|вечером|ночью|{moments._ON}"
-        rf"(?:{'|'.join(moments.DAYS)})|на (?:следующей )?недел[юе]|(?:на|в) выходны[ех]"
-        rf"|(?:на )?(?:{_NTH}|новый год)")
-_AND = r"(?:(?:а|и|ну|лучше|тогда|теперь|тоже|также|еще|что|как) )*"
-_ALSO = r"(?: (?:тоже|также|пожалуйста|лучше))*"
-_GOES_ON = re.compile(rf"(?P<no>(?:нет|ой|не (?:там|здесь|тут|в \w+)) )?{_AND}"
-                      rf"(?:(?P<day>{_DAY})|(?P<room>{_ANYWHERE})|(?P<city>во? \w+(?: \w+)?))"
-                      rf"{_ALSO}")
-_BACK = re.compile(rf"(?:(?:а|и|ну|теперь|потом|все|пожалуйста) )*(?P<verb>{'|'.join(later.DO)})"
-                   r"(?: (?:обратно|назад|его|ее|их|уже|пожалуйста))*")
-# After a place near by: another one.
-_MORE = re.compile(r"(?:(?:а|и|ну|есть|какие|какая|какой|какое) )*еще"
-                   r"(?: (?:есть|какие|какая|какой|какое|один|одна|одно|одну|рядом))*")
 _WEATHER = re.compile(r"\b(?:погод|дожд|снег|снеж|вет[ер]|температур|градус|холодно|тепло|жарко"
                       r"|зонт|осадк|гололед|оде[тв]|наде[тв])")
-_BY_DAY = re.compile(rf"{_WEATHER.pattern}|\b(?:солн|праздник|рассвет|закат|восход)")
-# The hub knows the weather of a week, but its days only by their names.
+# The hub knows the weather of a week by the names of its days, and nine more by how far they are.
+FEASTS = {"новый год": "первого января", "рождество": "седьмого января",
+          "старый новый год": "четырнадцатого января"}
 _DATE = re.compile(
     rf"\b(?:(?P<eve>(?:в|на) (?:новогоднюю ночь|ночь на (?:новый год|первое января)))"
-    rf"|(?:на |во? )?(?P<date>{_NTH}|новый год|через (?:день|\w+ дн(?:я|ей))"
+    rf"|(?:на |во? )?(?P<date>{_NTH}|(?:старый )?новый год|(?<!католическое )рождество"
+    rf"|через (?:день|\w+ дн(?:я|ей))"
     rf"|(?P<named>(?:эт|ближайш|следующ)\w+ (?:{'|'.join(moments.DAYS)}))))(?!\w)")
 _KEEPS = re.compile(r"\b(?:напомин|напомн|запомн|запиши|добавь|разбуди|будильник)")
 # Other words for what the hub is asked of a day, of a part of it, or of now.
@@ -137,19 +136,14 @@ _SKY = re.compile(
     r"|(?P<wind>вет(?:ер|ра|рен)\w*)|(?P<wet>дождь?|снег)|(?P<warm>температура|градусов)"
     r"|ли|уже|скоро|очень|сильн\w+|не|там|какая|какой|сколько|воздуха|чем (?:сегодня|вчера))"
     r"(?: |$))+")
-_BY_ROOM = re.compile(
-    r"\b(?:температур|градус|влажн|жарк|холодн|прохладн|тепл|душн|сыр|сух|светл|темн|тускл|ярк"
-    r"|включен|выключен|горит|работает|(?:по)?громче|(?:по)?тише)")
-_BY_CITY = re.compile(r"\b(?:погод|дожд|снег|вет[ер]|температур|градус|который час|времени)")
-
-
+_THAN = re.compile(r"\b(?:по)?(?:теплее|теплеет|холоднее|холодает)\b")
 def plain(said: str) -> str:
     """The order in these words, or they as they are."""
     words = " ".join(_words(said))
     meant = _order(_corrected(words, _MISHEARD))
     if played := _PLAYS.match(meant):
         meant = played[0] + _corrected(meant[played.end():], _STATION)
-    meant = _dated(meant)
+    meant = _dated(wordings.known(meant))
     return said if meant == words else meant
 
 
@@ -162,15 +156,16 @@ def _dated(words: str, now: datetime | None = None) -> str:
     now = now or datetime.now()
 
     def named(date: re.Match[str]) -> str:
-        said = "первого января" if date["eve"] or date["date"] == "новый год" else date["date"]
+        said = FEASTS["новый год" if date["eve"] else date["date"]] if (
+            date["eve"] or date["date"] in FEASTS) else date["date"]
         said = "в " * bool(date["named"]) + said + " числа" * (said in moments.NTH)
         at = moments.understood(said, now.replace(hour=0, minute=0))[1]
         ahead = (at.date() - now.date()).days if at else -1
         night = " ночью" if date["eve"] else ""  # «Завтра ночью» is the night after that day.
         if night and 0 < ahead < 4:
             ahead -= 1
-        if at is None or not 0 <= ahead < 7:
-            return date[0]
+        if at is None or not 0 <= ahead < 7 or night and ahead > 6:
+            return date[0] if at is None or not 7 <= ahead < 16 or night else f"через {ahead} дней"
         day = ("сегодня", "завтра", "послезавтра")[ahead:ahead + 1] or (
             f"{'во' if at.weekday() == 1 else 'в'} {moments.DAYS[at.weekday()]}",)
         return day[0] + night
@@ -193,6 +188,8 @@ def _weather(words: str) -> str:
         return f"какой ветер {asks['day'] or 'сегодня' * bool(asks['ahead'])}".strip()
     if asks["sky"] and asks["soon"]:
         return "погода на неделю"
+    if _THAN.search(words) and "вчера" not in words and "сегодня" not in (asks["day"] or ""):
+        return f"будет ли {asks['day'] or 'завтра'} теплее"
     if when and (asks["sky"] or asks["part"] and asks["warm"]):
         return f"какая погода {when}"
     if asks["sky"] and (asks["ahead"] or asks["now"]):
@@ -217,42 +214,11 @@ def _order(words: str) -> str:
     if frame:
         verb, rest = frame["verb"], frame["rest"]
     for order, forms in _VERBS:
-        if (frame or verb.endswith(("ть", "ти", "чь"))) and forms.fullmatch(verb) and not (
+        if (frame or verb.endswith(("ть", "ти", "чь", "те"))) and forms.fullmatch(verb) and not (
                 own and order in THEIRS):
             return f"{order} {rest}".strip()
-    lead = _CALLS.match(words)
-    return words[lead.end():] if lead else words
-
-
-def follow(before: str, said: str) -> str:
-    """What this means after that phrase, "" if it is one of its own."""
-    before, said = " ".join(_words(before)), " ".join(_words(said))
-    verb, _, thing = before.partition(" ")
-    if back := _BACK.fullmatch(said):
-        if not thing or later.DO.get(verb, ("", ""))[1] != back["verb"]:
-            return ""
-        lasts = moments.duration(thing)  # «Включи свет на полчаса»: it is over now.
-        return f"{back['verb']} {lasts[1] if lasts else thing}"
-    if _MORE.fullmatch(said):
-        return f"{before}{places.MORE}" if places.asked(before) else ""
-    more = _GOES_ON.fullmatch(said)
-    if more is None:
-        return ""
-    if more["day"]:
-        before = _without(rf"{_DAY}|сейчас", before)
-        return _dated(f"{before} {more['day']}") if _BY_DAY.search(before) else ""
-    if more["city"]:
-        if not _BY_CITY.search(before):
-            return ""
-        return f"{_without(rf'(?!(?:{_DAY})$)во? [^ ]+(?: [^ ]+)?$', before)} {more['city']}"
-    if not (verb in later.DO or _BY_ROOM.search(before)):
-        return ""
-    there = f"{_without(_ANYWHERE, before)} {more['room']}"
-    return f"{later.DO[verb][1]} {thing} и {there}" if more["no"] and verb in later.DO else there
-
-
-def _without(what: str, said: str) -> str:
-    return " ".join(re.sub(rf"\b(?:{what})(?!\w)", " ", said).split())
+    lead = _CALLS.match(words)  # «Пожалуйста, выключите свет».
+    return _order(words[lead.end():]) if lead and lead.end() else words
 
 
 def _words(said: str) -> list[str]:

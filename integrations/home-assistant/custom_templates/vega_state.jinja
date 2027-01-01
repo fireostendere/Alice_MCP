@@ -171,3 +171,42 @@
 {%- set told = names(left(all, before, here) | from_json, '') | from_json -%}
 {{- sentence(those(told)) if told else 'Всё выключено' -}}
 {%- endmacro -%}
+
+{#- What to call this thing in speech: a name like «_TZE284 TS0601 Батарея» is none, but its thermometer may have one. -#}
+{%- macro spoken(id) -%}
+{%- for one in [id] + (device_entities(device_id(id)) if device_id(id) else []) if called(one) is search('^(3d )?[а-яё]') -%}
+{%- if loop.first -%}{{- called(one) | regex_replace(' [0-9a-f]{4}$', '') -}}{%- endif -%}
+{%- else -%}
+устройство
+{%- endfor -%}
+{%- endmacro -%}
+
+{#- Which devices do not answer, each once and by its room, and which batteries run low; with `ask` "battery" only these. -#}
+{%- macro away(ask='') -%}
+{%- set ns = namespace(seen=[], away=[], low=[], cells=0, said=[]) -%}
+{%- for one in states.light | list + states.switch | list + states.climate | list + states.humidifier | list + states.vacuum | list
+      + states.lock | list + states.sensor | list + states.binary_sensor | list + states.media_player | list -%}
+{%- set device = device_id(one.entity_id) or one.entity_id -%}
+{%- if one.attributes.get('device_class') == 'battery' and one.state is is_number
+      and not device_entities(device) | select('match', 'vacuum\\.') | list -%}
+{%- set ns.cells = ns.cells + 1 -%}
+{%- set left = one.state | float | int -%}
+{%- if left <= 15 -%}
+{%- set ns.low = ns.low + [(spoken(one.entity_id) ~ ' ' ~ where(one.entity_id)) | trim ~ ', ' ~ left ~ ' ' ~ plural(left, 'процент', 'процента', 'процентов')] -%}
+{%- endif -%}
+{%- elif one.state == 'unavailable' and device not in ns.seen -%}
+{%- set ns.seen = ns.seen + [device] -%}
+{%- set ns.away = ns.away + [[where(one.entity_id), spoken(one.entity_id)]] -%}
+{%- endif -%}
+{%- endfor -%}
+{%- for place in ns.away | map('first') | unique | sort(reverse=true) -%}
+{%- set ns.said = ns.said + [(place ~ ' ' if place else '') ~ several(ns.away | selectattr(0, 'eq', place) | map('last') | list)] -%}
+{%- endfor -%}
+{%- set low = 'Садится батарейка: ' ~ ns.low | join('; ') if ns.low else '' -%}
+{%- if ask == 'battery' -%}
+{{- low or ('Все батарейки в порядке' if ns.cells else 'Батареек я не вижу') -}}
+{%- else -%}
+{{- ('Не отвеча' ~ ('е' if ns.away | length == 1 else 'ю') ~ 'т: ' ~ ns.said | join(', ') ~ '. Остальное на связи' if ns.away
+     else 'Все устройства на связи') ~ ('. ' ~ low if low else '') -}}
+{%- endif -%}
+{%- endmacro -%}

@@ -1,9 +1,11 @@
 """What «Вега» plays with whoever has time: cities, riddles, a quiz, a number, true or false, the
-multiplication table, and her jokes (docs/SMART_HOME.md).
+multiplication table, and what she tells: jokes, poems, tongue twisters, good wishes
+(docs/SMART_HOME.md).
 
 A `Game` hears and says nothing itself: the last reply goes in, what she says to it comes out, and
-the satellite does the rest. The riddles are folk riddles, the questions and the jokes our own, and
-the names of the cities come from Wikidata (data/games.json, data/cities.json).
+the satellite does the rest. The riddles, the jokes and the twisters are folklore or our own, the
+questions and the wishes our own, and the names of the cities come from Wikidata (data/games.json,
+data/cities.json).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from functools import cache, partial
 from importlib.resources import files
 from typing import Any, TypeVar
 
-from alice_mcp import alarms, later, sums
+from alice_mcp import alarms, later, poems, sums
 from alice_mcp.encyclopedia import stem
 
 T = TypeVar("T")
@@ -30,7 +32,7 @@ Asked = Generator[tuple[str, str], str, T]
 Rules = Asked[str]  # At last what she says in the end.
 
 MOST = 100  # Replies in one game: nobody plays for so long, but a television talks on and on.
-JOKED_S = 120  # For so long «ещё один» means a joke.
+TOLD_S = 300  # For so long «ещё один» means one more such joke, or one more poem of the same poet.
 AGAIN = "Ещё раз?"
 LETTERS = dict(zip("бвгджзйклмнпрстфхцчшщ", (
     "бэ|вэ|гэ|дэ|жэ|зэ|и краткое|ка|эль|эм|эн|пэ|эр|эс|тэ|эф|ха|цэ|че|ша|ща").split("|"),
@@ -83,6 +85,33 @@ def _data(name: str) -> dict[str, Any]:
     return data
 
 
+def subject(wish: str) -> str:
+    """What the riddle or the joke shall be about that somebody asks for in these words."""
+    asked = ABOUT.match(wish)
+    return next(filter(None, asked.groups())) if asked else ""
+
+
+def of(kind: str, theme: str) -> list[Any]:
+    """The riddles, the jokes or whatever else there is about that, all if it is about nothing."""
+    data = _data("games")
+    if not theme:
+        return list(data[kind])
+    if kind == "riddles" and CATCH.match(theme):
+        return list(data["tricks"])
+    for about in dict.fromkeys((theme, theme.rpartition(" ")[2])):  # «Нашу собаку» is a dog, too.
+        way = next((way for key, way in data["about"][kind].items() if re.match(key, about)), None)
+        if found := [item for item in data[kind] if _about(item, about, way)]:
+            return found
+    return []
+
+
+def _about(item: str | list[str], theme: str, way: str | None) -> bool:
+    """A joke by all of its words, a riddle by its answer."""
+    text = " ".join(alarms._words(item if isinstance(item, str) else " ".join(item[2:])))
+    return bool(re.search(rf"\b(?:{way})", text) if way else
+                _stems(theme) and _stems(theme) <= _stems(text))
+
+
 class Game:
     """One game. `last` is what there still is to tell when it ends: the score or an answer."""
 
@@ -127,21 +156,29 @@ class Games:
     """All that one station plays. Nothing comes again before everything else has."""
 
     def __init__(self, chance: random.Random | None = None) -> None:
-        self.chance, self.joked = chance or random.Random(), -math.inf
+        self.chance = chance or random.Random()
+        self.told: tuple[float, Callable[[Game], Rules], str] = -math.inf, joke, ""
         self.decks: dict[str, list[Any]] = {}
+        self.recited: set[str] = set()
 
     def begun(self, said: str) -> Game | None:
         """What somebody wants to play with these words, if anything."""
         words = " ".join(alarms._words(said))
-        play = wanted(words)
-        if play is None and MORE.fullmatch(words) and time.monotonic() - self.joked < JOKED_S:
-            play = joke
+        play = wanted(words) or (poem if poems.asked(words) else None)
+        if play is None and MORE.fullmatch(words):
+            when, last, wish = self.told
+            if time.monotonic() - when < TOLD_S:
+                play, words = last, wish if len(poems.asked(wish)) != 1 else "стих"
+        if play is joke and not of("jokes", subject(words)):
+            return None  # Somebody else may make one.
+        if play in {joke, poem, twister}:
+            self.told = time.monotonic(), play, words
         return None if play is None else Game(play, self, words)
 
-    def deal(self, kind: str, count: int = 1) -> list[Any]:
-        deck = self.decks.setdefault(kind, [])
+    def deal(self, kind: str, count: int = 1, theme: str = "") -> list[Any]:
+        deck = self.decks.setdefault(f"{kind} {theme}".strip(), [])
         if len(deck) < count:
-            every = _data("games")[kind]
+            every = of(kind, theme)
             deck[:0] = self.chance.sample(every, len(every))
         return [deck.pop() for _ in range(count)]
 
@@ -195,9 +232,56 @@ def menu(game: Game) -> Rules:
 
 def joke(game: Game) -> Rules:
     """That is all of it."""
-    game.games.joked = time.monotonic()
     yield from ()
-    return str(game.games.deal("jokes")[0])
+    return str(game.games.deal("jokes", theme=subject(game.wish))[0])
+
+
+def twister(game: Game) -> Rules:
+    yield from ()
+    return str(game.games.deal("twisters")[0])
+
+
+def poem(game: Game) -> Rules:
+    """One that was not heard yet, if there is any."""
+    yield from ()
+    found, heard = poems.asked(game.wish), game.games.recited
+    if not (fresh := [each for each in found if each["text"] not in heard]):
+        fresh = found
+        heard.difference_update(each["text"] for each in found)
+    chosen = game.games.chance.choice(fresh)
+    heard.add(chosen["text"])
+    return poems.told(chosen)
+
+
+def verses(game: Game) -> Rules:
+    yield from ()
+    return poems.WHICH
+
+
+def greeting(game: Game) -> Rules:
+    """«Поздравляю Машу с днём рождения! …», with the names as they were said."""
+    yield from ()
+    asked, now = GREET.fullmatch(game.wish), time.localtime()
+    assert asked is not None
+    wishes, occasion = _data("games")["wishes"], asked["occasion"] or ""
+    if occasion == "наступающим" or not occasion and (
+            (now.tm_mon, now.tm_mday) > (12, 24) or now.tm_yday < 14):
+        occasion = f"{occasion} новым годом".strip()
+    whom = " ".join(YOURS.get(word, word if word in KIN else word.capitalize())
+                    for word in (asked["whom"] or "вас").split())
+    wish = game.games.chance.choice(next(
+        (wishes[key] for key in wishes if key in occasion), wishes[""]))
+    return f"Поздравляю {whom}{occasion and f' с {occasion}'}! {wish}".replace(" днем ", " днём ")
+
+
+def choice(game: Game) -> Rules:
+    """By chance."""
+    yield from ()
+    asked = CHOICE.fullmatch(game.wish)
+    assert asked is not None
+    first = [asked["one"]] if ONE_THING.match(asked["one"]) else asked["one"].split()
+    chosen = game.games.chance.choice([*first, *asked["others"].split(" или ")])
+    return f"{chosen[:1].upper()}{chosen[1:]}."
 
 
 def _key(name: str) -> str:
@@ -273,9 +357,11 @@ def cities(game: Game) -> Rules:
 
 def riddles(game: Game) -> Rules:
     """A hint after the first mistake, the answer after the third."""
-    remark, solved = "", 0
+    remark, solved, about = "", 0, subject(game.wish)
+    if about and not of("riddles", about):
+        remark, about = "Про это я загадок не знаю, но вот другая.", ""
     while True:
-        text, hint, *answers = game.games.deal("riddles")[0]
+        text, hint, *answers = game.games.deal("riddles", theme=about)[0]
         game.last = answer = f"Отгадка: {answers[0]}."
         for tries in range(3):
             said = yield remark, text
@@ -451,19 +537,49 @@ def _game(name: str) -> str:
             rf"(?: {_PLAY})?")
 
 
-# All of what is said but the IDLE words. A subject («загадку про зиму») is more than these games
-# have, and «загадай число» alone wants just any number.
+# «Поздравь Машу с днём рождения»; what is written, sent or told by telephone is no such thing.
+GREET = re.compile(r"(?!.* (?:по|через|от|в|на|письм\w*|сообщени\w*) )поздравь(?:те)?"
+                   r"(?: (?P<whom>(?!с |со )(?:(?! со? ).)+))?(?: со? (?P<occasion>.+))?")
+YOURS = {"меня": "вас", "нас": "вас", "мою": "вашу", "нашу": "вашу", "моего": "вашего",
+         "нашего": "вашего", "моих": "ваших", "наших": "ваших"}
+KIN = frozenset("""вас всех и маму папу жену мужа сына дочь дочку дочерей сыновей детей бабушку
+    дедушку брата сестру друга друзей подругу родителей гостей коллег соседей тещу тестя свекровь
+    семью ребят любимую любимого всю""".split())
+# «Выбери пицца или суши», «кто моет посуду Маша или Петя»: whoever asks so wants no reasons.
+CHOICE = re.compile(
+    r"(?:(?:выбери|реши)(?: за (?:меня|нас))?(?: что нибудь)?(?: одно)?(?: из (?:двух|трех))? "
+    r"(?!что|кто|как)|(?:кто|кому) (?:(?:сегодня|завтра|сейчас|будет|должен|идти|пора) )*"
+    r"(?:(?:по|вы)?мо(?:ет|ть)|вынос\w+|убира\w+|готови\w+|пойдет|идет|плати\w+|начинает|перв\w+"
+    r"|води\w+)(?: (?:посуд\w|мусор|пол\w?|окн[ао]|ужин\w?|обед\w?|завтрак|(?:в|за|на) \w+|гулять"
+    r"|(?:с )?собакой|сегодня|завтра|перв\w+))* )(?P<one>\w+(?: \w+)?) или (?P<others>.+)")
+# «Белое вино», «в кино», «пойти гулять» are one thing, «кино театр» are two.
+ONE_THING = re.compile(
+    r"\w+(?:[ыио]й|ая|яя|[оеыи]е|[ую]ю|ть|ти) |(?:в|во|на|к|с|со|по|из|у|не|без|для) ")
+
+# What a riddle or a joke shall be about, and the riddles that are about nothing but have a catch.
+_LIKE = (r"(?:(?:новогодн|рождествен|праздничн|зимн|весенн|летн|осенн|школьн|космическ|морск"
+         r"|логическ|хитр|сложн|трудн)\w+|по(?:слож|труд)нее)")
+_CATCH = r"(?:(?:с )?(подвохом)|на (логику|смекалку|сообразительность)|для (взрослых))"
+ABOUT = re.compile(r".*\b(?:про|об?|обо|на тему) (\w+(?: \w+)?)"
+                   rf"|(?:.*? )??(?:({_LIKE})|{_CATCH})\b")
+CATCH = re.compile("логи|хитр|подвох|смекал|сообразит|взросл|(?:по)?(?:слож|труд)н")
+# All of what is said but the IDLE words. «Загадай число» alone wants just any number.
 _TELLS = (r"(?:(?:одну|один|друг(?:ую|ой)|нов(?:ую|ый)|следующ(?:ую|ий)|как(?:ую|ой) нибудь|пару"
-          r"|несколько|интересную|просту[юе]|легкую|сложную|трудную|детск(?:ую|ий|ие)|народную"
-          r"|смешн(?:ую|ой|ые)|хорош(?:ую|ий)|коротк(?:ую|ий)|свеж(?:ую|ий)|люб(?:ую|ой)) )*")
-_SAYS = r"(?:загадай|загадывай|расскажи|скажи|дай|знаешь|послушать)"
+          r"|несколько|интересную|просту[юе]|легкую|детск(?:ую|ий|ие)|народную|сам(?:ую|ый)|очень"
+          r"|смешн(?:ую|ой|ые)|хорош(?:ую|ий)|коротк(?:ую|ий)|свеж(?:ую|ий)|люб(?:ую|ой)"
+          rf"|{_LIKE}) )*")
+_WHOM = r"(?:дет(?:ям|ей|ишкам)|ребен(?:ку|ка)|малыш(?:у|а|ам|ей)|сын[уа]|доч\w+|вну\w+|всем)"
+_THEME = (rf"(?: по\w+(?:ее|че))?(?: (?:(?:про|об?|обо|на тему) \w+(?: \w+)?|на {_LIKE} тему"
+          rf"|{_CATCH}))?(?: для {_WHOM}(?: \w+ лет)?)?")
+_SAYS = rf"(?:загадай|загадывай|расскажи|скажи|дай|знаешь|послушать)(?: {_WHOM})?"
 _GUESS = r"(?:у|от)гад"
 _GUESSES = rf"{_GUESS}(?:а|ыва)\w+ числ[оа]"
 _TRUE = r"(?:правд[ау] или (?:лож\w*|не ?правд[ау])|верю (?:или )?не верю)"
 WISHES: tuple[tuple[Callable[[Game], Rules], re.Pattern[str]], ...] = tuple(
     (play, re.compile(wish)) for play, wish in (
         (cities, rf"(?:{_game('города')}|{_PLAY} в город)"),  # The last sound gets lost.
-        (riddles, rf"(?:{_SAYS} )?{_TELLS}загад(?:к[ауи]|ок)(?: {_SAYS})?|{_game('загадки')}"),
+        (riddles, rf"(?:{_SAYS} )?{_TELLS}загад(?:к[ауи]|ок){_THEME}(?: {_SAYS})?"
+                  rf"|{_game('загадки')}{_THEME}"),
         (quiz, rf"(?:(?:{_START}|проведи|проведем|устрой) )?викторин[ауы](?: знаний)?"
                rf"|{_game('викторин[ауы]')}"),
         (truths, f"{_TRUE}|{_game(_TRUE)}"),
@@ -476,16 +592,19 @@ WISHES: tuple[tuple[Callable[[Game], Rules], re.Pattern[str]], ...] = tuple(
                 r"(?:(?:меня|нас|сына|дочку|дочь|ребенка|детей) )?(?:как (?:знаю|знает|помню) )?"
                 r"(?:(?:в|по|на) )?(?:(?:игру|примеры|знание) )?(?:(?:в|на) )?"
                 r"(?:таблиц\w{1,2} умножения|умножени[ею])(?: на \w+)?"),
-        (joke, rf"(?:{_SAYS} )?{_TELLS}(?:анекдот\w{{0,4}}|шут(?:к[ауи]|ок))(?: {_SAYS})?"
-               r"|пошути|(?:рассмеши|развесели)(?: меня| нас)?"
-               r"|расскажи что (?:нибудь|то) (?:смешное|веселое)"),
+        (joke, rf"(?:{_SAYS} )?{_TELLS}(?:анекдот\w{{0,4}}|шут(?:к[ауи]|ок)){_THEME}(?: {_SAYS})?"
+               rf"|пошути{_THEME}|(?:рассмеши|развесели)(?: меня| нас)?"
+               rf"|расскажи что (?:нибудь|то) (?:смешное|веселое){_THEME}"),
+        (twister, rf"(?:{_SAYS} )?{_TELLS}скороговор\w+(?: {_SAYS})?|{_game('скороговорки')}"),
+        (greeting, GREET.pattern), (choice, CHOICE.pattern), (verses, poems.KNOWS.pattern),
         (menu, rf"(?:{_SOME} )?(?:(?:по)?игра|сыгра)(?:ем|ть)(?: {_SOME})?|(?:{_SOME} )?"
                r"(?:(?:по)?игра|сыгра)(?:й|йте) (?:мной|нами)"
                r"|во что (?:умеешь )?(?:(?:по)?игра|сыгра)(?:ть|ем)(?: есть)?"
                r"|какие (?:у тебя )?(?:есть )?игры(?: (?:у тебя|есть|знаешь|умеешь))*"
                r"|(?:в )?другую игру")))
 MORE = re.compile(
-    r"(?:(?:а|ну|и|давай|расскажи|пожалуйста) )*(?:еще|друг(?:ой|ую)|следующ(?:ий|ую))"
+    r"(?:(?:а|ну|и|давай|расскажи|прочитай|скажи|пожалуйста) )*"
+    r"(?:еще|друг(?:ой|ую|ое)|следующ(?:ий|ую|ее))"
     r"(?: (?:один|одну|раз|разок|парочку|давай|расскажи|пожалуйста))*")
 
 

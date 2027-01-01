@@ -122,7 +122,7 @@ def test_the_page_of_that_day_is_asked(
 @pytest.mark.parametrize("said, told", [
     ("какие завтра праздники", "Завтра в России и в Сербии — День кружки"),
     ("есть ли завтра какой то праздник", "Завтра в России и в Сербии — День кружки"),
-    ("какой праздник любят дети", None), ("какие праздники в январе", None),
+    ("какой праздник любят дети", None), ("какие праздники в школе", None),
     ("какой сегодня день", None), ("включи джаз", None)])
 def test_two_countries_with_the_same_holiday_are_named_together(
     wikipedia: SimpleNamespace, said: str, told: str | None,
@@ -130,6 +130,25 @@ def test_two_countries_with_the_same_holiday_are_named_together(
     wikipedia.says = json.dumps({"parse": {"wikitext": (
         "=== Национальные ===\n* {{флаг|Россия}}, {{флаг|Сербия}} — День кружки")}}).encode()
     assert today.holidays(said, NOW) == told
+
+
+@pytest.mark.parametrize("said, told", [
+    ("какие праздники в январе", "В январе: первого — Новый год, седьмого — Рождество, "
+     "четырнадцатого — Старый Новый год, девятнадцатого — Крещение, двадцать пятого — Татьянин "
+     "день, двадцать седьмого — день святого Саввы в Сербии"),
+    ("какие есть праздники в ноябре месяце", "В ноябре: четвёртого — День народного единства в "
+     "России, одиннадцатого — День перемирия в Сербии, двадцать восьмого — День матери в России"),
+    ("что отмечают в этом месяце", "В декабре: двенадцатого — День Конституции в России, двадцать "
+     "пятого — католическое Рождество"),
+    ("какие будут праздники в следующем месяце", "В январе: первого"),
+    ("какие праздники в мае", "В мае: первого — Праздник Весны и Труда, второго — Пасха, девятого"),
+    ("какой следующий праздник", "Ближайший праздник — Новый год, 1 января"),
+    ("когда ближайший праздник", "Ближайший праздник — Новый год, 1 января")])
+def test_the_holidays_of_a_month_need_no_internet(
+    wikipedia: SimpleNamespace, said: str, told: str,
+) -> None:
+    assert (today.holidays(said, NOW) or "").startswith(told)
+    assert not wikipedia.asked
 
 
 def test_a_day_without_a_holiday_is_told_as_such(wikipedia: SimpleNamespace) -> None:

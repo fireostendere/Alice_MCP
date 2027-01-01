@@ -9,21 +9,22 @@ among them. No account, no key.
 
 | Say | Where it comes from | File in `packages/` |
 |---|---|---|
-| «какая погода», «погода завтра вечером», «погода на выходные», «какой ветер» | Gismeteo | `vega_services.yaml` |
-| «будет ли завтра дождь», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
-| «есть ли сегодня магнитная буря», «что мне надеть завтра» | the same forecast: its planetary K index, a storm from 5 on, and its temperatures | the same |
-| weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked at that moment by `vega_city.py` | the same |
-| «курс доллара», «курсы валют», «сто евро в динарах» | Bank of Russia, National Bank of Serbia | the same |
+| «какая погода», «погода завтра вечером», «погода на выходные», «погода на пятницу и субботу», «… на следующую неделю», «… на две недели», «… на Рождество», «какой ветер», «сильный ли ветер завтра вечером» | Gismeteo for seven days, Open-Meteo for the nine after them | `vega_services.yaml` |
+| «будет ли завтра дождь», «будет ли снег», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
+| «есть ли сегодня магнитная буря», «что мне надеть завтра утром», «нужны ли перчатки», «теплее ли завтра, чем сегодня», «будет ли гололёд» | the same forecast: its planetary K index, a storm from 5 on, its temperatures, and for ice a light frost after rain or snow | the same |
+| weather, rain, temperature and wind «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked by `vega_city.py`: at that moment, and from then on every half hour for two weeks; thirteen mountains around Serbia, such as Копаоник and Тара, only Open-Meteo, for their height | the same |
+| «курс доллара», «курсы валют», «сто евро в динарах», «сколько стоит чешская крона», 38 currencies | Bank of Russia, National Bank of Serbia | the same |
 | «курс биткоина» | CoinGecko | the same |
-| «какой сегодня день», «когда закат» | Home Assistant itself | the same |
+| «какой сегодня день», «который час и какое число», «какой сейчас месяц», «когда закат» | Home Assistant itself | the same |
 | «сколько времени в Токио», «который час в Самаре» | Home Assistant itself; for places that it does not know by name, Gismeteo's time zone | the same |
 | «какая температура в гостиной», «какая влажность дома», «жарко ли в спальне» | the thermometers and hygrometers in Home Assistant's areas | the same |
 | «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта» | nine RSS feeds, named in the file | `vega_news.yaml` |
-| «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок» | Home Assistant's shopping list | `vega_lists.yaml` |
+| «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «есть ли хлеб в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок», «какие у меня списки» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
 | «включи кондиционер», «кондиционер на двадцать два градуса», «включи кондиционер на охлаждение», «сделай кондиционер теплее», «тихий режим кондиционера», «выключи обогреватель в спальне» | the air conditioners and heaters in that area, or the only one that answers | `vega_climate.yaml` |
 | «включён ли обогреватель», «горит ли свет в спальне», «что сейчас включено», «мы ничего не забыли выключить», «на сколько градусов стоит кондиционер», «в каком он режиме» | how the lamps, switches, air conditioners, dehumidifiers, fans and vacuums are in Home Assistant | `vega_state.yaml` |
+| «всё ли работает», «какие устройства не отвечают», «какие батарейки пора менять» | what does not answer, each device once and by its room, and batteries of 15 % and less. An integration that could not start is started again every ten minutes: Home Assistant itself does not do that | `vega_state.yaml` |
 | «останови пылесос», «продолжи уборку» | the home's vacuum | `vega_devices.yaml` |
 | «включи режим сушки белья», «поставь осушитель в автоматический режим» | a dehumidifier that has such a mode | the same |
 | «таймер на час», «сколько осталось» | Home Assistant's timers; a station has its own | none, only sentences |
@@ -58,8 +59,8 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
 
 ## Change it
 
-- **City.** Belgrade is in two addresses of `vega_services.yaml`: `city=3239` for Gismeteo (the
-  comment there shows how to find another number) and the coordinates for Open-Meteo.
+- **City.** Belgrade is in three places of `vega_services.yaml`: `city=3239` for Gismeteo (the
+  comment there shows how to find another number) and, twice, the coordinates for Open-Meteo.
 - **Light.** Give the device of each station an area: «включи свет» means the lamps there. The
   modes of a lamp are its effects in Home Assistant; `MODES` in `vega_light.jinja` has the Russian
   words for those with an English name. What Home Assistant has no lamp for, and always after
@@ -94,10 +95,14 @@ The first time the restart is needed: `vega_services.yaml` brings a `shell_comma
   attributes of `sensor.vega_facts` and `sensor.vega_news`, kept out of the history. Headlines
   older than three days are not read out.
 - The sources see the home's internet address and the city. Of what was said only the name of
-  another place leaves the home: it goes to Gismeteo, and its coordinates to Open-Meteo.
+  another place leaves the home: it goes to Gismeteo, and its coordinates to Open-Meteo. The last
+  ten places and their weather are kept in `vega_city.json` in the temporary folder of Home
+  Assistant, which only its own user can read.
 - A place is found by its name in any case. Of several with the same name the biggest city is
   taken; a village only for its weather and with its region: «В Духовке, Курганская область, …».
-  For a country it is the capital.
+  For a country it is the capital. A recognizer writes a name that it does not know by its sound:
+  «в златеборе» is found as «Златибор», too. Of 255 questions about 85 places, asked by three
+  synthetic voices, 248 found the one that was meant, and 163 without that.
 - Gismeteo's address is the one its browser extension uses, not a documented interface: it may
   change without notice. Google News, behind politics and Belgrade, is for personal use and
   sometimes refuses a request; the headlines before it stay.

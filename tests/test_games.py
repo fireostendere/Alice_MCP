@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+import time
 
 import pytest
 
@@ -19,7 +20,7 @@ TINY = {
               + [["Где стоит Колизей", "в Риме", "в Афинах", "в Париже"]] * 3,
               "truths": [["Дельфин — это рыба.", False, "Это зверь."]] * 3
               + [["Солнце — это звезда.", True, "Самая близкая."]] * 3,
-              "jokes": ["Раз.", "Два.", "Три."]}}
+              "jokes": ["Раз.", "Два.", "Три."], "about": {"riddles": {}, "jokes": {}}}}
 
 
 @pytest.fixture
@@ -94,9 +95,10 @@ def test_what_somebody_wants_to_play(play: object, phrases: list[str]) -> None:
     "сыграй музыку", "поиграй джаз", "играй", "поиграй", "включи игру престолов", "включи игру",
     "включи режим игра", "города россии население", "самые большие города мира", "города",
     "загадай число", "загадай число от одного до ста", "загадай желание", "отгадай загадку",
-    "загадай загадку про зиму", "придумай загадку", "викторина про космос", "что такое викторина",
+    "придумай загадку", "викторина про космос", "что такое викторина",
     "расскажи таблицу умножения", "что такое таблица умножения", "сколько будет семью восемь",
-    "расскажи анекдот про медведя", "расскажи что такое шутка", "правда или ложь что земля плоская",
+    "расскажи анекдот про тёщу", "расскажи что такое шутка", "правда или ложь что земля плоская",
+    "расскажи анекдот про русского немца и поляка", "пошути над папой",
     "не хочу играть", "поиграем в прятки", "сыграй в футбол", "ещё", "ещё один", "включи свет",
     "кто играет в хоккей", "во что играет сын", "хватит", "да", ""])
 def test_what_is_no_wish_for_a_game(said: str) -> None:
@@ -115,9 +117,49 @@ def test_another_joke_is_wanted_only_after_a_joke(
         clock += 100
     # None comes again before all the others.
     assert sorted(told[:3]) == ["Два.", "Раз.", "Три."] and told[3] in told[:3]
-    clock += 100
+    clock += games.TOLD_S
     assert mine.begun("ещё один") is None
     assert mine.begun("расскажи анекдот") is not None
+
+
+@pytest.mark.parametrize(("said", "about"), [
+    ("расскажи анекдот про медведя", "медвед"),
+    ("расскажи новогодний анекдот", "Мороз|[Ёё]лк|[Нн]ов|декабря|января|неговик"),
+    ("расскажи мне анекдот про Вовочку", "Вовочк"), ("шутку про кота расскажи", "[Кк]от|[Кк]ошк"),
+    ("расскажи смешной анекдот о программистах", "рограммист|омпьютер")])
+def test_a_joke_about_something_and_another_one(said: str, about: str) -> None:
+    mine, told = games.Games(random.Random(1)), []
+    for again in (said, "ещё один", "давай ещё"):
+        assert (game := mine.begun(again)) is not None
+        told.append(last(game))
+    assert len({*told}) == min(3, len(games.of("jokes", games.subject(said))))
+    assert all(re.search(about, each) for each in told), told
+
+
+def test_riddles_about_something() -> None:
+    def asked(said: str) -> list[str]:
+        assert (game := games.Games().begun(said)) is not None, said
+        return [answer for _, _, answer, *_ in games.of("riddles", games.subject(game.wish))]
+
+    assert {"лиса", "жираф"} < {*asked("загадай загадку про животных")}
+    assert {"Снегурочка", "ёлка"} < {*asked("новогодние загадки")}
+    assert asked("загадай мне загадку про ёжика") == ["ёж"]
+    assert asked("загадай детям загадку про нашу собаку") == ["собака"]
+    assert "снег" in asked("загадай детскую загадку про зиму") != asked("загадай загадку")
+    assert len(asked("загадай загадку")) == len(asked("загадай загадку для ребёнка пяти лет")) > 99
+    hard = asked("загадай загадку с подвохом")
+    assert "почтовая марка" in hard and hard == asked("давай загадку на логику") == asked(
+        "загадай нам хитрую загадку") == asked("загадки для взрослых") == asked(
+        "загадай загадку посложнее") == asked("загадай самую сложную загадку")
+    assert asked("загадай сложную загадку про зиму") == asked("загадай загадку про зиму")
+    about, game = asked("загадка про космос"), begin("загадай загадку про космос")
+    say(game)
+    for _ in range(3):  # The next ones are about the same.
+        assert game.last.removeprefix("Отгадка: ")[:-1] in about
+        say(game, "сдаюсь")
+        say(game, "давай")
+    strange = say(begin("загадай загадку про бетономешалку"))
+    assert strange.startswith("Про это я загадок не знаю, но вот другая. ")
 
 
 def test_a_game_is_chosen_by_name_or_by_her(tiny: None) -> None:
@@ -533,6 +575,52 @@ def test_she_says_it_once_more(said: str) -> None:
         assert say(game, said) == game.question, wish
 
 
+def test_a_tongue_twister() -> None:
+    mine = games.Games(random.Random(1))
+    for said in ("скажи скороговорку", "ещё одну", "а давай сложную скороговорку"):
+        game = mine.begun(said)
+        assert game is not None and game.play is games.twister, said
+        assert last(game) in games._data("games")["twisters"]
+
+
+@pytest.mark.parametrize(("said", "date", "begins"), [
+    ("поздравь Машу с днём рождения", (7, 3), "Поздравляю Машу с днём рождения! "),
+    ("поздравь мою жену с Новым годом", (12, 31), "Поздравляю вашу жену с новым годом! "),
+    ("поздравь нас с наступающим", (12, 30), "Поздравляю вас с наступающим новым годом! "),
+    ("поздравь меня", (1, 5), "Поздравляю вас с новым годом! "),
+    ("поздравь меня", (7, 3), "Поздравляю вас! "),
+    ("поздравь всех", (12, 25), "Поздравляю всех с новым годом! "),
+    ("поздравь Олю и Петю с Рождеством", (1, 7), "Поздравляю Олю и Петю с рождеством! "),
+    ("поздравь маму с восьмым марта", (3, 8), "Поздравляю маму с восьмым марта! ")])
+def test_good_wishes(monkeypatch: pytest.MonkeyPatch, said: str, date: tuple[int, int],
+                     begins: str) -> None:
+    monkeypatch.setattr(games.time, "localtime", lambda: time.strptime(
+        f"2027 {date[0]} {date[1]}", "%Y %m %d"))
+    text = last(begin(said))
+    assert text.startswith(begins) and len(text) > len(begins) + 20
+
+
+@pytest.mark.parametrize(("said", "among"), [
+    ("выбери пицца или суши", "Пицца|Суши"), ("выбери за меня чай или кофе", "Чай|Кофе"),
+    ("выбери пицца суши или бургер", "Пицца|Суши|Бургер"),
+    ("выбери белое вино или красное", "Белое вино|Красное"),
+    ("реши за нас в кино или в театр", "В кино|В театр"),
+    ("кто сегодня моет посуду Маша или Петя", "Маша|Петя"),
+    ("кто пойдёт гулять с собакой Маша Петя или Коля", "Маша|Петя|Коля"),
+    ("кому выносить мусор маше или пете", "Маше|Пете")])
+def test_she_chooses_by_chance(said: str, among: str) -> None:
+    wanted = {name.lower() for name in among.split("|")}
+    assert {last(begin(said, seed)).rstrip(".").lower() for seed in range(60)} == wanted
+
+
+@pytest.mark.parametrize("said", [
+    "кто сильнее лев или тигр", "кто сегодня играет спартак или цска", "что лучше чай или кофе",
+    "выбери радио", "выбери что приготовить на ужин", "поздравь Сашу по телефону",
+    "поздравь машу от меня", "скажи маше или пете что ужин готов"])
+def test_what_is_not_left_to_chance_or_said_here(said: str) -> None:
+    assert games.Games().begun(said) is None
+
+
 # What the station listens for while she speaks, and what stock Alice and she herself answer to.
 UNSAID = re.compile(
     r"\b(?:стоп|хватит|замолчи|пауза|тише|потише|громче|погромче|алиса|вега)\b", re.I)
@@ -541,7 +629,18 @@ UNSAID = re.compile(
 def test_what_is_in_the_box() -> None:
     data = games._data("games")
     assert len(data["riddles"]) >= 60 and len(data["quiz"]) >= 60 and len(data["jokes"]) >= 40
+    for kind, themes in data["about"].items():
+        for theme, way in themes.items():  # Each of these words finds something.
+            for name in theme.replace("$", "").replace(r"\w+", "ый").split("|"):
+                assert len(found := games.of(kind, name)) > 1, (kind, name)
+            told = " ".join(plain(" ".join([item] if kind == "jokes" else item[2:])) + "\n"
+                            for item in found)
+            for name in way.split("|"):
+                assert re.search(rf"(?m)\b(?:{name})", told), (kind, theme, name)
     for kind, items in data.items():
+        if kind == "about":
+            continue
+        items = sum(items.values(), []) if isinstance(items, dict) else items
         first = [item if isinstance(item, str) else item[0] for item in items]
         assert len(set(first)) == len(first), kind
         for item in items:
@@ -557,7 +656,7 @@ def plain(text: str) -> str:
 
 
 def test_every_riddle_can_be_guessed() -> None:
-    for text, hint, *answers in games._data("games")["riddles"]:
+    for text, hint, *answers in games.of("riddles", "") + games.of("riddles", "подвохом"):
         assert text[-1] in ".?!" and hint[-1] == "." and answers
         assert not games._stems(hint) & games._stems(" ".join(answers)), text
         for answer in answers:

@@ -419,6 +419,12 @@ def easter(year: int) -> datetime:
     return datetime(year, day // 31, day % 31 + 1) + timedelta(days=13)
 
 
+def sunday(year: int, month: int, which: int) -> datetime:
+    """The first of a month is 0, the last -1."""
+    days = [datetime(year, month, day + 1) for day in range(monthrange(year, month)[1])]
+    return [day for day in days if day.weekday() == 6][which]
+
+
 # The first day of a year there. shortcut: until 2037, then these questions go on to others.
 EASTERN = {2026: (2, 17), 2027: (2, 6), 2028: (1, 26), 2029: (2, 13), 2030: (2, 3), 2031: (1, 23),
            2032: (2, 11), 2033: (1, 31), 2034: (2, 19), 2035: (2, 8), 2036: (1, 28), 2037: (2, 15)}
@@ -443,6 +449,8 @@ HOLIDAYS = tuple((re.compile(name), date) for name, date in (
     (r"видовдана?", (6, 28)), (r"ивана купал[ыа]|(?:ден\w+|дня) ивана купал[ыа]", (7, 7)),
     (r"медов\w+ спаса?", (8, 14)), (r"яблочн\w+ спаса?", (8, 19)),
     (r"орехов\w+ спаса?", (8, 29)), (r"(?:ден\w+|дня) знаний", (9, 1)),
+    (r"(?:ден\w+|дня) матери", {year: (11, sunday(year, 11, -1).day) for year in EASTERN}),
+    (r"(?:ден\w+|дня) отца", {year: (10, sunday(year, 10, 2).day) for year in EASTERN}),
     (r"(?:ден\w+|дня) учителя", (10, 5)), (r"покрова?", (10, 14)), (r"х[эе]лл?оуин\w*", (10, 31)),
     (r"(?:ден\w+|дня) народного единства", (11, 4)),
     (r"маслениц[аы]", -55), (r"(?:великого|великий) поста?", -48),
@@ -467,6 +475,12 @@ def _date(name: str, now: datetime) -> datetime | None:
                 at > today or at == today and date != (1, 1))), None)
     if name in OF_DAYS:
         return today + timedelta(days=(OF_DAYS.index(name) - now.weekday() - 1) % 7 + 1)
+    ends = {"полуночи": 1, "конца дня": 1, "конца недели": 7 - now.weekday(),
+            "конца месяца": monthrange(now.year, now.month)[1] - now.day + 1}
+    if name in ends:
+        return today + timedelta(days=ends[name])
+    if name in moments.NTH:  # «Двадцать второе», of this month or the next.
+        name += " числа"
     what, at, every = moments.understood(name, now)
     if what or every or at is None or at.date() == now.date() or (
             re.search(r"\b(?:утр|днем|вечер|ноч|час|минут)", name)) or (
@@ -477,6 +491,8 @@ def _date(name: str, now: datetime) -> datetime | None:
 
 def _days(phrase: str, now: datetime) -> str | None:
     """«Сколько дней до Нового года», «какой день недели будет тридцать первого декабря»."""
+    if re.fullmatch(r"сколько (?:всего )?дней в (?:эт|текущ)\w+ месяце", phrase):
+        phrase = f"сколько дней в {moments.MONTHS[now.month - 1][:-1]}е"
     if month := re.fullmatch(r"сколько (?:будет )?дней (?:будет )?в (\w+?)е", phrase):
         for number, name in enumerate(moments.MONTHS, 1):
             if name[:-1] == month[1]:
@@ -490,7 +506,8 @@ def _days(phrase: str, now: datetime) -> str | None:
         if at.date() == now.date():
             return "сегодня"
         # The new year comes in the night of the thirty-first: Alice counts the days until then.
-        days = (at.date() - now.date()).days - bool(re.fullmatch(r"нов\w+ год\w*", left[2]))
+        days = (at.date() - now.date()).days - bool(
+            re.fullmatch(r"нов\w+ год\w*|полуночи|конца \w+", left[2]))
         weeks, more = divmod(days, 7) if left[1] == "недель" else (0, days)
         told = [amount(Fraction(weeks), "неделя|недели|недель")] * bool(weeks) + [
             amount(Fraction(more), DAY)] * bool(more)
@@ -631,7 +648,8 @@ def answer(said: str, now: datetime) -> str | None:
     return told[0].upper() + told[1:]
 
 
-_MONEY = (r"(?:доллар|евро|рубл|динар|юан|фунт|франк|лир|иен|йен|дирхам|лари|драм|тенге)\w{0,3}")
+_MONEY = (r"(?:доллар|евро|рубл|динар|юан|фунт|франк|лир|иен|йен|дирхам|лари|драм|тенге|гривн"
+          r"|гривен|форинт|рупи|злот|крон|донг|манат|денар|марк)\w{0,3}")
 
 
 def money(said: str) -> str | None:

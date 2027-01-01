@@ -32,3 +32,33 @@ intent_script:
               continue_on_error: true
     speech:
       text: "Выключено"
+  VegaAway:
+    speech:
+      text: "{% from 'vega_state.jinja' import away %}{{ away(ask | default('')) }}"
+
+automation:
+  # Home Assistant does not try an integration again that could not start. A Zigbee hub that was away for a minute stayed
+  # away for twelve hours like that, and the doorbell with it.
+  - id: vega_again
+    alias: "Вега: подключить снова"
+    triggers:
+      - trigger: time_pattern
+        minutes: "/10"
+    variables:
+      failed: >-
+        {% set ns = namespace(entries=[]) %}
+        {% for one in states if one.state == 'unavailable' %}
+          {% set entry = config_entry_id(one.entity_id) %}
+          {% if entry and entry not in ns.entries and config_entry_attr(entry, 'state') == 'setup_error' %}
+            {% set ns.entries = ns.entries + [entry] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.entries }}
+    conditions: "{{ failed | length > 0 }}"
+    actions:
+      - repeat:
+          for_each: "{{ failed }}"
+          sequence:
+            - action: homeassistant.reload_config_entry
+              data: {entry_id: "{{ repeat.item }}"}
+              continue_on_error: true

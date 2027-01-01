@@ -79,3 +79,33 @@ intent_script:
       text: >-
         {% set name = 'дел' if list == 'todo.dela' else 'покупок' %}
         {{ 'Очистила список' if action_response[list]['items'] else 'И так пуст список' }} {{ name }}.
+
+  VegaListHas:
+    action:
+      - action: todo.get_items
+        target: {entity_id: "{{ list }}"}
+        data: {status: needs_action}
+        response_variable: found
+      - variables:
+          chosen: >-
+            {% from 'vega_lists.jinja' import items, chosen %}
+            {{ chosen(items(item, list), found[list]['items']) | from_json }}
+      - stop: ""
+        response_variable: chosen
+    speech:
+      text: >-
+        {% from 'vega_lists.jinja' import several %}
+        {% set name = 'дел' if list == 'todo.dela' else 'покупок' %}
+        {% if action_response.names %}Да, в списке {{ name }} есть: {{ several(action_response.names) | lower }}.{% endif %}
+        {% if action_response.missing %}{{ 'А этого там нет' if action_response.names else 'Нет, в списке ' ~ name ~ ' этого нет' }}: {{ several(action_response.missing) | lower }}.{% endif %}
+
+  VegaLists:
+    speech:
+      text: >-
+        {% from 'vega.jinja' import plural %}
+        {% set ns = namespace(told=[]) %}
+        {% for name, list in [('покупок', 'todo.shopping_list'), ('дел', 'todo.dela')] %}
+          {% set n = states(list) | int(0) %}
+          {% set ns.told = ns.told + ['список ' ~ name ~ ', ' ~ (['в нём', n, plural(n, 'пункт', 'пункта', 'пунктов')] | join(' ') if n else 'он пуст')] %}
+        {% endfor %}
+        {% if ask is defined %}Других списков у меня нет. {% endif %}Есть {{ ns.told | join(', и ') }}.

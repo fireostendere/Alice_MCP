@@ -43,6 +43,9 @@ def test_a_question_about_herself_is_known_from_any_other(topic: str, phrases: s
     ("notes", "ты умеешь запоминать; как тебе что то запомнить; как сделать заметку"),
     ("message", """как передать сообщение в другую комнату; как отправить сообщение на кухню
         как сказать что то в спальню; ты умеешь передавать сообщения"""),
+    ("call", """как позвонить в другую комнату; ты умеешь звонить; как звонить между комнатами
+        как созвониться со спальней; как переговариваться между комнатами
+        как включить интерком"""),
     ("voices", """как сделать чтобы ты меня узнавала; как сделать так чтобы ты узнавала мой голос
         ты узнаешь мой голос; ты умеешь различать голоса; ты различаешь нас по голосу
         как с тобой познакомиться"""),
@@ -80,7 +83,7 @@ def test_whoever_asks_how_is_told_what_to_say(topic: str, phrases: str) -> None:
 def test_what_she_advises_fits_this_home_and_no_station_obeys_it() -> None:
     everything = herself.ways(*[True] * 5)
     assert herself.ways(*[False] * 5).keys() == everything.keys() - {
-        "talk", "music", "tales", "message", "voices"}
+        "talk", "music", "tales", "message", "voices", "call"}
     for said in everything.values():
         # The station's own ears take these from any voice, also from hers in another room.
         assert not re.search(r"(?i)стоп|хватит|громче|тише|дальше|продолж|пауз|следующ|ключи свет"

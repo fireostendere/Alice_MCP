@@ -189,7 +189,8 @@ def test_a_sound_goes_on_until_somebody_ends_it(station: Station) -> None:
 
 
 def test_it_ends_by_itself_as_the_radio_does(station: Station) -> None:
-    device: Any = SimpleNamespace(music=station.music, modes=None)
+    device: Any = SimpleNamespace(music=station.music, modes=None,
+                                  peace=SimpleNamespace(wish=lambda words: None))
     hour = "Хорошо, выключу через час."
     wishes = {"через час выключи": hour, "выключи шум дождя через час": hour,
               "выключи белый шум через час": hour, "выключи звуки природы через час": hour,

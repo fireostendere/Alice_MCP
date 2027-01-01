@@ -927,6 +927,42 @@ libraries of ffmpeg.
 - Tried aloud: messages from one room to two others, and a book and streamed music from one room to
   the next and back. A file goes on there 0.3 s after the phrase, a stream after a second.
 
+### A call between two rooms
+
+| Say | What happens |
+|---|---|
+| «позвони в спальню», «набери кабинет», «соедини меня со спальней» | «Звоню в спальню.» and the tone of a telephone; there «Звонок из кабинета. Ответить?», or the name of [whom she knows](#whose-voice-it-is) |
+| there «да», «алло», «ответь»; or «нет», «я занята», «потом» | both rooms hear each other; or here «В спальне сейчас не могут говорить.» |
+| «ну всё, пока»; by her name also «положи трубку», «закончи звонок», «хватит» | it is over, with three short tones in both rooms |
+| «позвони в спальню и скажи, что ужин готов» | that is a message, and nobody has to answer |
+
+- **Nobody is heard who has not agreed to it.** She asks there three times at most; a long sentence
+  of the television is no answer. Then she offers to pass something on, and tells it to whoever
+  talks to her there first. At night, and where nobody [wants to be
+  disturbed](#not-to-be-disturbed), she first asks here whether it is sure.
+- Both rings are lit as long as the other room can hear this one. What is said never leaves the
+  home and is not kept. The home's recognizer looks for «пока» in what has lasted less than four
+  seconds, and the journal only tells how the call ended.
+- Each station plays what is said at the other one as loud as her own voice, be it said near or
+  far, and no silence in between. It sounds there 0.4 to 0.5 s later. Both may speak at once, but a
+  microphone hears the loudspeaker beside it as well, and only what is louder than that is passed on
+  (measured for each model, `ECHO` in `intercom.py`). Whoever wants to interrupt a loud Mini 3 has
+  to come near.
+- A loud station is heard through the doors, too, and a sentence could go round between two rooms
+  for ever. So while it rings there, she listens here how much of it comes through, and makes
+  nobody louder than that allows. Should it go round all the same, because somebody has opened a
+  door, she notices it within a few seconds: that room is not heard until it is silent, and softer
+  from then on.
+- Music pauses in both rooms. «Вега, …» works in the middle of a call, and the other room hears no
+  more of that than the begin of her name. Timers, alarms, reminders and the doorbell sound as ever.
+- It ends by itself after 90 s without a word, after an hour, and if the microphone of one of them
+  is switched off.
+- Stock Alice's calls go over Yandex's servers and have to be allowed in her app. Hers to other
+  people stay hers: «позвони маме» is nothing for this.
+- Tried between three stations in three rooms, one of them at full volume. The microphones,
+  loudspeakers and doors were real, and the voices synthetic: they were added to what the
+  microphones heard. No people have talked to each other in this way yet.
+
 ### Not to be disturbed
 
 Stock Alice has this only in her app, for the same hours of every day.
@@ -939,7 +975,7 @@ Stock Alice has this only in her app, for the same hours of every day.
 | «не беспокоить сегодня с пяти до семи», «не беспокоить по будням с девяти до шести», «… каждую ночь с одиннадцати до восьми» | then, or in those hours of every day, until «отмени режим «не беспокоить» каждый день» |
 | «ещё час», «нет, до семи», «и в спальне» | the last one is changed |
 | «до скольки не беспокоить», «в спальне можно беспокоить?» | «Режим «не беспокоить» включён до шести вечера.» |
-| «можно беспокоить», «выключи режим «не беспокоить»», «я освободилась», in the morning «доброе утро» | «Хорошо, снова на связи.», and then whatever has waited |
+| «можно беспокоить», «выключи режим «не беспокоить»», «я освободилась» | «Хорошо, снова на связи.», and then whatever has waited. «Доброе утро» ends it, too |
 
 - Until then that station is [as at night](#in-other-words): its light is dim, it
   takes nothing without her name, and what is neither an order nor a question is met with silence.

@@ -15,7 +15,8 @@ WHAT, SURE, NIGHT = "Что передать?", "Сейчас ночь. Всё �
 DONE, ALONE = "Передала.", "Других станций у меня нет."
 # Not «нет, не передавай».
 YES = re.compile(r"^(?!.*\b(?:нет|не|потом|позже|попозже|утром)\b).*"
-                 r"\b(?:да|ага|угу|давай|конечно|передай|передавай|спроси|можно|срочно)\b")
+                 r"\b(?:да|ага|угу|давай|конечно|передай|передавай|спроси|можно|срочно"
+                 r"|(?:по)?звони)\b")
 _POLITE = r"(?:(?:а|и|ну|вега|пожалуйста|там)\b\W*)*"
 _ALL = (r"(?:всем|везде|всему дому|по всему дому|во все комнаты|во всех комнатах"
         r"|на (?:все|других|другие) (?:колонк|станци)\w+|на всех (?:колонк|станци)\w+)")
@@ -91,7 +92,7 @@ def message(said: str, rooms: Iterable[str]) -> Message | str | None:
         return None
     room = named and known(named, rooms)
     if named and not room:
-        return _nowhere(rooms) if sends and (found["that"] or found["message"]) else None
+        return nowhere(rooms) if sends and (found["that"] or found["message"]) else None
     if found["asks"] and not (room and found["words"]):
         return None
     if not (sends or found["words"]):
@@ -131,7 +132,7 @@ def moved(words: str, rooms: Iterable[str], here: str) -> Move | str | None:
     left, too = re.subn(r" ?\b(?:и|тоже|также)\b", "", left.strip())
     moves, same = _MOVES.fullmatch(left), _SAME.fullmatch(left)
     if None in places.values():
-        return _nowhere(rooms) if moves and moves["it"] else None
+        return nowhere(rooms) if moves and moves["it"] else None
     source, target = places.get("source"), places.get("target") or here
     if not places or source == target or not (moves or same or _GOES_ON.fullmatch(left) or (
             "target" in places and re.fullmatch(_IT, left))):
@@ -146,19 +147,19 @@ def same(words: str) -> bool:
 
 def passed(room: str, what: Message) -> str:
     """How that begins in the other room."""
-    begin = f"{'С' if _NA.match(room) else 'Из'} {_of(room)}" if room else "Из другой комнаты"
+    begin = whence(room)
     if what.asks:
-        return f"{begin} спрашивают: {what.words}?"
-    return f"{begin} просят, чтобы {what.words}." if what.wish else (
-        f"Сообщение {begin[0].lower()}{begin[1:]}: {what.words}.")
+        return f"{begin.capitalize()} спрашивают: {what.words}?"
+    return f"{begin.capitalize()} просят, чтобы {what.words}." if what.wish else (
+        f"Сообщение {begin}: {what.words}.")
 
 
 def answered(room: str, words: str) -> str:
-    return f"{'С' if _NA.match(room) else 'Из'} {_of(room)} ответили: {words}."
+    return f"{whence(room).capitalize()} ответили: {words}."
 
 
 def silent(room: str) -> str:
-    return f"{_in(room).capitalize()} никто не ответил."
+    return f"{within(room).capitalize()} никто не ответил."
 
 
 def calm(rooms: Iterable[str], asks: bool) -> str:
@@ -178,11 +179,16 @@ def done(said: bool, later: Iterable[str]) -> str:
 
 
 def failed(rooms: Iterable[str]) -> str:
-    return f"Не получилось передать {' и '.join(map(_into, rooms))}."
+    return f"Не получилось передать {' и '.join(map(into, rooms))}."
 
 
-def _nowhere(rooms: Iterable[str]) -> str:
+def nowhere(rooms: Iterable[str]) -> str:
     return f"Там нет моей колонки. Я есть {_list(rooms)}."
+
+
+def whence(room: str) -> str:
+    """«Из спальни», «с кухни»."""
+    return f"{'с' if _NA.match(room) else 'из'} {_of(room)}" if room else "из другой комнаты"
 
 
 def _of(room: str) -> str:
@@ -194,7 +200,7 @@ def _of(room: str) -> str:
     return room + "а"
 
 
-def _into(room: str) -> str:
+def into(room: str) -> str:
     """«В спальню», «на кухню», «в кабинет»."""
     for ending, other in (("ая", "ую"), ("я", "ю"), ("а", "у")):
         if room.endswith(ending):
@@ -203,7 +209,7 @@ def _into(room: str) -> str:
     return f"{'на' if _NA.match(room) else 'в'} {room}"
 
 
-def _in(room: str) -> str:
+def within(room: str) -> str:
     """«В спальне», «на кухне», «в кабинете»."""
     for ending, other in (("жая", "жей"), ("ая", "ой"), ("я", "е"), ("ь", "и"), ("а", "е")):
         if room.endswith(ending):
@@ -215,5 +221,5 @@ def _in(room: str) -> str:
 
 
 def _list(rooms: Iterable[str]) -> str:
-    *most, last = map(_in, rooms)
+    *most, last = map(within, rooms)
     return f"{', '.join(most)} и {last}" if most else last

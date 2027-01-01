@@ -64,6 +64,13 @@ def noise(model: str, pcm: bytes) -> float:
     return MICROPHONE[model] + 10 * math.log10(max(_quiet(pcm), 1 / WINDOW / 2**30))
 
 
+def still(pcm: bytes | bytearray) -> bytes:
+    """The one moment of it that tells as much about the room."""
+    windows = sorted((bytes(pcm[at:at + 2 * WINDOW]) for at in range(0, len(pcm), 2 * WINDOW)),
+                     key=_quiet)
+    return windows[int(len(windows) * QUIETEST)] if windows else b""
+
+
 def hum(pcm: bytes | bytearray) -> float:
     """Up to there it is only the room that sounded so lately: see `loudest`."""
     return _quiet(pcm) * RISE
@@ -176,12 +183,18 @@ def rising(seconds: float, most: int, model: str, value: int) -> int:
 def below(seconds: float, model: str, value: int) -> float:
     """The same for what goes on without an end: so many decibels softer than this value of the
     mixer, to which it rises."""
-    def decibels(half: float) -> float:
-        whole = min(int(half / 2), 9)
-        return _DECIBELS[whole] + (_DECIBELS[whole + 1] - _DECIBELS[whole]) * (half / 2 - whole)
-
     top = bisect_left(SCALE[model], value)
-    return decibels(top) - decibels(min(FIRST * 2 + seconds / RISE_S, top))
+    return _decibels(top) - _decibels(min(FIRST * 2 + seconds / RISE_S, top))
+
+
+def _decibels(half: float) -> float:
+    whole = min(int(half / 2), 9)
+    return _DECIBELS[whole] + (_DECIBELS[whole + 1] - _DECIBELS[whole]) * (half / 2 - whole)
+
+
+def decibels(model: str, value: int) -> float:
+    """How loud her voice is at this value of the mixer."""
+    return _decibels(bisect_left(SCALE[model], value))
 
 
 def softer(pcm: bytes, decibels: float) -> bytes:

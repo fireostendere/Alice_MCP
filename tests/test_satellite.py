@@ -16,6 +16,7 @@ import threading
 import time
 import wave
 from array import array
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -1892,7 +1893,7 @@ def test_another_station_that_says_her_name_calls_nobody(
     device.fall_silent()  # Just now: the name may have been the last word.
     device.ceased -= ago
     assert device.says_it is not wakes
-    other = SimpleNamespace(says_it=device.says_it, shares=lambda when: None)
+    other = SimpleNamespace(says_it=device.says_it, shares=lambda when: None, linked=False)
     monkeypatch.setitem(device.home, "hall", other)
     device.script = {"вега"}  # What she says herself is not in her microphone.
     device.recent += tone(2200, 1000)
@@ -3218,7 +3219,7 @@ def test_where_nobody_is_to_be_disturbed_a_message_waits(
     assert "Всё равно спросить" in asked[-1] and len(other.peace.mail) == 2
     brought = list[str]()
     device.home["зал"] = SimpleNamespace(  # type: ignore[assignment]
-        room="зал", peace=SimpleNamespace(until=0), says_it=lambda: False,
+        room="зал", peace=SimpleNamespace(until=0), says_it=lambda: False, linked=False,
         bring=lambda text, asks: (brought.append(text), "")[1], shares=lambda when: None)
     device.pass_on(sat.rooms.Message([], "пора ехать"), device.hush)  # To everybody.
     assert len(asked) == 4 and len(brought) == 1 and len(other.peace.mail) == 3
@@ -6319,6 +6320,247 @@ def test_all_stations_play_the_same_and_one_answers(
     does("выключи музыку везде")
     assert not (here.playing or other.music.playing) and room.orders == []
     assert there.played == [] and other.uttered[0] == ""
+
+
+@contextlib.contextmanager
+def voices(*microphones: Callable[[bytes], None]) -> Iterator[list[deque[int]]]:
+    """Rooms that go on sounding, as fast as real ones: each 10 ms as loud as is said there next."""
+    says, over = [deque[int]() for _ in microphones], threading.Event()
+
+    def feed() -> None:
+        while not over.wait(0.01):
+            for heard, levels in zip(microphones, says, strict=True):
+                heard(tone(10, levels.popleft() if levels else 100))
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    try:
+        yield says
+    finally:
+        over.set()
+        thread.join()
+
+
+@contextlib.contextmanager
+def connected(device: sat.Satellite, other: Any, room: Room, hub: Hub,
+              ) -> Iterator[tuple[list[deque[int]], Hub, threading.Thread]]:
+    """The kitchen has called the bedroom, and somebody has answered there."""
+    hub_there = Hub(other.server_address[1])
+    with voices(listening(room, hub)[0], listening(room, hub_there)[0]) as says:
+        call = threading.Thread(target=device.own("Позвони в спальню"))
+        call.start()
+        replies(hub_there, "Да, алло!")
+        assert soon(lambda: device.linked and other.linked)
+        yield says, hub_there, call
+        if device.line is not None:
+            device.line.over.set()
+        call.join(5)
+        assert not call.is_alive() and device.line is None and other.line is None
+    hub_there.close()
+
+
+def test_two_rooms_hear_each_other_until_somebody_says_goodbye(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], monkeypatch: Any,
+    capfd: Any,
+) -> None:
+    other, there = bedroom
+    monkeypatch.setattr(sat.intercom, "PARTS_S", 0.2)
+    with connected(device, other, room, hub) as (says, hub_there, call):
+        room.speaks(1)  # «Звоню в спальню.»
+        there.speaks(1)  # And the question there.
+        assert device.script == {"звоню", "в", "спальню"}
+        assert other.script == {"звонок", "с", "кухни", "ответить"}
+        assert device.unlit() < 0 and other.unlit() < 0
+        time.sleep(0.1)  # Both rooms have the same music here, and it pauses for her voice, too.
+        assert room.music.count("pauses") - room.music.count("goes on") >= 2
+        room.music.clear()
+        says[0].extend([3000] * 80)
+        there.speaks(2)
+        says[1].extend([3000] * 80)
+        room.speaks(2)
+        for sound in (there.played[1], room.played[1]):
+            assert sound[0] == 16000 and max(array("h", bytes(sound[1]))) > 2.5 * 3000
+        assert not (device.known or device.asking or other.known or other.asking)
+        room.words = "Ну всё, пока!"
+        says[0].extend([100] * 60 + [3000] * 50)
+        there.speaks(3)
+        call.join(5)
+        room.speaks(3)  # It is over: three short tones in both rooms.
+        there.speaks(4)
+        assert bytes(room.played[2][1]) == bytes(there.played[3][1]) == sat.intercom.OVER
+        room.makes_way("goes on", "goes on")
+        assert not (device.linked or other.linked)
+    heard = capfd.readouterr().err
+    assert heard.count('"call"') == 1 and '"bye"' in heard and "спальн" not in heard
+
+
+def test_how_loud_it_rings_there_is_heard_here(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    other.idle.clear()
+    connected = list[float]()
+    monkeypatch.setattr(sat.intercom.Line, "connect", lambda line, room, pcm, doors: (
+        connected.append(doors)))
+
+    def bring(text: str, asks: bool) -> str:
+        room.speaks(1)  # «Звоню в спальню.»
+        time.sleep(sat.TAIL_S + 0.3)
+        device.recent[:], other.voice.mine = tone(200, 3000), 70
+        other.talking.set()
+        time.sleep(0.4)
+        other.talking.clear()
+        device.recent[:] = tone(200, 100)
+        time.sleep(0.2)
+        return "алло"
+
+    device.recent[:] = tone(200, 100)
+    monkeypatch.setattr(other, "bring", bring)
+    work = device.own("позвони в спальню")
+    assert work is not None
+    work()
+    loud = sat.loudness.decibels(other.model, 70) - sat.loudness.CALLED[device.model]
+    assert 10 * math.log10(connected[0]) == pytest.approx(
+        20 * math.log10(3000 / 32768) + 6 + 14.5 - loud, abs=0.5)
+
+
+def test_a_call_ends_by_her_name_and_not_by_another_one(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room],
+) -> None:
+    other, _ = bedroom
+    with connected(device, other, room, hub) as (_, _, call):
+        other.silence()  # As if she had been called there, and told something.
+        busy = device.own("Позвони в спальню")
+        assert other.linked and busy is not None
+        busy()
+        assert device.uttered[0] == "Там уже разговаривают." and device.linked
+        work = device.known_here("Положи трубку")
+        assert work is not None
+        work()
+        call.join(5)
+        assert not call.is_alive()
+    work = device.known_here("Положи трубку")
+    assert work is not None
+    work()
+    assert device.script == {"сейчас", "никто", "ни", "с", "кем", "не", "говорит"}
+
+
+def test_while_one_room_rings_the_other_may_give_up(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], capfd: Any,
+) -> None:
+    other, there = bedroom
+    other.idle.clear()
+    rings = threading.Event()
+
+    def bring(text: str, asks: bool) -> str:
+        hush = other.hush
+        rings.set()
+        assert hush.wait(5)
+        return ""
+
+    other.bring = bring
+    call = threading.Thread(target=device.own("позвони в спальню"))
+    call.start()
+    assert rings.wait(5)
+    room.speaks(2)
+    assert device.own("позвони в спальню") is not None and other.line is device.line is not None
+    assert not device.onward  # What sounds here through the doors is no request.
+    device.silence()
+    call.join(5)
+    assert not call.is_alive() and device.line is None and other.line is None
+    room.speaks(2)
+    assert '"given up"' in capfd.readouterr().err and there.played == []
+
+
+@pytest.mark.parametrize(("answers", "says", "how"), [
+    (["нет я занята"], "В спальне сейчас не могут говорить.", "refused"),
+    ([None], "Не получилось дозвониться в спальню.", "failed"),
+    (["", "и тогда он сказал", ""], "Хорошо.", "nobody"),
+])
+def test_who_calls_hears_why_nobody_answers(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any, capfd: Any,
+    answers: list[Any], says: str, how: str,
+) -> None:
+    other, _ = bedroom
+    other.idle.clear()
+    asked, rang = list[str](), list[str]()
+    monkeypatch.setattr(other, "bring", lambda text, asks: (rang.append(text), answers.pop(0))[1])
+    monkeypatch.setattr(device, "ask", lambda text: (asked.append(text), ("не надо", b""))[1])
+    work = device.own("позвони в спальню")
+    assert work is not None
+    work()
+    assert device.uttered[0] == says and answers == []
+    assert set(rang) == {"Звонок с кухни. Ответить?"}
+    assert asked == ["В спальне никто не ответил. Передать что-нибудь?"] * (how == "nobody")
+    assert f'"{how}"' in capfd.readouterr().err and other.peace.mail == []
+    other.idle.set()  # No microphone is open there.
+    work = device.own("позвони в спальню")
+    assert work is not None
+    work()
+    assert device.uttered[0] == "Не получилось дозвониться в спальню."
+
+
+@pytest.mark.parametrize("replies", [["да передай что ужин готов"], ["да", "ужин готов"]])
+def test_what_is_left_for_a_room_waits_for_whoever_speaks_there_first(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+    replies: list[str],
+) -> None:
+    other, there = bedroom
+    other.idle.clear()
+    monkeypatch.setattr(other, "bring", lambda text, asks: "")
+    monkeypatch.setattr(device, "ask", lambda text: (replies.pop(0), b""))
+    work = device.own("позвони в спальню")
+    assert work is not None
+    work()
+    assert device.uttered[0] == "Хорошо, передам, когда там кто-нибудь заговорит."
+    time.sleep(1.2)  # The clock does not tell it to an empty room.
+    assert other.peace.waits and there.played == [] and replies == []
+    monkeypatch.setattr(sat, "HANDS_S", 0.1)
+    other.hand_out(other.hush)
+    assert other.uttered[0] == "Сообщение с кухни: ужин готов."
+    assert soon(lambda: other.peace.mail == [])
+
+
+@pytest.mark.parametrize("night", [True, False])
+def test_who_sleeps_or_wants_peace_is_called_only_if_it_is_sure(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any, night: bool,
+) -> None:
+    other, _ = bedroom
+    other.idle.clear()
+    asked, answers, rang = list[str](), [("нет", b""), None, ("да звони", b"")], list[str]()
+    monkeypatch.setattr(device, "ask", lambda text: (asked.append(text), answers.pop(0))[1])
+    monkeypatch.setattr(other, "bring", lambda text, asks: (rang.append(text), None)[1])
+    if night:
+        monkeypatch.setattr(sat.Satellite, "late", True)
+    else:
+        other.peace.wish("не беспокоить")()
+    for times in range(3):
+        work = device.own("позвони в спальню")
+        assert work is not None
+        work()
+        assert len(rang) == (times == 2)
+        assert times or device.uttered[0] == "Хорошо, не звоню."
+    assert answers == [] and len(set(asked)) == 1 and ("ночь" in asked[0]) is night
+
+
+def test_her_name_out_of_the_loudspeaker_of_a_call_is_nobody_here(
+    device: sat.Satellite, bedroom: tuple[Any, Room],
+) -> None:
+    other, _ = bedroom
+    other.station_id = "bedroom"
+    now = time.monotonic()
+    device.calls["kitchen"] = now, 0.1
+    device.calls["bedroom"] = now + 1.5, 0.9  # The same word, and louder.
+    assert not other.farther()  # Somebody else has called there.
+    line = sat.intercom.Line(device, other)
+    line.connect(other, b"")
+    device.line = other.line = line
+    assert other.farther() and not device.farther()
+    assert other.relayed() is not None
+    other.known = True  # She listens there now.
+    assert other.relayed() is None
+    other.known = False
+    device.line = other.line = None
 
 
 def test_what_plays_goes_with_whoever_goes_to_another_room(

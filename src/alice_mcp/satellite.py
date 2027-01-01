@@ -64,6 +64,7 @@ from alice_mcp import (
     follows,
     games,
     herself,
+    intercom,
     internet,
     later,
     letters,
@@ -280,6 +281,7 @@ BRINGS_S = 20.0  # So long somebody else's words wait until nobody talks to a st
 HANDS_S = 1.0  # And so long after an answer comes what was left for whoever has asked.
 EXCHANGES = 40  # A conversation is no longer than this: what answers may be the television.
 TALKS_S = 60.0  # So long after a silence, or her name in the middle of it, one may go on with it.
+RELAYS_S = 3.0  # Her name said in one room sounds in the other so much later at most.
 # Whoever talks thinks meanwhile: these are not the end of what they want to say.
 HESITATES = re.compile(
     r"\b(?:ну|но|а|и|что|чтобы|потому|поэтому|если|когда|как|или|вот|это|типа|короче|значит"
@@ -746,6 +748,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.holding = threading.RLock()
         self.held: float | None = None  # Since when the music is softer or pauses for her.
         self.owed: float | None = None  # The same of one that the hub could not let go on yet.
+        self.line: intercom.Line | None = None  # Another room hears this one, or is called from it.
+        self.noise = b""  # The sound of this one when that began.
         self.door: object = None  # Whoever has rung last, until the music may go on,
         self.halted = False  # and whether it pauses for that, and is not only softer.
         self.rung: set[str] = set()  # What the last ring was for.
@@ -805,7 +809,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.lamps.append(threading.Thread(target=self.lights.run, daemon=True))
         else:
             self.lamps += [threading.Thread(target=self.glow, args=args, daemon=True) for args in (
-                (self.light, lambda: self.guessed or self.known or self.asking),
+                (self.light,
+                 lambda: self.guessed or self.known or self.asking or self.linked),
                 (self.mouth,
                  lambda: self.talking.is_set() and not (
                      self.known or self.asking
@@ -1052,7 +1057,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.low = lambda: False  # In it a voice hardly repeats itself, as in a whisper.
             else:
                 self.low = self.asker.submit(whispers.whispered, self.clip).result
-            self.light.put("off")
+            self.light.put("on" if self.linked else "off")
         return ended
 
     def quieten(self) -> None:
@@ -1209,7 +1214,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                         answer.rate, whispers.softly(pieces, answer.rate) if low else pieces,
                         answer.hush, self.told, answer.loud or partial(loudness.answer, room),
                         answer.ring)
-                self.log("spoke", **result)
+                if not self.linked:  # When somebody says something there is nobody's business.
+                    self.log("spoke", **result)
                 if self.talking.is_set():
                     spoken = True if result["outcome"] == "applied" else None
             except Exception as error:
@@ -1284,7 +1290,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             ringing, awake = self.alarms.ringing, self.known or self.asking
             called = (self.asking and not self.replying or bool(self.proposed) and (
                 self.judge is None or self.proof >= HOPELESS))
-            free = (ringing or self.talking.is_set()) and not awake
+            # In a talk between two rooms these are words like any other.
+            free = (ringing or self.talking.is_set() and not self.linked) and not awake
             if not free or now < since:
                 since = now  # What was said before she began is not meant for this.
             # Most words of one or two syllables it hears only with the name before them.
@@ -1348,9 +1355,10 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     @property
     def onward(self) -> bool:
-        """Whether she has answered just now. At night nobody is heard who does not call her."""
+        """Whether she has answered just now. At night nobody is heard who does not call her, nor
+        in a call to another room."""
         return (time.monotonic() - max(self.ceased, self.previous[1]) < ONWARD_S
-                and not self.asleep)
+                and not self.asleep and self.line is None)
 
     def aside(self, began: int, ended: int, words: Future[str]) -> None:
         """What was said on its own while her music plays, or soon after her answer, unless her
@@ -1429,6 +1437,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.letters is not None and (mail := self.letters.wish(said)) is not None:
             return partial(self.post, self.letters, mail, self.hush)
         words = " ".join(_spoken(said))
+        if (ends := intercom.ENDS.fullmatch(words)) and self.linked and self.line is not None:
+            return partial(self.line.over.set)
+        if ends and ends["sure"] and not claude.ENOUGH.fullmatch(words):
+            return partial(self.say, intercom.NOBODY, self.hush)
+        if (call := intercom.asked(words, self.home, self.room)) is not None:
+            return partial(self.dial, *call, self.hush)
         if self.waking and self.alarms.ringing and KEEPS.fullmatch(words):
             return partial(self.stay, *self.waking)
         if (other := self.moves(words) or self.elsewhere(said, words)
@@ -1762,6 +1776,157 @@ class Satellite(socketserver.ThreadingTCPServer):
             heard = self.tell(letters.told(mine, datetime.now()), hush) is not False
         if heard and not hush.is_set():
             kept.change(mine, [])
+
+    def dial(self, room: str, told: str, hush: threading.Event) -> None:
+        """Somebody wants to talk to another room. It rings there until somebody answers; then
+        both hear each other until one of them has had enough of it."""
+        if told == intercom.WHERE and (reply := self.ask(told)) is not None and reply[0]:
+            room, told = intercom.asked(f"позвони {' '.join(_spoken(reply[0]))}", self.home,
+                                        self.room) or ("", "")
+            hush = self.hush
+        elif told:
+            self.say(told if told != intercom.WHERE else "", hush)
+            return
+        if not room:
+            self.say(told, hush)
+            return
+        other = self.home[room]
+        if self.line is not None or other.line is not None:
+            self.say(intercom.TALKING, hush)
+            return
+        if self.late or other.peace.until:
+            reply, hush = self.ask(intercom.sure(room, self.late)), self.hush
+            if reply is None or not rooms.YES.search(" ".join(_spoken(reply[0]))):
+                self.say("Хорошо, не звоню." if reply is not None else "", hush)
+                return
+        self.line = other.line = line = intercom.Line(self, other)
+        try:
+            with ThreadPoolExecutor(1) as pool:
+                there = pool.submit(other.summoned, line, intercom.rings(self.room, self.speaker()))
+                self.utter(f"Звоню {rooms.into(room)}.", hush)
+                heard, again = list[tuple[float, float]](), time.monotonic() + 2
+                while not (there.done() or hush.wait(0.1)):
+                    if self.echoes():  # Else only what comes through the doors is heard here.
+                        continue
+                    sounds = other.talking.is_set()
+                    heard.append((other.volume() if sounds else 0.0,
+                                  loudness.loudest(self.recent[-SECOND // 10:])))
+                    if not sounds and time.monotonic() > again:
+                        again = time.monotonic() + intercom.WAITS_S
+                        self.confirm((intercom.RATE, intercom.WAITS), hush)
+                if gone := hush.is_set():  # Somebody has called or silenced her here.
+                    line.over.set()
+                    other.silence()
+                how = there.result()
+            if how == "taken" and not gone:
+                for each in (self, other):
+                    each.link(line)
+                line.connect(other, other.memory(other.name - LEAD, other.fed),
+                             intercom.doors(heard, self.model))
+                how = line.lasts()
+            elif not gone:
+                self.silence()
+                self.unheard(room, other, how)
+            self.log("call", outcome="given up" if gone else how)
+        finally:
+            line.over.set()
+            for each in (self, other):
+                each.link(None)
+
+    def summoned(self, line: intercom.Line, text: str) -> str:
+        """Somebody calls this room: whether that is «taken» here."""
+        for _ in range(intercom.RINGS):
+            late = time.monotonic() + BRINGS_S
+            while self.busy and time.monotonic() < late and not line.over.wait(0.1):
+                pass
+            hush = self.hush
+            if line.over.is_set() or self.idle.is_set() or (
+                    said := self.bring(text, True)) is None:
+                return "failed"
+            words = " ".join(_spoken(said))
+            if intercom.REFUSES.fullmatch(words) or hush.is_set():
+                return "refused"
+            if intercom.TAKES.fullmatch(words):
+                return "taken"
+        return "nobody"
+
+    def unheard(self, room: str, other: Satellite, how: str) -> None:
+        """Nobody has answered there: whoever comes may be told something."""
+        if how != "nobody":
+            self.say(intercom.BUSY.format(rooms.within(room).capitalize()) if how == "refused"
+                     else f"Не получилось дозвониться {rooms.into(room)}.", self.hush)
+            return
+        reply = self.ask(f"{rooms.silent(room)} {intercom.LEAVES}")
+        said = reply[0] if reply is not None else ""
+        if NEVER.search(" ".join(_spoken(said))):
+            self.say("Хорошо.", self.hush)
+            return
+        if said and not (words := intercom.PASSES.sub("", said)):
+            reply = self.ask(rooms.WHAT)
+            words = reply[0] if reply is not None else ""
+        if not (said and words):
+            self.mind.put("off")
+            return
+        message = rooms.passed(self.room, rooms.Message([room], words.rstrip(".!")))
+        self.say("Хорошо, передам, когда там кто-нибудь заговорит."
+                 if other.peace.keep(message, missed=True) else rooms.failed([room]), self.hush)
+
+    def link(self, line: intercom.Line | None) -> None:
+        """Another room hears this one from now on, or no longer. What she does here ends, and
+        music pauses meanwhile."""
+        was, self.line = self.line, line
+        if line is not None:
+            self.silence()
+            self.noise, self.waits = loudness.still(self.recent), 0.0
+            with self.holding:
+                self.door = line
+                self.light.put("on")
+                self.owed, self.held = self.held or self.owed, None  # It was only softer so far.
+                self.hold(True)
+        elif was is not None and was.ears:
+            if self.door is was:  # Else somebody rings at the door just now.
+                self.door = None
+            self.light.put("off")
+            self.confirm((intercom.RATE, intercom.OVER), self.hush)
+
+    @property
+    def linked(self) -> bool:
+        """Whether another room hears this one just now."""
+        return self.line is not None and self.line.open
+
+    def relayed(self) -> Answer | None:
+        """What is said in the other room begins to sound here, unless somebody talks to her."""
+        if self.known or self.asking or self.alarms.ringing:
+            return None
+        answer = Answer(intercom.RATE, self.hush, self.fits)
+        self.speech.put(answer)
+        return answer
+
+    def fits(self, model: str, value: int) -> int:
+        """As loud as an answer in this room, which is as quiet as when the other one was linked."""
+        return loudness.answer(b"" if self.voice.by_hand() else self.noise, model, value)
+
+    def volume(self) -> float:
+        """How loud it plays what is said in the other room, in decibels."""
+        return loudness.decibels(self.model, self.voice.mine or self.fits(
+            self.model, self.voice.level or 0))
+
+    def echoes(self) -> float:
+        """How loud its microphone may hear its loudspeaker just now, 0 if that is silent."""
+        if not self.talking.is_set() and time.monotonic() - self.ceased > TAIL_S:
+            return 0
+        return intercom.echo(self.model, self.voice.mine or self.voice.level or 0)
+
+    def relit(self) -> None:
+        """The ring shows that somebody else hears this room."""
+        if self.light.until - time.monotonic() < 5 and not (self.known or self.asking):
+            if self.lights is None:  # On a Mini 1 it would not begin anew.
+                self.light.put("off")
+            self.light.put("on")
+
+    def caught(self, line: intercom.Line, pcm: bytes) -> None:
+        """Whether that was «пока». Nobody writes down what else they say."""
+        line.told(" ".join(_spoken(written(self.recognized, pcm))))
 
     def bring(self, text: str, asks: bool) -> str | None:
         """This from another room, once nobody talks to her here, and after a sound that makes one
@@ -3145,9 +3310,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Of all stations that hear one call only the nearest answers, as stock Alice's do. And
         one that says «я Вега» in the next room calls nobody."""
         at, loud = self.calls[self.station_id]
+        others = [each for each in self.home.values() if each is not self]
+        relays = {each.station_id for each in others if each.linked}
         if not any(abs(then - at) < ONCE_S and louder > loud
-                   for then, louder in list(self.calls.values())) and not any(
-                each.says_it for each in self.home.values() if each is not self):
+                   or station in relays and 0 < at - then < RELAYS_S
+                   for station, (then, louder) in list(self.calls.items())) and not any(
+                each.says_it for each in others):
             return False
         self.forget()
         self.light.put("off")
@@ -3242,8 +3410,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.fed += len(pcm)
         self.recent += pcm
         del self.recent[:-KEPT]
+        if (line := self.line) is not None and (said := line.heard(self, pcm)):
+            self.asker.submit(self.caught, line, said)
         onward = self.onward
-        if (self.known or self.asking or self.talking.is_set() or self.alarms.ringing or not (
+        if (self.known or self.asking or self.talking.is_set() or self.alarms.ringing
+                or self.linked or not (
                 onward or self.music is not None and self.music.playing)):
             self.apart.power.clear()
         else:

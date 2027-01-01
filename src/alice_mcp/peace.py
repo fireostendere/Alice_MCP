@@ -24,7 +24,8 @@ RETRY_S = 30.0
 # What is in the file, and until when that counts. After an OPEN end, and in the night, what has
 # waited is told to the first who says something there; else as soon as it is over. NEWS is for
 # anybody: once it was told in one room, the others keep it no longer.
-TIMED, OPEN, BEGINS, SKIPS, MAIL, NEWS = "timed", "open", "begins", "skips", "mail ", "news "
+TIMED, OPEN, BEGINS, SKIPS = "timed", "open", "begins", "skips"
+WAITING = MAIL, NEWS, MISSED = "mail ", "news ", "call "
 
 _NAMED = "Режим «не беспокоить»"
 _MODE = r"(?:(?:режим\w* )?не беспокоить|режим\w* (?:полной )?тишины|тихий режим)"
@@ -111,17 +112,20 @@ class Peace(alarms.Kept):
 
     @property
     def daily(self) -> list[str]:
-        return [key for key in self.due if "@" in key and not key.startswith((MAIL, NEWS))]
+        return [key for key in self.due if "@" in key and not key.startswith(WAITING)]
 
     @property
     def mail(self) -> list[str]:
-        return [key for key in self.due if key.startswith((MAIL, NEWS))]
+        return [key for key in self.due if key.startswith(WAITING)]
 
-    def keep(self, text: str, news: float = 0) -> bool:
-        """This from another room waits, or the `news` of then. Whether it is on disk."""
+    def keep(self, text: str, news: float = 0, missed: bool = False) -> bool:
+        """This from another room waits, or the `news` of then. If they have only `missed` it, it
+        waits for somebody who says something there. Whether it is on disk."""
         now, end = self.now(), self.until
         at = datetime.fromtimestamp(news or now).isoformat(timespec="seconds")
-        key = f"{NEWS if news else MAIL}{at} {text}"
+        key = f"{MISSED if missed else NEWS if news else MAIL}{at} {text}"
+        if missed and not end:
+            return self.change(set(), {key: now, OPEN: 0})
         # It is told at the end of that, also of some hours of every day.
         if self.change(set(), {key: now}) if self.due.get(OPEN, 0) > now else (
                 self.change({OPEN}, {key: now, TIMED: end})):
@@ -234,7 +238,8 @@ class Peace(alarms.Kept):
     def hand_out(self) -> None:
         """What has waited is kept until it has been heard to its end."""
         mail, now = self.mail, datetime.fromtimestamp(self.now())
-        said = ["Пока вас не беспокоили, пришл" + ("и сообщения." if mail[1:] else "о сообщение.")]
+        said = [] if all(key.startswith(MISSED) for key in mail) else [
+            "Пока вас не беспокоили, пришл" + ("и сообщения." if mail[1:] else "о сообщение.")]
         for key in mail:
             _, at, text = key.split(" ", 2)
             said.append(text + letters._when(datetime.fromisoformat(at), now))

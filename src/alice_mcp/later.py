@@ -45,6 +45,10 @@ START = re.compile(
     r"|когда|(?:в|вы)ключай|(?:от|за)крывай|запускай|потуши|вруби|приглуши|оставь|закажи|вызови"
     r"|(?:по)?(?:громче|тише)|запомни|забудь|повтори"
     r"|(?:больше )?не (?:беспоко|отвлекай|мешай|тревожь)\w*|тихий час)\b", re.IGNORECASE)
+# What somebody is to be told may have an « и » of its own.
+TELLS = re.compile(r"(?:(?:напиши(?! со? )|ответь(?= )|передай)(?:те)?"
+                   r"|скажи(?= (?:во? |на )?\w+ что\b))\b", re.IGNORECASE)
+ASKS = re.compile(rf"(?:рецепт|погода|новости|курс) |{START.pattern}", re.IGNORECASE)
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
@@ -70,11 +74,12 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
     phrase, now = phrase.strip(" .!?"), now or datetime.now()
     for joint in AND.finditer(phrase):
         first, second = phrase[:joint.start()], phrase[joint.end():]
-        if not START.match(first) or AND.search(second):
+        tells = TELLS.match(second)
+        if not ASKS.match(f"{first} ") or AND.search(second) and not tells:
             continue
         said, more = _plain(first), _plain(second)
         verb = said.split()[0]
-        if START.match(second):
+        if tells or START.match(second):
             if (WAKES.match(said) and more.partition(" ")[0] in WAITS and not OTHER.search(more)
                     and _moment(more, now)[1] is None and moments.duration(more) is None):
                 at, every = moments.understood(said, now, alarm=True)[1:]
@@ -134,7 +139,8 @@ class Later(reminders.Reminders):
         now = datetime.fromtimestamp(self.now())
         what, at, every = self.asked(" ".join(words), now)
         if at is None:
-            return None
+            return reminders.PASSED if moments.passed(" ".join(words), now) and self.asked(
+                " ".join(word for word in words if word != "сегодня"), now)[1] else None
         if len(self.due) >= reminders.MOST:
             return "Отложенных команд уже слишком много."
         key = f"{at.isoformat()} {every or 'once'} {what}"
@@ -187,6 +193,6 @@ def _plain(text: str) -> str:
 
 
 def _moment(phrase: str, now: datetime) -> tuple[str, datetime | None, str]:
-    """«На двадцать пять градусов» and «на кухне» are no moments."""
-    what, at, every = moments.understood(re.sub(r"\bна\b", "на_", phrase), now)
-    return what.replace("на_", "на"), at, every
+    """«На двадцать пять градусов», «на кухне» and «упражнение перед сном» are no moments."""
+    what, at, every = moments.understood(re.sub(r"\b(на|перед)\b", r"\1_", phrase), now)
+    return what.replace("_", ""), at, every

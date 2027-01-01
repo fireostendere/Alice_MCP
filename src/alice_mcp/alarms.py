@@ -52,6 +52,22 @@ PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "
 DAY = re.compile(rf"\b(?:завтра|послезавтра|числа|{'|'.join(moments.DAYS + moments.MONTHS)})\b")
 MOVE = {"переведи", "перенеси", "передвинь", "измени", "сдвинь", "подвинь", "отложи"}
 WAY = re.compile(r" ?\b(?:по)?(?:(раньше|назад)|позже|позднее|вперед)\b")
+# Whoever is woken, the same rings: «разбуди Сашу в семь».
+WHOM = re.compile(
+    r"\b(разбуди(?:те)?) (?!меня|мне|нас|сегодня|завтра|послезавтра|через|утра"
+    rf"|(?:{moments._any(moments.DAYS)})\b"
+    r"|(?:музык|песн|мелод|радио|сказк))(?:(?:мо|тво|наш)\w+ )?\w+(?:[уюаяь]|ей|их|ее|его)(?!\w)")
+# What for, and who else gets up.
+BESIDE = re.compile(
+    r" (?:в (?:школу|сад(?:ик)?|институт|университет|колледж|аэропорт|бассейн)"
+    r"|на (?:работу|учебу|смену|тренировку|занятия|экзамен|поезд|самолет|электричку|автобус"
+    r"|рыбалку|дачу)"
+    r"|к (?:завтраку|врачу|зубному|первому уроку|первой паре))\b"
+    r"|(?<= нас) с (?!музык|песн|мелоди|радио|звук|сигнал)\w+(?:ой|ей|[оеё]м|ью)\b")
+LATE = re.compile(r" чтобы? (?:(?:я|мы|мне|нам) )?не (?:просп|опозд)\w+")
+# No time that she knows.
+VAGUE = re.compile(r" ?\b(?:как можно )?(?:(?:по)?раньше|рано|попозже)\b")
+WEEKEND = re.compile(r"\b(?:на|в) (?:эт\w+ |ближайш\w+ )?выходны[ех]\b(?: дни)?")
 ORDER = "первый", "второй", "третий", "четвертый", "пятый"
 OF = moments.OF | {"выходных": "по выходным", "будней": "по будням"} | dict(  # Behind «кроме».
     zip(moments.HALF, ORDER, strict=False))
@@ -88,6 +104,7 @@ RESET = re.compile(
 AGAIN = re.compile(r"верни (?:обычн|стандартн)\w+ (?:звук|сигнал|мелодию)")
 ASKS = re.compile(r"\bкак(?:ая|ой|ое) (?:\w+ )?(?:музыка|мелодия|песня|звук|сигнал|радио)\b"
                   r"|\bчто (?:играет|звучит) на\b|\bпод (?:что|какую)\b(?! (?:нибудь|то|либо)\b)")
+WHEN = "На какое время поставить будильник?"
 NONE = "На этой станции будильников нет."
 UNSAVED = "Не могу сохранить будильник, он не поставлен."
 
@@ -242,7 +259,11 @@ class Alarms(Kept):
             return ""
         if not any(word.startswith(("будильник", "разбуд")) for word in words):
             return None
-        old = ""
+        lead, order, behind = LATE.sub("", named).partition("разбуди")
+        named = WHOM.sub(r"\1", f"{lead}{order}{BESIDE.sub('', behind)}")
+        if MOVE.isdisjoint(words) and _shift(named) is None:
+            named = VAGUE.sub("", named).strip()
+        words, old = named.split(), ""
         if not MOVE.isdisjoint(words) and (cut := moments.behind("с", named)):
             old, named = cut  # «С семи на восемь».
         rest = re.sub(r"\bзавтрашн\w+", "завтра", " ".join(
@@ -259,7 +280,7 @@ class Alarms(Kept):
         if "осталось" in words and stand:
             left = round(min(stand.values()).timestamp() - self.now())
             return f"До будильника {moments.length(left, within=True)}."
-        if not ASK.isdisjoint(words):
+        if not ASK.isdisjoint(words) and "разбуди" not in words:
             return self.standing()
         moves = not MOVE.isdisjoint(words)
         shift = _shift(rest) if moves or WAY.search(rest) else None
@@ -269,11 +290,16 @@ class Alarms(Kept):
             rest = re.sub(r"^(?:два|три|пару|второй|третий|новый|другой) ", "", rest)
         what, at, every = moments.understood(rest, now, alarm=True)
         plays = None
-        rows = moments.apart(rest, alarm=True)
-        if len(rows) > 1 and not rings and not moves:
-            times = [(when, often) for left, when, often in (
-                moments.understood(each, now, alarm=True) for each in rows)
-                if when and LEFT.issuperset(left.split())]
+        sunday = now.weekday() == 5 and now.hour > 11  # At the end of it only one day is left.
+        rows = moments.apart(WEEKEND.sub(
+            "в воскресенье" if sunday else "в субботу и в воскресенье", rest), alarm=True)
+        if (len(rows) > 1 or WEEKEND.search(rest)) and not rings and not moves:
+            read = [moments.understood(each, now, alarm=True) for each in rows]
+            times = [(when, often) for left, when, often in read
+                     if when and LEFT.issuperset(left.split())]
+            if not any(when for _, when, _ in read) and all(
+                    LEFT.issuperset(left.split()) for left, *_ in read):
+                return WHEN
             if len(times) == len(rows):
                 sound, before = self.sound(), {*self.due}
                 if not all(self.add(*each, sound=sound) for each in times):
@@ -287,7 +313,7 @@ class Alarms(Kept):
                 return plays
             sound, at, every = plays
         if at is None:
-            return "На какое время поставить будильник?"
+            return WHEN
         gone: set[str] = set()
         if rings:
             self.hush("moved")
@@ -463,12 +489,19 @@ class Alarms(Kept):
         rows = moments.apart(" ".join(OF.get(word, word) for word in spared.split()) or said,
                              alarm=True)
         found = [self.which(row, now) for row in rows]
+        if before := None if but else moments.behind("до", said):  # «Не буди меня до десяти».
+            at = moments.understood(f"{before[1]} в {before[0]}", now, alarm=True)[1]
+            if at and at.hour < 5 and before[0].split()[-1] not in PARTS:
+                at += timedelta(hours=12)
+            rows = [said]
+            found = [({key: due for key, due in stand.items() if at and due < at}, at)]
         named = {key for keys, _ in found for key in keys}
         if but and all(keys for keys, _ in found):
             named = stand.keys() - named
         elif but:
             named = set()
-        elif not (every or LAST in said.split()) and max(len(keys) for keys, _ in found) > 1:
+        elif not (every or before or LAST in said.split()) and max(
+                len(keys) for keys, _ in found) > 1:
             return f"{self.standing()} Какой отменить?"
         if not named:
             return ("Такого будильника нет. " if stand else "") + self.standing()

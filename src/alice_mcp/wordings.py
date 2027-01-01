@@ -104,7 +104,8 @@ _AROUND = _ways(
     " обеща+ переда+ предсказыва+ ждет ждать стоит происходит дела по с со о об про на_улице"
     " за_окном текущ+ нынешн+ сегодняшн+ актуальн+ подробн+ максимальн+ минимальн+ средн+")
 _NOWHERE = _ways("недел+ выходн+ улице сегодня* завтра* послезавтра доме? квартире комнате"
-                 " помещении столе принтер*")
+                 " помещении столе принтер* календар* расписани* план+ списк* утрам вечерам будням"
+                 " говори сообщай рассказывай докладывай")
 _PLACE = (
     rf"(?:во?|на|для|по) (?!(?:{_AROUND}|{_ANY}|{_NOW}|{_DAYS}|{_NEXT}|{_PART}|{_NOWHERE}"
     rf"|(?:{'|'.join(router.ROOMS)})\w{{0,3}})(?: |$))[^ ]+"
@@ -144,6 +145,9 @@ _LIES = [(re.compile(ends), put) for ends, put in (
     (r"(?<=[^аеиоуыэюя])[аыуяю]\b", "е"), (r"(?<=[гкх])(?<!хельсинк)и\b", "е"))]
 
 
+_PLANS = re.compile(r"\b(?:что|какие|есть)(?: \w+)? у (?:меня|нас)\b"
+                    r"(?! (?:на улице|за окном|в городе|там))(?=.* и )"
+                    r"|\bи (?:что|какие|есть) (?:\w+ )?у (?:меня|нас)\b|\b(?:план|календар)")
 _TOWARDS = {"к утру": "утром", "к обеду": "днем", "к вечеру": "вечером", "к ночи": "ночью"}
 _OUTSIDE = re.compile(r"скажи (?:пожалуйста )?на улице (скользко|холодно|тепло|ветрено)")
 
@@ -157,6 +161,8 @@ def _weather(words: str) -> str | None:
     if outside := _OUTSIDE.fullmatch(words):
         return f"{outside[1]} ли на улице"
     words = towards(words)
+    if _PLANS.search(words):  # «Что у меня завтра и какая погода».
+        return None
     warm = re.search(r"\b(?:температур|сколько градусов)", words)
     if (warm or re.search(r"\b(?:погод|прогноз)", words)) and (is_ := _read(words, _WEATHER)):
         if warm and not is_.keys() & {"when", "part", "place", "week"}:
@@ -716,10 +722,13 @@ _AHEAD = re.compile(rf"{_MAKES}будильник на (?P<long>.+) вперед
 _NEEDS = re.compile(
     r"(?:мне |нам )?(?:нужно|хочу|пришли|отправь|дай)(?: мне| нам)? (?=напоминание\b)")
 _STILL = re.compile(
-    r"(?:мне |нам )?(?:больше )?не нужен (?:больше )?(?:мой )?будильник(?P<one>.*)"
+    rf"(?:меня |нас )?(?P<before>(?:{_WHEN}) )?"
+    r"(?:(?:у меня |у нас )?(?:выходной|праздник|каникулы|отпуск) )?(?:(?:мне |нам )?(?:больше )?"
+    r"не (?:нужен|надо|ставь) (?:больше )?(?:мой )?будильник(?P<one>.*)"
+    r"|будильник (?:мне |нам )?(?:больше )?не (?:нужен|надо|ставь)"
     r"|(?:забудь|деактивируй|очисти|сотри|отмени|удали|убери|сбрось|выключи|отключи|сними)"
     r"(?P<all> все)?(?: мо[йи])? будильник(?P<many>и?)(?P<two>.*)"
-    r"|не буди(?:те)? (?:меня|нас)(?P<three>.*)")
+    r"|(?:меня |нас )?не буди(?:те)?(?: меня| нас)?(?P<three>.*)|без будильник(?:а|ов))")
 # «Дай поспать ещё пятнадцать минут».
 _SLEEPS = re.compile(
     r"(?:(?:дай|дайте|давай|можно|хочу|я|мне|нам|еще|немного|немножко|пожалуйста|поспать|полежать"
@@ -735,7 +744,21 @@ def _alarm(when: str) -> str | None:
 
 
 _ABOUT = re.compile(r" (?:(?:как нибудь )?пораньше )?(?:ну )?(?:скажем|где то|примерно|так) (?=в )")
-_ROUSE = re.compile(r"(?P<when>.+ )?буди (?:меня|нас)(?P<behind> .+)?")
+_ROUSE = re.compile(r"(?P<when>.+ )?(?:(?:буди|подними|подымай|поднимай)(?:те)? (?:меня|нас)"
+                    r"|(?:меня|нас) (?:разбуди|буди|подними)(?:те)?|подъем)(?P<behind> .+)?")
+# «Завтра рано вставать, поставь будильник на шесть».
+_EARLY = re.compile(
+    r"(?:(?:мне|нам|я|мы) )*(?P<day>(?:после)?завтра) (?:(?:мне|нам|рано|к \w+) )*"
+    r"(?:вставать|встаю|встаем|встать|на (?:работу|учебу)|в (?:школу|садик)) "
+    r"(?P<order>(?:поставь|заведи) будильник|разбуди(?: меня| нас)?)(?P<when> .+)")
+# «Позови меня через десять минут»: a timer tells when it is over.
+_CALLS = re.compile(r"(?:позови|крикни|свистни|маякни|просигналь|сообщи|скажи|предупреди|звякни"
+                    r"|дай(?: мне| нам)? знать)(?: мне| меня| нам| нас)? (?P<long>через .+)")
+# «Скажи мне через десять минут, что пирог готов», but not «скажи завтра, что у меня в планах».
+_SAYS = re.compile(
+    r"(?:(?P<before>(?:через|в) .+) )?скажи(?: мне| нам)?(?: (?P<behind>(?:через|в) .+?))?"
+    r" что (?!(?:будет|у|нового|по|за|такое|значит|делать|надеть|идет|там|происходит|случилось)\b)"
+    r"(?P<what>.+)")
 _PUT = re.compile(r"(?:а |ну )?будильник (?:(?:мне|нам|пожалуйста) )*(?:поставь|заведи|установи)"
                   r"(?: мне| нам| пожалуйста)*(?P<when> .+)")
 _COUNTS = re.compile(r"(?:(?:включи|запусти|начни|сделай|поставь) )?обратн\w+ отсчет (?:на )?"
@@ -750,10 +773,18 @@ def _alarms(words: str) -> str | None:
     if counts := _COUNTS.fullmatch(words):
         long = moments.duration(counts["long"])
         return f"поставь таймер на {counts['long']}" if long and not long[1] else None
-    if (rouse := _ROUSE.fullmatch(words)) and not words.startswith("не "):
+    if early := _EARLY.fullmatch(words):
+        return f"{early['order']} {early['day']}{early['when']}"
+    if (rouse := _ROUSE.fullmatch(words)) and " не " not in f" {words}":
         when = _join((rouse["when"] or "").strip(), (rouse["behind"] or "").strip())
         what, at, _ = moments.understood(when, datetime.now(), alarm=True)
         return f"разбуди меня {when}" if at and not what else None
+    if (says := _SAYS.fullmatch(words)) and (when := says["before"] or says["behind"]):
+        what, at, _ = moments.understood(when, datetime.now(), alarm=True)
+        return f"напомни {when} что {says['what']}" if at and not what else None
+    if calls := _CALLS.fullmatch(words):
+        long = moments.duration(calls["long"])
+        return f"поставь таймер на {moments.length(long[0])}" if long and not long[1] else None
     if words.startswith("разбуди "):
         return remarks.without(words) or words
     if re.search(r"\b(?:по(?:спать|лежать|валяться|дремать)|сна)\b", words) and (
@@ -769,8 +800,9 @@ def _alarms(words: str) -> str | None:
         return "какие у меня будильники"
     if still := _STILL.fullmatch(words):
         rest = still["one"] or still["two"] or still["three"] or ""
-        every = still["all"] or still["many"] or still["three"]
-        return f"отмени {'все будильники' if every else 'будильник'}{rest}"
+        every = still["all"] or still["many"] or still["three"] is not None or still["before"]
+        return _join("отмени", "все будильники" if every else "будильник", rest.strip(),
+                     (still["before"] or "").strip())
     if "будильник" in words and {"alarm", "ask"} <= _read(words, _ALARMS).keys():
         return "какие у меня будильники"
     if woken := _WOKEN.fullmatch(words):

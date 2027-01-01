@@ -27,7 +27,8 @@ NONE = "Сейчас таймеров нет."
 LONG = "Таймер можно поставить не больше чем на сутки."
 
 ABOUT = re.compile(r"\bтаймер|^(?:засеки|засечь|отсчитай) "
-                   r"|^сколько (?:(?:времени|еще|там|же) )*осталось(?: времени| еще)*$")
+                   r"|^заведи (?:мне |нам )?(?:на|для) (?!.*будильник)(?=.*(?:минут|секунд|полчас))"
+                   r"|^сколько (?:(?:времени|минут|еще|там|же) )*осталось(?: времени| еще)*$")
 # «Сколько ещё варить пасту», «паста скоро будет готова»: a timer, if one is for that. The rest of
 # the phrase is what for.
 WAITS = re.compile(r"\b(?:осталось|еще|скоро|там|готов\w*)\b")
@@ -59,9 +60,22 @@ NUMBERS = [re.compile(rf"\b(?:{word}|номер {digit}\b)") for word, digit in 
 ORDER = "Первый", "Второй", "Третий", "Четвёртый", "Пятый"
 # «Поставь пять минут».
 BARE = re.compile(r"(?:поставь|отмерь|засекай)(?: (?:мне|нам|на|еще|пожалуйста))*")
+# «Пятиминутный таймер».
+SIZED = re.compile(rf"\b(?:({'|'.join(moments.OF)}|полутора|полу)? ?(минут|час|секунд)(?:н|ов)\w+)"
+                   r"(?= (?:\w+ )?таймер)")
+# What is said before the order, if it does not tell what for: «дорогая, поставь таймер».
+LEAD = re.compile(r"^(?!(?:на|для|под|к|ко|про) )(?:\w+ )+?"
+                  r"(?=(?:поставь|заведи|установи|запусти|засеки|засекай|включи|сделай|отмерь)\b)")
+# «… и ещё один на пять», «… а потом на десять».
+ANOTHER = re.compile(
+    rf"(\b(?:минут|секунд|час|полчас)\w*|\bна (?:{moments.COUNT})),? (?:и |а )?(?:(?:потом|затем"
+    r"|один|второй|другой|третий|таймер|еще(?= (?:на|один|таймер|второй|потом)\b)) )+(?:на )?"
+    rf"(?=(?:{moments.COUNT}|час|пол|минут)\b)")
 # What is told beside it: «… я в душ», «… и потом сама скажи».
 ASIDE = re.compile(r" (?:я|мы|он|она|они|а то|потому что|чтобы? (?:я|мы|не)"
-                   r"|и (?:потом|сама|скажи|предупреди|не))\b.*")
+                   r"|если (?:можешь|не|можно)"
+                   r"|пока|и (?:потом|сама|скажи|предупреди|не|ни))\b.*")
+PLACE = re.compile(r"\bв (?=(?:спальн|кабинет|зал|гостин|детск|ванн|коридор|прихож|туалет))")
 # All that is no part of a name.
 PLAIN = re.compile(
     r"(?:таймер|постав|завед|включ|запус|установ|сдела|созда|добав|прибав|накин|засек|засеч|отсчит"
@@ -71,7 +85,9 @@ PLAIN = re.compile(
     r"|назов|назван|имен|называ|запущен|нов|перв|втор|трет|четверт|последн|пожалуйст|как)\w*"
     r"|пят(?:ый|ого|ому|ом|ым)|мне|нам|меня|мой|мои|моего|еще|один|давай|нужен|нужно|надо|под|с|по"
     r"|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|чтобы?|все|всех|оба|обоих|до"
-    r"|к|у|из|от|в|и|конца|там|же|номер|состояние|стоп|отбой|не|больше|спасибо|это")
+    r"|к|у|из|от|в|и|конца|там|же"
+    r"|номер|состояние|стоп|отбой|не|больше|спасибо|это|хочу|ладно|хорошо|окей|давайте|так|ну|ка"
+    r"|можно|бы|быстр\w+|срочно|скорее|просто|обычн\w+|звонок|сейчас|сразу|теперь")
 
 
 @dataclass(frozen=True)
@@ -98,6 +114,11 @@ def said(kept: Kept, phrase: str) -> str | None:
     """The answer to a phrase, None if it is not about timers."""
     stand = standing(kept)
     now = datetime.fromtimestamp(kept.now())
+    phrase = SIZED.sub(lambda told: (
+        f"на {moments.OF.get(told[1], told[1] or '')} {told[2]}".replace("полу час", "полчаса")
+        .replace("полу ", "пол").replace("полутора", "полтора")), phrase)
+    if not SEVERAL.search(phrase):
+        phrase = moments.least(ANOTHER.sub(r"\1 и на ", phrase))
     length, rest = (moments.until(AT.sub("до ", phrase), now) or moments.until(phrase, now)
                     or moments.duration(phrase) or (0, phrase))
     longer = stand and length and re.fullmatch(
@@ -116,6 +137,7 @@ def said(kept: Kept, phrase: str) -> str | None:
     if kind == "cancel" and length and SETS.match(phrase):
         kind = "set"
     if kind == "set":
+        phrase, rest = LEAD.sub("", phrase), LEAD.sub("", rest)
         return _set(kept, len(stand), _several(phrase) or [_one(length, rest)])
     if not stand:
         return NONE
@@ -175,9 +197,11 @@ def _set(kept: Kept, count: int, new: list[tuple[int, str]]) -> str:
 
 
 def _one(length: int, rest: str) -> tuple[int, str]:
-    if not length and (bare := re.search(rf"\bна ({moments.COUNT})$", rest)):
-        length = round(float(moments.NUMBERS.get(bare[1], bare[1])) * 60)  # «Таймер на пять».
-        rest = rest[:bare.start()]
+    if not length and (bare := re.search(
+            rf"\b(?:(?:на|таймер) |(?<!номер )(?!од))({moments.COUNT})( с половиной)?"
+            r"(?=$| (?:для|под|на)\b)", rest)):
+        length = round(60 * (float(moments.NUMBERS.get(bare[1], bare[1])) + bool(bare[2]) / 2))
+        rest = rest[:bare.start()] + rest[bare.end():]
     return length, _name(rest)
 
 
@@ -187,26 +211,34 @@ def _several(phrase: str) -> list[tuple[int, str]]:
     if many is None and " и на " not in phrase:
         return []
     found: list[tuple[float, str, str]] = []  # How long, in which unit if one was said, what for.
-    name = ""
+    name, behind = "", False  # Whether what for comes behind how long.
     parts = re.split(r"\b(и на|и|на)\b", SEVERAL.sub(" ", phrase, count=1))
     for before, part in zip(["", *parts[1::2]], parts[::2], strict=True):
         seconds, rest = moments.duration(part) or (0, part)
         words = _name(re.sub(number, " ", rest))
-        if seconds or not words:
-            found += [(float(moments.NUMBERS.get(each, each)), "", name)
+        first = not re.match(rf"\W*{number}", part)
+        if words and first:
+            name = "на " * before.endswith("на") + words
+        if words and found and not (seconds or re.search(rf"{number}\W*$", rest)) and (
+                behind or not any(what for *_, what in found)):
+            behind, (length, unit, _) = True, found[-1]
+            found[-1], name = (length, unit, name), ""
+            continue
+        mine = name if first or not words else words
+        if seconds or not words or re.search(rf"{number}\W*$|^\W*{number} (?:для|под)\b", rest):
+            found += [(float(moments.NUMBERS.get(each, each)), "", mine)
                       for each in re.findall(number, rest)]
         if seconds:
             said = re.search("час|мин|сек", part)
-            found.append((seconds, said[0] if said else "час", name or words))
-        if words and not seconds:
-            name = "на " * before.endswith("на") + words
-        elif seconds or rest != part:
+            found.append((seconds, said[0] if said else "час", mine))
+        if seconds or re.search(number, rest):
             name = ""
     units = [unit for _, unit, _ in found]
     new = []
     for at, (length, unit, name) in enumerate(found):
         if not unit:  # «На пять и на десять минут», «на час и на два».
             unit = next(filter(None, [*units[at:], *reversed(units[:at])]), "мин")
+            unit = "мин" if unit == "час" and length > 12 else unit
             length *= {"час": 3600, "мин": 60, "сек": 1}[unit]
         new.append((round(length), name))
     if len(new) == 1:  # «Два таймера на пять минут».
@@ -216,10 +248,12 @@ def _several(phrase: str) -> list[tuple[int, str]]:
 
 
 def _name(rest: str) -> str:
-    words = [word for word in ASIDE.sub("", rest).split() if not PLAIN.fullmatch(word)]
+    rest = re.sub(r"\bномер \w+", "", ASIDE.sub("", rest))
+    words = [word for word in PLACE.sub("в_", rest).split()
+             if not PLAIN.fullmatch(word)]
     while words and words[-1] in {"на", "для"}:
         words.pop()
-    return " ".join(words)
+    return " ".join(words).replace("_", " ")
 
 
 def _chosen(stand: list[Timer], rest: str, length: int, last: set[str]) -> list[Timer]:

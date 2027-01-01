@@ -16,16 +16,18 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from alice_mcp import alarms, countdown, moments
+from alice_mcp import alarms, countdown, moments, timers
 
 RETRY_S = 30.0  # Before a reminder that the station could not speak is tried again.
 TRIES = 3  # Of one that has sounded, but whose end the station did not confirm.
 MOST = 100
 WHEN, WHAT = "Когда напомнить?", "О чём напомнить?"
+PASSED = "Это время уже прошло."
 NONE = "На этой станции напоминаний нет."
 MAKE = {"поставь", "создай", "добавь", "сделай", "установи", "запиши"}
 ASKS = {"напомни", "напомните", "напоминай"}
 POLITE = {"а", "ну", "и", "пожалуйста", "ты", "мне"}
+ASKED = re.compile(r"\bнапомнишь\b|^(?:а )?(?:что|о чем) (?:\w+ ){1,4}напомнить\b")
 ENOUGH = re.compile(
     r"(?:(?:больше )?не (?:надо )?напомина(?:й|йте|ть)|(?:хватит|перестань|прекрати) напоминать)"
     r"(?: больше)?(?: мне| нам)?(?: больше)?(?: (.+))?")
@@ -37,11 +39,47 @@ ONCE = re.compile(
 
 # What she has just reminded of is meant by «напомни ещё раз через час», «отложи на десять минут».
 AGAIN_S, SOON_S = 600.0, 600
+AWAKE = timedelta(hours=4)  # So late somebody may still be up who says «в два» in the evening.
+SURE = re.compile(r"\b(?:утр|ноч|полноч|через)")
 PART = re.compile(r"\b(?:утр|дн[яе]|вечер|ноч)")
 IT = re.compile(r"\b(?:об этом|про это|это|его|еще раз|еще|снова|опять)(?!\w) ?")
 SOON = re.compile(r"\b(?:потом|(?:(?:чуть|немного|немножко) )?(?:по)?позже)(?!\w) ?")
 VERB = re.compile(r"\w+(?:ть|ти|чь|ться|тись|чься)")
 LAST = "последн"  # «Отмени последнее напоминание».
+# «После семи», if no other time is named.
+AFTER = re.compile(rf"\b(?:после ({moments._GEN}(?: {moments._GEN})*)|на ночь)(?!\w)")
+# «Чтобы он позвонил маме»: what is to be done. But «чтобы стол был накрыт» has somebody else's.
+AIM = re.compile(r"\b(?:чтобы|чтоб) (?:(?:он|она|они|я|мы|ты) ((?:\w+ )*?)"
+                 r"|(не )?(?=\w+(?!\w)(?! (?:\w+ )?\w+л(?:а|и|ся|ась|ись)?(?!\w))))"
+                 r"(\w+л(?:а|и|ся|ась|ись)?|(?:при|от|вы|у|за)?(?:нес|вез)|\w*(?:лег|мог|пек))(?!\w)")
+AND = re.compile(r"(?<= и )\w{2,}л[аи]?(?= |$)")
+_DONE = [(re.compile(did), to_do) for did, to_do in (
+    (r"(.*)(?:шел|шл[аи])", r"\1йти"), (r"(|по|съ|до|пере|за)ел[аи]?", r"\1есть"),
+    (r"(|пере)сел[аи]?", r"\1сесть"), (r"(.*)вел[аи]?", r"\1вести"),
+    (r"(.*)(?:лег)(?:л[аи])?", r"\1лечь"), (r"(.*[мп][ое])[гк](?:л[аи])?", r"\1чь"),
+    (r"(.*(?:нес|вез))(?:л[аи])?", r"\1ти"), (r"(.*[аеиоуыя])л[аи]?", r"\1ть"))]
+
+
+def to_do(did: str) -> str:
+    """«Позвонил» is «позвонить», «собралась» «собраться»."""
+    own = re.search(r"(?<=[лаи])(?:ся|сь)$", did)
+    for done, infinitive in _DONE:
+        if found := done.fullmatch(did[:own.start()] if own else did):
+            return found.expand(infinitive) + "ся" * bool(own)
+    return did
+
+
+def _aims(phrase: str) -> str:
+    """Without «чтобы он …»."""
+    if not (aim := AIM.search(phrase)):
+        return phrase
+    return (f"{phrase[:aim.start()]}{aim[1] or aim[2] or ''}{to_do(aim[3])}"
+            + AND.sub(lambda did: to_do(did[0]), phrase[aim.end():]))
+
+
+def _after(said: str) -> str:
+    return AFTER.sub(lambda told: "перед сном" if not told[1] else " ".join(
+        ["в", *(moments.OF[word] for word in told[1].split())]), said)
 
 
 def halves(phrase: str) -> list[str]:
@@ -110,6 +148,7 @@ class Reminders(alarms.Kept):
         """The answer to a phrase, None if it is not about reminders."""
         words = alarms._words(text)
         words = words[words[:1] in (["вега"], ["vega"]):]
+        words = words[words[:2] == ["новое", "напоминание"]:]
         words = words[:-1] if words[-1:] == ["пожалуйста"] else words
         named = next((i for i, word in enumerate(words) if word.startswith("напоминани")), None)
         if "спасибо" in words:
@@ -121,7 +160,7 @@ class Reminders(alarms.Kept):
         asked = next((i for i, word in enumerate(words) if word in ASKS), None)
         if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
             before = [word for word in words[:asked] if word not in POLITE]
-            if not before or not moments.understood(" ".join(before), datetime.now())[0]:
+            if not before or not moments.understood(_after(" ".join(before)), datetime.now())[0]:
                 whom, rest = self.addressed(words[asked + 1:])
                 return self.add(" ".join([*before, *rest]), words[asked] == "напоминай", whom)
         if named is not None and words[0] in MAKE:
@@ -132,7 +171,7 @@ class Reminders(alarms.Kept):
             return self.move(which)
         if named is not None and not alarms.CANCEL.isdisjoint(words):
             return self.cancel(which, "все" in words)
-        if named is None and "напомнишь" not in words:
+        if named is None and not ASKED.search(" ".join(words)):
             return None
         if words[0] == "напоминание" and alarms.ASK.isdisjoint(words) and moments.understood(
                 which, datetime.fromtimestamp(self.now()))[0]:
@@ -145,11 +184,16 @@ class Reminders(alarms.Kept):
     def add(self, phrase: str, again: bool = False, whom: str = "") -> str:
         now, whom = datetime.fromtimestamp(self.now()), whom or self.who()
         mine = f"\t{whom}" if whom else ""
+        phrase = _aims(phrase)
         if again:
-            phrase = re.sub(r"\bчерез день\b", "каждые два дня", phrase)
+            phrase = moments.weekly(re.sub(r"\bчерез день\b", "каждые два дня", phrase))
 
         def read(said: str) -> tuple[str, datetime | None, str]:
+            if not re.search(r"\bне\b", said) and not moments.understood(said, now, alarm=True)[1]:
+                said = _after(said)
             what, at, every = moments.understood(said, now)
+            if at and 0 < at.hour < 6 and at - now > AWAKE and not (every or SURE.search(said)):
+                at += timedelta(hours=12)  # Nobody means five in the morning.
             what = re.sub(r" ?\b(?:и )?повторя(?:й|ть)\b", "", what) if every else what
             return (moments.understood(f"каждый день {said}", now)
                     if again and at and not every and not ONCE.search(said) else
@@ -160,9 +204,13 @@ class Reminders(alarms.Kept):
             times, rows = [], [read(each) for each in moments.apart(part)]
             if len({what for what, _, _ in rows}) > 1:  # «Завтра в шесть: поезд в семь и в восемь.»
                 rows = [read(part)]
-            for what, at, every in rows:
+            for number, (what, at, every) in enumerate(rows):
+                last = rows[number - 1][1] if number else None
+                if (at and last and every == rows[number - 1][2] == "day"
+                        and at.hour < 12 <= last.hour and not SURE.search(part)):
+                    at = moments.following(at - timedelta(hours=12), every, now)  # «В два и в 8».
                 if at is None or not IT.sub("", what):
-                    return WHEN if at is None else WHAT
+                    return WHAT if at else PASSED if moments.passed(part, now) else WHEN
                 times.append(moments.spoken(at, every, now))
                 key = f"{at.isoformat()} {every or 'once'} {what}{mine}"
                 due[key] = at.timestamp()
@@ -296,13 +344,14 @@ class Reminders(alarms.Kept):
         if at <= now and every:
             at = moments.following(at, every, now)
         if at <= now:
-            return "Это время уже прошло."
+            return PASSED
         self.change({key}, {
             f"{at.isoformat()} {every or 'once'} {key.split(' ', 2)[2]}": at.timestamp()})
         return f"Хорошо, напомню {moments.spoken(at, every, now)}: {self.text(key)}."
 
     def cancel(self, about: str, every: bool) -> str:
-        chosen = self.chosen(about)
+        # «Про хлеб, я уже купил».
+        chosen = self.chosen(about) or self.chosen(timers.ASIDE.sub("", about))
         if not chosen:
             return ("Такого напоминания нет. " if self.due else "") + self.standing()
         names = dict.fromkeys(self.text(key) for key in sorted(chosen, key=self.due.__getitem__))

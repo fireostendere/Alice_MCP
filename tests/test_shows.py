@@ -448,6 +448,8 @@ def test_every_owner_has_a_place_of_their_own(
         station.music.since = since
         station.says("выключи сказку" if "сказку" in said else "останови книгу")
         until(lambda kept=kept: len(known.left) == kept)
+    with known.lock:  # The last of them is on the disk, too.
+        pass
     after, night = shows.Shows(known.folder, known.log, known.places), "Белые ночи, ночь первая"
     for who, said, name, begins in (
             ("Маша", "продолжи мою книгу", "Дубровский, главы 3–5", 90),

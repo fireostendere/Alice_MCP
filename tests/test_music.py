@@ -576,7 +576,7 @@ def test_old_tags_are_written_in_cp1251() -> None:
 
 
 def until(what: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 20  # GitHub's machines take longer than five at times.
     while not what():
         assert time.monotonic() < deadline, "it never came"
         time.sleep(0.005)

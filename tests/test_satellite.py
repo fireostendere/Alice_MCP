@@ -974,14 +974,15 @@ def test_only_what_is_to_be_set_waits_for_the_rest() -> None:
     for words in ("поставь новый таймер", "Таймер.", "добавь в список покупок", "измени громкость",
                   "перенеси будильник", "разбуди меня", "выключи свет в", "передай Маше",
                   "напомни Маше", "напомни завтра", "напомни", "сколько будет", "кто",
-                  "Сколько будет семью?", "сколько будет двести пятьдесят",
+                  "Сколько будет семью?", "сколько будет двести пятьдесят", "да и", "скажи",
                   "сколько будет сто разделить", "сколько будет двадцать процентов"):
         assert sat.GOES_ON.search(words), words
     for words in ("отмени таймер", "продолжи таймер", "какая громкость", "выключи будильник",
                   "добавь молоко в список покупок", "Прочитай список покупок.",
                   "передай Маше привет", "напомни завтра позвонить маме",
                   "сколько будет семью восемь", "сколько будет два плюс два", "скажи кто",
-                  "сколько будет сто евро в динарах", "яркость двадцать процентов"):
+                  "сколько будет сто евро в динарах", "яркость двадцать процентов",
+                  "Да, поставь.", "Если в спальне станет холодно, скажи."):
         assert not sat.GOES_ON.search(words), words
 
 
@@ -3561,6 +3562,18 @@ def test_after_a_question_of_hers_she_listens_without_her_name(
                 while hub.read()[0] != "audio-chunk":
                     pass
     assert hub.quiet() and not device.prompted
+
+
+def test_a_reply_has_its_first_sound_though_that_was_taken_for_the_name(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.verdicts = [False] * 9
+    heard, _ = listening(room, hub)
+    spoken(heard, (500, 5))
+    device.propose(device.fed)
+    device.prompted = "asr"  # She has asked something.
+    spoken(heard, (400, 1000), (800, 5))
+    assert device.asking and sum(abs(each) == 1000 for each in array("h", device.whole)) == 6400
 
 
 def test_a_reply_that_the_hub_does_not_notice_is_written_down_all_the_same(

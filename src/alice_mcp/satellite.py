@@ -164,10 +164,12 @@ KEPT = SECOND * 6  # Of the last sound: the name is still there when that has pa
 # is asked for its words after PAUSE, and after OVER nothing more is expected, unless it ends
 # with one of these: «поставь таймер на…», and «отмени таймер» does not. Of 241 requests with ten
 # decibels of noise or none one ended too early so, and of 72 with half a second of silence inside
-# two.
+# two. «Да, поставь» and «если станет холодно, скажи» say it all.
 PAUSE, OVER, OPEN = SECOND // 4, SECOND * 3 // 5, SECOND * 6 // 5
 GOES_ON = re.compile(
-    r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|про|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
+    r"^(?!\W*(?:да|ага|угу|конечно|хорошо)\W+(?:включи|выключи|поставь|сделай|запомни|добавь)\W*$"
+    r"|\W*(?:если|когда|как только)\b.+\bскажи\W*$)"
+    r".*\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|про|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
     r"|включи|выключи|поставь|сделай|установи|запомни|мне|меня|скажи|расскажи|добавь"
     r"|разбуди|прочитай|почитай|выбери|купи|поздравь|(?:передай|напомни)(?: \w+)?"
     rf"|сколько будет(?: \w+|(?: (?:{moments.COUNT}|двести|триста|четыреста|\w+сот|тысяч\w*))+"
@@ -736,6 +738,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.leisure = 1  # So many times as long as usual there is to begin a reply.
         self.games = games.Games()
         self.prompted = ""  # A phrase may begin now without it: the hub's last work on that.
+        self.fell = 0  # Up to there, on that clock, it might not: she was still speaking.
         self.waits = 0.0  # Since when somebody has been waiting for the first sound of an answer.
         self.question, self.turns = False, 0  # Her answer is one; how many she has asked so.
         self.unvoiced = threading.Timer(0, self.silence)  # Never started: it only can be cancelled.
@@ -3186,7 +3189,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def close_detector(self) -> None:
         if self.mww is not None:
             self.mww.close()
-        self.mww, self.fed, self.words = None, 0, (0, 0, "")
+        self.mww, self.fed, self.fell, self.words = None, 0, 0, (0, 0, "")
         self.over = self.slip = -KEPT
         self.forget()
         self.claims.clear()
@@ -3536,9 +3539,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.doubt()
                 if self.known:
                     self.begin(hub, self.surest(at, end))
-        elif self.prompted and not (self.asking or self.known or self.proposed):
-            self.lit = self.fed
-            self.begin(hub, self.fed, self.prompted, called=False)
+        elif not self.prompted:
+            self.fell = self.fed
+        elif not (self.asking or self.known or self.proposed):
+            self.lit = self.fed  # Its beginning may have been taken for her name.
+            self.begin(hub, max(self.fell, self.fed - KEPT + LEAD), self.prompted, called=False)
             self.light.put("on")
         if self.asking and len(self.phrase) >= CHUNK:
             # Sent as it is: quiet speech is recognized, and the hub has a gain of its own.

@@ -12,6 +12,7 @@ import math
 from array import array
 from bisect import bisect_left
 from collections import deque
+from collections.abc import Sequence
 
 from alice_mcp.station_commands import KEYED, MINI1
 
@@ -54,9 +55,12 @@ def _power(pcm: bytes | bytearray) -> list[int]:
             for at in range(0, len(samples), WINDOW)]
 
 
+def _quietest(power: Sequence[float]) -> float:
+    return sorted(power)[int(len(power) * QUIETEST)]
+
+
 def _quiet(pcm: bytes | bytearray) -> float:
-    power = sorted(_power(pcm))
-    return power[int(len(power) * QUIETEST)] / WINDOW / 2**30
+    return _quietest(_power(pcm)) / WINDOW / 2**30
 
 
 def noise(model: str, pcm: bytes) -> float:
@@ -111,8 +115,9 @@ class Apart:
         self.silent = self.since = 0  # For how long now, and since when it is no longer.
         self.whole = 0  # Since when there is a phrase.
         self.after = False  # Whether there was silence before that.
+        self.old = 0  # So many of these are from before.
         self.heard(before)
-        self.since = self.whole = 0
+        self.since, self.whole, self.old = 0, 0, len(self.power)
 
     def heard(self, pcm: bytes, phrase: bool = False) -> int:
         """How many bytes ago such a sound began, if it is known just now, else 0."""
@@ -120,9 +125,13 @@ class Apart:
         whole = len(self.rest) // (2 * WINDOW) * 2 * WINDOW
         began = 0
         for power in _power(self.rest[:whole]):
+            self.old -= bool(self.old and len(self.power) == self.power.maxlen)
             self.power.append(power)
-            loud = sum(list(self.power)[-6:]) / 6 > RISE * sorted(self.power)[
-                int(len(self.power) * QUIETEST)]
+            quiet = _quietest(self.power)
+            if self.old:  # A Mini 3 Pro hears its own noise 10 dB softer while she speaks.
+                now = _quietest(list(self.power)[self.old:])
+                quiet = max(quiet, min(now, max(20 * quiet, WINDOW)))
+            loud = sum(list(self.power)[-6:]) / 6 > RISE * quiet
             self.since += bool(self.since or loud)
             self.whole += bool(self.whole)
             if loud:

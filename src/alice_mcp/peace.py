@@ -33,7 +33,7 @@ _MODE = r"(?:(?:режим\w* )?не беспокоить|режим\w* (?:по�
 _NAP = re.compile(r"\b(?:режим )?тих(?:ий|ого) (?:(час)|режим)а?\b")
 NAP = 7200  # Seconds. Else «тихий час» ends next morning, and by its name after an hour.
 _IDLE = re.compile(r"\b(?:пожалуйста|сейчас|теперь|сегодня|ближайш\w+|следующ\w+|хотя бы|примерно"
-                   r"|где то|просто|ну|давай)\b|(?<=не беспокой)те\b")
+                   r"|где то|просто|ну|давай)\b|(?<=не беспокой)те\b|\b(?:у|для) (?:нас|меня)$")
 _ON = re.compile(
     r"(?:(?:включи|поставь|установи|активируй|запусти|сделай|объяви|устрой|начни|хочу|нужен"
     rf"|перейди в)(?:те)? (?:мне |нам )?)?{_MODE}"
@@ -44,25 +44,33 @@ _ON = re.compile(
     r"|(?:больше )?не (?:передавай|принимай)(?: мне| нам)?(?: никак\w+)?"
     r" (?:сообщени|звонк|вызов)\w*")
 # These mean something else if nobody says how long: «не мешай» is «хватит».
-_ON_TIMED = re.compile(r"(?:больше )?не (?:отвлекай|мешай|тревожь|трогай|шуми)(?:те)?"
-                       r"|(?:(?:хочу|дай|сделай|включи|вруби|устрой|объяви) )?тишин\w")
+_ON_TIMED = re.compile(
+    r"(?:больше )?не (?:отвлекай|мешай|тревожь|трогай|шуми)(?:те)?"
+    r"|(?:больше )?не беспокой (?:меня|нас|\w{3,}[уюая])(?: и (?:меня|нас|\w{3,}[уюая]))?"
+    r"|(?:помолчи|молчи|(?:ничего )?не (?:говори|болтай|разговаривай)(?: ничего)?)(?:те)?"
+    r"|(?:(?:хочу|дай|сделай|включи|вруби|устрой|объяви) )?тишин\w")
 # Why, which may come before it or behind: «у меня созвон», «ребёнок уснул».
 _WHO = (r"(?:я|мы|он|она|они|мне|нам|у (?:меня|нас|него|нее)|ребенок|малыш|дети|сын|дочь|дочка|муж"
         r"|жена|мама|папа|все|гости|тут|здесь)")
 _WHY = [re.compile(rf"^{_WHO} .*? (?=(?:режим|тихий|(?:включи|поставь|сделай|объяви|прошу|больше)"
-                   r" (?:режим |тихий |не )|не (?:беспоко|отвлекай|мешай|тревожь|трогай|шуми)))"),
+                   r" (?:режим |тихий |не )|не (?:беспоко|отвлекай|мешай|тревожь|трогай|шуми)"
+                   r"|мо(?:жно|жешь) |хватит |(?:вы|от)ключи ))"),
         re.compile(r"(?<!мешай)(?<!мешайте)"
                    rf" (?:(?:потому что|а то|ведь|так как|поскольку|пока) )?{_WHO} .*$")]
+_CALL = re.compile(rf"(?:(?:{_WHO}|на работе|начинается|начался|будет|идет) )*(?:видео)?"
+                   r"(?:созвон|совещание|звонок|урок|занятие|конференция|вебинар|собеседование)")
 _OFF = re.compile(
     r"(?:выключи|отключи|отмени|сними|убери|останови|закончи|заверши|прекрати|удали)(?:те)?"
     rf" (?:(?:весь|все|этот|мой) )?(?:расписание )?{_MODE}"
     rf"|{_MODE} (?:(?:больше|уже) )*(?:выключи|отключи|отмени|убери|закончен|закончился|кончился"
     r"|окончен|не нужен|не нужно|не надо)"
-    r"|(?:больше )?не (?:надо|нужно) (?:больше )?не беспокоить"
+    rf"|(?:больше )?не (?:надо|нужен|нужно|включай) (?:больше )?{_MODE}|хватит не беспокоить"
     r"|(?:(?:снова|опять) )?беспокой (?:меня|нас)")
 MAY = re.compile(r"(?:(?:меня|нас|уже|снова|опять|там) )*(?:можно|можешь)"
                  r"(?: (?:меня|нас|уже|снова|опять))* беспокоить(?: (?:меня|нас))?")
-_FREE = re.compile(r"(?:(?:я|мы|уже|снова|опять|все) )*(?:освободил(?:ся|ась|ись)"
+# These only while she is to be quiet.
+_FREE = re.compile(r"(?:(?:можно|можешь) (?:(?:уже|снова|опять) )*(?:шуметь|говорить|разговаривать)"
+                   r"|хватит молчать)|(?:(?:я|мы|уже|снова|опять|все) )*(?:освободил(?:ся|ась|ись)"
                    r"|свобод(?:ен|на|ны)|проснул(?:ся|ась|ись)|закончил[аи]?|(?:созвон|встреча"
                    r"|урок|совещание) (?:уже )?(?:за|о)?кончил(?:ся|ась|ось))")
 _IS = r"(?:(?:включен|стоит|работает|действует|будет|еще|у нас|у тебя|там|просили|тебя|ли) )*"
@@ -72,9 +80,18 @@ _ASKS = re.compile(
     r"|(?:до скольки|до (?:которого|какого) (?:часа|времени)|сколько|на сколько|надолго"
     rf"|когда (?:за)?кончи?(?:тся|вается)) {_IS}{_MODE}")
 _LONGER = re.compile(rf"^(?:продли|увеличь)(?:те)? (?={_MODE})")
-_EACH = re.compile(r"\b(?:(кажд\w+ (?:день|ночь|вечер|утро)|ежедневно|всегда|по ночам)"
-                   r"|((?:по|кажд\w+) (?:будн|рабоч)\w+(?: (?:дням|день))?)"
-                   r"|((?:по|кажд\w+) выходн\w+(?: дням)?))\b")
+_ON_DAYS = rf"(?:{'|'.join(moments.ON)})"
+_BUT = "|".join(name for name in moments.SPARED if name not in moments.ON)
+_EACH = re.compile(r"\b(?:кажд\w+ (?:день|ночь|вечер|утро)|ежедневно|всегда|по ночам"
+                   r"|(?:по|кажд\w+) (?:будн|рабоч)\w+(?: (?:дням|день))?"
+                   r"|(?:по|кажд\w+) выходн\w+(?: дням)?"
+                   rf"|по {_ON_DAYS}(?: (?:и )?(?:по )?{_ON_DAYS})*)"
+                   rf"(?: кроме (?:{_BUT})(?: и (?:{_BUT}))?)?\b")
+# «Завтра с десяти до двенадцати», «до семи утра завтра», «до пятницы», «два дня».
+_DAY = re.compile(rf"\b(?:до |на )?(завтра|послезавтра|во? (?:{'|'.join(moments.DAYS)}))\b")
+_TILL_DAY = re.compile(rf"\bдо ({_BUT})\b")
+_SO_LONG = re.compile(rf"\b(?:на )?((?:{moments.COUNT}) дн(?:я|ей)|неделю|сутки)\b")
+MOST = timedelta(days=7)
 _LONG = re.compile(r"\b(?:до (?:завтра|утра|конца дня|отмены)|(?:на )?(?:всю ночь|весь (?:день"
                    r"|вечер))|на (?:ночь|сегодня)|пока (?:я |мы )?(?:не )?\w+(?: \w+)?)$")
 
@@ -151,21 +168,34 @@ class Peace(alarms.Kept):
         Small letters, and «е» for «ё»."""
         nap = (named := _NAP.search(words)) and named[1]
         words = " ".join(_IDLE.sub("", _NAP.sub("тихий режим", words)).split())
+        words = re.sub(r"\bдо завтрашнего (?=утра|дня)", "до ", words)
         if _ASKS.fullmatch(words):
             return self.standing
-        if _OFF.fullmatch(words) or MAY.fullmatch(words) or self.until and _FREE.fullmatch(words):
-            return self.end
+        for said in (words, _WHY[0].sub("", words)):  # «Я проснулась, можно беспокоить».
+            if _OFF.fullmatch(said) or MAY.fullmatch(said) or self.until and _FREE.fullmatch(said):
+                return self.end
         if each := _EACH.search(words):
             left = " ".join(f"{words[:each.start()]} {words[each.end():]}".split())
             if _OFF.fullmatch(left):
                 return self.forget
             since = moments.behind("с", left)
-            till = since and moments.behind("до", since[1])
-            days = ("0123456", moments.WEEKDAYS, moments.WEEKEND)[(each.lastindex or 1) - 1]
-            if since and till and _ON.fullmatch(till[1]):
-                return partial(self.always, _span(since[0], till[0], "ноч" in each[0]), days)
+            till = moments.behind("до", since[1] if since else left)
+            days = moments.understood(f"{each[0]} в девять", datetime.now())[2]
+            if till and _ON.fullmatch(till[1]):
+                return partial(
+                    self.always, _span(since and since[0], till[0], "ноч" in each[0]),
+                    days if days.isdigit() else "0123456")
             return None
         now = datetime.fromtimestamp(self.now())
+        if (day := _DAY.search(words)) and (work := self._on(words, day, now)):
+            return work
+        if (named := _TILL_DAY.search(words)) and _asks(_without(words, named), True) and (
+                at := moments.understood(
+                    f"в {moments.DAYS[int(moments.SPARED[named[1]][0])]}", now)[1]):
+            return partial(self.begin, at.timestamp(), f"до {_of(at, now)}")
+        if (named := _SO_LONG.search(words)) and _asks(_without(words, named), True) and (
+                at := moments.understood(f"через {named[1]}", now)[1]) and at - now <= MOST:
+            return partial(self.begin, at.timestamp(), named[1])
         longer = _LONGER.sub("", words)
         more, words = longer != words or re.search(r"\bеще ?", words), longer
         since = moments.behind("с", words)
@@ -185,12 +215,35 @@ class Peace(alarms.Kept):
         elif found := moments.duration(words.replace("еще ", "") if more else words):
             end = (self.until if more and self.until else now.timestamp()) + found[0]
             said = f"{'ещё ' * bool(more and self.until)}{moments.length(found[0])}"
-        if found and found[0] >= 60 and _asks(found[1], True):
+        if found and found[0] >= 60 and (_asks(found[1], True) or (
+                _CALL.fullmatch(found[1]) and "через" not in words)):
             return partial(self.begin, end, said)
         if not _asks(words):
             return None
         return partial(self.begin, now.timestamp() + NAP, moments.length(NAP)) if nap else (
             partial(self.begin, 0, ""))
+
+    def _on(self, words: str, day: re.Match[str], now: datetime) -> Callable[[], str] | None:
+        """«Завтра с десяти до двенадцати», «в субботу до одиннадцати», but «до семи утра завтра»
+        from now on."""
+        left = _without(words, day)
+        since = moments.behind("с", left)
+        till = moments.behind("до", since[1] if since else left)
+        if not _asks(till[1] if till else left, True) or since and not till:
+            return None
+        at = moments.understood(f"{day[1]} в {till[0] if till else 'девять'}", now)[1]
+        if at is None or not till and day[0].startswith("до "):
+            return None
+        if till and not since and words.index("до ") < day.start():
+            return partial(self.begin, at.timestamp(), f"до {_of(at, now)}")
+        begins = at.replace(hour=0, minute=0, second=0, microsecond=0)
+        ends = at if till else begins + timedelta(days=1)
+        if since and till:
+            begins = moments.understood(f"{day[1]} в {since[0]}", now)[1] or begins
+            ends = moments.understood(f"в {till[0]}", begins)[1] or at
+        said = (f"{day[1]}" + f" с {moments.of(begins)}" * bool(since)
+                + f" до {moments.of(ends)}" * bool(till))
+        return partial(self.begin, ends.timestamp(), said, begins.timestamp())
 
     def begin(self, end: float, said: str, begins: float = 0) -> str:
         """Until then, or if that is 0 until it is ended, at the latest next morning."""
@@ -232,11 +285,14 @@ class Peace(alarms.Kept):
         return "Хорошо, расписание удалено." if had else "Такого расписания нет."
 
     def standing(self) -> str:
+        now = datetime.fromtimestamp(self.now())
         if end := self.until:
-            return f"{_NAMED} включён до {moments.of(datetime.fromtimestamp(end))}."
+            return f"{_NAMED} включён до {_of(datetime.fromtimestamp(end), now)}."
         if begins := self._planned():
-            return (f"{_NAMED} пока выключен, он будет с "
-                    f"{moments.of(datetime.fromtimestamp(begins))} до "
+            at = datetime.fromtimestamp(begins)
+            day = moments.spoken(at, "", now).rpartition(" в ")[0]
+            return (f"{_NAMED} пока выключен, он будет {f'{day} ' * (day != 'сегодня')}с "
+                    f"{moments.of(at)} до "
                     f"{moments.of(datetime.fromtimestamp(self.due[TIMED]))}.")
         return f"{_NAMED} сейчас выключен" + f", он бывает {self.hours}" * bool(self.daily) + "."
 
@@ -295,8 +351,20 @@ def _asks(words: str, timed: bool = False) -> bool:
                for said in (words, *(why.sub("", words) for why in _WHY)))
 
 
-def _span(since: str, till: str, night: bool) -> str:
-    """«С одиннадцати до восьми» is by day, but not every night."""
+def _without(words: str, found: re.Match[str]) -> str:
+    return " ".join(f"{words[:found.start()]} {words[found.end():]}".split())
+
+
+def _of(at: datetime, now: datetime) -> str:
+    """«Девяти утра», «девяти утра пятницы» if that is not within a day."""
+    return moments.of(at) + f" {[*moments.SPARED][at.weekday()]}" * (at - now > timedelta(days=1))
+
+
+def _span(since: str | None, till: str, night: bool) -> str:
+    """«С одиннадцати до восьми» is by day, but not every night. «До десяти» is since midnight."""
+    if since is None:
+        hour, minute = moments.clock(till.split()) or (0, 0)
+        return f"@0-{60 * hour + minute}"
     if not night:
         return moments._span(since, till)
     begin, end = (60 * hour + minute for hour, minute in (

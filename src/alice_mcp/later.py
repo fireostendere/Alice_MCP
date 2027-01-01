@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from alice_mcp import alarms, moments, reminders, router
+from alice_mcp import alarms, moments, reminders, router, wishes, wordings
 
 NONE = "Отложенных команд нет."
 KNOWS = "знаком ли тебе"  # So the hub is asked whether it has this thing (vega_devices.yaml).
@@ -43,15 +43,34 @@ START = re.compile(
     r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
     r"|увеличь|уменьши|позвони|начни|сыграй|переведи|как(?:ая|ой|ое|ие|ого)|сколько|кто|что|где"
     r"|когда|(?:в|вы)ключай|(?:от|за)крывай|запускай|потуши|вруби|приглуши|оставь|закажи|вызови"
-    r"|(?:по)?(?:громче|тише)|запомни|забудь|повтори"
+    r"|(?:по)?(?:громче|тише)|запомни|забудь|повтори|позови|спроси|помолчи|перенеси|вычеркни|отметь"
+    r"|(?:под)?брось|загадай|отложи|пошути|отправь|пришли|подскажи|доложи|купи"
     r"|(?:больше )?не (?:беспоко|отвлекай|мешай|тревожь)\w*|тихий час)\b", re.IGNORECASE)
 # What somebody is to be told may have an « и » of its own.
-TELLS = re.compile(r"(?:(?:напиши(?! со? )|ответь(?= )|передай)(?:те)?"
+TELLS = re.compile(r"(?:(?:напиши(?! со? )|ответь(?= )|передай|позови|спроси)(?:те)?"
                    r"|скажи(?= (?:во? |на )?\w+ что\b))\b", re.IGNORECASE)
 _DISH = re.compile(r"рецепт |как (?:(?:мне|нам|правильно|вкусно) )*(?:при|с|за|ис|по)?"
                    r"(?:готовить|варить|печь|жарить|тушить) ", re.IGNORECASE)
 _OF_IT = re.compile(r"(?:как|сколько|кто|что|где|когда)\b", re.IGNORECASE)
-ASKS = re.compile(rf"(?:погода|новости|курс) |{_DISH.pattern}|{START.pattern}", re.IGNORECASE)
+# «Спроси у Маши, где пульт и где ключи» is one question to her, as two about one dish are.
+_OF_ONE = re.compile(rf"{_DISH.pattern}|(?:спроси|узнай|уточни)(?:те)? ", re.IGNORECASE)
+_LETTER = re.compile(r"(?:отправь|пошли|напиши)(?:те)? (?:\w+ )?(?:письмо|сообщение|смс)\b"
+                     r"(?!.* что)", re.IGNORECASE)
+_ITS = re.compile(r"(\w+) (?:его|ее|их)\b(.*)")
+ASKS = re.compile(rf"(?:погода|новости|курс) |{_DISH.pattern}|{START.pattern}"
+                  r"|(?:(?:я|мы) \w+ )?(?:уже |снова )?можно (?:снова |уже )?"
+                  r"(?:беспокоить|шуметь)\b",
+                  re.IGNORECASE)
+# «Выключи свет, выключи музыку»: the recognizer writes no commas. Only behind a simple order.
+_SIMPLE = re.compile(
+    rf"(?P<one>(?:{_DO}) (?:весь |всю |эту )?(?:свет|музыку|радио|лампу|ночник|гирлянду|подсветку"
+    r"|телевизор|чайник|кондиционер|обогреватель|пылесос)(?: (?:во?|на) \w+)?) "
+    rf"(?P<two>(?:{_DO}|{SETS}|сделай|засеки|напомни|разбуди|скажи|расскажи|позови|помолчи)\b.+)",
+    re.IGNORECASE)
+_STANDS = r"(?:будильники|таймеры|напоминания|сценарии)"
+_STANDING = re.compile(
+    rf"(?:(?:а|какие|покажи|назови|перечисли|прочитай|скажи|есть|ли|у меня|мои|все|сейчас|стоят"
+    rf"|включены|остались) )*{_STANDS}(?: (?:и )?{_STANDS})+(?: (?:есть|стоят|у меня|сейчас))*")
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
@@ -71,18 +90,134 @@ NOTHING = re.compile(
     r"|пусть|пускай|давай|можешь|иди|иду|пошли|пойдем|только|почему|зачем|как|проверь|посмотри"
     r"|(?:я|мы|ты)\b)")
 
+# What is asked for by its name alone, and the question for it.
+TOPICS = [(re.compile(way), asks) for way, asks in (
+    (r"(?:\w+ )?(?:погод(?:\w|ой)|прогноз)(?: погоды)?(?: на (?:сегодня|день|улице))?"
+     r"|какая (?:сегодня |сейчас )?погода(?: сегодня| на улице)?", "какая погода"),
+    (r"(?:погод(?:\w|ой)|прогноз(?: погоды)?)"
+     r"( (?:на|во?|завтра|послезавтра|утром|днем|вечером|ночью)\b.*)", r"какая погода\1"),
+    (r"(?:(?:последн\w+|свеж\w+|главн\w+) )?новост\w+(?: дня)?|какие новости",
+     "расскажи новости"), (r"новости (?:спорт|мир|полит|экон|наук|техн|войн|город|белгр|серб)\w*",
+                           r"\g<0>"),
+    (r"(?:точное )?время|сколько (?:сейчас )?времени|который (?:сейчас )?час", "сколько времени"),
+    (r"(?:сегодняшн\w+ )?(?:число|дат[ауы]|день недели)|какое (?:сегодня )?число"
+     r"|какой (?:сегодня )?день(?: недели)?", "какое сегодня число"),
+    (r"(?:мо[ию] |наши )?(?:план\w*|дела|календарь|расписание)(?: на (?:сегодня|день))?",
+     "что у меня сегодня"), ("что у (?:меня|нас) (?:на )?сегодня", "что у меня сегодня"),
+    (r"(?:мо[ию] |наши )?((?:план\w*|дела|расписание) (?:на|в) .+)", r"\1"),
+    (r"температур[уы]( .+)?", r"какая температура\1"), (r"влажность( .+)?", r"какая влажность\1"),
+    (r"((?!загадай)(?:\w+ )?(?:анекдот|шутк[уи]|факт|стих\w*|сказку)(?: про \w+| дня)?)",
+     r"расскажи \1"), (r"(?:загадай )?((?!загадай)(?:\w+ )?загадку(?: про \w+)?)", r"загадай \1"))]
+ASKED = re.compile(r"(?:как(?:ая|ой|ое|ие)|сколько|что у|что стоит|есть ли|будет ли|нужен ли"
+                   r"|нужно ли|курс)\b")
+_BOTH = "который час и какое сегодня число"  # The hub tells that in one sentence.
+_NAMED = re.compile(r"погод|прогноз|новост|врем[яе]|\bчас\b|числ|\bдат|температур|влажност|факт"
+                    r"|анекдот|шутк|загадк|стих|сказк|план|дела\b|расписан|календар")
+_LEADS = re.compile(
+    r"^(?:(?:а|ну|пожалуйста|(?:под|рас)?скажи|прочитай|почитай|покажи|назови|сообщи|дай|включи|мне"
+    r"|нам|про|обо?|как(?:ая|ой|ие|ое)|что (?:там )?со?|что в|сейчас|еще|заодно|сначала) )+")
+_NEXT = re.compile(r" (?=(?:погод|новост|курс |температур|влажност|время\b))")
+
+_AIR = re.compile(r"температур[аыу] и (?:какая )?влажность(?: воздуха)?(?P<there> .+)?")
+
+
+def topic(words: str) -> str:
+    """«Погоду на завтра» as a question, "" if that is none of them."""
+    return next((found.expand(asks) for way, asks in TOPICS if (found := way.fullmatch(words))), "")
+
+
+def also(asks: str, other: str) -> str:
+    """«Погоду в Москве и Белграде», «курс евро и доллара»: that question of the other, too."""
+    day = r"(?:на )?(?:сегодня|завтра|послезавтра)"
+    if ASKED.match(other) or topic(other):
+        return ""
+    if asks.startswith("курс ") and " " not in other:
+        return f"курс {other}"
+    there = re.search(rf" (?:(?P<on>во?|на) \w+|дома|здесь|тут|{day})$", asks)
+    if there and there["on"] and " " not in other and not re.fullmatch(day, other):
+        other = f"{there['on']} {other}"
+    return f"{asks[:there.start()] if there else asks} {other}" if re.fullmatch(
+        rf"{day}|(?:во?|на) \w+", other) else ""
+
+
+def questions(phrase: str) -> list[str]:
+    """«Погода и новости», «скажи время, погоду и курс доллара»: each of them as a question,
+    nothing if one is something else, or if they are one for the hub."""
+    words, asked, named = _plain(phrase), list[str](), False
+    if not _NAMED.search(words) and "курс " not in words:
+        return []
+    if air := _AIR.fullmatch(_LEADS.sub("", words)):
+        return [f"какая {each}{air['there'] or ''}" for each in ("температура", "влажность")]
+    for piece in AND.split(words):
+        pieces = list[str]()
+        for each in _NEXT.split(piece):  # «Время погода» has no comma.
+            if pieces and _LEADS.fullmatch(f"{pieces[-1]} "):
+                each = f"{pieces.pop()} {each}"
+            pieces.append(each)
+        for each in pieces:
+            bare = _LEADS.sub("", each)
+            asks = topic(bare) or topic(each)
+            named = named or bool(asks) or bare.startswith("курс ")
+            if ASKED.match(each):
+                asks = each  # As it was said.
+            elif not asks and ASKED.match(bare):
+                asks = bare
+            elif not asks and asked and (re.fullmatch(wordings._CASH, each) if asked[-1].startswith(
+                    "курс ") else re.fullmatch(r"(?:в|на) (?!сегодня|завтра)\w+", each)):
+                asks, named = also(asked[-1], each), True
+            if not asks or len(pieces) > 1 and not (
+                    topic(bare) or topic(each) or bare.startswith("курс ")):
+                return []  # «… голова ноет к перемене погоды».
+            asked.append(asks)
+    if {"сколько времени", "какое сегодня число"} <= set(asked):
+        asked = [_BOTH, *(each for each in asked if each not in {
+            "сколько времени", "какое сегодня число"})]
+    return asked if named and len(asked) > 1 else []
+
 
 def parts(phrase: str, now: datetime | None = None) -> list[str]:
-    """The two requests in it, nothing if it is one."""
+    """The requests in it, mostly two, nothing if it is one."""
     phrase, now = phrase.strip(" .!?"), now or datetime.now()
-    for joint in AND.finditer(phrase):
-        first, second = phrase[:joint.start()], phrase[joint.end():]
+    if _STANDING.fullmatch(words := _plain(phrase)):
+        return [f"какие у меня {each}" for each in re.findall(_STANDS, words)]
+    return questions(phrase) or [
+        one for each in _two(phrase, now) for one in parts(each, now) or [_known(each)]]
+
+
+def _known(each: str) -> str:
+    """One of them as the home knows it: the whole phrase was none of its own."""
+    words = _plain(each)
+    return each if (means := wordings.known(words)) == words else means
+
+
+def _two(phrase: str, now: datetime) -> list[str]:
+    """The first request and the rest, nothing if it is one."""
+    if simple := _SIMPLE.match(phrase):
+        joints = [(simple["one"], simple["two"])]
+    else:
+        joints = [(phrase[:at.start()], phrase[at.end():]) for at in AND.finditer(phrase)]
+    for first, second in joints:
+        if re.match(r"\w+(?:ть|ти|чь)\b", second) and re.match(
+                rf"(?:{_DO}|поставь|сделай)\b(?!.*(?:\w(?:ть|ти|чь)|спис\w+)\b)", _plain(first)):
+            second = wishes._order(_plain(second))  # «Включи свет и поставить чайник».
         tells = TELLS.match(second)
-        if (not ASKS.match(f"{first} ") or AND.search(second) and not tells
-                or _DISH.match(f"{first} ") and _OF_IT.match(second)):
+        if (not ASKS.match(f"{first} ") and not ASKS.match(f"{_known(first)} ")
+                or _OF_ONE.match(f"{first} ") and _OF_IT.match(second)
+                or re.search(r"\bкроме\b", first) and not START.match(second)):
             continue
         said, more = _plain(first), _plain(second)
-        verb = said.split()[0]
+        verb, _, thing = said.partition(" ")
+        if (its := _ITS.match(more)) and not re.search(r"\b(?:таймер|будильник)", said):
+            if verb not in DO or simple:  # «Найди список и удали его» is one.
+                continue
+            second = more = f"{its[1]} {_moment(thing, now)[0]}{its[2]}"
+        elif _LETTER.match(first) and tells or simple and PLAYS.match(said) and PLAYS.match(more):
+            continue
+        if turned := re.fullmatch(rf"(?P<at>(?:во?|на) \w+) (?P<do>{_DO})"  # «… и в зале включи».
+                                  rf"|(?P<does>{_DO}) (?P<there>(?:во?|на) \w+)", more):
+            thing = re.sub(r" (?:во?|на) .*", "", said.partition(" ")[2])
+            return [first, f"{turned['do'] or turned['does']} {thing} "
+                           f"{turned['at'] or turned['there']}"]
         if tells or START.match(second):
             if (WAKES.match(said) and more.partition(" ")[0] in WAITS and not OTHER.search(more)
                     and _moment(more, now)[1] is None and moments.duration(more) is None):

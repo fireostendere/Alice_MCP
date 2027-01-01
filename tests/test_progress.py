@@ -50,7 +50,8 @@ def home(tmp_path: Path) -> Home:
     "как там обучение", "как идет обучение", "что с обучением", "обучение уже закончилось",
     "когда закончится обучение", "сколько осталось до конца обучения", "готово ли обучение",
     "на сколько процентов готово обучение", "какие новости по обучению", "обучение не упало",
-    "узнай как там обучение", "как там тренировка модели", "все ли в порядке с обучением"])
+    "узнай как там обучение", "как там тренировка модели", "все ли в порядке с обучением",
+    "долго еще обучение", "обучение еще долго", "долго ли еще будет обучение"])
 def test_what_somebody_else_has_written_is_said(home: Home, words: str) -> None:
     assert home.says(words) == LEARNS
 
@@ -73,7 +74,7 @@ def test_other_questions_are_not_about_that(home: Home, words: str) -> None:
 
 
 def test_all_of_it_is_told_at_once(home: Home) -> None:
-    assert home.says("доложи обстановку") == f"{LEARNS} {WORK}"
+    assert home.says("доложи обстановку") == home.says("доложи") == f"{LEARNS} {WORK}"
 
 
 @pytest.mark.parametrize("at, said", [

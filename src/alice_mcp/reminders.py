@@ -42,6 +42,8 @@ AGAIN_S, SOON_S = 600.0, 600
 AWAKE = timedelta(hours=4)  # So late somebody may still be up who says «в два» in the evening.
 SURE = re.compile(r"\b(?:утр|ноч|полноч|через)")
 PART = re.compile(r"\b(?:утр|дн[яе]|вечер|ноч)")
+# «Напомни в девять, что пора спать», said at night, is for the evening after that.
+LATE = re.compile(r"\b(?:(?<!нельзя )(?<!не )спать|спатки|баиньки|(?:по)?ужинать|(?<!на )ужин)$")
 IT = re.compile(r"\b(?:об этом|про это|это|его|еще раз|еще|снова|опять)(?!\w) ?")
 SOON = re.compile(r"\b(?:потом|(?:(?:чуть|немного|немножко) )?(?:по)?позже)(?!\w) ?")
 VERB = re.compile(r"\w+(?:ть|ти|чь|ться|тись|чься)")
@@ -208,6 +210,10 @@ class Reminders(alarms.Kept):
             what, at, every = moments.understood(said, now)
             if at and 0 < at.hour < 6 and at - now > AWAKE and not (every or SURE.search(said)):
                 at += timedelta(hours=12)  # Nobody means five in the morning.
+            if at and 6 < at.hour < 12 and LATE.search(what) and not (
+                    PART.search(said) or SURE.search(said)):
+                at = (moments.following(at - timedelta(hours=12), every, now) if every else
+                      at + timedelta(hours=12))
             what = re.sub(r" ?\b(?:и )?повторя(?:й|ть)\b", "", what) if every else what
             what = THEM.sub(r"\1 — ", what)
             return (moments.understood(f"каждый день {said}", now)

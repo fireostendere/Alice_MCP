@@ -230,7 +230,9 @@ def asked(words: str, now: datetime, left: datetime | None = None) -> Ask | None
                 at = at._replace(since=now - KEPT, until=now, name="")
             return Ask("дверь", at, "раз" if re.search("(?<!во )сколько", rest) else "", who=who)
     home, rest = agenda._cut(_HOME, rest)
-    if (home or at.named == "away") and not room and _HAPPENED.fullmatch(rest) and (
+    # «Что было ночью» can only be about the home, «что было вчера» about the whole world.
+    near = at.named == "yes" and at.until - at.since < _DAY / 2
+    if (home or near or at.named == "away") and not room and _HAPPENED.fullmatch(rest) and (
             _EVENTS.search(rest)) and re.search(r"\b(?:что|как|чего|ли)\b", rest):
         if "пропустил" in rest and not at.named:
             at = span("пока меня не было", now, left)

@@ -196,6 +196,9 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
             return " и ".join(undone) if all(undone) else ""
         if later.WAKES.match(two[0]):
             return ""  # «Разбуди меня в семь и включи свет», «нет, в восемь»: that is both.
+        if asked := later.questions(before):  # «Погода и новости», «а завтра?».
+            return next(filter(None, (
+                known(wishes.plain(each), said, told, book, now) for each in reversed(asked))), "")
         before = known(*two, book=book, now=now) or two[1]  # «Кто такой Пушкин и когда он умер».
     for rule in (_calmed, _kept, agenda.another, past.another, _listed, _delayed, _undone,
                  _stepped, _reckoned, _swapped, _placed, _other):

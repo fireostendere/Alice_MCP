@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from statistics import StatisticsError, correlation, median
 from typing import Protocol
 
-from alice_mcp import loudness, rooms, router
+from alice_mcp import loudness, moments, rooms, router
 from alice_mcp.station_commands import MINI1
 
 RATE, WINDOW = 16000, 2 * loudness.WINDOW  # Of the microphones, and 16 ms of them in bytes.
@@ -40,8 +40,18 @@ ASKED = re.compile(
     r"|соедини(?:ть)?|свяжи(?:сь)?|связать(?:ся)?|поговорить|переговорить|алло|звонок|связь"
     r"|переговоры|(?:включи|запусти|открой|начни|сделай|устрой) (?:интерком|раци\w+|селектор"
     rf"|громкую связь|связь|звонок|переговоры))(?:те)? {_ASKS}(?:(?:на|с|со|по) {_STATION} )?"
-    r"(?:(?:с|со) (?:тем|теми) кто )?(?:(?:в|во|на|с|со|из) )?(?P<room>\w+)"
+    r"(?:(?:с|со) (?:тем|теми) кто )?(?:номер )?"
+    r"(?:(?!вод|ванн)(?:\w+(?:[еиую]|[ая]м) ){1,2}(?=(?:в|во|на) ))?"
+    r"(?:(?:в|во|на|с|со|из) )?(?P<room>\w+)"
     rf"(?P<other> (?:комнат\w+|{_STATION}))?(?: пожалуйста)?")
+_EVERYBODY = re.compile(rf"{_ASKS}(?:по|об)звони(?:те)? (?:{_ASKS}всем"
+                        r"|(?:в|на) \w+ и (?:в |на )?\w+)")
+# «Позвони маме»: whoever can be reached by telephone only.
+_PEOPLE = re.compile(
+    rf"{_ASKS}(?:(?:по|до)звони(?:ть|сь)?(?:те)? (?:по телефону )?(?!мне|нам|себе|врачу|доктору)"
+    r"(?:(?:мо|наш)\w+ |т[её]те |дяде |бабе |деду )?\w+(?:[еуюи]|[ая]м)"
+    r"|набери(?:те)? (?:номер )?(?:мам|пап|муж|жен|сын|доч|бабушк|дедушк|брат|сестр)\w*)"
+    r"(?: пожалуйста)?")
 _TALK = r"(?:звонок|разговор|вызов|связь|беседу|переговоры|интерком|рацию|селектор)"
 ENDS = re.compile(
     r"(?:(?:ну|все|ладно|хорошо|давай|спасибо|пожалуйста) )*"
@@ -89,6 +99,11 @@ def asked(words: str, home: Iterable[str], here: str) -> tuple[str, str] | None:
     """The room somebody wants to talk to, or none and what she says or asks then. None if these
     words are about something else, such as «позвони маме»."""
     there = [room for room in home if room != here]
+    if there and _EVERYBODY.fullmatch(words):
+        return "", WHERE
+    if there and _PEOPLE.fullmatch(words):
+        return "", (f"По телефону звонить я не умею, только в другие комнаты:"
+                    f" {moments._listed([rooms.into(room) for room in there])}.")
     if not there or (found := ASKED.fullmatch(words)) is None:
         return None
     if found["other"] and re.match("друг|соседн|эт[оу]|вс[еюя]", found["room"]):

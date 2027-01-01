@@ -92,24 +92,6 @@ _JOINT = re.compile(r" (?:(?:и|а) )?(?:(?:потом|затем|после э�
                     r"| (?:и|плюс) | а (?=(?:в|на|за|через) )")
 _TO = re.compile(r"^(?:(?:мне|нам|всем|вслух|пожалуйста|детям|ребенку|нас|меня|об этом|про это|это"
                  r"|что(?! у (?:меня|нас)\b)|чтобы|о том|про|обо?) ?)+(?!\w)")
-_TOPICS = [(re.compile(way), asks) for way, asks in (  # With what these ask about, if they do.
-    (r"(?:\w+ )?(?:погод\w|прогноз)(?: погоды)?(?: на (?:сегодня|день|улице))?"
-     r"|какая (?:сегодня |сейчас )?погода(?: сегодня| на улице)?", "какая погода"),
-    (r"(?:погод\w|прогноз(?: погоды)?)( (?:на|во?|завтра|послезавтра|утром|днем|вечером|ночью)"
-     r"\b.*)", r"какая погода\1"),
-    (r"(?:(?:последн\w+|свеж\w+|главн\w+) )?новост\w+(?: дня)?|какие новости",
-     "расскажи новости"),
-    (r"(?:точное )?время|сколько (?:сейчас )?времени|который (?:сейчас )?час", "сколько времени"),
-    (r"(?:сегодняшн\w+ )?(?:число|дат[ауы]|день недели)|какое (?:сегодня )?число"
-     r"|какой (?:сегодня )?день(?: недели)?", "какое сегодня число"),
-    (r"(?:мо[ию] |наши )?(?:план\w*|дела|календарь|расписание)(?: на (?:сегодня|день))?",
-     "что у меня сегодня"), ("что у (?:меня|нас) (?:на )?сегодня", "что у меня сегодня"),
-    (r"(?:мо[ию] |наши )?((?:план\w*|дела|расписание) (?:на|в) .+)", r"\1"),
-    (r"температур[уы]( .+)?", r"какая температура\1"), (r"влажность( .+)?", r"какая влажность\1"),
-    (r"((?:\w+ )?(?:анекдот|шутк[уи]|факт|загадку|стих\w*|сказку)(?: про \w+| дня)?)",
-     r"расскажи \1"))]
-_ASKS = re.compile(r"(?:как(?:ая|ой|ое|ие)|сколько|что у|что стоит|есть ли|будет ли|нужен ли"
-                   r"|нужно ли|курс)\b")
 # «Каждое утро делать зарядку» is nothing for her, and «что будет, если …» a question.
 _SETS = re.compile(rf"{later.THING.pattern}|{later.OTHER.pattern}"
                    r"|\b(?:светл|темн|ярк|громк|потише|тише|тепл|холодн|уютн|режим)")
@@ -286,10 +268,9 @@ def _act(verb: str, rest: str) -> str | None:
         topic = _TO.sub("", rest).strip()
         if not topic:
             return TELL if verb == TELL else None
-        for way, asks in _TOPICS:
-            if found := way.fullmatch(topic):
-                return found.expand(asks)
-        if _ASKS.match(topic):
+        if asks := later.topic(topic):
+            return asks
+        if later.ASKED.match(topic):
             return topic
         if verb == TELL:
             return f"{TELL} {topic}"
@@ -298,21 +279,6 @@ def _act(verb: str, rest: str) -> str | None:
     if not rest or _OTHERS.search(rest) or verb in {"сделай", "поставь"} and not _SETS.search(rest):
         return None
     return f"{verb} {rest}"
-
-
-def _also(asks: str, other: str) -> str:
-    """«Погоду в Москве и Белграде», «курс евро и доллара»: that question of the other, too."""
-    day = r"(?:на )?(?:сегодня|завтра|послезавтра)"
-    if asks.startswith(TELL) or _ASKS.match(other) or any(
-            way.fullmatch(other) for way, _ in _TOPICS):
-        return ""
-    if asks.startswith("курс ") and " " not in other:
-        return f"курс {other}"
-    there = re.search(rf" (?:(?P<on>во?|на) \w+|{day})$", asks)
-    if there and there["on"] and " " not in other and not re.fullmatch(day, other):
-        other = f"{there['on']} {other}"
-    return f"{asks[:there.start()] if there else asks} {other}" if re.fullmatch(
-        rf"{day}|(?:во?|на) \w+", other) else ""
 
 
 def _acts(text: str) -> list[str] | None:
@@ -327,14 +293,15 @@ def _acts(text: str) -> list[str] | None:
         if begun is None:
             if not acts:
                 return None
-            if acts[-1].startswith(f"{TELL} ") and any(way.fullmatch(piece) for way, _ in _TOPICS):
+            if acts[-1].startswith(f"{TELL} ") and later.topic(piece):
                 acts.append(_act(TELL, piece) or "")  # «Говори доброе утро и погоду».
                 continue
             if acts[-1].startswith(f"{TELL} ") or not (
                     verb == TELL or later.THING.search(piece) or later.OTHER.search(piece)):
                 acts[-1] += f" и {piece}"  # «Скажи, что пора есть и спать», «Король и Шут».
                 continue
-            if verb == TELL and (also := _also(acts[-1], piece)):
+            if verb == TELL and not acts[-1].startswith(TELL) and (
+                    also := later.also(acts[-1], piece)):
                 acts.append(also)
                 continue
             piece, begun = f"{verb} {piece}", None
@@ -343,7 +310,7 @@ def _acts(text: str) -> list[str] | None:
             assert begun
             verb, rest = _ordered(begun[0]), piece[begun.end():].strip()
             more = None if verb == TELL and not any(
-                way.match(_TO.sub("", rest)) for way, _ in _TOPICS) else _VERB.search(rest)
+                way.match(_TO.sub("", rest)) for way, _ in later.TOPICS) else _VERB.search(rest)
             piece = rest[more.start():] if more else ""
             if (act := _act(verb, rest[:more.start()].strip() if more else rest)) is None:
                 return None
@@ -546,18 +513,13 @@ def _on_condition(words: str, given: re.Match[str], now: datetime) -> list[Scene
 
 _DAILY = [(re.compile(rf"\b(?:{said})(?!\w)"), plain) for said, plain in (
     (r"(?:каждую ночь|по ночам)", "каждый день ночью"), ("каждый полдень", "каждый день в полдень"),
-    (r"с понедельника по пятницу|(?:каждый день )?кроме (?:выходных|субботы и воскресенья)"
-     r"|по рабочим", "по будням"))]
+    (r"с понедельника по пятницу|по рабочим", "по будням"))]
 
 
 def _daily(words: str) -> str:
-    """Days in the words that moments.py knows: all but one of them are the other six."""
+    """Days in the words that moments.py knows."""
     for said, plain in _DAILY:
         words = said.sub(plain, words)
-    for day, of in zip(moments.ON, agenda._OF_DAY, strict=True):
-        if re.search(rf"\bкроме {of}$|\bкроме {of} (?!и )", words):
-            rest = re.sub(rf"\bкаждый день ?|\bкроме {of} ?", "", words)
-            return f"по {' '.join(each for each in moments.ON if each != day)} {rest}".strip()
     return words
 
 
@@ -591,7 +553,7 @@ def _at_times(words: str, now: datetime) -> list[Scene] | None:
                 act.startswith(f"{TELL} ") and _WONDERS.search(act) for act in acts):
             return None
         if not (_OFTEN.search(text) or re.search(r"\bво?\b", each)) and any(
-                map(_PLAYS.search, acts)):
+                _PLAYS.search(act) and not act.startswith("включи радио") for act in acts):
             return None  # «Включи песню каждый день я просыпаюсь».
         if re.fullmatch(r"\d+m", every) and not int(every[:-1]) % 60:
             at = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)

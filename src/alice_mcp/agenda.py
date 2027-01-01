@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
 
-from alice_mcp import encyclopedia, herself, moments, reminders
+from alice_mcp import encyclopedia, herself, later, moments, reminders
 
 # What the hub gets: these words, and behind them what stands between the bars.
 LOOK, PUT = "вега календарь ", "вега запись в календарь "
@@ -834,10 +834,29 @@ _AGAIN = re.compile(
     r"(?: (?:это|ее|его|их|эту|время|встречу|запись))*(?P<when> .+)?")
 
 
+_AHEAD = re.compile(r"(?:а |и )?напомни(?:те)?(?: (?:мне|нам|об этом|про это|заранее|еще))*"
+                    r" за (?P<long>.+?)(?: до (?:этого|него|нее|начала|встречи|события))?")
+
+
+def ahead(before: str, said: str, now: datetime) -> str:
+    """«… и напомни за час» of what somebody has just had written down, "" if it is not that."""
+    if not (soon := _AHEAD.fullmatch(said)) or not (new := written(before)):
+        return ""
+    if (made := event(new[0], now)).since is None or made.every or not made.title:
+        return ""
+    begins = made.since + timedelta(hours=9 * bool(made.whole))
+    more, then, _ = moments.understood(f"через {soon['long']}", begins)
+    if more or then is None or (at := begins - (then - begins)) <= now:
+        return ""
+    return f"напомни {moments.spoken(at, '', now).replace(',', '')} {made.title.lower()}"
+
+
 def another(before: str, said: str, now: datetime) -> str:
     """«А послезавтра», «а у Маши», «а врач», «перенеси на восемь» after a request of these."""
     words = re.sub(r"^(?:(?:а|и|ну|нет|лучше|тогда|теперь|потом) )+", "", said)
     new, last = bool(written(before)), asked(before, now)
+    if new and (soon := ahead(before, said, now)):
+        return soon
     if words == said and not _AGAIN.fullmatch(words) or not (new or last):
         return ""
     if last and re.fullmatch(_WHEN, words) and (asks := re.match(_WHEN, _bare(before))):
@@ -877,6 +896,9 @@ class Agenda:
         self.hub, self.ask, self.reminders, self.now = hub, ask, reminders, now
 
     def wish(self, words: str) -> Callable[[], str] | None:
+        if " и " in words and not asked(words, self.now()) and any(
+                map(self.wish, later.parts(words))):
+            return None  # «Погода и что у меня завтра в календаре» is no question for it alone.
         words = _bare(words)
         if herself.asked(words) == "calendar":  # «Как добавить встречу в календарь».
             return None

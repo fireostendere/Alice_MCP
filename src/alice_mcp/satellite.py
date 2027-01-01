@@ -1745,8 +1745,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             what, hush = what._replace(words=reply[0]), self.hush
         there = {room: each for room, each in self.home.items()
                  if (room in what.rooms if what.rooms else each is not self)}
-        calm = [room for room, each in there.items() if each.peace.until]
-        if self.late or calm and len(calm) == len(there):
+        urgent = what.calls and what.words == rooms.HELP
+        calm = [room for room, each in there.items() if each.peace.until and not urgent]
+        if self.late and not urgent or calm and len(calm) == len(there):
             # Whoever sleeps there would be frightened by a mistake.
             reply = self.ask(rooms.SURE if self.late else rooms.calm(calm, what.asks))
             hush = self.hush
@@ -1767,14 +1768,16 @@ class Satellite(socketserver.ThreadingTCPServer):
                 del told[room]
         self.log("passed on", rooms=len(told), later=len(later),
                  said=sum(each is not None for each in told.values()))
-        if not (told or later):
+        if answers := [rooms.answered(room, words) for room, words in told.items()
+                       if words and what.asks]:
+            self.say(" ".join(answers), hush)
+        elif not (told or later):
             self.say(rooms.ALONE, hush)
         elif missing := [room for room, words in told.items() if words is None] + [
                 room for room, kept in later.items() if not kept]:
             self.say(rooms.failed(missing), hush)
         elif what.asks:
-            self.say(next(rooms.answered(room, words) if words else rooms.silent(room)
-                          for room, words in told.items()), hush)
+            self.say(rooms.silent(*told), hush)
         else:
             self.say(rooms.done(bool(told), later), hush)
 
@@ -2217,8 +2220,11 @@ class Satellite(socketserver.ThreadingTCPServer):
     def split(self, said: str) -> list[str]:
         """The requests in it, nothing if it is one."""
         written = self.phone.cut(said) if self.phone is not None else []
-        return [written[0], *(later.parts(written[1]) or written[1:])] if written else (
+        two = [written[0], *(later.parts(written[1]) or written[1:])] if written else (
             later.parts(said))
+        now = datetime.now()
+        return [agenda.ahead(two[at - 1], each, now) or each if at else each
+                for at, each in enumerate(two)]
 
     def listen_to(self, said: str, pcm: bytes) -> None:
         """Whose voice that is, if she knows any. It takes a tenth of a second. An acquaintance
@@ -2564,16 +2570,18 @@ class Satellite(socketserver.ThreadingTCPServer):
         for Claude, if the hub did not know it (`unknown`). What is left is asked of the station's
         own Alice, whom nobody hears: the words of either are said here. If they are a question,
         the reply is asked in the same way."""
-        if work := self.at_home(request):
+        if about := self.cooked(request) if unknown else "":
+            request = about
+        elif work := self.at_home(request):
             self.attune(work, hush)
             return
-        known = self.looked_up(request)
-        if unknown and not known and self.passes_over(request, hush):
+        known = None if about else self.looked_up(request)
+        if unknown and not known and not about and self.passes_over(request, hush):
             return
         if self.claude and unknown and not known and self.goes_on_talking(request):
             self.chat(self.claude, request, hush)
             return
-        orders = self.meant(request, hush) if unknown and not known else None
+        orders = self.meant(request, hush) if unknown and not known and not about else None
         # Commands, or nothing to do. The hub has just refused these very words, if it is they.
         if orders is not None and orders != [" ".join(_spoken(request))]:
             if not orders:
@@ -2621,6 +2629,12 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.mind.put("off")
                     return
                 request, hush = reply[0], self.hush
+
+    def cooked(self, said: str) -> str:
+        """A question of whoever cooks here, with the dish that it is about."""
+        if self.recipes is None or self.claude is None or self.asleep:
+            return ""
+        return self.recipes.about(" ".join(_spoken(said)), self)
 
     def at_home(self, request: str) -> music.Work | None:
         """What the hub has no name for: a mode of the ring, or something to be played."""
@@ -2813,6 +2827,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.chats(said) if self.chatting else work is not None and work.func == self.chat:
             self.claude.begin(self.station_id, said, talks=True)
         elif work is None and not self.chatting:
+            if about := self.cooked(said):
+                self.claude.begin(self.station_id, about)
+                return
             name, sure = self.router.meant(said)
             talks = self.goes_on_talking(said)
             if (talks or sure >= router.SURE and name in router.QUESTIONS) and not (

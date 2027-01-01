@@ -273,6 +273,31 @@ def opened(book: Recipes, station: Station, step: int = 0) -> None:
     (0, "сколько класть корицы", "Такого продукта в рецепте нет."),
     (0, "стоп рецепт", "Хорошо, рецепт закрыт."), (0, "хватит готовить", "Хорошо, рецепт закрыт."),
     (0, "мы закончили готовить", "Хорошо, рецепт закрыт."),
+    (0, "вода закипела", SECOND), (0, "поставила воду на огонь", SECOND),
+    (0, "вода закипела что дальше", SECOND), (0, "порезал лук и картошку что дальше", SECOND),
+    (0, "лук порезан что дальше", SECOND), (0, "все готово а что теперь", SECOND),
+    (0, "положила мясо в кастрюлю что теперь делать", SECOND),
+    (1, "готов бульон", THIRD),
+    (1, "посолила и помешала", THIRD), (1, "порезала картошку", THIRD),
+    (1, "достала мясо", THIRD), (1, "я натерла морковь и добавила", THIRD), (1, "посолила", THIRD),
+    (0, "что мы готовим", "Борщ, шаг 1 из 3."), (1, "как называется рецепт", "Борщ, шаг 2 из 3."),
+    (0, "какой у нас рецепт", "Борщ, шаг 1 из 3."), (0, "шаг три", THIRD),
+    (2, "второй шаг", SECOND),
+    (0, "перейди к третьему шагу", THIRD), (0, "последний шаг", THIRD),
+    (0, "шаг десять", "В рецепте три шага."),
+    (1, "прочитай все шаги",
+     f"Шаг 1. {FIRST} Шаг 2. Варите бульон 40 минут на слабом огне. Шаг 3."),
+    (1, "подожди немножко", "Хорошо, жду."), (1, "еще не готово", "Хорошо, жду."),
+    (1, "не так быстро", "Хорошо, жду."), (0, "сколько варить", "Варите бульон 40 минут"),
+    (1, "сколько минут варить", "Варите бульон 40 минут"),
+    (2, "на каком огне", "Варите бульон 40 минут на слабом огне."),
+    (0, "при какой температуре", "Варите бульон 40 минут на слабом огне."),
+    (0, "на сколько градусов ставить духовку", "Варите бульон 40 минут на слабом огне."),
+    (0, "на сколько порций", "На шесть порций."), (0, "на сколько человек", "На шесть порций."),
+    (0, "сколько это займет", "Всего два часа."), (0, "долго готовить", "Всего два часа."),
+    (0, "нужна ли картошка", "Да. Картофель: 4 штуки."),
+    (0, "а мука нужна", "Да. Мука: 1 столовая ложка."),
+    (0, "а лук нужен", "Нет, в рецепте этого нет."), (0, "сколько сахара", "Такого продукта"),
     (0, "такой рецепт", "Хорошо, рецепт закрыт.")])  # «Закрой», as the recognizer wrote it.
 def test_what_may_be_said_while_one_cooks(
     book: Recipes, kitchen: Station, step: int, said: str, told: str,
@@ -289,7 +314,12 @@ def test_what_may_be_said_while_one_cooks(
     "сколько будет два плюс два", "сколько осталось до нового года", "какой сегодня день",
     "какие новости", "нет", "да", "спасибо", "готовь машину", "что сделать завтра", "потом",
     "начни уборку", "закончил работу", "убери таймер", "сколько человек в москве",
-    "продолжи играть", "первый канал", "что нужно знать о погоде", "нет света добавь яркости"])
+    "продолжи играть", "первый канал", "что нужно знать о погоде", "нет света добавь яркости",
+    "какая температура", "сколько градусов", "нужен ли зонт", "что мы делаем завтра", "третий",
+    "есть ли молоко в списке покупок", "хлеб закончился", "шаг вперед", "минутку", "поли цветы",
+    "поли", "порезала палец", "помыла машину", "достала",
+    "сколько сахара в яблоке", "сколько варить яйца", "поставила чайник и включи музыку",
+    "сколько времени займет дорога", "на сколько человек рассчитан стадион"])
 def test_what_is_not_about_the_open_recipe(book: Recipes, kitchen: Station, said: str) -> None:
     opened(book, kitchen, 1)
     assert says(book, kitchen, said) == ["-"]
@@ -373,6 +403,69 @@ def test_bare_words_are_the_recipes_while_nothing_else_has_sounded_since(
         assert says(book, kitchen, said) == ["-"]
     assert says(book, bedroom, "продолжи рецепт", "") == [f"Борщ, шаг 2 из 3. {SECOND}", ""]
     assert says(book, kitchen, "дальше") == ["-"] and says(book, bedroom, "дальше") == [THIRD]
+
+
+@pytest.mark.parametrize("before, said", [
+    (["рецепт борща"], "а на двоих"), (["рецепт борща", "начинаем"], "пересчитай на двух человек")])
+def test_the_same_dish_for_so_many(
+    book: Recipes, kitchen: Station, writer: Writer, before: list[str], said: str,
+) -> None:
+    writer.writes.append({**BORSCH, "portions": 2, "minutes": 90})
+    says(book, kitchen, *before)
+    assert says(book, kitchen, said)[0].startswith("Борщ, на две порции. Займёт час тридцать")
+    assert writer.asked == ["Блюдо: борща.", "Блюдо: борщ. Порций: 2."]
+    assert says(book, kitchen, "а на шестерых")[0] == OVERVIEW  # That was written before.
+
+
+def test_another_recipe_of_it(book: Recipes, kitchen: Station, writer: Writer) -> None:
+    says(book, kitchen, "рецепт борща")
+    writer.writes.append({**BORSCH, "title": "Борщ с фасолью"})
+    assert says(book, kitchen, "другой рецепт борща")[0].startswith("Борщ с фасолью, на шесть")
+    assert writer.asked[1] == "Блюдо: борща, только не «Борщ», а другой рецепт."
+    assert says(book, kitchen, "другой рецепт")[0] == "Какого блюда?"
+
+
+def test_she_tells_which_ones_she_has(book: Recipes, kitchen: Station, writer: Writer) -> None:
+    assert says(book, kitchen, "какие рецепты ты знаешь")[0] == (
+        "Любые. Назовите блюдо или скажите, из чего готовить.")
+    assert says(book, kitchen, "какие у тебя есть рецепты", "борщ")[1] == OVERVIEW
+    assert says(book, kitchen, "какие рецепты ты знаешь")[0] == (
+        "Уже рассказывала: борщ. А могу и любой другой. Что готовим?")
+    assert says(book, kitchen, "что мы готовим")[0].startswith("Борщ, на шесть порций.")
+
+
+@pytest.mark.parametrize("said", [
+    "чем заменить сметану", "можно без муки", "а можно ли взять курицу вместо говядины",
+    "что взять вместо говядины", "с чем подавать", "сколько можно хранить", "сколько там калорий",
+    "как понять что мясо готово", "можно добавить лук", "а если нет картошки", "я пересолила",
+    "почему не густеет", "почему у меня тесто липнет к рукам", "почему не поднимается тесто",
+    "получилось слишком жидко", "что делать если слишком густое тесто", "вышло очень остро"])
+def test_a_question_of_a_cook_names_the_dish(
+    book: Recipes, kitchen: Station, clock: Clock, said: str,
+) -> None:
+    assert book.about(said, kitchen) == ""
+    opened(book, kitchen)
+    assert book.about(said, kitchen) == f"Готовлю борщ: {said}"
+    clock.now += 3600
+    assert book.about(said, kitchen) == ""
+
+
+@pytest.mark.parametrize("said", [
+    "чем заменить лампочку", "можно без сахара", "какая погода", "дальше", "можно беспокоить",
+    "можно громче", "сколько можно", "а если будет дождь", "можно включить свет",
+    "почему так темно", "почему не работает свет", "слишком громко", "слишком жарко"])
+def test_what_else_may_be_asked_while_one_cooks(
+    book: Recipes, kitchen: Station, said: str,
+) -> None:
+    opened(book, kitchen)
+    assert book.about(said, kitchen) in {"", "Готовлю борщ: можно без сахара"}
+
+
+def test_what_is_being_cooked_if_nothing_is(book: Recipes, kitchen: Station) -> None:
+    for said in ("что мы готовим", "какой у нас рецепт", "как называется рецепт"):
+        assert says(book, kitchen, said) == [recipes.CLOSED]
+    kitchen.nameless = threading.current_thread()
+    assert says(book, kitchen, "что мы готовим") == ["-"]
 
 
 def test_again_means_what_she_has_said_last(book: Recipes, kitchen: Station) -> None:
@@ -493,6 +586,9 @@ def test_a_new_recipe_needs_her_name_and_somebody_awake(
     opened(book, kitchen)
     kitchen.late, kitchen.nameless = True, threading.current_thread()
     assert says(book, kitchen, "рецепт борща", "") == [OVERVIEW, ""]  # It is at home.
+    assert says(book, kitchen, "подожди") == ["-"]  # Anybody may be meant.
+    kitchen.late, kitchen.nameless = False, None
+    assert says(book, kitchen, "подожди") == ["Хорошо, жду."]
 
 
 @pytest.mark.parametrize("meat, steps, at", [

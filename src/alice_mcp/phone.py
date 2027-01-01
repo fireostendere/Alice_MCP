@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from alice_mcp import alarms, letters, moments, owners
+from alice_mcp import alarms, letters, moments, owners, rooms
 
 Tell = Callable[[str, Callable[[str], str]], list[str] | None]
 FAILS = (OSError, ValueError, http.client.HTTPException)
@@ -57,17 +57,24 @@ _WAY = r"(?:в|по|через|из) (?:телеграм\w*|телег\w*|тг)\
 _MOBILE = r"на (?:телефон|мобильн\w+)\b"
 # What may stand between the order and the words, in any order.
 _FILLS = re.compile(rf"(?:(?P<way>{_WAY})|(?P<mobile>{_MOBILE})|(?P<thing>(?:мо[её] |последнее )?"
-                    r"(?:сообщение|ответ)\b(?! (?:на|в|по)\b(?! теле)))"
+                    r"(?:сообщение|ответ|смс\w*|эсэмэс\w*)\b(?! (?:на|в|по)\b(?! теле)))"
                     r"|(?:в ответ|на (?:его |е[её] |это |последнее )?сообщение|для|ка"
                     r"|пожалуйста)\b)\W*", re.IGNORECASE)
 # «Можешь написать Саше, что …» is an order, too.
 _BE = {"написать": "напиши", "ответить": "ответь", "отправить": "отправь", "передать": "передай",
        "отпиши": "напиши", "отписать": "напиши", "сказать": "скажи", "сообщить": "сообщи",
+       "отпишись": "напиши", "черкни": "напиши", "маякни": "напиши",
        "напишем": "напиши", "ответим": "ответь", "отправим": "отправь"}
-_ORDER = re.compile(rf"\W*{_POLITE}(?:(?P<do>напиши|отпиши|ответь|отправь|пошли|скинь|кинь|передай"
-                    r"|скажи|сообщи)(?:те)?|(?:(?:ты|мне|нам)\W+)?(?:можешь|сможешь|могла бы|можно"
+_ORDER = re.compile(rf"\W*{_POLITE}(?:(?P<do>напиши|отпиши(?:сь)?|черкни|маякни|ответь|отправь"
+                    r"|пошли|скинь|кинь|передай|скажи|сообщи)(?:те)?"
+                    r"|(?:(?:ты|мне|нам)\W+)?(?:можешь|сможешь|могла бы|можно"
                     r"|надо|нужно|хочу|хотел[аи]? бы|давай)(?:\W+(?:ты|мне|нам|пожалуйста))*\W+"
                     rf"(?P<be>{'|'.join(_BE)}))\b(?P<so>\W*)", re.IGNORECASE)
+# «Спроси у Саши в Телеграме, когда он будет».
+_ASKED = re.compile(
+    rf"\W*{_POLITE}(?:(?:ты )?(?:можешь|надо|нужно) )?(?:спроси(?:ть)?|узна(?:й|ть)|уточни(?:ть)?)"
+    rf"(?:те)?\b\W*{_POLITE}(?:(?P<first>{_WAY}|{_MOBILE})\W+)?(?:у\W+)?(?P<who>\w+)\W+"
+    rf"(?(first)|(?:{_WAY}|{_MOBILE})\W+)(?P<words>\w.*?)\W*", re.IGNORECASE)
 # What follows «что …» for her and not for whom she writes to: «…, и поставь чайник».
 _AND = re.compile(r"(.*\b(?:что|чтобы|пусть)\b.*?),? и (?:(?:потом|заодно|ещ[её]|также) )?"
                   r"((?:включи|выключи|погаси|зажги|поставь|заведи|засеки|напомни|разбуди|добавь"
@@ -102,16 +109,18 @@ _LIST = re.compile(
     r"(?:(?:а|ну|вега|пожалуйста|можешь) )*(?:пришли|отправь|скинь|перешли|пошли|прислать|отправить"
     r"|скинуть|переслать)(?P<before>(?: \w+){0,4}?)(?: мой| наш| весь)? (?:список (?P<which>покупок"
     r"|продуктов|дел|задач)|покупки)(?P<after>(?: \w+){0,4})")
+_HE = r"(?:он|она|они)"
 _WROTE = r"(?:(?:на)?пи(?:сал[аи]?|шет|шут)|(?:не )?отве(?:тил|чал|чает|тит)[аи]?)"
 _AGAIN = r"(?:повтори|прочитай|прочти)(?: (?:еще раз|последнее|это|мне))* сообщение"
 # «@» stands for anybody who may write; what is `sure` of a message needs one.
 _READ = re.compile(
     rf"(?:(?:а|ну|вега|скажи|посмотри|проверь|прочитай|повтори|пожалуйста) )*(?:(?P<sure>"
     rf"(?:что|кто|чего)(?: (?:там|нам|мне|еще))* {_WROTE}(?: (?:там|нам|мне))?"
+    rf"|(?:что|когда) {_HE}(?: мне| нам)? (?:на)?писал[аи]?"
     rf"|(?:мне|нам)(?: (?:кто|что)(?: нибудь)?)? {_WROTE}|{_AGAIN}(?: еще раз)?"
     r"|(?:что|какое|от кого)(?: (?:там|за|это|было|пришло|последнее))* сообщение(?: пришло)?"
     r"|что (?:там )?(?:было )?в сообщении)"
-    rf"|(?:что|чего)(?: там)? (?:{_WROTE} @|@ {_WROTE})|{_AGAIN}(?: от)? @"
+    rf"|(?:что|чего|когда)(?: там)? (?:{_WROTE} @|@ {_WROTE})|{_AGAIN}(?: от)? @"
     rf"|@(?: (?:что|ничего)(?: нибудь| то)?)?(?: не)? {_WROTE}|писал[аи]? ли @"
     r"|(?:при(?:шел|шло|шли)|есть|был[ои]?)(?: ли)? (?:ответ|сообщени[ея]|новости|что нибудь) от @"
     r"|(?:проверь|посмотри|прочитай|прочти) телеграм\w*"
@@ -120,7 +129,9 @@ _READ = re.compile(
 _WHO = re.compile(r"(?:(?:а|ну|вега|скажи) )*(?:кому|с кем)(?: (?:ты|я|мы|здесь|тут))*"
                   r" (?:мо(?:жешь|гу|жем)|можно|умеешь|надо|нужно)(?: (?:ты|я|мы))?"
                   r" (?:(?:на)?писать|ответить|переписываться|отправ(?:ить|лять) сообщени[ея])"
-                  rf"(?: {_WAY})?")
+                  rf"(?: {_WAY})?"
+                  rf"|кто(?: (?:у (?:нас|меня|тебя)|есть|подключ\w+|записан\w*))+ (?:{_WAY}"
+                  r"|к телеграм\w*)")
 # For her voice. A name that wakes a station is left out where somebody is called by it.
 _LINK = re.compile(r"(?:https?://|www\.)\S+")
 _DUMB = re.compile(r"[^\w\s.,:;!?…%№°€$₽«»“”„\"'()/+*=&@#—–-]")
@@ -381,6 +392,8 @@ class Phone:
         called her: then it is less sure that she is meant at all."""
         if just and _SHORTLY.fullmatch(said):
             return Told([just], said.strip(" .,!"))
+        if not just and (asked := _ASKED.fullmatch(said)) is not None:
+            return self._question(asked["who"].lower(), asked["words"])
         if (found := _ORDER.match(said)) is None:
             return None
         do = (found["do"] or found["be"]).lower()
@@ -442,6 +455,9 @@ class Phone:
                     word in {*_HIM, "всем"} or self._dative(word) != "")) else None
         if "way" in seen:
             return Told(self._only(recent), text)
+        if "thing" in seen and not (text or "ответ" in said.lower()) and do in {
+                "напиши", "отправь"}:
+            return Told(self._only(), "")  # «Отправь сообщение»: to whom?
         if asks or "mobile" in seen:
             return None
         answers = do == "ответь" or "ответ" in said.lower()
@@ -449,6 +465,18 @@ class Phone:
         return Told(self._only(recent), text) if (
             answers and (clear or bool(recent) and not text)
             or do == "напиши" and that == "что") else None
+
+    def _question(self, who: str, words: str) -> Told | None:
+        if re.match(r"меня\b|нас\b|алис|вег|яндекс", who):
+            return None
+        text = f"{rooms.you(words)}?"
+        if who in {"всех", "них"}:
+            return Told([*self.chats], text)
+        if who in {"него", "нее", "неё", "его", "ее", "её"}:
+            return Told(self._only(self.last.chat if self.last else ""), text)
+        chat = self._called(who)
+        return Told([chat] if chat else [], text, "" if chat else re.sub(
+            r"[иыую]$", "е", re.sub(r"я$", "ю", re.sub(r"а$", "у", who))))
 
     def _only(self, recent: str = "") -> list[str]:
         """Whom something without a name is for."""

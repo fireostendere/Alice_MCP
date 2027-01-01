@@ -36,6 +36,8 @@ LATE = "Рецепт ещё пишется. Спросите через мину
 FAILED = "Не получилось записать рецепт. Попросите ещё раз."
 FINE = "Хорошо."
 OVER = "Это был последний шаг. Приятного аппетита!"
+WHICH = "Какого блюда?"
+UNTOLD = "В рецепте это не указано."
 CLOSED = "Сейчас ни один рецепт не открыт. Скажите, что готовим."
 # A model is told all of this, too, but that is not to hang on a model alone.
 HEATED = "Внутри мясо должно прогреться до 75 градусов: сок прозрачный, мякоть не розовая."
@@ -169,7 +171,8 @@ _PEOPLE = {word: count for count, word in enumerate(
     1)}
 _FOR = re.compile(
     rf" ?\b(?:на|для) (?:(?P<people>{'|'.join(_PEOPLE)})(?: человек\w*)?"
-    rf"|(?P<number>{moments.COUNT}) (?:человек\w*|персон\w*|порци\w+|гост\w+|едок\w*))(?!\w)")
+    rf"|(?P<number>{moments.COUNT}|двух|трех|четырех) (?:человек\w*|персон\w*|порци\w+|гост\w+"
+    r"|едок\w*))(?!\w)")
 
 _PRODUCTS = r"(?:продукт|ингредиент)\w*"
 _RECIPE = r"(?:рецепт\w*|готовк\w+)"
@@ -180,16 +183,25 @@ _LACK = r"(?:нет|нету|не хватает)"
 _SAY = (r"(?:еще раз|последнее|повтори(?:те)?|не (?:расслыша|услыша|поня)л[аи]?"
         r"|что ты (?:сейчас )?сказала)")
 # Somebody has done what she has said.
-_DID = (r"(?:(?:с|до)дела|закончи|(?:по|на)реза|(?:по)?чисти|(?:по|на|за)ли|(?:пере)?меша|положи"
-        r"|добави|постави|посоли|засыпа)л[аи]?")
+_DID = (r"(?:(?:с|до)дела|закончи|(?:по|на)реза|(?:по|о)?чисти|(?:по|на|за|с)ли"
+        r"|(?:пере|по|с|раз)?меша|(?:по|вы)ложи|добави|постави|посоли|засыпа|(?:об|за|по)жари"
+        r"|(?:с|от|за)вари|(?:по|вы)мы|взби|замеси|раската|разогре|растопи|остуди|закипе)л[аои]?")
+_TOOK = rf"(?:{_DID}|(?:доста|сня)л[аи]?|натер(?:л[аи])?)"  # «Достала» alone is something else.
+_IS = (r"(?:(?:по|на)резан|(?:по|о)чищен|(?:по|об)жарен|сварен|замешан|раскатан|разогрет|поставлен"
+       r"|добавлен|посолен|взбит|помыт|натерт)[аоы]?")
+_THEN = (r"(?: (?:а |и )?что (?:дальше|теперь|потом|(?:надо |нужно )?делать)"
+         r"(?: дальше| теперь| делать)?)?")
 (NEXT, BACK, AGAIN, BEGIN, ANEW, TIMER, WHERE, LEFT, NEEDS, AMOUNT, BUYS, LACKS, GOES_ON,
- ENDS) = range(14)
+ ENDS, TITLE, ALL, TO, WAITS, LASTS, HEAT, SERVES, TAKES, USES) = range(23)
+_NTH = {"перв": 1, "втор": 2, "трет": 3, "четв": 4, "пят": 5, "шест": 6, "седь": 7, "восьм": 8,
+        "девят": 9, "десят": 10, "послед": -1}
+_COOKED = r"(?:вар|жар|печ|пек|туш|кип|том[ия]|настаив|маринов|держать)"
 # What may be said about the open recipe, and whether that is said of music and other things, too:
 # then it is about the recipe only while nothing else has sounded since.
 _ORDERS = [(order, shared, re.compile(f"{_IDLE}(?:{way}){_ALSO}")) for order, shared, way in (
     (NEXT, True, rf"(?:(?:что|там|я|мы|все|это|поехали|пошли|идем|едем|читай) )*(?:дальше|готово"
                  rf"|следующ(?:ий|ее)|продолжа(?:й|ем)|{_DID})"
-                 r"(?: (?:что|там|дальше|делать|делаем|потом|следующий))*"
+                 r"(?: (?:а|что|там|дальше|теперь|делать|делаем|потом|следующий))*"
                  r"|что (?:теперь|(?:там )?потом|делать(?: (?:дальше|теперь|потом))?)"
                  r"|(?:теперь|потом) что"),
     (NEXT, False, rf"(?:(?:какой|переходи к|перейди к|на|что) )?следующ\w+ {_STEP}"
@@ -208,6 +220,29 @@ _ORDERS = [(order, shared, re.compile(f"{_IDLE}(?:{way}){_ALSO}")) for order, sh
                   rf"|(?:(?:начни|начнем|начинай) )?{_RECIPE} (?:сначала|заново)"
                   rf"|(?:начни|начнем|начинай) {_RECIPE}"),
     (TIMER, True, r"(?:поставь|ставь|заведи|включи|засеки) (?:таймер|время)|(?:по)?ставь"),
+    (TO, False, rf"(?:(?:перейди|вернись|прочитай|прочти|к|на) )*(?:{_STEP} (?:номер )?"
+                rf"({moments.COUNT})|((?:{'|'.join(_NTH)})\w* {_STEP}))"),
+    (ALL, False, r"(?:прочитай|прочти|расскажи|перечисли|назови|скажи) (?:(?:мне|сразу) )*"
+                 rf"(?:все {_STEP}|весь рецепт|рецепт (?:целиком|полностью|весь))"
+                 r"(?: (?:сразу|подряд|целиком))*"),
+    (WAITS, True, r"(?:еще |пока )?не готов[оаы]?|(?:погоди|подожди|постой)(?: (?:немного|немножко"
+                  r"|чуть чуть|чуть|минутку|секунду|пока|еще|я не успеваю))*"
+                  r"|не (?:так быстро|спеши|торопись)|(?:я )?(?:еще )?не успева(?:ю|л[аи]?)"),
+    (TITLE, False, r"(?:что|какое блюдо) мы (?:сейчас )?(?:готовим|варим|печем)"
+                   r"|(?:как называется|какой|что (?:это )?за)(?: (?:у нас|сейчас|это))* "
+                   r"(?:рецепт|блюдо)(?: (?:открыт|у нас|сейчас))*"),
+    (LASTS, False, r"(?:сколько|как долго)(?: (?:времени|минут|надо|нужно|это|его|ее|их))* "
+                   rf"(?:\w{{1,2}})?{_COOKED}\w*(?: (?:в духовке|на огне|на сковороде))?"),
+    (HEAT, False, r"(?:на|при) как(?:ом|ой)(?: (?:это|надо|нужно))* (?:огне|температуре)"
+                  r"(?: (?:это|надо|нужно|его|ее|их|печь|варить|жарить|выпекать|запекать))*"
+                  r"|какая(?: (?:нужна|должна быть|у))* температура (?:нужна|в духовке|духовки)"
+                  r"|(?:на |до )?сколько градусов(?: (?:ставить|разогре\w+|греть|поставить|нужно"
+                  r"|надо))*(?: (?:ставить|разогре\w+|духовк\w|в духовке))"),
+    (SERVES, False, r"(?:на|для) сколько (?:человек|порций|персон)(?: (?:это|рецепт|этот рецепт))*"
+                    r"|сколько (?:это )?порций(?: (?:получится|выйдет|будет))?"),
+    (TAKES, False, r"(?:сколько|как долго)(?: (?:это|всего|времени|по времени|еще))* (?:займет"
+                   r"|уйдет|готовить|готовится)(?: (?:времени|всего|это))*|сколько всего времени"
+                   r"|долго(?: (?:это|еще))* (?:готовить|готовится)"),
     (WHERE, True, r"(?:где|на чем) мы (?:остановились|сейчас)"),
     (WHERE, False, rf"(?:на )?как(?:ой|ом)(?: (?:сейчас|это|у нас|мы))* {_STEP}"
                    r"(?: (?:сейчас|у нас|мы))?"),
@@ -232,8 +267,48 @@ _ORDERS = [(order, shared, re.compile(f"{_IDLE}(?:{way}){_ALSO}")) for order, sh
                   rf"|забудь|прекрати) (?:этот )?{_RECIPE}|готовить (?:хватит|закончили)"
                   r"|(?:я |мы )?(?:хватит|закончил[аи]?|перестань|больше не буд\w+) готовить"
                   rf"|{_RECIPE} (?:больше )?не (?:нужен|нужно|надо)"
-                  r"|(?:(?:я|мы|все) )*приготовил[аи]?(?: все)?|(?:блюдо|еда) готов[оа]"))]
+                  r"|(?:(?:я|мы|все) )*приготовил[аи]?(?: все)?|(?:блюдо|еда) готов[оа]"),
+    # With what was done to it, «порезала лук», «вода закипела», and whether it takes that.
+    (NEXT, True, rf"(?:(?:(?:я|мы|все|уже) )*{_TOOK}((?: (?!и |а |что )\w+){{1,3}})(?: и \w+)?"
+                 rf"|{_DID} и {_DID}|(\w+) (?:уже )?(?:{_TOOK}|{_IS})|готов[аоы]? (\w+)){_THEN}"),
+    (USES, True, r"(?:а )?(?:нуж(?:ен|на|но|ны)(?: ли)?|(?:класть|добавлять) ли)(?: (?:там|туда))?"
+                 r" (\w+(?: \w+)?)|(?:а )?(\w+(?: \w+)?) (?:нуж(?:ен|на|но|ны)|кладут|добавляют)"
+                 r"(?: (?:туда|там|сюда))?"))]
 _AMOUNT = re.compile(rf"{_IDLE}(?:сколько (.+)|(\w+(?: \w+)?) сколько(?: {_NEEDED})?)")
+# Whatever one cooks with, also what is in no name of a dish.
+_THING = re.compile(rf"{_FOOD.pattern}|\b(?:сол[ьи]|сахар|пер(?:ец|ц)|вод[аыу]|лук|чеснок|уксус"
+                    r"|дрожж|сод[аыу]|ваниль|кориц|лавр|укроп|петрушк|зелен|лимон|масл|крахмал"
+                    r"|разрыхлител|желатин|м[её]д|орех|изюм|специ|приправ|имбир|томат|паст)")
+_ONE = re.compile(r"(?:\w+(?:[ое]го|[оеуы]й|[ыи]х|ая|[ыо]е) )?(\w+)")
+_KITCHEN = re.compile(r"\b(?:духовк|плит|огонь|огн|холодильн|сковород|кастрюл|форм|миск|тарелк"
+                      r"|смесь|масс|стол)")
+_SO_MANY = re.compile(r"(?:(?:а|ну|нет|давай|сделай|пересчитай|посчитай|рассчитай|переделай|запиши"
+                      r"|надо|нужно|мне|нам|рецепт|порции|все|лучше|если|готовим|будем готовить"
+                      r"|пожалуйста)(?: |$))*")
+_OTHER = re.compile(
+    rf"(?:{_WANTS}|еще )*(?:друг(?:ой|ие)|ин(?:ой|ые)|нов(?:ый|ые)|один|еще) "
+    r"(?:вариант\w*|рецепт\w*)(?: (?P<of>\w.*))?")
+_KNOWS = re.compile(
+    rf"{_IDLE}(?:какие(?: (?:ты|у тебя|еще|там|есть|ты еще))* рецепты(?: (?:ты|у тебя|есть|знаешь"
+    r"|помнишь|записаны|сохранены|еще))*|(?:покажи|назови|перечисли)(?: мне)?(?: все)? рецепты"
+    r"|список рецептов)")
+# Claude may know that, if it hears what is being cooked.
+_ABOUT = re.compile(
+    r"(?:(?:а|и|ну|скажи|подскажи) )*(?:(?:чем|на что) (?:можно )?заменить (?P<thing>.+)"
+    r"|(?:а )?можно(?: ли)? (?:без|заменить|взять|добавить|использовать|положить|вместо|не класть"
+    r"|не добавлять) (?P<other>.+)|а если (?:у (?:меня|нас) )?(?:нет|без) (?P<lacks>.+)"
+    r"|(?:что|чего)(?: (?:можно|взять|положить|добавить))* вместо (?P<instead>.+)"
+    r"|с чем (?:это |его )?(?:подавать|едят|есть)|(?:сколько|как)(?: (?:это|его|можно|потом))*"
+    r" хранить(?:ся)?|сколько (?:это )?хранится|можно ли (?:это |его )?(?:заморозить|разогреть)"
+    r"|сколько(?: (?:в (?:нем|ней|этом)|там|тут))* калорий"
+    r"|как (?:понять|узнать|проверить) .*готов\w*"
+    r"|(?:я |у меня )?(?:пересолил|недосолил|переварил|подгорел|пригорел|пережарил)[аио]?(?: .+)?"
+    r"|что делать если (?:пересолил|недосолил|подгорел|пригорел|переварил)\w*(?: .+)?"
+    r"|почему (?:\w+ ){0,3}?(?:густе|загуст|кипит|закипа|пригора|прилипа|липн|поднима|поднял|пенит"
+    r"|горчит|расслаива|развалива|темне|взбива|застыва)\w*(?: \w+){0,2}"
+    r"|(?:(?:что делать если|у меня|оно|он|она) )*(?:(?:получил\w+|вышл[аои]) (?:слишком |очень )?"
+    r"|слишком )(?:густ|жидк|солен|кисл|сладк|остр|горьк|сух|жестк)\w*(?: \w+)?)")
+ABOUT_S = 1800  # So long after a step.
 # What is said beside the thing that is to be measured, and what only a cook says.
 _PUT = frozenset("класть положить добавить добавлять лить налить сыпать насыпать рецепте".split())
 _BESIDE = _PUT | frozenset(
@@ -331,14 +406,19 @@ def _key(words: str) -> str:
     return " ".join(sorted({stem(word) for word in alarms._words(words) if word != "и"}))
 
 
+def _number(people: re.Match[str]) -> int:
+    count = people["number"] or ""
+    return _PEOPLE.get(people["people"] or {"двух": "двоих", "трех": "троих", "четырех": "четверых"
+                                            }.get(count, "")) or round(
+        float(moments.NUMBERS.get(count, count)))
+
+
 def asked(words: str) -> Dish | None:
     """What somebody wants to cook who says this, None if it is about something else."""
     people, portions = _FOR.search(words), 0
     if people:
         words = " ".join((words[:people.start()] + words[people.end():]).split())
-        count = people["number"]
-        portions = _PEOPLE.get(people["people"] or "") or round(
-            float(moments.NUMBERS.get(count, count)))
+        portions = _number(people)
     words = re.sub(r"(?: (?:пожалуйста|вместе|со мной|с тобой|вега|дома|сегодня))+$", "", words)
     for ways, of in (_MADE_OF, True), (_DISHES, False):
         for way, always in ways:
@@ -421,11 +501,29 @@ def overview(recipe: Recipe, dish: Dish | None = None) -> str:
     more = [name for name, _ in recipe.products if not _STAPLES.fullmatch(_words(name)) and not any(
         _same(word, each) for word in alarms._words(dish.words) for each in alarms._words(name))
             ] if dish and dish.of else []
-    portions = moments._counted(recipe.portions, "порцию порции порций", True)
     return " ".join(filter(None, (
-        recipe.why if dish and dish.of else "", f"{recipe.title}, на {portions}.",
+        recipe.why if dish and dish.of else "", f"{recipe.title}, на {_portions(recipe)}.",
         f"Займёт {moments.length(recipe.minutes * 60)}, понадобится {_counted(recipe.products)}.",
         f"Кроме названного нужно: {', '.join(more)}." if more else "", "Назвать или начинаем?")))
+
+
+def _portions(recipe: Recipe) -> str:
+    return moments._counted(recipe.portions, "порцию порции порций", True)
+
+
+def _said_of(recipe: Recipe, at: int, order: int, words: str) -> str:
+    """What the steps say of how long that cooks, or how hot: the nearest one from here on."""
+    does = re.search(_COOKED, words)
+    near = sorted(range(len(recipe.steps)), key=lambda each: (each < at, abs(each - at)))
+    for way in (*([does[0][:3]] if does and order == LASTS else []), ""):
+        for each in near:
+            text = recipe.steps[each][0]
+            told = [part for part in re.split(r"(?<=[.!?]) ", text) if way in part.lower() and (
+                re.search(r"градус|огн", part.lower()) if order == HEAT else
+                re.search(r"минут|\bчас", part.lower()))]
+            if told:
+                return " ".join(told)
+    return UNTOLD
 
 
 def _counted(products: Sequence[object]) -> str:
@@ -469,18 +567,59 @@ class Recipes:
                 return None
             return Cooking(self, station, lambda cooking: cooking.opens(dish))
         recipe = self.recipe(station)
+        ours = self.writer is not None and not station.late and (
+            threading.current_thread() is not station.nameless)  # Claude may be asked.
+        if _KNOWS.fullmatch(words) and (self.kept or ours):
+            return Cooking(self, station, lambda _: (self.told(), "dish"))
+        if (other := _OTHER.fullmatch(words)) and ours:
+            return Cooking(self, station, lambda cooking: (
+                cooking.opens(self.other(other["of"])) if other["of"] else (WHICH, "dish")))
+        if recipe is not None and ours and (many := self.so_many(words, recipe)) and self.mine(
+                SERVES, True, words, station):
+            return Cooking(self, station, lambda cooking: cooking.opens(many))
         if _BARE.fullmatch(_FOR.sub("", words)):
             if recipe is not None:
                 return Cooking(self, station, lambda cooking: cooking.does(GOES_ON))
-            return None if self.writer is None or station.late or (
-                threading.current_thread() is station.nameless) else Cooking(
-                    self, station, lambda _: ("Какого блюда?", "dish"))
+            return Cooking(self, station, lambda _: (WHICH, "dish")) if ours else None
         order, shared, things = meant(words, recipe)
-        if order < 0 or recipe is None and order != GOES_ON:
-            return None
-        if order not in {GOES_ON, ENDS} and not self.mine(order, shared, words, station):
+        if order < 0 or order == WAITS and threading.current_thread() is station.nameless or (
+                recipe is None and order != GOES_ON and not (order == TITLE and ours)):
+            return None  # «Подожди» is for anybody.
+        if recipe and order not in {GOES_ON, ENDS} and not self.mine(
+                order, shared, words, station):
             return None
         return Cooking(self, station, lambda cooking: cooking.does(order, things))
+
+    def so_many(self, words: str, recipe: Recipe) -> Dish | None:
+        """«А на двоих»: the open recipe for so many."""
+        people = _FOR.search(words)
+        if people is None or not _SO_MANY.fullmatch(
+                " ".join(f"{words[:people.start()]} {words[people.end():]}".split())):
+            return None
+        return Dish(recipe.title.lower(), False, _number(people))
+
+    def other(self, words: str) -> Dish:
+        """Another recipe of that dish than the one that is there."""
+        known = self.found(Dish(words))
+        return Dish(f"{words}, только не «{known.title}», а другой рецепт" if known else words)
+
+    def told(self) -> str:
+        names = self._titles()
+        return (f"Уже рассказывала: {moments._listed(names)}. А могу и любой другой. Что готовим?"
+                if names else "Любые. Назовите блюдо или скажите, из чего готовить.")
+
+    def about(self, words: str, station: Station) -> str:
+        """A question that only makes sense with the dish, as somebody else may hear it: «готовлю
+        борщ: чем заменить сметану». "" if it is none."""
+        recipe, place = self.recipe(station), self.place(station)
+        if recipe is None or place is None or self.now() - place.said > ABOUT_S or (
+                found := _ABOUT.fullmatch(words)) is None:
+            return ""
+        thing = next(filter(None, found.groups()), "")
+        if thing and not (_THING.search(thing) or any(
+                _meant(each, recipe.products) for each in thing.split())):
+            return ""
+        return f"Готовлю {recipe.title[:1].lower()}{recipe.title[1:]}: {words}"
 
     def mine(self, order: int, shared: bool, words: str, station: Station) -> bool:
         """Whether that is about the recipe: «дальше» goes on with what has sounded last."""
@@ -599,10 +738,12 @@ class Recipes:
         """What she can tell without the internet."""
         if not self.kept:
             return f"{internet.LOST} Нового рецепта сейчас не записать."
-        names = [*dict.fromkeys(f"{each.title[:1].lower()}{each.title[1:]}"
-                                for each in reversed(self.kept))][:5]
         return f"Без интернета я знаю только рецепты, которые уже рассказывала: " \
-               f"{moments._listed(names)}."
+               f"{moments._listed(self._titles())}."
+
+    def _titles(self) -> list[str]:
+        return [*dict.fromkeys(f"{each.title[:1].lower()}{each.title[1:]}"
+                               for each in reversed(self.kept))][:5]
 
 
 def step_of(recipe: Recipe, at: int) -> Told:
@@ -619,10 +760,15 @@ def meant(words: str, recipe: Recipe | None) -> tuple[int, bool, str]:
     """As `_order`, but what is no product of the open recipe is asked of somebody else."""
     order, shared, things = _order(words)
     products = recipe.products if recipe else []
-    if (order == AMOUNT and _PUT.isdisjoint(words.split())  # «Сколько времени».
-            and not _meant(things, products)
-            # «Нет, добавь громкости».
-            or order == LACKS and not re.search("чего|недостающее|спис|покуп", words)
+    if order == NEXT and things and not (_KITCHEN.search(things) or _THING.search(things) or any(
+            _meant(each, products) for each in things.split())):
+        return -1, False, ""
+    if order in {AMOUNT, USES} and not _meant(things, products) and _PUT.isdisjoint(words.split()):
+        # «Сколько сахара» is about the recipe, too, while one cooks, but not «нужен ли зонт».
+        one = None if " в " in words.replace("в рецепте", "") else _ONE.fullmatch(things)
+        return (order, True, things) if one and _THING.search(one[1]) else (-1, False, "")
+    # «Нет, добавь громкости».
+    if (order == LACKS and not re.search("чего|недостающее|спис|покуп", words)
             and not any(_meant(each, products) for each in _each(things, products))):
         return -1, False, ""
     return order, shared, things
@@ -646,12 +792,12 @@ class Cooking:
     def __init__(self, book: Recipes, station: Station,
                  first: Callable[[Cooking], tuple[str | Iterator[str], str]]) -> None:
         self.book, self.station, self.first = book, station, first
-        self.begun, self.asks = False, ""
+        self.begun, self.asks, self.words = False, "", ""
 
     def turn(self, said: str = "") -> tuple[str | Iterator[str], bool] | None:
         """What she says to this reply, and whether she listens then. None if it was no reply but
         something for the home."""
-        words = _words(said)
+        words = self.words = _words(said)
         if self.begun and not words:
             return "", False  # The recipe waits.
         told = self.replied(words) if self.begun else self.first(self)
@@ -674,6 +820,8 @@ class Cooking:
             return self.does(NEEDS)
         if asks and _YES.fullmatch(words):
             return self.does(TIMER) if asks == "timer" else self.step(0)
+        if recipe and (dish := self.book.so_many(words, recipe)):
+            return self.opens(dish)
         order, _, things = meant(_REFUSED.sub("", words), recipe)  # «Нет, дальше».
         if order >= 0 and recipe:
             return self.does(order, things)
@@ -754,6 +902,32 @@ class Cooking:
         if order == AMOUNT:
             amounts = ", ".join(": ".join(each) for each in _meant(things, products))
             return f"{amounts.capitalize() or 'Такого продукта в рецепте нет'}.", ""
+        if order == USES:
+            uses = " ".join(f"{name[:1].upper()}{name[1:]}: {amount}."
+                            for name, amount in _meant(things, products))
+            return f"Да. {uses}" if uses else "Нет, в рецепте этого нет.", ""
+        if order == TITLE:
+            return (f"{recipe.title}, шаг {at + 1} из {steps}." if at >= 0 else
+                    f"{recipe.title}, на {_portions(recipe)}."), ""
+        if order == WAITS:
+            self.goes(recipe, at)
+            return "Хорошо, жду.", ""
+        if order == SERVES:
+            return f"На {_portions(recipe)}.", ""
+        if order == TAKES:
+            return f"Всего {moments.length(recipe.minutes * 60)}.", ""
+        if order in {ALL, LASTS, HEAT, TO} and not steps:
+            return self.step(0)  # It is still being written.
+        if order == ALL:
+            return " ".join(f"Шаг {number}. {text}" for number, (text, *_) in enumerate(
+                recipe.steps, 1)), ""
+        if order in {LASTS, HEAT}:
+            return _said_of(recipe, max(at, 0), order, self.words), ""
+        if order == TO:
+            to = next((number for stem_, number in _NTH.items() if things.startswith(stem_)),
+                      0) or round(float(moments.NUMBERS.get(things, things)))
+            return self.step(steps - 1 if to < 0 else to - 1) if to <= steps else (
+                f"В рецепте {moments._counted(steps, 'шаг шага шагов', False)}.", "")
         if order == BUYS:
             return self.buys([name for name, _ in products
                               if not _WATER.search(_words(name))]), ""

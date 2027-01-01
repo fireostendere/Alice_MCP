@@ -9,10 +9,12 @@ import re
 from collections.abc import Iterable
 from typing import NamedTuple
 
+from alice_mcp import router
 from alice_mcp.encyclopedia import stem
 
 WHAT, SURE, NIGHT = "Что передать?", "Сейчас ночь. Всё равно передать?", "Хорошо, не передаю."
 DONE, ALONE = "Передала.", "Других станций у меня нет."
+HELP = "на помощь"
 # Not «нет, не передавай».
 YES = re.compile(r"^(?!.*\b(?:нет|не|потом|позже|попозже|утром)\b).*"
                  r"\b(?:да|ага|угу|давай|конечно|передай|передавай|спроси|можно|срочно"
@@ -24,7 +26,32 @@ _POLITE = r"(?:(?:а|и|ну|вега|пожалуйста|там)\b\W*)*"
 _ALL = (r"(?:всем|везде|всему дому|по всему дому|во все комнаты|во всех комнатах"
         r"|на (?:все|других|другие) (?:колонк|станци)\w+|на всех (?:колонк|станци)\w+)")
 _FAMILY = (r"(?:жене|мужу|маме|папе|сыну|дочке|дочери|детям|реб[её]нку|бабушке|дедушке|брату|сестре"
-           r"|любимой|любимому|своим|домашним|им|ей|ему)")
+           r"|сыновьям|дочкам|дочерям|внук(?:у|ам)|внучк(?:е|ам)|т[её]ще|тестю|свекрови|св[её]кру"
+           r"|родителям|гостям|ребятам|малышу|няне|семье|любимой|любимому|своим|домашним|им|ей|ему)")
+# Who is not at home, or not to be called by any message.
+_NOBODY = (r"(?:меня|нас|себя|его|е[её]|их|алис\w+|вег\w+|яндекс\w*|гугл\w*|клод\w*|интернет\w*"
+           r"|нейросет\w+|врач\w*|доктор\w*|полици\w+|скор\w+|пожарн\w+|мастер\w*|такси|помощь)\b")
+_CALLS = re.compile(
+    rf"\W*{_POLITE}(?:(?:по|со)?зови(?:те)?|созывай(?:те)?|соб(?:ери|ирай)(?:те)?"
+    rf"(?=\W+(?:всех|детей|ребят|семью|домашних)\b))\b\W*{_POLITE}(?:(?:сюда|ко мне|к нам)\W+)?"
+    rf"(?:(?P<help>{HELP})|(?P<whom>(?:(?:мо|наш)\w+ )?(?!{_NOBODY})\w{{3,}}"
+    rf"(?: и (?:(?:мо|наш)\w+ )?(?!{_NOBODY})\w+(?:[уюая]|ей|ят))?))\b"
+    r"(?:\W+(?:сюда|ко мне|к нам)\b)?(?:\W+(?:из|с) (?P<room>\w+)\b)?"
+    r"(?P<to>\W+(?:\w+(?:[аяеиоу]ть|ти|чь)(?:ся)?|на|к|ко|за|в|домой)\b.*?)?\W*", re.IGNORECASE)
+_QUESTION = (r"(?:(?:где|когда|что|кто|ко(?:го|му)|ч(?:его|ему|ем)|куда|откуда|почему|зачем"
+             r"|(?:во |на |до )?скольк\w+|как\w*|чь?[еёяи]й?|(?:не )?\w+ ли)\b)")
+# «Спроси у Маши, где пульт», wherever somebody of that name is.
+_ASKED = re.compile(
+    rf"\W*{_POLITE}(?:(?:спроси|узнай|уточни)(?:те)?\b\W*{_POLITE}(?P<of>у\W+)|спроси\W+"
+    r"(?=(?:(?:мо|наш)\w+ )?(?:\w+[уюая]|всех|детей|ребят|гостей|родителей)\b)(?!пожалуйста))"
+    rf"(?P<whom>(?:(?:мо|наш)\w+ )?(?!{_NOBODY}|{_QUESTION})\w{{3,}})\b\W+"
+    rf"(?P<words>{_QUESTION}.+?)\W*", re.IGNORECASE)
+# What is asked about somebody, when it is said to them.
+_YOU = {"он": "ты", "она": "ты", "ему": "тебе", "ей": "тебе", "него": "тебя", "нее": "тебя",
+        "неё": "тебя", "нему": "тебе", "ней": "тебе", "ест": "ешь", "съест": "съешь",
+        "даст": "дашь"}
+_DOES = re.compile(r"(?!(?:(?:рас|при)?све|биле|сове|приве|омле|паке|каби|туале|интерн|буке|аппет"
+                   r"|кред)\w*$)(\w{2,}[еёи])т(ся)?", re.IGNORECASE)
 _SAID = re.compile(
     rf"\W*{_POLITE}(?:(?P<asks>спроси|узнай)|(?P<sends>передай|сообщи|объяви|отправь|пошли)"
     r"|скажи)(?:те)?\b\W*"
@@ -73,6 +100,8 @@ class Message(NamedTuple):
     words: str
     wish: bool = False  # «Чтобы шли ужинать».
     asks: bool = False
+    whom: str = ""  # «Маши», if the question is for her alone.
+    calls: bool = False  # «Всех ужинать».
 
 
 class Move(NamedTuple):
@@ -95,7 +124,7 @@ def message(said: str, rooms: Iterable[str]) -> Message | str | None:
     """What is to be passed on, or why it cannot be. None if this is something else, like «скажи в
     спальне какая температура»."""
     if (found := _SAID.fullmatch(said)) is None:
-        return None
+        return _called(said, rooms) or _asked(said)
     named, sends = found["room"], found["sends"] or found["message"]
     that, words = found["that"], found["words"]
     there, left, joins = [named and known(named, rooms)], words, False
@@ -110,13 +139,46 @@ def message(said: str, rooms: Iterable[str]) -> Message | str | None:
     if not (sends or found["asks"] or that or found["all"]):
         return None
     if named and not all(there):
-        return nowhere(rooms) if sends and (that or found["message"]) else None
+        return nowhere(rooms) if (sends or named.lower().startswith((*router.ROOMS,))) and (
+            that or found["message"]) else None
     if found["asks"] and not (named and words):
         return None
     if not (sends or words):
         return None
     return Message([room for room in dict.fromkeys(there) if room], words,
                    (that or "").lower() == "чтобы", bool(found["asks"]))
+
+
+def _called(said: str, rooms: Iterable[str]) -> Message | None:
+    if (found := _CALLS.fullmatch(said)) is None:
+        return None
+    there = known(found["room"], rooms) if found["room"] else None
+    return Message([there] if there else [], f"{found['help'] or found['whom']}{found['to'] or ''}",
+                   calls=True)
+
+
+def _asked(said: str) -> Message | None:
+    if (found := _ASKED.fullmatch(said)) is None:
+        return None
+    whom = found["whom"]
+    if not found["of"]:  # «Сашу», «Олю».
+        whom = re.sub(r"ю$", "и", re.sub(r"(?<=[гкхжшщч])у$", "и", whom))
+        whom = re.sub(r"у$", "ы", whom)
+    return Message([], you(found["words"]), asks=True, whom=whom)
+
+
+def you(words: str) -> str:
+    """«Когда он придёт» as it is said to him: «когда ты придёшь». The same if it is not about
+    him, or if only he could tell: «его ключи»."""
+    said = words.split()
+    who = [at for at, word in enumerate(said) if word.lower() in _YOU]
+    if not who or re.search(r"\b(?:его|е[её]|их)\b", words, re.IGNORECASE):
+        return words
+    return " ".join(
+        _YOU.get(word.lower()) or (
+            _DOES.sub(r"\1шь\2", word) if _DOES.fullmatch(word) and min(
+                abs(at - each) for each in who) < 3 else word)
+        for at, word in enumerate(said))
 
 
 def elsewhere(words: str, rooms: Iterable[str]) -> tuple[str, str] | None:
@@ -166,6 +228,10 @@ def same(words: str) -> bool:
 def passed(room: str, what: Message) -> str:
     """How that begins in the other room."""
     begin = whence(room)
+    if what.calls:
+        return f"{begin.capitalize()} зовут {what.words}."
+    if what.whom:
+        return f"Вопрос {begin} для {what.whom}: {what.words}?"
     if what.asks:
         return f"{begin.capitalize()} спрашивают: {what.words}?"
     return f"{begin.capitalize()} просят, чтобы {what.words}." if what.wish else (
@@ -176,8 +242,8 @@ def answered(room: str, words: str) -> str:
     return f"{whence(room).capitalize()} ответили: {words}."
 
 
-def silent(room: str) -> str:
-    return f"{within(room).capitalize()} никто не ответил."
+def silent(room: str, *others: str) -> str:
+    return "Никто не ответил." if others else f"{within(room).capitalize()} никто не ответил."
 
 
 def calm(rooms: Iterable[str], asks: bool) -> str:

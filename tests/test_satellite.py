@@ -3013,6 +3013,47 @@ def test_a_question_to_another_room_brings_its_answer_back(
     hub_there.close()
 
 
+@pytest.mark.parametrize("said, answers, says", [
+    *(("спроси у маши где пульт", {"спальня": here, "зал": there}, says) for here, there, says in (
+        ("на столе", "", "Из спальни ответили: на столе."), ("", "", "Никто не ответил."),
+        (None, "у меня", "Из зала ответили: у меня."),
+        (None, "", "Не получилось передать в спальню."))),
+    ("позови машу обедать", {"спальня": "", "зал": ""}, "Передала.")])
+def test_who_may_be_in_any_room_is_asked_or_called_in_all_of_them(
+    device: sat.Satellite, monkeypatch: Any, said: str, answers: dict[str, str | None], says: str,
+) -> None:
+    told, heard = list[str](), list[tuple[str, str, bool]]()
+    monkeypatch.setattr(device, "say", lambda text, *_: told.append(text))
+
+    def other(room: str) -> Any:
+        return SimpleNamespace(peace=SimpleNamespace(until=0), bring=lambda text, asks: (
+            heard.append((room, text, asks)), answers[room])[1])
+
+    device.room = "кухня"
+    device.home = {device.room: device} | {room: other(room) for room in answers}
+    what = sat.rooms.message(said, device.home)
+    assert what is not None
+    device.pass_on(what, device.hush)
+    asks = said.startswith("спроси")
+    assert told == [says] and sorted(heard) == [(room, (
+        "Вопрос с кухни для маши: где пульт?" if asks else "С кухни зовут машу обедать."), asks)
+        for room in sorted(answers)]
+
+
+def test_a_cry_for_help_waits_for_nothing(device: sat.Satellite, monkeypatch: Any) -> None:
+    told, heard = list[str](), list[str]()
+    monkeypatch.setattr(sat.Satellite, "late", True)
+    monkeypatch.setattr(device, "say", lambda text, *_: told.append(text))
+    monkeypatch.setattr(device, "ask", lambda *_, **__: pytest.fail("she asks back"))
+    there: Any = SimpleNamespace(peace=SimpleNamespace(until=time.time() + 60),
+                                 bring=lambda text, asks: heard.append(text) or "")
+    device.room, device.home = "кухня", {"кухня": device, "спальня": there}
+    what = sat.rooms.message("Вега, позови на помощь!", device.home)
+    assert what is not None
+    device.pass_on(what, device.hush)
+    assert heard == ["С кухни зовут на помощь."] and told == ["Передала."]
+
+
 @pytest.mark.parametrize("asks", [True, lambda said: ""])
 def test_who_has_not_understood_what_is_brought_hears_it_again(
     device: sat.Satellite, monkeypatch: Any, asks: Any,
@@ -3600,6 +3641,16 @@ def test_what_others_know_is_asked_of_them_before_the_hub(device: sat.Satellite)
     work = device.known_here("Сколько ещё печатать?")
     assert work is not None and work.args[0]() == "Ещё час."
     assert device.known_here("Сколько ещё ждать?") is None
+
+
+def test_a_reminder_beside_an_entry_in_the_calendar_is_of_that_entry(
+    device: sat.Satellite,
+) -> None:
+    entry, reminds = device.split("добавь в календарь врач послезавтра в десять и напомни за час")
+    assert entry == "добавь в календарь врач послезавтра в десять"
+    assert reminds.startswith("напомни ") and reminds.endswith(" в девять утра врач")
+    assert device.split("поставь таймер на час и напомни за день") == [
+        "поставь таймер на час", "напомни за день"]
 
 
 def test_two_questions_to_one_who_knows_both_are_one(
@@ -4229,13 +4280,13 @@ def passed_on(device: sat.Satellite, hub: Hub, words: str, answer: str) -> None:
     ("Включи музыку и сделай громкость 2.", [("Включи музыку", "Обращение не распознано")],
      [2, "Включи музыку"]),
     ("включи джаз и закажи такси и расскажи сказку",
-     [("включи джаз и закажи такси", "Обращение не распознано"),
+     [("включи джаз", "Обращение не распознано"), ("закажи такси", "Обращение не распознано"),
       ("расскажи сказку", "Обращение не распознано")],
      ["включи джаз и закажи такси и расскажи сказку"]),
-    ("запусти пылесос и сколько время", [("запусти пылесос", "Уборка"), ("сколько время", "Час")],
-     []),
+    ("запусти пылесос и сколько время",
+     [("включи пылесос", "Уборка"), ("который час", "Час")], []),
     ("запусти пылесос и сколько будет сто долларов в динарах",
-     [("запусти пылесос", "Уборка"), ("сколько будет 100 долларов в динарах", "Много")], []),
+     [("включи пылесос", "Уборка"), ("сколько будет 100 долларов в динарах", "Много")], []),
     # She does all of that, or it is kept here.
     ("включи ночник на полчаса", [("включи ночник", "Отсутствует объект ночник")],
      ["включи ночник на полчаса"]),
@@ -6118,6 +6169,27 @@ def test_the_next_word_while_music_plays_is_the_recipes_only_soon_after_a_step(
     device.heeded = -math.inf
     device.heeds("Дальше.")
     assert soon(lambda: playing.orders) and cookbook.place(device).step == 1
+
+
+def test_who_answers_a_cook_hears_what_is_being_cooked(
+    room: Room, device: sat.Satellite, hub: Hub, cookbook: recipes.Recipes,
+) -> None:
+    asks = "Готовлю борщ: чем заменить соль"
+    device.claude = claude = Claude(  # type: ignore[assignment]
+        {asks: ["Соевым соусом."], "чем заменить соль": ["Зачем?"]})
+    device.refers, cookbook.writer = True, claude  # type: ignore[assignment]
+    listening(room, hub)
+    unknown(hub, "чем заменить соль")
+    room.speaks(1)
+    cookbook.goes(None, recipes.Place("борщ", 6, 1, time.time() - 90.5, "kitchen", False))
+    unknown(hub, "чем заменить соль")
+    room.speaks(1)
+    assert claude.asked == ["чем заменить соль", asks] and room.orders == []
+    heard: Future[str] = Future()
+    heard.set_result("Вега, чем заменить соль?")
+    device.router, device.called = SimpleNamespace(), True  # type: ignore[assignment]
+    device.foresee(heard)  # In the first pause already.
+    assert claude.begun == [asks]
 
 
 def just_answered(device: sat.Satellite, before: str, seconds: float = 1) -> None:

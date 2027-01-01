@@ -33,12 +33,14 @@ lists:
       - {in: "(бел|обычн|нормальн)(ый|ая|ое|ого|ую|ым|ой)", out: "Белый"}
       - {in: "дневн(ой|ая|ое|ого|ую|ым) [бел(ый|ого|ым)]", out: "Дневной белый"}
       - {in: "холодн(ый|ая|ое|ого|ую|ым|ой) [бел(ый|ого|ым)]", out: "Холодный белый"}
+  vega_but: {wildcard: true}  # Rooms or lamps that are left as they are: «спальни», «ночника и кухни».
   vega_mode: {wildcard: true}  # Whatever stands there: the lamps say whether they have that.
   vega_scene:  # What can hardly be anything but the light.
     values: ["свечу", "свечи", "свечку", "северное сияние", "сказочные огни"]
 expansion_rules:
   vega_light: "(свет|света|освещение|освещения|ламп(а|у|ы|очка|очку|очки))"
   vega_in: "((в|во|на) {vega_room:place}|{vega_all:place}|здесь|тут|в [этой] комнате)"
+  vega_house: "(везде|всюду|повсюду|дома|в [нашем] доме|во вс(е|ё)м доме|в [нашей] квартире|во всей квартире)"
   vega_on: "(включи|включить|зажги|зажечь|вруби)"
   vega_off: "(выключи|выключить|отключи|погаси|потуши|выруби|гаси|туши)"
   vega_make: "(сделай|поставь|установи|выстави|поменяй|смени|измени|переключи)"
@@ -60,6 +62,10 @@ intents:
         slots: {do: "on", place: "everywhere"}
       - sentences: ["<vega_off> весь свет"]
         slots: {do: "off", place: "everywhere"}
+      - sentences: ["<vega_off> [весь] <vega_light> [<vega_house>] кроме {vega_but:but}"]
+        slots: {do: "off"}
+      - sentences: ["<vega_on> [весь] <vega_light> [<vega_house>] кроме {vega_but:but}"]
+        slots: {do: "on"}
       - sentences:
           - "(<vega_on>|<vega_make>|хочу) [<vega_in>] {vega_colour:colour} [цвет] [<vega_light>] [<vega_in>]"
           - "(<vega_on>|<vega_make>) [цвет] <vega_light> [<vega_in>] [на] {vega_colour:colour} [цвет|цвета|цветом] [<vega_in>]"

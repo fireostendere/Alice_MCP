@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from alice_mcp import agenda, follows, herself, wishes
+from alice_mcp import agenda, follows, herself, later, moments, wishes
 from alice_mcp import satellite as sat
 
 NOW = datetime(2027, 1, 13, 14, 20, 31, 500000)  # A Wednesday.
@@ -181,6 +181,19 @@ def test_what_is_about_something_else_is_left_to_others(said: str) -> None:
     "какие встречи у меня сегодня между восемью и десятью"])
 def test_what_names_plans_and_is_not_understood_stays_at_home(said: str) -> None:
     assert Home().says(said) == herself.CALENDAR
+
+
+@pytest.mark.parametrize("said", [
+    "погода и что у меня завтра в календаре", "новости и что в календаре",
+    "добавь в календарь встречу в семь и поставь будильник на шесть",
+    "добавь в календарь ужин в субботу в семь и выключи свет"])
+def test_another_request_beside_it_is_no_part_of_it(said: str) -> None:
+    home = Home()
+    assert home.agenda.wish(said) is None
+    assert any(home.agenda.wish(one) for one in later.parts(said))
+    for whole in ("добавь в календарь ужин с Сашей и Машей в семь", "что у меня сегодня и завтра",
+                  "добавь в календарь ужин в семь и убрать ёлку"):
+        assert home.agenda.wish(whole)
 
 
 def test_whoever_asks_how_to_do_that_is_told() -> None:
@@ -536,10 +549,24 @@ def test_what_home_assistant_cannot_do_is_said() -> None:
     ("добавь встречу завтра в семь", "перенеси на восемь", "измени запись в календаре"),
     ("добавь встречу завтра в семь", "нет в восемь", "измени запись в календаре"),
     ("когда у меня стоматолог", "удали это", "измени запись в календаре"),
+    # It is written down already: of what, and when that is, nobody has to be asked.
+    ("добавь в календарь врач завтра в десять", "и напомни за час",
+     "напомни завтра в девять утра врач"),
+    ("добавь в календарь врач завтра в десять", "напомни мне об этом за полчаса",
+     "напомни завтра в девять тридцать утра врач"),
+    ("запиши в календарь ужин с петром в субботу в семь вечера", "напомни за день",
+     "напомни послезавтра в семь вечера ужин с петром"),
+    ("добавь в календарь день рождения маши двадцатого января", "и напомни за день",
+     "напомни во вторник девятнадцатого января в девять утра день рождения маши"),
     ("что у меня завтра", "а погода", ""), ("что у меня завтра", "отмени", ""),
     ("что у меня завтра", "удали будильник", ""),
     ("какая погода завтра", "перенеси на восемь", "")])
 def test_what_comes_after_it_is_understood_with_it(before: str, said: str, means: str) -> None:
     assert follows.known(before, said, now=NOW) == means
+    if means.startswith("напомни"):  # And that is understood as it was meant.
+        what, at, every = moments.understood(means, NOW)
+        entry = agenda.event((agenda.written(before) or ("",))[0], NOW)
+        assert what.endswith(entry.title.lower()) and not every and at and entry.since
+        assert at < entry.since + timedelta(hours=9) and at > NOW
     if "измени" in means:
         assert Home().says(means) == agenda.CANNOT

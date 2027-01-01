@@ -23,14 +23,17 @@ PIECE = 2560  # Bytes, 80 ms.
     ("хочу поговорить со спальней", "спальня"), ("звонок в гостиную", "зал"),
     ("позвони на колонку в спальне", "спальня"), ("включи рацию со спальней", "спальня"),
     ("соедини меня с теми кто в спальне", "спальня"), ("давай позвони в зал", "зал"),
+    ("позвони маше в спальню", "спальня"), ("позвони тёте оле в зал", "зал"),
+    ("набери номер спальни", "спальня"),
 ])
 def test_a_room_is_called_by_its_name(words: str, room: str) -> None:
     assert intercom.asked(words, HOME, "кабинет") == (room, "")
 
 
 @pytest.mark.parametrize("words", [
-    "позвони маме", "вызови такси", "набери ванну", "позвони в полицию", "какая погода в зале",
-    "поговори со мной", "соедини меня с алисой", "позвони саше", "хочу поговорить",
+    "вызови такси", "набери ванну", "набери воду в ванную", "позвони в полицию",
+    "какая погода в зале", "поговори со мной", "соедини меня с алисой", "хочу поговорить",
+    "позвони в дверь", "позвони в пиццерию", "позвони маме в школу", "позвони врачу",
 ])
 def test_whoever_is_no_room_is_for_somebody_else(words: str) -> None:
     assert intercom.asked(words, HOME, "кабинет") is None
@@ -43,6 +46,19 @@ def test_only_another_room_with_a_station_can_be_called() -> None:
     assert intercom.asked("позвони в другую комнату", HOME, "кабинет") == ("", intercom.WHERE)
     assert intercom.asked("позвони в другую комнату", HOME[1:], "зал") == ("спальня", "")
     assert intercom.asked("позвони в спальню", ["спальня"], "спальня") is None
+
+
+@pytest.mark.parametrize("words", [
+    "позвони маме", "позвони саше", "набери мужа", "позвони тёте оле", "позвони бабушке пожалуйста",
+    "набери номер мамы"])
+def test_nobody_is_called_by_telephone(words: str) -> None:
+    assert intercom.asked(words, HOME, "кабинет") == (
+        "", "По телефону звонить я не умею, только в другие комнаты: в зал и в спальню.")
+
+
+def test_all_rooms_cannot_be_called_at_once() -> None:
+    assert intercom.asked("позвони всем", HOME, "кабинет") == ("", intercom.WHERE)
+    assert intercom.asked("позвони в зал и в спальню", HOME, "кабинет") == ("", intercom.WHERE)
 
 
 def test_it_is_told_there_who_calls() -> None:

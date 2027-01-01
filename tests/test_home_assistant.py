@@ -501,6 +501,17 @@ def test_a_lamp_with_a_name_is_the_one_of_this_room_or_the_only_one_that_answers
         assert json.loads(light.lamps(said, here, name, found)) == meant
 
 
+def test_all_lamps_but_those_of_a_room_or_one_by_its_name(light: Any) -> None:
+    for but, lamps in (("спальни", ["light.yandex", "light.other", "light.far"]),
+                       ("спальне", ["light.yandex", "light.other", "light.far"]),
+                       ("кабинета", ["light.bed"]), ("спальни и кабинета", []),
+                       ("лампы", ["light.yandex", "light.other"]),
+                       ("лампы и кабинета", [])):
+        assert json.loads(light.others(but)) == lamps
+    for but in ("торшера", "спальни и торшера", "кухни"):  # Nobody knows that here.
+        assert json.loads(light.others(but)) == []
+
+
 @pytest.mark.parametrize(("order", "dark", "told"), [
     (("on",), [], [(["yandex", "other"], {})]), (("off",), [], [(["yandex", "other"], {})]),
     (("colour", "Красный"), ["yandex"], [(["yandex"], {"effect": "Красный"}),

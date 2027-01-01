@@ -62,6 +62,8 @@ _RATHER = re.compile(
 _MORE = re.compile(r"(?:(?:а|ну|да) )*(?:и|еще|также)"
                    r"(?: (?:и|еще|один|одну|одно|также|туда|туда же))* (?P<it>.+?)"
                    r"(?: (?:пожалуйста|тоже|также))*")
+_PEACE = re.compile(r"\bне (?:беспоко|мешай|отвлекай|тревожь|трогай)|\bтихий (?:час|режим)"
+                    r"|\bрежим тишины")
 _UNDO = re.compile(
     r"(?:(?:а|ну|нет|ой|стой|погоди|подожди) )*(?:отмен(?:и|а)|убери|не надо|не нужно|верни)"
     r"(?: (?:все|его|ее|их|это|пожалуйста))*(?: (?:обратно|назад|как было)|(?: то)? что(?: (?:ты"
@@ -188,7 +190,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
         if later.WAKES.match(two[0]):
             return ""  # «Разбуди меня в семь и включи свет», «нет, в восемь»: that is both.
         before = known(*two, book=book, now=now) or two[1]  # «Кто такой Пушкин и когда он умер».
-    for rule in (_kept, _listed, _delayed, _undone, _stepped, _reckoned, _swapped, _placed, _other):
+    for rule in (_calmed, _kept, _listed, _delayed, _undone, _stepped, _reckoned, _swapped, _placed,
+                 _other):
         if means := rule(before, said, now):
             return means
     with contextlib.suppress(sqlite3.Error):
@@ -259,6 +262,24 @@ def _length(said: str, before: str) -> int:
         said = f"{bare[1]} {unit[0] if unit else 'минут'}"
     length, rest = moments.duration(said) or (0, "")
     return length if rest.strip() in {"", "на"} else 0
+
+
+def _calmed(before: str, said: str, now: datetime) -> str:
+    """Another end, another room or the end of «не беспокой меня до шести»."""
+    more = _GOES_ON.fullmatch(said)
+    if not _PEACE.search(before) or not more:
+        return ""
+    room, time = re.search(rf" (?:{_ANYWHERE})(?!\w)", before), more["it"]
+    there = room[0] if room else ""
+    if _UNDO.fullmatch(said):
+        return f"выключи режим не беспокоить{there}"
+    if re.fullmatch(_ANYWHERE, time):
+        return f"{_without(_ANYWHERE, before)} {time}"
+    if re.fullmatch("до (?:скольки|какого (?:часа|времени))", time):
+        return f"{time} режим не беспокоить{there}"
+    found = moments.until(time, now) or moments.duration(time)
+    return (f"не беспокоить{' еще' * bool(re.search(r'^(?:и |а |ну )*еще', said))} {time}{there}"
+            if found and not found[1] else "")
 
 
 def _kept(before: str, said: str, now: datetime) -> str:

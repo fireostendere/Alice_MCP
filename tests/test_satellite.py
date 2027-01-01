@@ -1063,7 +1063,8 @@ def test_a_countdown_begins_with_a_word_and_is_the_same_everywhere(
 
     device.synthesized = sat.once(synthesized)
     monkeypatch.setattr(device, "count", partial(count, "here"))
-    other = SimpleNamespace(count=partial(count, "there"), hush=threading.Event())
+    other = SimpleNamespace(count=partial(count, "there"), hush=threading.Event(),
+                            peace=SimpleNamespace(until=0))
     monkeypatch.setitem(device.home, "here", device)
     monkeypatch.setitem(device.home, "there", other)
     asked = time.time()
@@ -3046,7 +3047,7 @@ def test_who_answers_in_another_room_ends_a_message(
         room.speaks(2 * count)  # That she passes it on, too.
         assert device.script >= {"из", "спальни", "ответили"} and len(left.kept) == kept
         assert ("передам" in device.script) is bool(kept)
-    monkeypatch.setattr(sat.Satellite, "asleep", True)  # Who sleeps there is not woken.
+    monkeypatch.setattr(sat.Satellite, "late", True)  # Who sleeps there is not woken.
     device.post(left, sat.letters.Wish("leave", "Маша", "ужин готов"), device.hush)
     assert len(left.kept) == 2 and len(there.played) == 2
 
@@ -3188,7 +3189,7 @@ def test_at_night_words_for_another_room_have_to_be_confirmed(
 ) -> None:
     other, there = bedroom
     answers: list[Any] = [("нет", b""), None, ("да передавай", b"")]
-    monkeypatch.setattr(sat.Satellite, "asleep", True)
+    monkeypatch.setattr(sat.Satellite, "late", True)
     monkeypatch.setattr(device, "ask", lambda text: answers.pop(0))
     for said in range(1, 4):
         device.pass_on(sat.rooms.Message(["спальня"], "чай готов"), device.hush)
@@ -3197,6 +3198,102 @@ def test_at_night_words_for_another_room_have_to_be_confirmed(
     answers += [("ужин готов", b""), ("да", b"")]  # What is missing is asked for, too.
     device.pass_on(sat.rooms.Message(["спальня"], ""), device.hush)
     assert "ужин" in other.script and answers == []
+
+
+def test_where_nobody_is_to_be_disturbed_a_message_waits(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    asked, answers = list[str](), [("да", b""), None, ("нет, потом передай", b"")]
+    monkeypatch.setattr(device, "ask", lambda text: (asked.append(text), answers.pop(0))[1])
+    other.peace.wish("не беспокоить")()
+    for said, words in enumerate(("чай готов", "суп готов", "ужин готов"), 1):
+        device.pass_on(sat.rooms.Message(["спальня"], words), device.hush)
+        room.speaks(said)
+        assert "спальне просили не беспокоить" in asked[-1]
+        assert len(there.played) == 1 and len(other.peace.mail) == said - 1
+    assert device.script == {"хорошо", "передам", "позже"}
+    answers.append(None)  # A question is not kept.
+    device.pass_on(sat.rooms.Message(["спальня"], "кто будет чай", asks=True), device.hush)
+    assert "Всё равно спросить" in asked[-1] and len(other.peace.mail) == 2
+    brought = list[str]()
+    device.home["зал"] = SimpleNamespace(  # type: ignore[assignment]
+        room="зал", peace=SimpleNamespace(until=0), says_it=lambda: False,
+        bring=lambda text, asks: (brought.append(text), "")[1], shares=lambda when: None)
+    device.pass_on(sat.rooms.Message([], "пора ехать"), device.hush)  # To everybody.
+    assert len(asked) == 4 and len(brought) == 1 and len(other.peace.mail) == 3
+    assert device.script >= {"передала", "спальне", "просили", "не", "беспокоить", "позже"}
+    del device.home["зал"]
+
+
+def test_what_has_waited_comes_when_somebody_may_be_disturbed_again(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    monkeypatch.setattr(sat, "HANDS_S", 0.1)
+    hub_there = Hub(other.server_address[1])
+    heard, _ = listening(room, hub_there)
+    with sounding(heard):
+        hub_there.send("transcript", {"text": "Не беспокой меня два часа."})
+        there.speaks(1)
+        assert other.script == {"хорошо", "не", "беспокою", "два", "часа"} and other.asleep
+        assert other.peace.keep("Сообщение из кухни: чай готов.")
+        hub_there.send("transcript", {"text": "Можно беспокоить."})
+        there.speaks(3)
+        assert other.script >= {"пока", "вас", "не", "беспокоили", "чай", "готов"}
+        assert not other.asleep
+        hub_there.send("transcript", {"text": "Не беспокоить."})
+        there.speaks(4)
+        other.peace.keep("Сообщение из кухни: суп готов.")
+        late = time.time() + 86400
+        monkeypatch.setattr(other.peace, "now", lambda: late)
+        time.sleep(1.2)  # After an open end it waits for somebody.
+        assert len(there.played) == 4
+        hub_there.send("transcript", {"text": "повтори"})
+        there.speaks(6)
+        assert other.script >= {"суп", "готов"}
+    until = time.monotonic() + 5
+    while other.peace.mail and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not other.peace.mail
+    hub_there.close()
+
+
+def test_the_peace_of_another_room_is_asked_for_and_ended_from_here(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, _ = bedroom
+    device.hub = SimpleNamespace(send=lambda *_: None)  # type: ignore[assignment]
+    for at, (words, calm, script) in enumerate((
+            ("Включи тихий час в спальне до полуночи", True, {"до", "двенадцати", "ночи"}),
+            ("В спальне можно беспокоить?", True, {"включён"}),  # That only asks.
+            ("Выключи режим не беспокоить в спальне", False, {"снова", "на", "связи"}),
+            ("Режим не беспокоить везде", True, {"не", "беспокою"})), 1):
+        assert device.do(device.hub, words)  # type: ignore[arg-type]
+        room.speaks(at)
+        assert bool(other.peace.until) == calm and device.script >= script
+        assert not device.later.due
+    assert device.peace.until
+    monkeypatch.setattr(device, "both", lambda *_: None)
+    device.greet("morning", "какая погода", device.hush)  # Whoever says that is up.
+    assert not device.peace.until and other.peace.until
+
+
+def test_nothing_begins_everywhere_where_nobody_is_to_be_disturbed(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
+) -> None:
+    other, _ = bedroom
+    rings = {device: list[tuple[Any, ...]](), other: list[tuple[Any, ...]]()}
+    for each, ring in rings.items():
+        each.modes = sat.modes.Modes(lambda *light, ring=ring: ring.append(light), None, 6)
+    other.peace.wish("не беспокоить")()
+    for words, here, there in (
+            ("включи лава-лампу везде", 1, 0), ("включи лава-лампу в спальне", 1, 1),
+            ("включи лава-лампу везде", 2, 1), ("погаси колонку везде", 3, 2)):
+        work = device.own(words)
+        assert work is not None
+        work()
+        assert [len(ring) for ring in rings.values()] == [here, there], words
 
 
 def test_another_station_does_there_what_it_is_told_from_here(

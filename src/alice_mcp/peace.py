@@ -1,0 +1,272 @@
+"""«Не беспокоить», which stock Alice only has in her app, by voice and for as long as one says.
+
+«Не беспокой меня два часа», «тихий час в спальне до четырёх», «не беспокоить по будням с девяти до
+шести»: until that is over the station there behaves as at night, and what is said for it in other
+rooms waits (docs/SMART_HOME.md). What somebody has set there, such as an alarm, sounds as ever. All
+of it is kept in one small private file per station.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from functools import partial
+from pathlib import Path
+
+from alice_mcp import alarms, letters, moments
+
+MORNING = 9  # When it is over if nobody says how long it is to last,
+RETRY_S = 30.0
+# What is in the file, and until when that counts. After an OPEN end, and in the night, what has
+# waited is told to the first who says something there; else as soon as it is over.
+TIMED, OPEN, BEGINS, SKIPS, MAIL = "timed", "open", "begins", "skips", "mail "
+
+_NAMED = "Режим «не беспокоить»"
+_MODE = r"(?:(?:режим\w* )?не беспокоить|режим\w* (?:полной )?тишины|тихий режим)"
+_NAP = re.compile(r"\b(?:режим )?тих(?:ий|ого) (?:(час)|режим)а?\b")
+NAP = 7200  # Seconds. Else «тихий час» ends next morning, and by its name after an hour.
+_IDLE = re.compile(r"\b(?:пожалуйста|сейчас|теперь|сегодня|ближайш\w+|следующ\w+|хотя бы|примерно"
+                   r"|где то|просто|ну|давай)\b|(?<=не беспокой)те\b")
+_ON = re.compile(
+    r"(?:(?:включи|поставь|установи|активируй|запусти|сделай|объяви|устрой|начни|хочу|нужен"
+    rf"|перейди в)(?:те)? (?:мне |нам )?)?{_MODE}"
+    r"|(?:(?:меня|нас|прошу|просьба|просим|лучше|нужно|надо) )+не беспокоить"
+    r"|(?:больше )?не беспокой(?: (?:меня|нас|никого))?"
+    r"|(?:больше )?не (?:отвлекай|мешай|тревожь|трогай)(?:те)? (?:меня|нас|мне|нам)"
+    r"|(?:больше )?не (?:надо|нужно) (?:меня|нас) беспокоить|меня ни для кого нет"
+    r"|(?:больше )?не (?:передавай|принимай)(?: мне| нам)?(?: никак\w+)?"
+    r" (?:сообщени|звонк|вызов)\w*")
+# These mean something else if nobody says how long: «не мешай» is «хватит».
+_ON_TIMED = re.compile(r"(?:больше )?не (?:отвлекай|мешай|тревожь|трогай|шуми)(?:те)?"
+                       r"|(?:(?:хочу|дай|сделай|включи|вруби|устрой|объяви) )?тишин\w")
+# Why, which may come before it or behind: «у меня созвон», «ребёнок уснул».
+_WHO = (r"(?:я|мы|он|она|они|мне|нам|у (?:меня|нас|него|нее)|ребенок|малыш|дети|сын|дочь|дочка|муж"
+        r"|жена|мама|папа|все|гости|тут|здесь)")
+_WHY = [re.compile(rf"^{_WHO} .*? (?=(?:режим|тихий|(?:включи|поставь|сделай|объяви|прошу|больше)"
+                   r" (?:режим |тихий |не )|не (?:беспоко|отвлекай|мешай|тревожь|трогай|шуми)))"),
+        re.compile(r"(?<!мешай)(?<!мешайте)"
+                   rf" (?:(?:потому что|а то|ведь|так как|поскольку|пока) )?{_WHO} .*$")]
+_OFF = re.compile(
+    r"(?:выключи|отключи|отмени|сними|убери|останови|закончи|заверши|прекрати|удали)(?:те)?"
+    rf" (?:(?:весь|все|этот|мой) )?(?:расписание )?{_MODE}"
+    rf"|{_MODE} (?:(?:больше|уже) )*(?:выключи|отключи|отмени|убери|закончен|закончился|кончился"
+    r"|окончен|не нужен|не нужно|не надо)"
+    r"|(?:больше )?не (?:надо|нужно) (?:больше )?не беспокоить"
+    r"|(?:(?:снова|опять) )?беспокой (?:меня|нас)")
+MAY = re.compile(r"(?:(?:меня|нас|уже|снова|опять|там) )*(?:можно|можешь)"
+                 r"(?: (?:меня|нас|уже|снова|опять))* беспокоить(?: (?:меня|нас))?")
+_FREE = re.compile(r"(?:(?:я|мы|уже|снова|опять|все) )*(?:освободил(?:ся|ась|ись)"
+                   r"|свобод(?:ен|на|ны)|проснул(?:ся|ась|ись)|закончил[аи]?|(?:созвон|встреча"
+                   r"|урок|совещание) (?:уже )?(?:за|о)?кончил(?:ся|ась|ось))")
+_IS = r"(?:(?:включен|стоит|работает|действует|будет|еще|у нас|у тебя|там|просили|тебя|ли) )*"
+_ASKS = re.compile(
+    rf"(?:а )?(?:у нас |у тебя )?(?:включен|стоит|работает|действует) {_IS}{_MODE}"
+    rf"|{_MODE} {_IS}(?:включен|стоит|работает|действует)(?: ли)?"
+    r"|(?:до скольки|до (?:которого|какого) (?:часа|времени)|сколько|на сколько|надолго"
+    rf"|когда (?:за)?кончи?(?:тся|вается)) {_IS}{_MODE}")
+_EACH = re.compile(r"\b(?:(кажд\w+ (?:день|ночь|вечер|утро)|ежедневно|всегда|по ночам)"
+                   r"|((?:по|кажд\w+) (?:будн|рабоч)\w+(?: (?:дням|день))?)"
+                   r"|((?:по|кажд\w+) выходн\w+(?: дням)?))\b")
+_LONG = re.compile(r"\b(?:до (?:завтра|утра|конца дня|отмены)|(?:на )?(?:всю ночь|весь (?:день"
+                   r"|вечер))|на (?:ночь|сегодня)|пока (?:я |мы )?(?:не )?\w+(?: \w+)?)$")
+
+
+class Peace(alarms.Kept):
+    """Whether people near one station are to be left alone, and what waits until that is over.
+    `tell` says it there: whether it was heard to its end, None if it was cut off. `busy` tells
+    whether somebody talks to her, `night` whether it is night."""
+
+    def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
+                 night: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
+                 now: Callable[[], float] = time.time) -> None:
+        super().__init__(path, log, now, math.inf)
+        self.tell, self.busy, self.night, self.closing = tell, busy, night, closing
+
+    @property
+    def until(self) -> float:
+        """When it is over, 0 if people may be disturbed."""
+        now, due = self.now(), self.due
+        end = max(due.get(TIMED, 0) * (due.get(BEGINS, 0) <= now), due.get(OPEN, 0),
+                  self._today(now) * (due.get(SKIPS, 0) <= now))
+        return end if end > now else 0
+
+    def _today(self, now: float) -> float:
+        """The end of those hours of every day that it is now in."""
+        at, ends = datetime.fromtimestamp(now), [0.0]
+        for key in self.daily:
+            _, begin, lasts, days = moments._hours(key)
+            for ago in (0, 1):
+                since = datetime(at.year, at.month, at.day) + timedelta(days=-ago, minutes=begin)
+                if str((at - timedelta(days=ago)).weekday()) in days and (
+                        since <= at < since + timedelta(minutes=lasts)):
+                    ends.append((since + timedelta(minutes=lasts)).timestamp())
+        return max(ends)
+
+    @property
+    def daily(self) -> list[str]:
+        return [key for key in self.due if "@" in key and not key.startswith(MAIL)]
+
+    @property
+    def mail(self) -> list[str]:
+        return [key for key in self.due if key.startswith(MAIL)]
+
+    def keep(self, text: str) -> bool:
+        """This from another room waits. Whether it is on disk."""
+        now, end = self.now(), self.until
+        key = f"{MAIL}{datetime.fromtimestamp(now).isoformat(timespec='seconds')} {text}"
+        # It is told at the end of that, also of some hours of every day.
+        if self.change(set(), {key: now}) if self.due.get(OPEN, 0) > now else (
+                self.change({OPEN}, {key: now, TIMED: end})):
+            return True
+        self.change({key})
+        return False
+
+    def wish(self, words: str) -> Callable[[], str] | None:
+        """What these words want, and what she says to that; None if they are about something else.
+        Small letters, and «е» for «ё»."""
+        nap = (named := _NAP.search(words)) and named[1]
+        words = " ".join(_IDLE.sub("", _NAP.sub("тихий режим", words)).split())
+        if _ASKS.fullmatch(words):
+            return self.standing
+        if _OFF.fullmatch(words) or MAY.fullmatch(words) or self.until and _FREE.fullmatch(words):
+            return self.end
+        if each := _EACH.search(words):
+            left = " ".join(f"{words[:each.start()]} {words[each.end():]}".split())
+            if _OFF.fullmatch(left):
+                return self.forget
+            since = moments.behind("с", left)
+            till = since and moments.behind("до", since[1])
+            days = ("0123456", moments.WEEKDAYS, moments.WEEKEND)[(each.lastindex or 1) - 1]
+            if since and till and _ON.fullmatch(till[1]):
+                return partial(self.always, _span(since[0], till[0], "ноч" in each[0]), days)
+            return None
+        now, more = datetime.fromtimestamp(self.now()), re.search(r"\bеще ?", words)
+        since = moments.behind("с", words)
+        if since and (till := moments.behind("до", since[1])) and _asks(till[1]):
+            begins = moments.understood(f"в {since[0]}", now)[1]
+            ends = begins and moments.understood(f"в {till[0]}", begins)[1]
+            if not (begins and ends):
+                return None
+            said = f"с {moments.of(begins)} до {moments.of(ends)}"
+            return partial(self.begin, ends.timestamp(), said, begins.timestamp())
+        left = _LONG.sub("", words).strip()
+        if left != words and _asks(left, True):
+            return partial(self.begin, 0, "")
+        if found := moments.until(words, now):
+            end = 60.0 * round((now.timestamp() + found[0]) / 60)  # That was in whole seconds.
+            said = f"до {moments.of(datetime.fromtimestamp(end))}"
+        elif found := moments.duration(words.replace("еще ", "") if more else words):
+            end = (self.until if more and self.until else now.timestamp()) + found[0]
+            said = f"{'ещё ' * bool(more and self.until)}{moments.length(found[0])}"
+        if found and found[0] >= 60 and _asks(found[1], True):
+            return partial(self.begin, end, said)
+        if not _asks(words):
+            return None
+        return partial(self.begin, now.timestamp() + NAP, moments.length(NAP)) if nap else (
+            partial(self.begin, 0, ""))
+
+    def begin(self, end: float, said: str, begins: float = 0) -> str:
+        """Until then, or if that is 0 until it is ended, at the latest next morning."""
+        if not end:
+            now = datetime.fromtimestamp(self.now())
+            at = now.replace(hour=MORNING, minute=0, second=0, microsecond=0)
+            at += timedelta(days=at <= now)
+            said, end = f"до {moments.of(at)}", at.timestamp()
+            kept = self.change({TIMED, BEGINS}, {OPEN: end})
+        else:
+            kept = self.change({OPEN, BEGINS}, {TIMED: end} | ({BEGINS: begins} if begins else {}))
+        return f"Хорошо, не беспокою {said}." if kept else "Не получилось это сохранить."
+
+    def always(self, span: str, days: str) -> str:
+        self.change({*self.daily}, {f"1m{span}/{days}": 0})
+        return f"Хорошо, не беспокою {self.hours}."
+
+    @property
+    def hours(self) -> str:
+        """Those of every day, or of some days of the week."""
+        said = []
+        for key in self.daily:
+            _, begin, lasts, days = moments._hours(key)
+            since, till = (moments.of(datetime.min + timedelta(minutes=each))
+                           for each in (begin, begin + lasts))
+            by = "каждый день" if len(days) == 7 else moments._by(days)
+            said.append(f"{by} с {since} до {till}")
+        return ", ".join(said)
+
+    def end(self) -> str:
+        """What has waited is told a moment later."""
+        was, today = self.until or self._planned(), self._today(self.now())
+        self.change({TIMED, OPEN, BEGINS}, {SKIPS: today} if today else None)
+        return "Хорошо, снова на связи." if was else self.standing()
+
+    def forget(self) -> str:
+        had = self.daily
+        self.change({*had, SKIPS})
+        return "Хорошо, расписание удалено." if had else "Такого расписания нет."
+
+    def standing(self) -> str:
+        if end := self.until:
+            return f"{_NAMED} включён до {moments.of(datetime.fromtimestamp(end))}."
+        if begins := self._planned():
+            return (f"{_NAMED} пока выключен, он будет с "
+                    f"{moments.of(datetime.fromtimestamp(begins))} до "
+                    f"{moments.of(datetime.fromtimestamp(self.due[TIMED]))}.")
+        return f"{_NAMED} сейчас выключен" + f", он бывает {self.hours}" * bool(self.daily) + "."
+
+    def _planned(self) -> float:
+        """When it begins, if that is later."""
+        begins = self.due.get(BEGINS, 0)
+        return begins if begins > self.now() else 0
+
+    @property
+    def waits(self) -> bool:
+        """Whether something is to be told to whoever says something there first."""
+        return OPEN in self.due and bool(self.mail) and not self.until
+
+    def hand_out(self) -> None:
+        """What has waited is kept until it has been heard to its end."""
+        mail, now = self.mail, datetime.fromtimestamp(self.now())
+        said = ["Пока вас не беспокоили, пришл" + ("и сообщения." if mail[1:] else "о сообщение.")]
+        for key in mail:
+            at, text = key.removeprefix(MAIL).split(" ", 1)
+            said.append(text + letters._when(datetime.fromisoformat(at), now))
+        heard = self.tell(" ".join(said))
+        if heard:
+            self.change({*mail, TIMED, OPEN})
+        elif heard is None:  # Whoever has cut it off is there, and will hear it behind an answer.
+            self.change({TIMED}, {OPEN: 0})
+        else:
+            self.closing.wait(RETRY_S)
+
+    def run(self) -> None:
+        """The clock, in a thread of its own."""
+        while not self.closing.wait(1):
+            if not self.mail or self.until or OPEN in self.due or self.busy():
+                continue
+            if TIMED in self.due and self.night():  # Nobody is to be woken by it.
+                self.change({TIMED}, {OPEN: 0})
+            else:
+                try:
+                    self.hand_out()
+                except Exception as error:  # She has no voice there just now.
+                    self.log("messages not told", error=type(error).__name__)
+                    self.closing.wait(RETRY_S)
+
+
+def _asks(words: str, timed: bool = False) -> bool:
+    """Whether that is all they say, but for the reason."""
+    return any(_ON.fullmatch(said) or timed and _ON_TIMED.fullmatch(said)
+               for said in (words, *(why.sub("", words) for why in _WHY)))
+
+
+def _span(since: str, till: str, night: bool) -> str:
+    """«С одиннадцати до восьми» is by day, but not every night."""
+    if not night:
+        return moments._span(since, till)
+    begin, end = (60 * hour + minute for hour, minute in (
+        moments.clock(each.split()) or (0, 0) for each in (since, till)))
+    return f"@{begin + 720 * (360 <= begin < 720)}-{end}"

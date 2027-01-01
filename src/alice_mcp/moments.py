@@ -104,6 +104,11 @@ def hours(at: datetime) -> str:
         "ночи" if at.hour < 4 else "утра" if at.hour < 12 else "дня" if at.hour < 17 else "вечера"])
 
 
+def of(at: datetime) -> str:
+    """The same after «с» and «до»: «семи тридцати утра»."""
+    return " ".join(_OF.get(word, word) for word in hours(at).split())
+
+
 def _any(words: Iterable[str]) -> str:
     return "|".join(sorted(words, key=len, reverse=True))
 
@@ -497,8 +502,8 @@ def spoken(at: datetime, every: str, now: datetime) -> str:
             return size + ", кроме ночи" * (count < REST_M)
         _, begin, lasts, on = _hours(every)
         size += f" {_by(on)}" * ("/" in every)
-        since, till = (" ".join(_OF.get(word, word) for word in hours(
-            datetime.min + timedelta(minutes=minute)).split()) for minute in (begin, begin + lasts))
+        since, till = (of(datetime.min + timedelta(minutes=minute))
+                       for minute in (begin, begin + lasts))
         return size + (", кроме ночи" if (begin, lasts) == (540, 840) else f" с {since} до {till}")
     if every[-1:] in {"d", "M"}:
         count, small, large = int(every[:-1]), "день дня дней", "неделю недели недель"

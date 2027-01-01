@@ -13,7 +13,9 @@ from alice_mcp.encyclopedia import stem
 
 WHAT, SURE, NIGHT = "Что передать?", "Сейчас ночь. Всё равно передать?", "Хорошо, не передаю."
 DONE, ALONE = "Передала.", "Других станций у меня нет."
-YES = re.compile(r"\b(?:да|ага|угу|давай|конечно|передай|передавай|можно)\b")
+# Not «нет, не передавай».
+YES = re.compile(r"^(?!.*\b(?:нет|не|потом|позже|попозже|утром)\b).*"
+                 r"\b(?:да|ага|угу|давай|конечно|передай|передавай|спроси|можно|срочно)\b")
 _POLITE = r"(?:(?:а|и|ну|вега|пожалуйста|там)\b\W*)*"
 _ALL = (r"(?:всем|везде|всему дому|по всему дому|во все комнаты|во всех комнатах"
         r"|на (?:все|других|другие) (?:колонк|станци)\w+|на всех (?:колонк|станци)\w+)")
@@ -157,6 +159,22 @@ def answered(room: str, words: str) -> str:
 
 def silent(room: str) -> str:
     return f"{_in(room).capitalize()} никто не ответил."
+
+
+def calm(rooms: Iterable[str], asks: bool) -> str:
+    """Nobody else would hear it, and there «не беспокоить» was said."""
+    there = _list(rooms)
+    return (f"{there[0].upper()}{there[1:]} просили не беспокоить. "
+            f"Всё равно {'спросить' if asks else 'передать'}?")
+
+
+def done(said: bool, later: Iterable[str]) -> str:
+    """Whether it was said anywhere, and where it waits."""
+    if not (waits := [*later]):
+        return DONE
+    there = _list(waits)
+    return (f"Передала. {there[0].upper()}{there[1:]} просили не беспокоить, там скажу позже."
+            if said else "Хорошо, передам позже.")
 
 
 def failed(rooms: Iterable[str]) -> str:

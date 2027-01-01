@@ -921,10 +921,38 @@ libraries of ffmpeg.
   with them. With «перенеси» and «продолжи здесь» it need not play: what was paused goes on as well.
   «Продолжи в спальне» means what was paused there, unless something plays here. What stock Alice
   plays is left to her.
-- Messages are neither kept nor logged. A lamp «в спальне» or «везде» stays Home Assistant's, and
-  what is said about a room without a station, too.
+- Messages are not logged, and kept only where nobody [wants to be
+  disturbed](#not-to-be-disturbed). A lamp «в спальне» or «везде» stays Home Assistant's, and what
+  is said about a room without a station, too.
 - Tried aloud: messages from one room to two others, and a book and streamed music from one room to
   the next and back. A file goes on there 0.3 s after the phrase, a stream after a second.
+
+### Not to be disturbed
+
+Stock Alice has this only in her app, for the same hours of every day.
+
+| Say | What happens |
+|---|---|
+| «не беспокой меня два часа», «режим «не беспокоить» до шести», «у меня созвон, не отвлекай меня час» | «Хорошо, не беспокою два часа.» |
+| «тихий час», «тихий час в спальне до четырёх», «не беспокоить везде» | for two hours unless one says how long; in another room, or in all of them |
+| «не беспокоить», «не беспокой меня до утра», «… пока я сплю» | until somebody ends it, at the latest at nine in the morning |
+| «не беспокоить сегодня с пяти до семи», «не беспокоить по будням с девяти до шести», «… каждую ночь с одиннадцати до восьми» | then, or in those hours of every day, until «отмени режим «не беспокоить» каждый день» |
+| «ещё час», «нет, до семи», «и в спальне» | the last one is changed |
+| «до скольки не беспокоить», «в спальне можно беспокоить?» | «Режим «не беспокоить» включён до шести вечера.» |
+| «можно беспокоить», «выключи режим «не беспокоить»», «я освободилась», in the morning «доброе утро» | «Хорошо, снова на связи.», and then whatever has waited |
+
+- Until then that station is [as at night](#in-other-words): its light is dim, it
+  takes nothing without her name, and what is neither an order nor a question is met with silence.
+  Whoever asks her something is answered as ever.
+- **A message from another room waits.** If nobody else would hear it, she asks the sender first:
+  «В спальне просили не беспокоить. Всё равно передать?» Without a yes it is kept there, in a
+  private file, and told as soon as the time is over. If that was not named, or is at night, it is
+  told behind her answer to whoever speaks to her there first. Who cuts it off hears it once more.
+  A question for that room is not kept.
+- What is wanted «везде», such as music or a countdown, leaves that room out; «стоп везде» and
+  «тише везде» do not. What is wanted «в спальне» is done there.
+- **Alarms, timers, reminders and the doorbell sound as ever**: somebody has set them on purpose.
+  The same holds for what Home Assistant announces.
 
 ### What she is to remember
 

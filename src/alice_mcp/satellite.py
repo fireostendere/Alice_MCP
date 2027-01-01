@@ -75,6 +75,7 @@ from alice_mcp import (
     music,
     notes,
     owners,
+    peace,
     places,
     radio,
     remarks,
@@ -758,6 +759,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                                    count=lambda at: self.count(at, countdown.WISH, self.hush,
                                                                loudness.least),
                                    who=self.speaker, addressed=self.addressed)
+        self.peace = peace.Peace(state / f"{station_id}.peace.json", self.hears_out,
+                                 lambda: self.busy, lambda: self.late, self.log, self.closing)
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.away, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
@@ -807,7 +810,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def start(self) -> None:
         for target in (self.serve_forever, self.speak, self.overhear, self.alarms.run,
-                       self.reminders.run, self.later.run):
+                       self.reminders.run, self.later.run, self.peace.run):
             threading.Thread(target=target, daemon=True).start()
         for thread in (*self.lamps, self.listener, self.tuner):
             thread.start()
@@ -1428,7 +1431,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.greet, *greets, self.hush)
         if (game := self.games.begun(said)) is not None:
             return partial(self.play, game, self.hush)
-        if self.claude is not None and not self.asleep and claude.TALKS.fullmatch(words):
+        if self.claude is not None and not self.late and claude.TALKS.fullmatch(words):
             return partial(self.chat, self.claude, said, self.hush)
         if (counts := countdown.asked(words)) is not None:
             return partial(self.attune, partial(self.counted, *counts, self.hush), self.hush)
@@ -1485,7 +1488,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         def parts() -> Iterator[str]:
             nonlocal asks
             # While the hub looks up the rest.
-            yield self.hails(routines.hello(which, datetime.now().hour))
+            yield self.hello(which)
             if which == "morning":
                 yield asked(routines.DATE)
                 yield asked(routines.WEATHER)
@@ -1512,7 +1515,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def greet(self, which: str, asks: str, hush: threading.Event) -> None:
         """«Спокойной ночи, выключи свет», «доброе утро, какая погода». What she answers or plays
         comes behind her greeting, what is switched before it."""
-        hello, two = self.hails(routines.hello(which, datetime.now().hour)), list[str]()
+        hello, two = self.hello(which), list[str]()
         if not asks:
             asks, two = routines.ALL_OFF[which], ["стоп"] * self.plays_own()
         asks = wishes.plain(asks)
@@ -1523,6 +1526,12 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.both(asks, [*two, *(later.parts(asks) or [asks])], hush, True)
         if not first and self.calm(hush):
             self.say(hello, hush)
+
+    def hello(self, which: str) -> str:
+        """Who says «доброе утро» here is up, and may be disturbed."""
+        if which == "morning" and self.peace.until:
+            self.peace.end()
+        return self.hails(routines.hello(which, datetime.now().hour))
 
     def plays_own(self) -> bool:
         """Whether «выключи всё» is about our own music, too."""
@@ -1559,6 +1568,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return None
         room, words = there
         other = self.home[room]
+        if other is not self and peace.MAY.fullmatch(words):  # That asks, and allows nothing.
+            return partial(self.say, other.peace.standing(), self.hush)
         if (work := other.sounds(words, self.speaker)) is not None:
             return partial(self.attune, work, self.hush)
         if (order := station_commands.understood(words)) is not None:
@@ -1593,7 +1604,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         if (wish := modes.asked(left)) is not None and wish.what == modes.STRING:
             left += " на колонке"  # No lamp of the home is everywhere.
         others = [each for each in self.home.values() if each is not self]
-        theirs = [each.music for each in others if each.music is not None]
+        calls = [each for each in others if not each.peace.until]  # Nothing begins elsewhere.
+        if wish is not None and wish.do == signs.ON:
+            others = calls
+        theirs = [each.music for each in calls if each.music is not None]
         order = station_commands.understood(left)
         if self.music is not None and not WAITS.search(left):
             if self.music.playing and rooms.same(left):
@@ -1642,26 +1656,36 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.mind.put("off")
                 return
             what, hush = what._replace(words=reply[0]), self.hush
-        if self.asleep:  # Whoever sleeps there would be frightened by a mistake.
-            if (reply := self.ask(rooms.SURE)) is None or not rooms.YES.search(
-                    " ".join(_spoken(reply[0]))):
-                self.say(rooms.NIGHT, self.hush)
-                return
-            hush = self.hush
-        self.mind.put("on")
         there = {room: each for room, each in self.home.items()
                  if (room in what.rooms if what.rooms else each is not self)}
+        calm = [room for room, each in there.items() if each.peace.until]
+        if self.late or calm and len(calm) == len(there):
+            # Whoever sleeps there would be frightened by a mistake.
+            reply = self.ask(rooms.SURE if self.late else rooms.calm(calm, what.asks))
+            hush = self.hush
+            if reply is not None and rooms.YES.search(" ".join(_spoken(reply[0]))):
+                calm = []
+            elif self.late or what.asks:
+                self.say("Хорошо, не спрашиваю." if what.asks else rooms.NIGHT, hush)
+                return
+        self.mind.put("on")
+        text = rooms.passed(self.room, what)
+        later = {room: there.pop(room).peace.keep(text) for room in calm}
         with ThreadPoolExecutor(len(there) or 1) as pool:
-            told = dict(zip(there, pool.map(lambda each: each.bring(
-                rooms.passed(self.room, what), what.asks), there.values()), strict=True))
-        self.log("passed on", rooms=len(told), said=sum(each is not None for each in told.values()))
-        if missing := [room for room, words in told.items() if words is None] or not told and [""]:
-            self.say(rooms.failed(missing) if told else rooms.ALONE, hush)
+            told = dict(zip(there, pool.map(lambda each: each.bring(text, what.asks),
+                                            there.values()), strict=True))
+        self.log("passed on", rooms=len(told), later=len(later),
+                 said=sum(each is not None for each in told.values()))
+        if not (told or later):
+            self.say(rooms.ALONE, hush)
+        elif missing := [room for room, words in told.items() if words is None] + [
+                room for room, kept in later.items() if not kept]:
+            self.say(rooms.failed(missing), hush)
         elif what.asks:
             self.say(next(rooms.answered(room, words) if words else rooms.silent(room)
                           for room, words in told.items()), hush)
         else:
-            self.say(rooms.DONE, hush)
+            self.say(rooms.done(bool(told), later), hush)
 
     def post(self, kept: letters.Letters, mail: letters.Wish, hush: threading.Event) -> None:
         """«Передай Маше, что ужин готов»: if nobody answers that in another room, it is kept until
@@ -1691,8 +1715,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             words, hush = reply[0], self.hush
         left = [letters.letter(each, sender, datetime.now(), words) for each in (
             whom, *whom.split(" и "))]  # For all of them at once, and for each.
-        there = {room: each for room, each in self.home.items() if each is not self}
-        if there and not (mail.later or self.asleep):
+        there = {room: each for room, each in self.home.items()
+                 if each is not self and not each.peace.until}
+        if there and not (mail.later or self.late):
             self.say("Передаю.", hush)  # To say it there and wait for a reply takes ten seconds.
             with ThreadPoolExecutor(len(there)) as pool:
                 told = dict(zip(there, pool.map(lambda each: each.bring(
@@ -1708,12 +1733,16 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.say(f"{said}Передам {letters.to(whom)}, как только услышу."
                  if kept.change([], left[1:]) else "Не получилось сохранить сообщение.", hush)
 
-    def hand_out(self, kept: letters.Letters, hush: threading.Event) -> None:
-        """What was left for whoever talks to her comes a moment after her answer."""
-        whom = self.speaker()
-        if (kept.of(whom) and not self.low() and self.calm(hush) and not hush.wait(HANDS_S)
-                and self.calm(hush) and (mine := kept.of(whom))):
-            self.deliver(kept, mine, hush)
+    def hand_out(self, hush: threading.Event) -> None:
+        """What was left for whoever talks to her, or for this room while nobody there wanted to
+        be disturbed, comes a moment after her answer."""
+        whom, kept = self.speaker(), self.letters
+        if ((self.peace.waits or kept and kept.of(whom)) and not self.low() and self.calm(hush)
+                and not hush.wait(HANDS_S) and self.calm(hush)):
+            if self.peace.waits:
+                self.peace.hand_out()
+            if kept and (mine := kept.of(whom)) and not hush.is_set():
+                self.deliver(kept, mine, hush)
 
     def deliver(self, kept: letters.Letters, mine: list[str], hush: threading.Event) -> None:
         """They are kept until they have been heard to the end."""
@@ -1740,6 +1769,15 @@ class Satellite(socketserver.ThreadingTCPServer):
             return None
         return "" if reply is None else reply[0]
 
+    def hears_out(self, text: str) -> bool | None:
+        """As `announce`, after that sound. None if somebody has cut it off."""
+        with self.floor:
+            hush = self.hush
+            if sign := self.signs.get(signs.ON):
+                self.confirm(sign, hush)
+            told = self.tell(text, hush, loudness.least)
+            return told if told is False or not hush.is_set() else None
+
     def announce(self, text: str) -> bool | None:
         """As `tell`, what nobody has asked for just now: not while she waits for a reply."""
         with self.floor:
@@ -1752,8 +1790,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                     or self.hub is not None and self.owes)
 
     def sounds(self, words: str, who: Callable[[], str] | None = None) -> music.Work | None:
-        """What these words want of the ring's modes, of radio or the home's own music, None if
-        nothing. `who` has said them, if that was in another room."""
+        """What these words want of the ring's modes, of radio or the home's own music, or that
+        nobody is disturbed here, None if nothing. `who` has said them, if that was in another
+        room."""
+        if (ends := self.peace.wish(words)) is not None:
+            return ends
         if self.modes is not None and (work := self.modes.wish(words)) is not None:
             return work
         if self.music is None:
@@ -1831,12 +1872,13 @@ class Satellite(socketserver.ThreadingTCPServer):
         if claude.ENOUGH.fullmatch(words):
             self.talked = -math.inf  # No conversation goes on after that.
         self.listen_to(said, self.clip)
-        if self.letters is not None and self.letters.kept and not self.asleep:
-            threading.Thread(target=self.guarded, args=(
-                partial(self.hand_out, self.letters, self.hush),), daemon=True).start()
+        if (self.peace.waits or self.letters is not None and self.letters.kept) and (
+                not self.asleep):
+            threading.Thread(target=self.guarded, args=(partial(self.hand_out, self.hush),),
+                             daemon=True).start()
         try:
-            if two and (not later.AND.search(said) and (
-                    self.sounds(words) or self.everywhere(words))
+            if two and (not later.AND.search(said) and (self.sounds(words) or self.everywhere(
+                    words) or self.elsewhere(said, words))
                         or self.places is not None and places.asked(words)):
                 two = []  # «Включи джаз на полчаса», «где аптека и когда она закроется»: one wish.
             elif words == routines.OFF["leaving"] and self.plays_own():  # «Выключи всё».
@@ -2086,7 +2128,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     def goes_on_talking(self, said: str) -> bool:
         """Whether that goes on with a conversation that has just broken off, if the home does not
         know it."""
-        return (self.claude is not None and not self.asleep
+        return (self.claude is not None and not self.late
                 and time.monotonic() - self.talked < TALKS_S
                 and claude.goes_on(" ".join(_spoken(said))) and not self.introduces(said)
                 and station_commands.understood(said) is None)
@@ -2099,7 +2141,13 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     @property
     def asleep(self) -> bool:
-        """At night whatever is no order is met with silence."""
+        """At night, or while nobody wants to be disturbed here, whatever is no order is met with
+        silence."""
+        return self.late or self.peace.until > 0
+
+    @property
+    def late(self) -> bool:
+        """Whether it is night."""
         if self.night is None:
             return False
         start, end = self.night
@@ -2635,7 +2683,9 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def counted(self, wish: str, everywhere: bool, hush: threading.Event) -> str:
         """«Начни обратный отсчёт»: now, or at the end of the year."""
-        stations = list(self.home.values()) if everywhere and self.home else [self]
+        stations = [each for each in self.home.values() if (
+            each is self or wish != countdown.NOW or not each.peace.until)] if (
+                everywhere and self.home) else [self]
         if wish == countdown.NOW:
             ready = time.time() + countdown.READY_S
             self.utter(countdown.READY, hush)

@@ -1259,6 +1259,58 @@ Something that runs for hours on another computer can write into a file how it i
 - The words of players are not logged. Tried aloud on one station: a riddle, a joke, the quiz,
   cities and the multiplication table, with replies that need no name.
 
+### A recipe, step by step
+
+With `--claude` she leads through a dish while somebody's hands are full (`recipes.py`).
+
+| Say | What happens |
+|---|---|
+| «рецепт борща», «как приготовить плов», «научи меня варить рис», «давай готовить блины на четверых», «хочу испечь шарлотку» | «Борщ, на шесть порций. Займёт два часа, понадобится двенадцать продуктов. Назвать или начинаем?» |
+| «что приготовить из курицы и риса», «у меня есть творог и яйца, что приготовить» | one dish, and why that one; what it takes that was not named is said, too |
+| «дальше», «готово», «порезала», «следующий шаг», «что потом» | the next step, one or two sentences |
+| «назад», «повтори», «сначала», «на каком мы шаге», «сколько осталось шагов» | as it says |
+| «какие продукты», «сколько там муки», «сколько класть соли» | from the recipe itself, at once |
+| «да» to «Варите бульон 40 минут. Поставить таймер?» | one of her own timers, named «на бульон» |
+| «добавь продукты в список покупок», «чего нет, добавь: сметану и укроп» | Home Assistant's shopping list, all but the water |
+| «стоп, рецепт», «хватит готовить», «приготовили» | the recipe is closed |
+| «продолжи рецепт» | the step where it was, hours later, after a restart and at any station |
+
+- **Claude writes a recipe once**, as data and not as a text (a
+  [JSON schema](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)): the
+  products with their amounts, the steps with the seconds that one has to wait. She says «Сейчас
+  запишу рецепт.» at once and goes on as soon as the products are there, while the steps are still
+  being written. It is the large model, `claude-opus-5-6`: amounts, times and what makes ill matter
+  more here than the price, which was 2.5 to 4.5 US cents for each of four real ones, and is paid
+  once. What does not hold together is thrown away and written once more.
+- **The newest fifty are kept** in the private `recipes.json` of the `--state` folder, with the place
+  in the open one. Such a recipe is the same the next time, at once and without the internet.
+  Without it she says for a new one which she knows: «Без интернета я знаю только рецепты, которые
+  уже рассказывала: борщ и плов.» For another number of people a dish is written anew.
+- **Other requests in between are answered as ever**, and the recipe stays where it was. «Дальше»,
+  «готово», «назад» and the like, which are said of other things, too, belong to the recipe only
+  at the station that has said the last step, for three hours, and while music or a book of her own
+  plays only if it did so at that step already, and for five minutes. What the station's own Alice
+  plays this program cannot see: then «Вега, дальше» is the recipe's. A bare «стоп» or «хватит» is
+  never the recipe's. Without her name all this counts for ten seconds after she has spoken.
+- **Safe to cook.** Claude is told to name temperatures and times in the step where they matter: for
+  poultry, pork, mince, raw eggs, wild mushrooms, dry beans and preserves. This program does not
+  rely on that for the meat: if there is poultry, pork or mince and no step says how one sees that
+  it is done, she adds «Внутри мясо должно прогреться до 75 градусов …». What is no food or is
+  dangerous is refused in a sentence. It is a model's recipe all the same.
+- **Who gets what.** Only the words of the dish, of what there is to cook of and the number of people
+  go to Anthropic, which keeps them for 30 days, as it does with [all that Opus is
+  asked](#what-nobody-at-home-can-answer). Nothing else that is said while somebody cooks goes
+  there. In the night hours of `--night`, and without her name, nothing new is written. The log
+  holds counts, seconds and tokens, no words.
+
+Of 157 phrases that were written down before the patterns 153 were understood at first, and now 155;
+of 108 more that were written later without looking at them 65, and now 100. None of 115 that only
+sound alike is taken, nor of 37 others while a recipe is open, nor any of some 14,000 phrases of other
+lists but for real recipes. Four recipes were written by Claude itself: borscht, chicken with rice,
+curd fritters and salted mushrooms, which came for the refrigerator, because jars of them are not
+safe. What she says first was there after 2 to 4 s, for the mushrooms after 9, and all of it after 6
+to 16. Nobody has cooked one of them yet.
+
 ### In other words
 
 This program and Home Assistant know fixed sentences, and «в зале темновато» is none of them.
@@ -1488,6 +1540,7 @@ The voice is always that of «Вега».
   - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from the
     large one, too, for 1.5 to 2 cents: the small one does not rhyme. So does a joke about something
     that none of hers is about.
+  - [Recipes](#a-recipe-step-by-step) are written by the large one, too, and only once.
   - **What may have changed** since they were trained is searched for: the first sentence is there
     after 2.1–2.6 s. The middle one gets twenty results at once. With eight the small one did not find
     out who had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up

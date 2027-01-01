@@ -83,6 +83,7 @@ from alice_mcp import (
     printer,
     progress,
     radio,
+    recipes,
     remarks,
     reminders,
     rooms,
@@ -780,6 +781,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.agenda = agenda.Agenda(self.through, self.ask, self.reminders)
         self.past = past.Past(self.through, lambda: [each.past for each in self.home.values()])
         self.knows: list[Knows] = [self.agenda, self.past]
+        self.recipes: recipes.Recipes | None = None
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.away, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
@@ -1380,7 +1382,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         """«А завтра?» or «какие новости» without her name is obeyed if that can be done here.
         Nobody else is told."""
         words, hush = " ".join(_spoken(said)), self.hush
-        if ENCORE.fullmatch(words) or MORE.fullmatch(words):
+        if (ENCORE.fullmatch(words) or MORE.fullmatch(words)
+                or self.recipes is not None and self.recipes.wish(words, self)):
             work = self.known_here(words)
         else:
             means = self.goes_on(said, follows.alone) or follows.whole(said, self.previous[0])
@@ -1425,7 +1428,11 @@ class Satellite(socketserver.ThreadingTCPServer):
         if loud and by == "station":
             self.stepped = now
             return True
-        work = partial(self.step, order) if loud else partial(self.obey, order, None)
+        # «Дальше» may be about the dish that is cooked to this music.
+        cooks = None if loud or self.recipes is None else self.recipes.wish(
+            " ".join(_spoken(said)), self)
+        work = (partial(self.step, order) if loud else partial(self.play, cooks, self.hush)
+                if cooks else partial(self.obey, order, None))
         threading.Thread(target=self.guarded, args=(work,), daemon=True).start()
         return True
 
@@ -1457,6 +1464,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         for each in self.knows:
             if (answer := each.wish(words)) is not None:
                 return partial(self.attune, answer, self.hush)
+        if self.recipes is not None and (cooks := self.recipes.wish(words, self)) is not None:
+            return partial(self.play, cooks, self.hush)
         if which := routines.meant(words):
             return partial(self.day, which, self.hush)
         if greets := routines.also(words):
@@ -2255,10 +2264,12 @@ class Satellite(socketserver.ThreadingTCPServer):
             answer = "Не поняла, всё осталось как было."
         self.say("Не поняла." if answer is None else answer, hush)
 
-    def play(self, game: games.Game, hush: threading.Event) -> None:
-        """A game with whoever is here, or only a joke. An order for the home ends it and is carried
-        out."""
+    def play(self, game: games.Game | recipes.Cooking, hush: threading.Event) -> None:
+        """A game with whoever is here, or only a joke, or a recipe. An order for the home ends it
+        and is carried out."""
         said, pcm = "", b""
+        if game.play is None:  # After «дальше» in a recipe «ещё раз» is no other step.
+            self.previous = "", time.monotonic()
         while (told := game.turn(said)) is not None:
             text, goes_on = told
             if not goes_on:
@@ -3847,6 +3858,9 @@ def main(argv: list[str] | None = None) -> int:
         for device in devices:
             device.knows.append(other)
         threading.Thread(target=other.run, daemon=True).start()
+    cookbook = recipes.Recipes(args.state / "recipes.json", thinker, _log)
+    for device in devices:
+        device.recipes = cookbook
     try:
         while True:
             signal.pause()

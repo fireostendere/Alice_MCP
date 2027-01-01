@@ -6,7 +6,7 @@ names the home's own commands that the phrase may mean, keeps silent if that was
 leaves it to Alice if it is hers, or looks for what is new with the home's own SearXNG. If it is a
 question, a middle one that knows more has begun to answer it meanwhile, and the first sentence is
 said while the others are still being written. Whatever needs some thought is left to the large one,
-and so are the tales and the poems.
+and so are the tales, the poems and the recipes (recipes.py).
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ RECALLS_S, RECALLS = 180.0, 3  # A question may go on from so many answers of he
 TALKED = 12  # and a conversation from so many.
 KEEPS_S = 10.0  # An answer that was begun so long ago is for another time, and nobody waits longer.
 ENDS_S = 60.0  # A busy server's signs of life hide from the timeouts above that nothing else comes.
+SIGNS_S = 35.0  # While it writes data such a sign comes every 30 s at least, says Anthropic.
 # Results, and signs of one and of an answer. With 8 results it did not find out who had won.
 FOUND, PART, LONGEST = 20, 400, 2000
 MOST = 4  # Commands in one phrase.
@@ -536,6 +537,34 @@ class Claude:
             return [str(each.input.get("query", "")) for each in stream.get_final_message().content
                     if each.type == "tool_use"]
 
+    def data(self, system: str, asked: str, form: dict[str, Any],
+             ) -> Iterator[tuple[dict[str, Any], bool]]:
+        """What the large one writes in this form, a JSON schema: what there is so far, again and
+        again, and at last all of it. Fails if it has not written all."""
+        began, text, self.lost = time.monotonic(), "", False
+        parsed = importlib.import_module("jiter").from_json
+        try:
+            with self.client.beta.messages.stream(
+                    timeout=importlib.import_module("anthropic").Timeout(SIGNS_S, connect=WAITS_S),
+                    max_tokens=8000, system=system, messages=[{"role": "user", "content": asked}],
+                    output_config={"effort": "low", "format": {
+                        "type": "json_schema", "schema": form}}, **HARD) as stream, _ending(
+                            stream, 2):
+                for event in stream:
+                    if event.type == "text" and event.snapshot.strip():
+                        text = event.snapshot  # Another model may have begun anew.
+                        yield parsed(text.encode(), partial_mode=True), False
+                message = stream.get_final_message()
+        except Exception as error:
+            self.lost = isinstance(error, self.unreached) and not internet.there()
+            raise
+        self.log("writes data", who=message.model, ends=message.stop_reason,
+                 took=message.usage.input_tokens, gave=message.usage.output_tokens,
+                 after_s=round(time.monotonic() - began, 1))
+        if message.stop_reason != "end_turn":  # It has declined, or there was no room or no sense.
+            raise ValueError(message.stop_reason)
+        yield json.loads(text), True
+
     def _found(self, query: str) -> str:
         about = urlencode({"q": query[:PART], "format": "json", "language": "ru"})
         address = f"{self.search}{'&' if '?' in self.search else '?'}{about}"
@@ -567,9 +596,9 @@ class _Begun:
 
 
 @contextmanager
-def _ending(stream: Any) -> Iterator[None]:
-    """Closes it at the latest after a minute."""
-    timer = threading.Timer(ENDS_S, stream.close)
+def _ending(stream: Any, minutes: int = 1) -> Iterator[None]:
+    """Closes it at the latest after so long."""
+    timer = threading.Timer(minutes * ENDS_S, stream.close)
     timer.daemon = True
     timer.start()
     try:

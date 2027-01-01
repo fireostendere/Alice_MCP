@@ -32,6 +32,7 @@ class Anthropic:
         self.goes_on = threading.Event()  # Until then only the beginning of a text is there.
         self.goes_on.set()
         self.busy = 0  # After so many events it only says that it is still there.
+        self.ends = "end_turn"
         self.searched: list[dict[str, list[str]]] = []
         self.results: list[dict[str, Any]] | None = []
         self.url = ""
@@ -95,7 +96,7 @@ def anthropic() -> Iterator[Anthropic]:
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             if isinstance(does, str):
-                block, stop = {"type": "text", "text": ""}, "end_turn"
+                block, stop = {"type": "text", "text": ""}, imitated.ends
                 deltas = [{"type": "text_delta", "text": word + " "} for word in does.split()]
             else:
                 block, stop = {"type": "tool_use", "id": "toolu_1", "name": does[0],
@@ -569,3 +570,44 @@ def test_what_is_handed_over_is_no_question(anthropic: Anthropic, vega: claude.C
     anthropic.does = [("hand_over", {})]
     said = "мне плохо позвони маме"
     assert vega.meant("hall", said, threading.Event()) == [said]
+
+
+def test_what_is_to_be_data_comes_as_it_is_written(
+    anthropic: Anthropic, vega: claude.Claude,
+) -> None:
+    form = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+    anthropic.does = ['{"title": "Борщ", "steps": ["Раз", "Два", "Ещё не"]}']
+    anthropic.goes_on.clear()
+    parts = vega.data("Запиши рецепт.", "Блюдо: борщ.", form)
+    while (so_far := next(parts)) != ({"title": "Борщ", "steps": ["Раз", "Два"]}, False):
+        assert not so_far[1] and len(so_far[0].get("steps", "")) < 2
+    anthropic.goes_on.set()
+    assert [*parts][-1] == ({"title": "Борщ", "steps": ["Раз", "Два", "Ещё не"]}, True)
+    [asked] = anthropic.asked
+    assert (asked["model"], asked["system"]) == (HARD, "Запиши рецепт.")
+    assert anthropic.said() == [("user", "Блюдо: борщ.")]
+    assert asked["output_config"] == {
+        "effort": "low", "format": {"type": "json_schema", "schema": form}}
+    assert "Борщ" not in str(anthropic.notes) and anthropic.notes[-1]["gave"] == 2
+
+
+@pytest.mark.parametrize("ends", ["refusal", "max_tokens", "schema_enforcement_failed"])
+def test_data_that_is_not_whole_is_none(
+    anthropic: Anthropic, vega: claude.Claude, ends: str,
+) -> None:
+    anthropic.does, anthropic.ends = ['{"title": "Борщ"}'], ends
+    with pytest.raises(ValueError, match=ends):
+        list(vega.data("Запиши рецепт.", "Блюдо: борщ.", {}))
+    assert not vega.lost
+
+
+def test_data_cannot_be_written_without_the_internet(
+    vega: claude.Claude, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with socket.create_server(("localhost", 0)) as gone:
+        port = gone.getsockname()[1]
+    vega.client = vega.client.with_options(base_url=f"http://localhost:{port}")
+    monkeypatch.setattr(internet, "there", lambda: False)
+    with pytest.raises(vega.unreached):
+        list(vega.data("Запиши рецепт.", "Блюдо: борщ.", {}))
+    assert vega.lost

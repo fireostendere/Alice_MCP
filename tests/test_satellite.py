@@ -40,6 +40,7 @@ from alice_mcp import (
     loudness,
     music,
     owners,
+    recipes,
     reminders,
     shows,
     voice_player,
@@ -5611,6 +5612,77 @@ def test_a_word_without_a_name_counts_once(
     commands = room.commands
     spoken(heard, (1500, 100), (400, 800), (600, 100))
     assert room.commands == commands
+
+
+@pytest.fixture
+def cookbook(device: sat.Satellite, tmp_path: Path) -> recipes.Recipes:
+    """With one recipe that was written before."""
+    device.recipes = book = recipes.Recipes(tmp_path / "recipes.json", None, device.log)
+    book.kept = [recipes.Recipe("борщ", "Борщ", "", 6, 120, [["соль", "по вкусу"]], [
+        ("Налейте воду.", 0, ""), ("Варите.", 2400, "бульон"), ("Посолите.", 0, "")])]
+    return book
+
+
+def test_a_recipe_is_read_step_by_step_and_waits_for_other_requests(
+    room: Room, device: sat.Satellite, hub: Hub, cookbook: recipes.Recipes, capfd: Any,
+) -> None:
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Рецепт борща."})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, "Начинаем!")
+        room.speaks(2)
+    while not device.onward:
+        spoken(heard, (100, 100))
+    room.words = "Готово."  # Without her name.
+    spoken(heard, (1500, 100), (900, 800), PAUSE)
+    with sounding(heard):
+        replies(hub, "Да.")
+        room.speaks(4)
+        assert [key.split()[-1] for key in device.alarms.due] == ["бульон"]
+        device.replying = False  # The next ones are said behind her name.
+        hub.send("transcript", {"text": "Какая погода?"})
+        reply(hub, tone(300, 8000, 22050))
+        room.speaks(5)
+        hub.send("transcript", {"text": "Дальше."})
+        room.speaks(6)
+    assert said[:3] == ["Борщ, на шесть порций. Займёт два часа, понадобится один продукт. "
+                        "Назвать или начинаем?", "Налейте воду.", "Варите. Поставить таймер?"]
+    assert said[3:] == ["Поставила таймер на бульон на сорок минут.", "Последний шаг. Посолите."]
+    assert device.goes_on("Ещё раз.") == ""
+    log = capfd.readouterr().err
+    assert "Traceback" not in log and not any(
+        word in log for word in ("орщ", "рецепт", "Варите", "бульон"))
+
+
+def test_an_order_for_the_home_is_carried_out_and_the_recipe_waits(
+    room: Room, device: sat.Satellite, hub: Hub, cookbook: recipes.Recipes,
+) -> None:
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Как приготовить борщ?"})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, "Включи свет")
+        passed_on(device, hub, "Включи свет", "Включила")
+        room.speaks(2)
+    assert cookbook.place and cookbook.place.step == -1
+
+
+def test_the_next_word_while_music_plays_is_the_recipes_only_soon_after_a_step(
+    room: Room, device: sat.Satellite, hub: Hub, cookbook: recipes.Recipes,
+) -> None:
+    device.music = playing = Playing()  # type: ignore[assignment]
+    listening(room, hub)
+    cookbook.goes(recipes.Place("борщ", 6, 1, time.time() - 20.5, "kitchen", True))
+    device.heeds("Дальше.")
+    room.speaks(1)
+    assert cookbook.place and cookbook.place.step == 2 and playing.orders == []
+    cookbook.goes(recipes.Place("борщ", 6, 1, time.time() - 400.5, "kitchen", True))
+    device.heeded = -math.inf
+    device.heeds("Дальше.")
+    assert soon(lambda: playing.orders) and cookbook.place.step == 1
 
 
 def just_answered(device: sat.Satellite, before: str, seconds: float = 1) -> None:

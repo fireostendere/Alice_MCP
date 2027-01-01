@@ -1,5 +1,5 @@
 """What «Вега» plays with whoever has time: cities, riddles, a quiz, a number, true or false, the
-multiplication table, and what she tells: jokes, poems, tongue twisters, good wishes
+multiplication table, and what she tells: jokes, facts, poems, tongue twisters, good wishes
 (docs/SMART_HOME.md).
 
 A `Game` hears and says nothing itself: the last reply goes in, what she says to it comes out, and
@@ -92,7 +92,8 @@ def subject(wish: str) -> str:
 
 
 def of(kind: str, theme: str) -> list[Any]:
-    """The riddles, the jokes or whatever else there is about that, all if it is about nothing."""
+    """The riddles, the jokes or whatever else there is about that, all if it is about nothing. A
+    single fact about something is not enough: somebody else knows more of it."""
     data = _data("games")
     if not theme:
         return list(data[kind])
@@ -100,7 +101,8 @@ def of(kind: str, theme: str) -> list[Any]:
         return list(data["tricks"])
     for about in dict.fromkeys((theme, theme.rpartition(" ")[2])):  # «Нашу собаку» is a dog, too.
         way = next((way for key, way in data["about"][kind].items() if re.match(key, about)), None)
-        if found := [item for item in data[kind] if _about(item, about, way)]:
+        if (way or kind != "facts") and (
+                found := [item for item in data[kind] if _about(item, about, way)]):
             return found
     return []
 
@@ -169,9 +171,9 @@ class Games:
             when, last, wish = self.told
             if time.monotonic() - when < TOLD_S:
                 play, words = last, wish if len(poems.asked(wish)) != 1 else "стих"
-        if play is joke and not of("jokes", subject(words)):
+        if play in {joke, fact} and not of("jokes" if play is joke else "facts", subject(words)):
             return None  # Somebody else may make one.
-        if play in {joke, poem, twister}:
+        if play in {joke, fact, poem, twister}:
             self.told = time.monotonic(), play, words
         return None if play is None else Game(play, self, words)
 
@@ -234,6 +236,11 @@ def joke(game: Game) -> Rules:
     """That is all of it."""
     yield from ()
     return str(game.games.deal("jokes", theme=subject(game.wish))[0])
+
+
+def fact(game: Game) -> Rules:
+    yield from ()
+    return str(game.games.deal("facts", theme=subject(game.wish))[0])
 
 
 def twister(game: Game) -> Rules:
@@ -572,6 +579,7 @@ _WHOM = r"(?:дет(?:ям|ей|ишкам)|ребен(?:ку|ка)|малыш(?
 _THEME = (rf"(?: по\w+(?:ее|че))?(?: (?:(?:про|об?|обо|на тему) \w+(?: \w+)?|на {_LIKE} тему"
           rf"|{_CATCH}))?(?: для {_WHOM}(?: \w+ лет)?)?")
 _SAYS = rf"(?:загадай|загадывай|расскажи|скажи|дай|знаешь|послушать)(?: {_WHOM})?"
+_STRANGE = r"(?:(?:интересн|удивительн|любопытн|занимательн|необычн|познавательн)\w+)"
 _GUESS = r"(?:у|от)гад"
 _GUESSES = rf"{_GUESS}(?:а|ыва)\w+ числ[оа]"
 _TRUE = r"(?:правд[ау] или (?:лож\w*|не ?правд[ау])|верю (?:или )?не верю)"
@@ -595,6 +603,9 @@ WISHES: tuple[tuple[Callable[[Game], Rules], re.Pattern[str]], ...] = tuple(
         (joke, rf"(?:{_SAYS} )?{_TELLS}(?:анекдот\w{{0,4}}|шут(?:к[ауи]|ок)){_THEME}(?: {_SAYS})?"
                rf"|пошути{_THEME}|(?:рассмеши|развесели)(?: меня| нас)?"
                rf"|расскажи что (?:нибудь|то) (?:смешное|веселое){_THEME}"),
+        (fact, rf"(?:{_SAYS} )?{_TELLS}(?:{_STRANGE} )?факт{_THEME}"
+               rf"|(?:{_SAYS} )?что (?:нибудь|то) {_STRANGE}{_THEME}"
+               rf"|расскажи(?: {_WHOM})? что (?:нибудь|то)|удиви(?: меня| нас)?"),
         (twister, rf"(?:{_SAYS} )?{_TELLS}скороговор\w+(?: {_SAYS})?|{_game('скороговорки')}"),
         (greeting, GREET.pattern), (choice, CHOICE.pattern), (verses, poems.KNOWS.pattern),
         (menu, rf"(?:{_SOME} )?(?:(?:по)?игра|сыгра)(?:ем|ть)(?: {_SOME})?|(?:{_SOME} )?"

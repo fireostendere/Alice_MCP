@@ -990,6 +990,7 @@ shops, parks, playgrounds, and the stops of buses and trams.
 | «проверь меня на умножение», «таблица умножения на семь» | ten examples and the score |
 | «загадай число, а я угадаю», «я загадал число», «угадай число» | she tells whether hers is greater or less, or guesses yours; after the last she asks who is to think of one |
 | «расскажи анекдот», «новогодний анекдот», «анекдот про Вовочку», «пошути про погоду», and up to five minutes later «ещё один» | a joke, and another one about the same |
+| «расскажи что-нибудь интересное», «удиви меня», «интересный факт про космос», and then «ещё» | one of 62 facts |
 | «расскажи стих», «прочитай стихи Есенина», «стих про зиму», «новогодний стих», «стишок для детей», «короткий стих», «басню про обезьяну» | one of 97 poems |
 | «прочитай Бородино», «стихотворение Парус», «прочитай мороз и солнце» | that very one, by its name or its first words |
 | «какие стихи ты знаешь» | whose she knows |
@@ -1011,10 +1012,11 @@ shops, parks, playgrounds, and the stops of buses and trams.
   «Ь», «ъ», «ы» and «й» at the end of a name do not count.
 - The names are from [Wikidata](https://www.wikidata.org) (CC0), in `data/cities.json`. The 212
   riddles are folk riddles or were written in their manner, and so are the 106 jokes; the 87
-  questions and 47 statements were made up for this. All of them are in `data/games.json`, and there,
-  too, which answers belong to «про животных» and some forty other subjects. A subject that is not
-  there is looked for among the answers and the words of the jokes. None comes again before all the others have, unless the program was
-  started anew.
+  questions, 47 statements and 62 facts were written for this. All of them are in
+  `data/games.json`, and there, too, which answers belong to «про животных» and some forty other
+  subjects. A subject that is not there is looked for among the answers and the words of the jokes;
+  a fact about it is left to Claude. None comes again before all the others have, unless the
+  program was started anew.
 - **The poems** are by 19 Russian poets from Krylov to Mayakovsky, all in the public domain, with the
   texts of [Wikisource](https://ru.wikisource.org), in `data/poems.json`. None comes again before
   all the others that were meant. Each has the themes that it can be asked for by; more than 36

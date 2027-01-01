@@ -56,7 +56,8 @@ ORDER = "первый", "второй", "третий", "четвертый", "�
 OF = moments.OF | {"выходных": "по выходным", "будней": "по будням"} | dict(  # Behind «кроме».
     zip(moments.HALF, ORDER, strict=False))
 PARTS = {"утра", "дня", "вечера", "ночи"}
-LEFT = {"на", "в", "с", "к"}  # What may remain of a phrase that was understood.
+LAST = "последний"
+LEFT = {"на", "в", "с", "к", LAST}  # What may remain of a phrase that was understood.
 SNOOZE = re.compile(r"\b(?:дай|можно|хочу)\b.*\b(?:поспать|полежать)\b|\bотложи\b"
                     r"|\b(?:пере|с|по)(?:неси|двинь)\b.* (?:минут\w*|полчаса|час)\b"
                     r"|\bразбуди\w* .*(?:позже|через)\b"
@@ -146,6 +147,7 @@ class Kept:
         self.path, self.log, self.now, self.late = path, log, now, late
         self.lock = threading.Lock()
         self.due: dict[str, float] = {}  # Replaced, never changed: any thread may read it.
+        self.newest: set[str] = set()  # What was asked for last, maybe several at once.
         try:
             self.due = {key: float(due) for key, due in json.loads(path.read_text()).items()}
             self.miss()
@@ -156,12 +158,21 @@ class Kept:
 
     def change(self, drop: set[str], add: dict[str, float] | None = None) -> bool:
         """Whether it is on disk. If not it is due all the same, but not after a restart."""
+        add = add or {}
         with self.lock:
-            self.due = {key: due for key, due in self.due.items() if key not in drop} | (add or {})
+            self.newest = {*add} - {*self.due} or self.newest
+            # What comes again keeps its place: the last one stays the last.
+            self.due = {key: add.get(key, due) for key, due in self.due.items()
+                        if key not in drop or key in add} | add
             if saved(self.path, self.due):
                 return True
             self.log("not saved", file=self.path.name)
             return False
+
+    def latest(self, kind: str = "") -> set[str]:
+        """What was asked for last: «отмени последний будильник»."""
+        keys = [key for key in self.due if key.startswith(kind)]
+        return self.newest.intersection(keys) or {*keys[-1:]}
 
     def miss(self) -> None:
         if missed := {key for key, due in self.due.items() if due <= self.now() - self.late}:
@@ -263,9 +274,10 @@ class Alarms(Kept):
                 moments.understood(each, now, alarm=True) for each in rows)
                 if when and LEFT.issuperset(left.split())]
             if len(times) == len(rows):
-                sound = self.sound()
+                sound, before = self.sound(), {*self.due}
                 if not all(self.add(*each, sound=sound) for each in times):
                     return UNSAVED
+                self.newest = {*self.due} - before
                 told = moments.together(moments.spoken(*each, now) for each in times)
                 return f"Разбужу {told}{_under(sound)}."
         if not LEFT.issuperset(what.split()):
@@ -306,6 +318,8 @@ class Alarms(Kept):
         for number, name in enumerate(ORDER):
             if name in words:
                 stand = stand[number:number + 1]
+        if LAST in words:
+            stand = [each for each in stand if each[0] in self.latest(ALARM)]
         return {key: due for key, due in stand
                 if (at is None or not clock or (due.hour, due.minute) == (at.hour, at.minute))
                 and since <= due < (until or datetime.max)
@@ -325,7 +339,7 @@ class Alarms(Kept):
             old = old or shift[1]
         chosen, once = self.which(old, now) if shift or old else self.which(said, now, clock=False)
         if not (chosen or old):  # Another day than its own is a new one.
-            chosen, once = stand, None
+            chosen, once = self.which(LAST, now)[0] if LAST in said.split() else stand, None
         if not (LEFT | {*ORDER}).issuperset(" ".join(
                 moments.understood(each, now, alarm=True)[0] for each in (old, new)).split()):
             return None
@@ -453,7 +467,7 @@ class Alarms(Kept):
             named = stand.keys() - named
         elif but:
             named = set()
-        elif not every and max(len(keys) for keys, _ in found) > 1:
+        elif not (every or LAST in said.split()) and max(len(keys) for keys, _ in found) > 1:
             return f"{self.standing()} Какой отменить?"
         if not named:
             return ("Такого будильника нет. " if stand else "") + self.standing()

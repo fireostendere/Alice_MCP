@@ -33,6 +33,7 @@ KINDS = [(kind, re.compile(rf"\b(?:{pattern})")) for kind, pattern in (
     ("pause", r"пауз|приостанов|останов|притормоз|стоп\b"),
     ("more", r"увелич|продли|(?:добав|прибав|накин)\w+ .*таймеру"),
     ("less", r"уменьш|убав|сократ|отним|убери .*\b(?:от|из|с|у) (?:\w+ )?таймера"),
+    ("change", r"(?:измен|помен|смен|перестав|перевед|перенес)\w*\b(?!.*\b(?:звук|мелоди|сигнал))"),
     ("cancel", r"отмен|отключ|выключ|удал|убер|убра|сним|сбрось|сбрас|сотр|отбой"
                r"|не (?:нуж|надо\b)"),
     ("ask", r"как(?:ой|ие)|сколько|когда|есть|стоит|стоят|покажи|проверь|перечисли|назови"
@@ -54,6 +55,7 @@ PLAIN = re.compile(
     r"(?:таймер|постав|завед|включ|запус|установ|сдела|созда|добав|прибав|накин|засек|засеч|отсчит"
     r"|отмен|отключ|выключ|удал|убер|убра|убав|сним|сбро|сбра|сотр|пауз|приостан|останов"
     r"|притормоз|продолж|продли|возобнов|увелич|уменьш|сократ|отним|оста[лн]|провер|покаж|перечисл"
+    r"|измен|помен|смен|перестав|перевед|перенес"
     r"|назов|назван|имен|называ|запущен|нов|перв|втор|трет|четверт|последн|пожалуйст|как)\w*"
     r"|пят(?:ый|ого|ому|ом|ым)|мне|нам|меня|мой|мои|моего|еще|один|давай|нужен|нужно|надо|под|с|по"
     r"|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|чтобы?|все|всех|оба|обоих|до"
@@ -98,18 +100,20 @@ def said(kept: Kept, phrase: str) -> str | None:
         return _set(kept, len(stand), _several(phrase) or [_one(length, rest)])
     if not stand:
         return NONE
-    chosen = _chosen(stand, rest, 0 if kind in {"more", "less"} else length)
+    chosen = _chosen(stand, rest, 0 if kind in {"more", "less", "change"} else length,
+                     kept.latest(TIMER))
     if not chosen:
         return f"Такого таймера нет. {_all(stand)}"
     if kind == "ask":
         return _all(stand, chosen)
-    if kind in {"more", "less"} and not length:
+    if kind in {"more", "less", "change"} and not length:
         return "На сколько?"
     if kind in PAUSED:
         chosen = [timer for timer in chosen if timer.paused is PAUSED[kind]]
         if not chosen:
             return "Таймер уже на паузе." if kind == "pause" else "Таймер и так идёт."
-    if len(chosen) > 1 and not re.search(r"\b(?:все|всех|оба|обоих|таймеры)\b", phrase):
+    if len(chosen) > 1 and not re.search(
+            rf"\b(?:все|всех|оба|обоих|таймеры{'|последн.*' * (kind == 'cancel')})\b", phrase):
         return f"{_all(stand, chosen)} Какой из них?"
     if kind == "cancel":
         kept.change({timer.key for timer in chosen})
@@ -117,18 +121,22 @@ def said(kept: Kept, phrase: str) -> str | None:
                 else f"{_title(stand, chosen[0])} отменён.")
     changed = {}
     for timer in chosen:
-        left = timer.left + {"more": length, "less": -length}.get(kind, 0)
+        left = length if kind == "change" else (
+            timer.left + {"more": length, "less": -length}.get(kind, 0))
         if left <= 0:
             return f"Столько не осталось. {_all(stand, [timer])}"
         if left > LONGEST_S:
             return LONG
         paused = kind == "pause" or timer.paused and kind != "resume"
-        key = (f"{TIMER}{timer.key.split(' ')[1]} {timer.length} {left if paused else '-'} "
-               f"{timer.name}")
+        key = (f"{TIMER}{timer.key.split(' ')[1]} {length if kind == 'change' else timer.length} "
+               f"{left if paused else '-'} {timer.name}")
         changed[key] = math.inf if paused else kept.now() + left
     kept.change({timer.key for timer in chosen}, changed)
     stand = standing(kept)
     chosen = [timer for timer in stand if timer.key in changed]
+    if kind == "change" and len(chosen) == 1:
+        title = _title(stand, chosen[0])
+        return f"Теперь {title[0].lower()}{title[1:]} на {moments.length(length)}."
     return _all(stand, chosen) if len(chosen) > 1 else _state(stand, chosen[0])
 
 
@@ -195,13 +203,13 @@ def _name(rest: str) -> str:
     return " ".join(words)
 
 
-def _chosen(stand: list[Timer], rest: str, length: int) -> list[Timer]:
+def _chosen(stand: list[Timer], rest: str, length: int, last: set[str]) -> list[Timer]:
     """Those that the words mean: by number, by the length they were set to or by name."""
     for at, number in enumerate(NUMBERS):
         if number.search(rest):
             return stand[at:at + 1]
     if re.search(r"\bпоследн", rest):
-        return stand[-1:]
+        return [timer for timer in stand if timer.key in last]
     name = moments.stems(_name(rest))
     return [timer for timer in stand if (not length or timer.length == length)
             and name <= moments.stems(timer.name)]

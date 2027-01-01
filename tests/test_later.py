@@ -113,6 +113,14 @@ def test_what_waits_is_listed_and_cancelled(kept: Any) -> None:
     assert not kept().due
 
 
+def test_the_last_one_is_the_one_that_was_asked_for_last(kept: Any) -> None:
+    waiting = kept()
+    for said in ("выключи свет в десять", "выключи осушитель через час"):
+        waiting.said(said)
+    assert waiting.said("отмени последнюю отложенную команду") == "Отложенная команда отменена."
+    assert waiting.standing() == "Сегодня в десять вечера выключу свет."
+
+
 def test_what_cannot_be_done_now_is_tried_again_for_an_hour(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:

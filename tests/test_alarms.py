@@ -291,6 +291,24 @@ def test_the_only_alarm_keeps_what_is_not_named(
     assert len(station.alarms.due) == count
 
 
+def test_the_last_alarm_is_the_one_that_was_set_last(station: Station) -> None:
+    station.say("поставь будильник на девять")
+    station.say("поставь будильник на семь")
+    assert station.say("перенеси последний будильник в восемь") == "Разбужу завтра в восемь утра."
+    station.say("поставь таймер на пять минут")
+    assert station.say("перенеси последний будильник на полчаса раньше") == (
+        "Разбужу завтра в семь тридцать утра.")
+    assert station.say("отмени последний будильник") == (
+        "Будильник завтра в семь тридцать утра отменён.")
+    station.say("разбуди меня в шесть и в шесть десять")
+    # Two that were asked for at once are both meant.
+    assert station.say("отмени последний будильник") == (
+        "Будильники завтра в шесть утра и завтра в шесть десять утра отменены.")
+    assert station.say("какие будильники") == "Разбужу завтра в девять утра."
+    station.alarms = station.started()  # Nobody knows any more, but one is there.
+    assert station.say("отмени последний будильник") == "Будильник завтра в девять утра отменён."
+
+
 def test_what_has_passed_is_no_time_to_move_an_alarm_to(station: Station) -> None:
     station.say("поставь будильник на одиннадцать вечера")
     assert station.say("перенеси будильник на час раньше") == "Это время уже прошло."

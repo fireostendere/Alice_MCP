@@ -1050,10 +1050,22 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   холодно», «когда потеплеет», «ветрено ли на улице», «погода на завтрашний день», «когда
   закончится дождь». A place that the hub does not know is asked of Alice at once, for Claude
   could only name it again.
-- **For a minute and a half a phrase may go on from the last one**: «включи свет» – «а в спальне?»,
-  or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра?» – «а
-  вечером?» – «а в Белграде?»; «курс евро» – «а доллара?»; «новости» – «а спорта?»; «включи синий
-  свет» – «а теперь красный»; «а теперь выключи»; «где ближайшая аптека» – «а ещё?».
+- **For a minute and a half a phrase may go on from the last one** (`follows.py`): «включи свет» –
+  «а в спальне?», or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра
+  утром?» – «а в Белграде?» – «а ветер?»; «курс евро» – «а доллара?»; «включи синий свет» – «а теперь
+  красный»; «где ближайшая аптека» – «а ещё?». A correction, an addition or a second thought is known,
+  too: «поставь таймер на пять минут» – «нет, на десять», «разбуди меня в семь» – «и в семь тридцать»,
+  «добавь молоко в список покупок» – «и хлеб», «включи кондиционер» – «отмени», «выключи свет через
+  час» – «нет, через два»; «громче» – «ещё чуть-чуть»; «сколько будет 5 умножить на 7» – «прибавь
+  10». «Последний» is what was asked for last: «перенеси последний будильник на восемь», «отмени
+  последнее напоминание», and «измени таймер на десять минут» gives a timer another length, counted
+  from now. After a question that the encyclopedia
+  has answered a pronoun, another question or another name is enough: «кто такой Гагарин» – «а когда
+  он умер?» – «а где родился?»; «столица Франции» – «а Италии?» – «а какое там население?». The
+  phrase becomes a whole request before anybody gets it, so whoever answers need not remember the
+  last one, and Claude is told no more than the name that was left out. Of 75 such pairs that were
+  written down beforehand 22 went on before, and now all do; behind 74 typical requests 1,995
+  requests of strangers from MASSIVE stay what they are, but for three that could go on there.
 
 What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.

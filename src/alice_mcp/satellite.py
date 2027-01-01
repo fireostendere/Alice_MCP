@@ -61,6 +61,7 @@ from alice_mcp import (
     countdown,
     decoder,
     encyclopedia,
+    follows,
     games,
     herself,
     internet,
@@ -2049,10 +2050,14 @@ class Satellite(socketserver.ThreadingTCPServer):
         said = ECHOED.sub("", command.result())
         if not self.called:
             return said
-        said = wishes.plain(LEADS.sub("", said))
-        if time.monotonic() - self.previous[1] < FOLLOWS_S:
-            said = wishes.follow(self.previous[0], said) or said
+        said = self.goes_on(said) or wishes.plain(LEADS.sub("", said))
         return "" if station_commands._EMPTY.issuperset(_spoken(said)) else said
+
+    def goes_on(self, said: str) -> str:
+        """What that means after the last phrase, "" if it is a request of its own."""
+        (before, asked), (answer, told) = self.previous, self.uttered
+        return follows.known(before, said, answer if told > asked else "", self.book) if (
+            time.monotonic() - asked < FOLLOWS_S) else ""
 
     def write_down(self) -> None:
         """The words of a phrase that is over: mostly they were asked for in its last pause."""

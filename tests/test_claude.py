@@ -350,8 +350,11 @@ def test_whatever_goes_wrong_somebody_else_may_be_asked(
         for each in (said, "подумай почему так", "сочини сказку"):
             anthropic.notes.clear()
             assert away.answer("hall", each, threading.Event()) == internet.LOST
-            # Not tried again.
-            assert sum("error" in note for note in anthropic.notes) == (2 if each == said else 1)
+            # Not tried again, though what the second model says to that may come a moment later.
+            errors, late = 2 if each == said else 1, time.monotonic() + 5
+            while sum("error" in note for note in anthropic.notes) < errors:
+                assert time.monotonic() < late
+            assert sum("error" in note for note in anthropic.notes) == errors
         assert not away.past.get("hall")
 
 

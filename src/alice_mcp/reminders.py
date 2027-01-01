@@ -41,6 +41,7 @@ PART = re.compile(r"\b(?:утр|дн[яе]|вечер|ноч)")
 IT = re.compile(r"\b(?:об этом|про это|это|его|еще раз|еще|снова|опять)(?!\w) ?")
 SOON = re.compile(r"\b(?:потом|(?:(?:чуть|немного|немножко) )?(?:по)?позже)(?!\w) ?")
 VERB = re.compile(r"\w+(?:ть|ти|чь|ться|тись|чься)")
+LAST = "последн"  # «Отмени последнее напоминание».
 
 
 def halves(phrase: str) -> list[str]:
@@ -119,10 +120,12 @@ class Reminders(alarms.Kept):
                                 words[asked] == "напоминай")
         if named is not None and words[0] in MAKE:
             return self.add(" ".join(words[named + 1:]))
+        which = " ".join([*(word for word in words[:named] if word.startswith(LAST)),
+                          *words[(named or 0) + 1:]])
         if named is not None and not alarms.MOVE.isdisjoint(words):
-            return self.move(" ".join(words[named + 1:]))
+            return self.move(which)
         if named is not None and not alarms.CANCEL.isdisjoint(words):
-            return self.cancel(" ".join(words[named + 1:]), "все" in words)
+            return self.cancel(which, "все" in words)
         if named is None and "напомнишь" not in words:
             return None
         if within := moments.within(" ".join(words), datetime.fromtimestamp(self.now())):
@@ -213,6 +216,8 @@ class Reminders(alarms.Kept):
 
     def chosen(self, about: str) -> set[str]:
         """Those that this is about: by their words, or by their time or only the day of that."""
+        if about.startswith(LAST):
+            return self.latest()
         about = re.sub(r"^(?:о|об|обо|про|что|чтобы) ", "", about)
         found = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
         what, at, _ = moments.understood(about, datetime.fromtimestamp(self.now()))
@@ -264,11 +269,12 @@ class Reminders(alarms.Kept):
         chosen = self.chosen(about)
         if not chosen:
             return ("Такого напоминания нет. " if self.due else "") + self.standing()
-        if len({self.what(key) for key in chosen}) > 1 and not every:
+        names = dict.fromkeys(self.what(key) for key in sorted(chosen, key=self.due.__getitem__))
+        if len(names) > 1 and not (every or about.startswith(LAST)):
             return f"{self.standing()} Какое удалить?"
         self.change(chosen)
-        return ("Все напоминания удалены." if every
-                else f"Удалила напоминание: {self.what(chosen.pop())}.")
+        return ("Все напоминания удалены." if every else
+                f"Удалила напоминани{'я' if len(names) > 1 else 'е'}: {', '.join(names)}.")
 
     def run(self) -> None:
         """The clock, in a thread of its own."""

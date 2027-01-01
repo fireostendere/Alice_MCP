@@ -145,7 +145,8 @@ class Later(reminders.Reminders):
         return f"{kept[0].upper()}{kept[1:]}." if kept else NONE
 
     def cancel(self, about: str, every: bool) -> str:
-        chosen = {key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
+        chosen = self.latest() if about.startswith(reminders.LAST) else {
+            key for key in self.due if moments.stems(about) <= moments.stems(self.what(key))}
         if not chosen:
             return self.standing()
         if len(chosen) > 1 and not every:

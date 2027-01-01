@@ -200,8 +200,13 @@ intent_script:
         {{ outside(what, action_response | default(none)) }}
 
   VegaWind:
+    action: *elsewhere
     speech:
-      text: "{% from 'vega.jinja' import wind, outside %}{{ wind(when) if when != '0' else outside('wind') }}"
+      text: >-
+        {% from 'vega.jinja' import wind, outside %}
+        {% set there = action_response | default(none) %}
+        {% if part is not defined and when == '0' %}{{ outside('wind', there) }}{% else
+        %}{% for each in part | default(0) | string %}{{ '. ' * (not loop.first) ~ wind(when | default(''), each | int, there) }}{% endfor %}{% endif %}
 
   VegaStorm:
     speech:
@@ -209,7 +214,9 @@ intent_script:
 
   VegaClothes:
     speech:
-      text: "{% from 'vega.jinja' import clothes %}{{ clothes(when | default(''), wear | default(none)) }}"
+      text: >-
+        {% from 'vega.jinja' import clothes %}
+        {% for each in part | default(0) | string %}{{ '. ' * (not loop.first) ~ clothes(when | default(''), wear | default(none), each | int) }}{% endfor %}
 
   # «Какая температура в …»: a room of the home, or else a place of the world.
   VegaInside:

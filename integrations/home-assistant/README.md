@@ -9,10 +9,10 @@ among them. No account, no key.
 
 | Say | Where it comes from | File in `packages/` |
 |---|---|---|
-| «какая погода», «погода завтра вечером», «погода на выходные», «погода на пятницу и субботу», «… на следующую неделю», «… на две недели», «… на Рождество», «какой ветер» | Gismeteo for seven days, Open-Meteo for the nine after them | `vega_services.yaml` |
+| «какая погода», «погода завтра вечером», «погода на выходные», «погода на пятницу и субботу», «… на следующую неделю», «… на две недели», «… на Рождество», «какой ветер», «сильный ли ветер завтра вечером» | Gismeteo for seven days, Open-Meteo for the nine after them | `vega_services.yaml` |
 | «будет ли завтра дождь», «будет ли снег», «нужен ли зонт», «вероятность дождя» | Gismeteo; the probability from Open-Meteo, because Gismeteo gives none | the same |
-| «есть ли сегодня магнитная буря», «что мне надеть завтра», «нужны ли перчатки», «теплее ли завтра, чем сегодня», «будет ли гололёд» | the same forecast: its planetary K index, a storm from 5 on, its temperatures, and for ice a light frost after rain or snow | the same |
-| weather, rain and temperature «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked by `vega_city.py`: at that moment, and from then on every half hour for two weeks; thirteen mountains around Serbia, such as Копаоник and Тара, only Open-Meteo, for their height | the same |
+| «есть ли сегодня магнитная буря», «что мне надеть завтра утром», «нужны ли перчатки», «теплее ли завтра, чем сегодня», «будет ли гололёд» | the same forecast: its planetary K index, a storm from 5 on, its temperatures, and for ice a light frost after rain or snow | the same |
+| weather, rain, temperature and wind «… в Москве», «… в Нью-Йорке», «… на Бали» | the same two, asked by `vega_city.py`: at that moment, and from then on every half hour for two weeks; thirteen mountains around Serbia, such as Копаоник and Тара, only Open-Meteo, for their height | the same |
 | «курс доллара», «курсы валют», «сто евро в динарах», «сколько стоит чешская крона», 38 currencies | Bank of Russia, National Bank of Serbia | the same |
 | «курс биткоина» | CoinGecko | the same |
 | «какой сегодня день», «который час и какое число», «какой сейчас месяц», «когда закат» | Home Assistant itself | the same |

@@ -88,7 +88,8 @@ FACT = {"values": {"@t": "-3", "@tflt": "-3.2", "@tcflt": "-8.1", "@descr": "П�
                    "@hum": "86", "@p": "750", "@ws": "2", "@wd": "7"},
         "@valid": "2026-12-27T15:00:00"}
 STEP = {"@valid": "2026-12-28T12:00:00", "@tod": "3",
-        "values": {"@t": "-1", "@pr": "0.5", "@descr": "Пасмурно, снег"}}
+        "values": {"@t": "-1", "@pr": "0.5", "@descr": "Пасмурно, снег", "@ws": "6",
+                   "@gust_speed": "11"}}
 MOSCOW = {"now": "2026-12-27T17:20:00", "called": "в Москве", "village": False, "fact": FACT,
           "day": [{"@date": "2026-12-28", "@tmin": "-3", "@tmax": "-1", "@pr": "0.5",
                    "@descr": "Пасмурно, снег", "forecast": [STEP]}],
@@ -281,9 +282,42 @@ def test_several_parts_of_a_day_are_told_one_after_the_other(services: Any) -> N
 @pytest.mark.parametrize(("when", "told"), [
     ("2", "Послезавтра ветер 4 метра в секунду, порывы до 12"),
     ("w2", "В среду ветер от 2 до 4 метров в секунду"),
+    ("d8", "4 января ветер 3 метра в секунду, порывы до 8"),
     ("w5", "Не знаю: прогноз погоды пока не загрузился")])
 def test_the_wind_of_another_day(services: Any, when: str, told: str) -> None:
     assert services.wind(when) == told
+
+
+EVENING = [{"@valid": f"2026-12-{day}T{hour}:00:00", "@tod": part, "values": {
+    "@t": warm, "@pr": rain, "@ws": wind, "@gust_speed": gusts, "@descr": "Ясно"}}
+    for day, hour, part, warm, rain, wind, gusts in (
+        (27, "13", "3", "7", "0", "1", "3"), (27, "19", "4", "3", "0", "5", "9"),
+        (27, "22", "4", "2", "0", "8", "14"), (28, "01", "1", "-4", "0", "2", "2"),
+        (28, "10", "2", "9", "0", "0", "0"), (28, "19", "4", "11", "1", "3", "3"))]
+
+
+@pytest.mark.parametrize(("when", "part", "wind", "clothes"), [
+    ("", 4, "Сегодня вечером ветер от 5 до 8 метров в секунду, порывы до 14",
+     "Сегодня вечером от 2 до 3 градусов тепла: нужны тёплая куртка и шапка"),
+    ("0", 1, "Сегодня ночью ветер 2 метра в секунду",
+     "Сегодня ночью 4 градуса мороза: нужны зимняя куртка, шапка, шарф и перчатки"),
+    ("", 2, "Завтра утром ветра нет", "Завтра утром 9 градусов тепла: нужна куртка"),
+    ("1", 4, "Завтра вечером ветер 3 метра в секунду",
+     "Завтра вечером 11 градусов тепла: нужна куртка, и пригодится зонт")])
+def test_the_wind_and_the_clothes_of_a_part_of_the_day(
+    services: Any, monkeypatch: pytest.MonkeyPatch, when: str, part: int, wind: str, clothes: str,
+) -> None:
+    monkeypatch.setitem(KNOWN, "day", [
+        day | {"forecast": [step for step in EVENING if step["@valid"][:10] == day["@date"]]}
+        for day in KNOWN["day"]])
+    assert services.wind(when, part) == wind and services.clothes(when, None, part) == clothes
+
+
+def test_the_wind_of_another_place(services: Any) -> None:
+    there = {"stdout": json.dumps(MOSCOW)}
+    assert services.wind("1", 3, there) == (
+        "В Москве завтра днём ветер 6 метров в секунду, порывы до 11")
+    assert services.wind("1", 0, {"stdout": '""'}) == "Не знаю такого места"
 
 
 def test_what_else_is_known_of_another_place(services: Any) -> None:

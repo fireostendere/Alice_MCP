@@ -149,6 +149,8 @@ expansion_rules:
   vega_now: "(сейчас|сегодня)"
   vega_outdoors: "(на улице|за окном|снаружи|в городе|за бортом)"
   vega_there: "{vega_at:at} [городе] {vega_place:place}"
+  vega_then: "[{vega_when:when}] [{vega_part:part}]"
+  vega_blows: "[сильный] (ветер|скорость ветра|сила ветра|ветрено) [ли]"
   vega_home: "(дома|в доме|в квартире|в комнат(е|ах)|в помещении|здесь|тут|у (нас|меня) [дома])"
   vega_rain: "{vega_wet:ask}"
   vega_rain_will: "(будет|будут|пойд(е|ё)т|выпад(е|у)т|ожидается|ожидаются|обещают|начн(е|ё)тся|намечается|ид(е|ё)т)"
@@ -260,8 +262,8 @@ intents:
   VegaOutside:
     data:
       - sentences:
-          - "[скажи] [какой|какая|сильный [ли]] [<vega_now>] (ветер|скорость ветра|сила ветра) [<vega_now>] [<vega_outdoors>] [<vega_now>]"
-          - "[скажи] [какой|какая|сильный [ли]] [<vega_now>] (ветер|скорость ветра|сила ветра) [<vega_now>] <vega_there> [<vega_now>]"
+          - "[скажи] [какой|какая|сильный [ли]] [<vega_now>] <vega_blows> [<vega_now>] [<vega_outdoors>] [<vega_now>]"
+          - "[скажи] [какой|какая|сильный [ли]] [<vega_now>] <vega_blows> [<vega_now>] <vega_there> [<vega_now>]"
         slots: {what: "wind"}
       - sentences:
           - "[скажи] [какое] [<vega_now>] [атмосферное] давление [<vega_now>] [<vega_outdoors>|<vega_there>]"
@@ -271,8 +273,12 @@ intents:
   VegaWind:
     data:
       - sentences:
-          - "[скажи] [какой|сильный [ли]] [будет] [ли] [сильный] (ветер|скорость ветра) [будет] {vega_when:when}"
-          - "[скажи] [какой] {vega_when:when} [какой] [будет] [ли] [сильный] (ветер|скорость ветра) [будет]"
+          - "[скажи] [какой|какая|сильный [ли]] [будет] [ли] <vega_blows> [будет] {vega_when:when} [{vega_part:part}] [<vega_there>]"
+          - "[скажи] [какой|какая|сильный [ли]] [будет] [ли] <vega_blows> [будет] {vega_part:part} [<vega_there>]"
+          - "[скажи] [какой|какая] {vega_when:when} [{vega_part:part}] [какой|какая] [будет] [ли] <vega_blows> [будет] [<vega_there>]"
+          - "[скажи] [какой|какая] {vega_part:part} [какой|какая] [будет] [ли] <vega_blows> [будет] [<vega_there>]"
+          - "[скажи] [какой|какая|сильный [ли]] [будет] [ли] <vega_blows> [будет] <vega_there> {vega_when:when} [{vega_part:part}]"
+          - "[скажи] [какой|какая|сильный [ли]] [будет] [ли] <vega_blows> [будет] <vega_there> {vega_part:part}"
   # «Буря» alone is weather.
   VegaStorm:
     data:
@@ -284,10 +290,10 @@ intents:
   VegaClothes:
     data:
       - sentences:
-          - "[скажи|подскажи|посоветуй] (что|как) [мне|нам] [лучше] [{vega_when:when}] [мне|нам] [лучше] (надеть|одеть|надевать|одевать|одеться|одеваться) [мне|нам] [{vega_when:when}] [на улицу|на прогулку] [{vega_when:when}]"
+          - "[скажи|подскажи|посоветуй] (что|как) [мне|нам] [лучше] <vega_then> [мне|нам] [лучше] (надеть|одеть|надевать|одевать|одеться|одеваться) [мне|нам] <vega_then> [на улицу|на прогулку] <vega_then>"
       - sentences:
-          - "[скажи] [{vega_when:when}] (нужн(а|о|ы|ен)|пригод(и|я)тся|понадоб(и|я)тся|[надо|нужно|стоит] [ли] [мне|нам] [{vega_when:when}] (брать|взять|надевать|надеть|одевать|одеть)) [ли] [мне|нам] [{vega_when:when}] [будет|будут] {vega_wear:wear} [{vega_when:when}] [на улице|на улицу]"
-          - "[скажи] [{vega_when:when}] [будет|будут] (нужн(а|о|ы|ен)|нужны) [ли] {vega_wear:wear} [{vega_when:when}]"
+          - "[скажи] <vega_then> (нужн(а|о|ы|ен)|пригод(и|я)тся|понадоб(и|я)тся|[надо|нужно|стоит] [ли] [мне|нам] <vega_then> (брать|взять|надевать|надеть|одевать|одеть)) [ли] [мне|нам] <vega_then> [будет|будут] {vega_wear:wear} <vega_then> [на улице|на улицу]"
+          - "[скажи] <vega_then> [будет|будут] (нужн(а|о|ы|ен)|нужны) [ли] {vega_wear:wear} <vega_then>"
   VegaBitcoin:
     data:
       - sentences:

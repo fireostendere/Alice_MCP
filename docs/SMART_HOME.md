@@ -1182,6 +1182,11 @@ The voice is always that of «Вега».
   Anthropic and Yandex only as far as this program was started with them. The models are told the
   same: left to itself one had invented «a language model of its own, made for our stations», and
   told what is in the text, it still got the part about Yandex wrong in a third of its answers.
+- **Asked how**, «как поставить таймер», «ты умеешь читать сказки», «как сделать, чтобы ты меня
+  узнавала», she says at once what to say for it, and «помощь» is «что ты умеешь». The examples hold
+  no word that a station obeys by itself from any voice, like «стоп» or «включи свет». Claude is
+  told in one line what else she can do here; before that it said that she could not pass on a
+  message or know a voice.
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет

@@ -3394,8 +3394,10 @@ def main(argv: list[str] | None = None) -> int:
         audius.Audius(args.state / "audius.json", _log) if args.audius else None)
     kept = notes.Notes(args.state / "notes.json", _log)
     mail = letters.Letters(args.state / "letters.json", people, _log) if people else None
-    about = herself.facts(bool(args.claude), args.ask_alice)
-    thinker = claude.Claude(key, args.claude, _log, herself.told(about)) if args.claude else None
+    about, ways = herself.facts(bool(args.claude), args.ask_alice), herself.ways(
+        bool(args.claude), plays, bool(args.shows), len(args.stations) > 1, people is not None)
+    thinker = claude.Claude(key, args.claude, _log, herself.told(about, ways)
+                            ) if args.claude else None
     home: dict[str, Satellite] = {}
     voice = spoken_by(once(partial(synthesized, args.voice[0])),
                       *(partial(synthesized, each) for each in args.voice[1:]))
@@ -3406,7 +3408,7 @@ def main(argv: list[str] | None = None) -> int:
                          partial(named, args.recognizer), hears, quick, voice, chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
                          shows.get(alias), judge, args.encyclopedia, confirm, library, thinker,
-                         knows, args.night, about, room, home, kept, nearby, mail)
+                         knows, args.night, about | ways, room, home, kept, nearby, mail)
                for alias, port, room in args.stations]
     scribe = Scribe((args.listen, args.scribe), hears, devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()

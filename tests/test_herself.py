@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from alice_mcp import herself
@@ -32,6 +34,62 @@ def test_a_question_about_herself_is_known_from_any_other(topic: str, phrases: s
         assert (phrase, herself.asked(phrase.strip())) == (phrase, topic)
 
 
+@pytest.mark.parametrize("topic, phrases", [
+    ("timer", "как поставить таймер; а как мне отменить таймер; ты умеешь ставить таймеры"),
+    ("alarm", """как поставить будильник; как выключить будильник; ты умеешь будить
+        как сделать чтобы ты меня разбудила"""),
+    ("reminder", "как поставить напоминание; ты умеешь напоминать; как создать напоминание"),
+    ("list", "как добавить в список покупок; как составить список покупок; ты ведешь списки"),
+    ("notes", "ты умеешь запоминать; как тебе что то запомнить; как сделать заметку"),
+    ("message", """как передать сообщение в другую комнату; как отправить сообщение на кухню
+        как сказать что то в спальню; ты умеешь передавать сообщения"""),
+    ("voices", """как сделать чтобы ты меня узнавала; как сделать так чтобы ты узнавала мой голос
+        ты узнаешь мой голос; ты умеешь различать голоса; ты различаешь нас по голосу
+        как с тобой познакомиться"""),
+    ("music", """как включить радио; как включить музыку; как включить джаз
+        ты умеешь включать музыку"""),
+    ("tales", """ты умеешь рассказывать сказки; ты умеешь читать книги; как включить сказку
+        как включить подкаст; как послушать аудиокнигу"""),
+    ("games", """ты умеешь играть в города; ты умеешь играть; как с тобой поиграть
+        ты умеешь шутить"""),
+    ("talk", "как с тобой поговорить; ты умеешь разговаривать; с тобой можно просто поболтать"),
+    ("phone", """как подключить телефон; как подключиться по блютуз; как к тебе подключить телефон
+        как включить блютуз; как слушать музыку с телефона"""),
+    ("volume", """как сделать тебя громче; как сделать потише; как изменить громкость
+        как убавить звук"""),
+    ("light", """ты умеешь управлять светом; как включить свет; как управлять кондиционером
+        ты умеешь управлять домом"""),
+    ("glow", "как включить лава лампу; как включить ночник на колонке"),
+    ("whisper", "ты понимаешь шепот; с тобой можно говорить шепотом; ты умеешь шептать"),
+    # Something else, more than that, or the thing itself.
+    ("", """поставь таймер; поставь таймер на десять минут; как поставить таймер на духовке
+        ты можешь включить свет; можешь удалить мой список дел
+        как работает будильник; как написать книгу
+        как выучить стихи; как играть в шахматы; как играть на гитаре
+        как сказать свет по английски; ты меня узнаешь; ты знаешь кто я
+        как подключить телефон к телевизору; как включить компьютер
+        ты любишь музыку; как сделать свечу своими руками; как дела; как тебя зовут; что ты умеешь
+        как сварить рис; как пройти к музею; как добраться до аэропорта; как включить свет в машине
+        ты можешь позвонить маме; как называется эта песня; как сделать сайт; как спать лучше"""),
+])
+def test_whoever_asks_how_is_told_what_to_say(topic: str, phrases: str) -> None:
+    for phrase in phrases.replace("\n", ";").split(";"):
+        assert (phrase, herself.asked(" ".join(phrase.split()))) == (phrase, topic)
+
+
+def test_what_she_advises_fits_this_home_and_no_station_obeys_it() -> None:
+    everything = herself.ways(*[True] * 5)
+    assert herself.ways(*[False] * 5).keys() == everything.keys() - {
+        "talk", "music", "tales", "message", "voices"}
+    for said in everything.values():
+        # The station's own ears take these from any voice, also from hers in another room.
+        assert not re.search(r"(?i)стоп|хватит|громче|тише|дальше|продолж|пауз|следующ|ключи свет"
+                             r"|вега|алис", said)
+        assert said.endswith((".", "».")) and "«" in said and len(said) < 200
+    assert "сообщения в другие комнаты" in herself.told({}, everything)
+    assert "сообщения" not in herself.told({}, herself.ways(*[False] * 5))
+
+
 def test_she_names_whoever_has_a_part_in_her_answers_and_nobody_else() -> None:
     alone, all_of_them = (herself.facts(*[has] * 2) for has in (False, True))
     for who, topics in {"Клод": ("made", "works"), "Яндекс": ("works", "yandex")}.items():
@@ -41,4 +99,4 @@ def test_she_names_whoever_has_a_part_in_her_answers_and_nobody_else() -> None:
     for said in (*alone.values(), *all_of_them.values()):
         assert "Алис" not in said  # The station would think that somebody calls its own one.
         assert said.endswith(".") and ".." not in said and "  " not in said
-    assert all(said in herself.told(alone) for said in alone.values())
+    assert all(said in herself.told(alone, {}) for said in alone.values())

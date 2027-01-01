@@ -1769,6 +1769,56 @@ def test_of_the_stations_that_hear_one_call_only_the_nearest_answers(
     assert capfd.readouterr().err.count("another station answers") == (not answers)
 
 
+@pytest.mark.parametrize("called, there, named, answers", [
+    (True, 4000, 0.0, False), (True, 400, 0.9, True),  # A word of a request is like her name.
+    (False, 4000, 0.9, False), (False, 4000, 0.0, True), (False, 400, 0.9, True)])
+def test_who_is_called_while_another_station_listens_to_somebody(
+    room: Room, device: sat.Satellite, hub: Hub, bedroom: tuple[Any, Room],
+    called: bool, there: int, named: float, answers: bool,
+) -> None:
+    """That one looks for no name then. But if somebody said it there, one of the two is meant."""
+    other, _ = bedroom
+    other.station_id = "bedroom"
+    other.judge, other.called, other.theirs = lambda pcm: named, called, False
+    other.recent += tone(5000, there)
+    other.fed = len(other.recent)
+    room.fires = [1000]
+    heard, _ = listening(room, hub)
+    with other.ending:
+        other.asking = True
+    spoken(heard, (1100, 1000), (1000, 100))
+    assert device.asking is answers
+    assert other.theirs is (not called and there == 400)
+    other.asking = False
+
+
+def test_nobody_is_waited_for_where_no_microphone_is_open(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    _, stop = listening(room, hub)
+    hub.send("pause-satellite")  # Muted in Home Assistant.
+    assert stop.wait(5)
+    began = time.monotonic()
+    assert device.ask("") is None and time.monotonic() - began < 5
+
+
+def test_what_somebody_says_to_another_station_is_no_reply(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    asks = threading.Thread(target=device.ask, args=("",))
+    with sounding(heard):
+        asks.start()
+        while not device.asking:
+            time.sleep(0.01)
+        device.theirs, room.words = True, "расскажи анекдот"
+        aloud(heard, (500, 4000))
+        hub.send("voice-stopped", {"timestamp": 2})
+        assert device.text.result(timeout=5) == ""
+        hub.send("transcript", {"text": ""})
+        asks.join()
+
+
 def test_how_long_somebody_waited_for_the_first_sound_is_noted(
     device: sat.Satellite, capfd: Any,
 ) -> None:
@@ -1841,7 +1891,7 @@ def test_another_station_that_says_her_name_calls_nobody(
     device.fall_silent()  # Just now: the name may have been the last word.
     device.ceased -= ago
     assert device.says_it is not wakes
-    other = SimpleNamespace(says_it=device.says_it)
+    other = SimpleNamespace(says_it=device.says_it, shares=lambda when: None)
     monkeypatch.setitem(device.home, "hall", other)
     device.script = {"вега"}  # What she says herself is not in her microphone.
     device.recent += tone(2200, 1000)
@@ -2027,6 +2077,18 @@ def test_a_whisper_is_answered_in_a_whisper(
     reply(hub, answer)
     assert hub.read()[0] == "played"
     assert room.played.pop()[1] == answer
+
+
+@pytest.mark.parametrize("playing", [False, True])
+def test_beside_music_nothing_is_taken_for_a_whisper(
+    device: sat.Satellite, monkeypatch: pytest.MonkeyPatch, playing: bool,
+) -> None:
+    monkeypatch.setattr(whispers, "whispered", lambda pcm: True)
+    device.music = SimpleNamespace(playing=playing)  # type: ignore[assignment]
+    device.asking = True
+    device.enough()
+    device.music = None
+    assert device.low() is not playing
 
 
 SIGNS = {"on": (48000, tone(1000, 11000, 48000)), "off": (48000, tone(1000, 12000, 48000))}

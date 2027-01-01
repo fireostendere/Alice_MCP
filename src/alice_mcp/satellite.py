@@ -319,6 +319,11 @@ def peaks(pcm: bytes | bytearray) -> list[int]:
     return [max(map(abs, samples[at:at + 256])) for at in range(0, len(samples), 256)]
 
 
+def _called(pcm: bytes) -> int:
+    """How loud the call in this sound is: one click is none."""
+    return (sorted(peaks(pcm))[-6:] or [0])[0]
+
+
 class Answer:
     """What she says, which may still be in the making: it is spoken as it comes."""
 
@@ -684,6 +689,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.refused = 0
         self.missed: deque[float] = deque(maxlen=5)  # When something was likely her name, no more.
         self.asking = self.spoken = False
+        self.theirs = False  # Somebody has called another station into what this one hears.
         self.ending = threading.Lock()
         self.taken = False  # This phrase was a command, carried out before the hub heard its end.
         self.handed = ""  # What the hub writes down from here: that has been looked at.
@@ -1030,7 +1036,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.waits = time.monotonic() - (self.fed - max(self.words[0], self.name)) / SECOND
             before = NAME if self.called else LEAD
             self.clip = bytes(self.recent[-(self.fed - self.name + before):])
-            self.low = self.asker.submit(whispers.whispered, self.clip).result
+            if self.music is not None and self.music.playing:
+                self.low = lambda: False  # In it a voice hardly repeats itself, as in a whisper.
+            else:
+                self.low = self.asker.submit(whispers.whispered, self.clip).result
             self.light.put("off")
         return ended
 
@@ -2411,7 +2420,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         answers her question without her name stays as it is."""
         said = ECHOED.sub("", command.result())
         if not self.called:
-            return said
+            return "" if self.theirs else said
         said = self.goes_on(said) or wishes.plain(LEADS.sub("", said))
         return "" if station_commands._EMPTY.issuperset(_spoken(said)) else said
 
@@ -2678,7 +2687,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def ask(self, text: str | Iterator[str], leisure: int = 1) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None
-        if somebody called or silenced her meanwhile."""
+        if somebody called or silenced her meanwhile, or no microphone is open here."""
         hush = self.hush
         with self.floor:
             if text and not self.tell(text, hush):
@@ -2690,7 +2699,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.leisure = leisure
             self.prompted, late = "asr", time.monotonic() + PHRASE_S + 10
             try:
-                while not (hush.is_set() or self.closing.is_set() or time.monotonic() > late):
+                while not (hush.is_set() or self.closing.is_set() or self.idle.is_set()
+                           or time.monotonic() > late):
                     with contextlib.suppress(queue.Empty):
                         return replies.get(timeout=0.2)
                 return None
@@ -2983,6 +2993,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.known:
             self.over = self.fed
             at, when, loud = self.call()
+            for each in self.home.values():
+                if each is not self and (there := each.shares(when)) is not None:
+                    self.calls[each.station_id] = when, there
+                    each.theirs = not each.called and there < loud
             self.calls[self.station_id] = when, loud
             if self.farther():
                 return
@@ -3012,12 +3026,22 @@ class Satellite(socketserver.ThreadingTCPServer):
     def call(self) -> tuple[int, float, float]:
         """Where the name ended if this was it, when that was, and how loud she was called."""
         at = self.surest(self.proposed[0], self.fed)
-        called = peaks(self.memory(at - SECOND * 9 // 20, self.fed))
-        self.level = (sorted(called)[-6:] or [0])[0]
+        self.level = _called(self.memory(at - SECOND * 9 // 20, self.fed))
         loud = loudness.called(self.model, self.level)
         if self.talking.is_set() or self.alarms.ringing:
             loud += OWN_DB
         return at, time.monotonic() - (self.fed - at) / SECOND, loud
+
+    def shares(self, when: float) -> float | None:
+        """How loud the call at that moment was here, if this station listens to somebody: then it
+        looks for no name itself. Whoever talks to her without it may talk for long, and what
+        sounds there need not be the call."""
+        at = self.fed - int((time.monotonic() - when) * SECOND) // 2 * 2
+        if not self.asking or not self.called and self.judge is not None and all(
+                self.judge(self.memory(at + after - JUDGED, at + after)) < LIKELY
+                for after in JUDGES):
+            return None
+        return loudness.called(self.model, _called(self.memory(at - NAME, at + SECOND // 4)))
 
     def again(self) -> bool:
         """Whether she was likely called a moment before, too, and no station has answered."""
@@ -3112,7 +3136,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.replying = last == "asr"  # Then there is no command to be carried out at once.
         self.patience = self.leisure * REPLY if self.replying else QUIET
         self.command, self.asked, self.said, self.before = None, 0, False, None
-        self.asking, self.taken = True, False
+        self.asking, self.taken, self.theirs = True, False, False
         self.request, self.dropped = "", False
         self.forget()
         if called:

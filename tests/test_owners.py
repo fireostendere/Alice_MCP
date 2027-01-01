@@ -77,6 +77,8 @@ def repeats(voice: bytes) -> list[tuple[str, bytes]]:
     ("ты меня узнаёшь", "who"), ("узнала меня", "who"), ("кто с тобой говорит", "who"),
     ("кого ты знаешь", "list"), ("кто твой хозяин", "list"),
     ("забудь мой голос", "forget"), ("забудь меня", "forget"),
+    ("больше не узнавай меня", "forget"), ("забудь все голоса", "forget all"),
+    ("удали все голоса", "forget all"), ("забудь всех", "forget all"),
     ("забудь", None), ("забудь про это", None), ("забудь Сашу", None),  # Nobody is known.
     ("кто я по гороскопу", None), ("познакомь меня с историей Рима", None),
     ("запомни как меня зовут", None), ("меня зовут", None), ("меня зовут в кино и в гости", None),
@@ -263,7 +265,20 @@ def test_words_like_a_name_mean_nobody(home: Home) -> None:
     for words in ("машину помыть", "свет выключить", "мама", ""):
         assert home.owners.addressed(words.split()) == ("", words.split())
     assert home.owners.wish("забудь машину") is None
-    assert home.owners.wish("забудь Машу") == ("forget them", "Маша")
+    for said in ("забудь Машу", "удали голос Маши", "Вега, забудь голос Маши"):
+        assert home.owners.wish(said) == ("forget them", "Маша")
+
+
+@pytest.mark.parametrize(("reply", "left"), [
+    ("Да, забудь", []), ("нет", ["Маша", "Саша"]), ("", ["Маша", "Саша"]),
+    (None, ["Маша", "Саша"])])
+def test_all_voices_are_forgotten_only_after_a_question(
+    home: Home, reply: str | None, left: list[str],
+) -> None:
+    home.owners.change(set(), {name: {"": [1, *VOICES[b"sasha"]]} for name in ("Саша", "Маша")})
+    said = home.talk("забудь все голоса", b"guest", None if reply is None else (reply, b"guest"))
+    assert home.asked == ["Точно забыть все голоса: Маша, Саша?"]
+    assert sorted(home.owners.voices) == left and bool(said) is (reply is not None)
 
 
 def test_only_what_is_on_disk_is_called_known(home: Home) -> None:

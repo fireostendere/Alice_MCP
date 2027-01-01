@@ -285,6 +285,11 @@ them without asking for them again. What another device sends there, like a phon
   worse meanwhile, and it is most likely the one to be silenced. None of the recorded calls of the
   last point was answered by two stations; if one were, Home Assistant refuses a second name
   within 2 s.
+- **One that listens to somebody takes part in that**, though it looks for no name meanwhile. A word
+  of the request like «Ольге» was her name for the station in the next room, which now leaves it to
+  the one that hears the request louder. While somebody replies to her without her name or talks to
+  her, that may go on for long, so there the judge looks at the same moment: only if it finds the
+  name do the two agree which is nearer, and what the farther one hears after it is no reply.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did
@@ -520,8 +525,9 @@ Home Assistant's.
 - **A whisper is answered in a whisper**, some 8 dB softer, as by stock Alice. She whispers if no
   pitch is found even in the loud moments of a phrase: so with 120 of 120 whispers in a quiet
   room, made from synthetic voices, and with 2 of 9842 recordings of ordinary speech. Beside a
-  humming fan she mostly answers aloud. The recognizer read her whisper without a mistake; no
-  person has heard it yet. Reminders, rings and announcements are never whispered.
+  humming fan she mostly answers aloud, and while her own music plays always: in it 5 of 96 phrases
+  were taken for a whisper though they were none. The recognizer read her whisper without a mistake;
+  no person has heard it yet. Reminders, rings and announcements are never whispered.
 - **Two requests in one phrase** are cut at «и», «потом» or «затем» if both halves begin like
   requests, or if one verb is for two things or places. They are done in turn, but what only Alice
   can do comes last, for that takes longest; if that is both, she gets the phrase as it was said.
@@ -917,7 +923,8 @@ libraries of ffmpeg.
   plays is left to her.
 - Messages are neither kept nor logged. A lamp «в спальне» or «везде» stays Home Assistant's, and
   what is said about a room without a station, too.
-- Tried aloud from one room to two others.
+- Tried aloud: messages from one room to two others, and a book and streamed music from one room to
+  the next and back. A file goes on there 0.3 s after the phrase, a stream after a second.
 
 ### What she is to remember
 
@@ -1203,7 +1210,8 @@ With `--claude`, described below, «Вега, давай поговорим», �
   not after 0.6 s as a request is, and after 1.8 s if that is one like «потому что». The answer is
   begun in the first pause and is dropped if somebody goes on. `claude-sonnet-5-6` gives it: its
   first sentence was there after 0.8 s in half of those cases and after 1.1 s in all. An exchange
-  costs between a fifth and half of a US cent.
+  costs between a fifth and half of a US cent. Aloud on a Mini 1, in two conversations of eleven
+  turns, she began to speak 1.0 to 1.4 s after the end of a phrase.
 - Called in the middle of it, or within a minute after a silence, she goes on with it. After a
   silence the home is asked first: what it or its encyclopedia knows is no part of the talk. In the
   night hours of `--night` she begins none.
@@ -1372,7 +1380,7 @@ misheard, «хватит» ends the conversation.
 | «давай познакомимся», «меня зовут Маша», «запомни мой голос» | meets a new owner, or learns a known one anew |
 | «кто я», «как меня зовут», «ты меня узнаёшь» | says the name; if so short a phrase is not enough she asks for a longer one |
 | «кого ты знаешь» | names all owners |
-| «забудь мой голос», «забудь Сашу» | forgets that owner |
+| «забудь мой голос», «забудь Сашу» | forgets that owner; «забудь все голоса» all of them, once she has asked |
 | «привет», «доброе утро», «спокойной ночи», «спасибо» | answers by name: «Доброе утро, Маша!» |
 | «напомни через час выключить духовку» | keeps who has asked: «Маша, напоминаю: выключить духовку.» |
 | «напомни Саше завтра в десять позвонить врачу», «напомни Саше и Маше …» | reminds them |
@@ -1428,9 +1436,11 @@ sherpa-onnx:
   One sentence in a hundred was taken for that of another owner. Once two more sentences were
   learnt at the other station, 90 % of those of 3 s got the right name there. People who stand near
   a station have not been measured.
-- Rehearsed with synthetic voices, the real Home Assistant, recognizer and voice, and stubs
-  instead of the stations: two met her at the same time, each within a minute, one of them was
-  then recognized on the other station, and a third voice was not. No person has met her yet.
+- Tried aloud on the stations with synthetic voices: two met her, in 41 s and in a minute, and every
+  phrase of theirs that was heard had the right name, also in a room where they had not met. The
+  message, the reminder and each one's own book went to the right one. Synthetic voices of one
+  engine are more alike than people are, and so are those of relatives, who have not been measured.
+  No person has met her yet.
 
 ### Weather, news and rates without Yandex
 

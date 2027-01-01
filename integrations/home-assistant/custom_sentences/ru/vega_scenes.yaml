@@ -1,0 +1,16 @@
+# For custom_sentences/ru/. What is waited for at home; the answers are in packages/vega_scenes.yaml.
+# Nobody says this: a station asks it, once a minute and only while somebody has set something with
+# «если …», «когда …» or «на закате» (scenes.py). `domain`: only what the voice may hear of.
+language: ru
+lists:
+  vega_watched:
+    wildcard: true
+intents:
+  VegaWatch:
+    data:
+      - sentences: ["вега сценарии[ {vega_watched:ask}]"]
+        slots: {domain: ["light", "switch", "humidifier", "fan", "vacuum"]}
+  VegaMeasure:
+    data:
+      - sentences: ["вега датчик {vega_watched:ask}"]
+        slots: {domain: ["light", "switch", "humidifier", "fan", "vacuum"]}

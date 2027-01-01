@@ -1089,6 +1089,63 @@ Stock Alice has this only in her app, for the same hours of every day.
   came within 0.1 s, the first after loading within 0.6 s. Not tried aloud, nor with another
   database than SQLite, where she says «Не получилось заглянуть в историю приборов».
 
+### What she does by herself
+
+| Say | What she says |
+|---|---|
+| «по будням в семь включай свет и говори погоду», «каждый вечер в десять выключай свет в зале», «по выходным в десять включай радио», «каждый час говори время» | «Хорошо, по будням в семь утра включаю свет и говорю погоду.» |
+| «на закате включай ночник», «за полчаса до заката закрывай шторы», «когда рассветет, выключи свет», «включай свет на закате и выключай в одиннадцать» | «Хорошо, каждый день на закате включаю ночник. Сегодня это в четыре тридцать дня.» |
+| «если в спальне станет холодно, скажи», «скажи, когда в зале станет теплее двадцати пяти», «если влажность в ванной поднимется выше шестидесяти, включи вытяжку», «если на улице будет ниже нуля, скажи» | «Хорошо, скажу каждый раз, когда в спальне станет ниже девятнадцати градусов. Сейчас в спальне двадцать один градус.» |
+| «скажи, когда пылесос закончит», «если включится обогреватель, скажи», «когда выключат телевизор, выключи свет в зале» | «Хорошо, скажу один раз, когда пылесос закончит уборку.» |
+| «какие у меня сценарии», «что ты делаешь в семь утра», «что ты делаешь по утрам» | all of them, or those |
+| «удали сценарий про свет», «удали последний сценарий», «больше не включай радио по утрам», «отмени все сценарии» | «Хорошо, удалила сценарий: …»; if several fit she asks which one, and before all of them «Точно удалить все сценарии?» |
+| «завтра не включай свет утром», «сегодня не надо», «завтра без сценариев» | «Хорошо, завтра пропущу.», and the day after it is done again |
+
+- **One to four things in a row**, each as if somebody said it at that station then: what Home
+  Assistant switches, the light of the ring, the volume, radio and music, the weather, the news, the
+  time, a rate, the calendar, or a sentence: «говори, что пора спать». Nothing is said about what was
+  switched, only about what did not work. What was said is never given to Claude or to Alice; what
+  the home does not have is refused when it is set.
+- **«Если» is every time, «когда» is once**, and she says which it is. «Говори», «включай» are every
+  time, too, and without a day that is every day: «включай свет в семь». An hour without «утра» or
+  «вечера» is the next one that fits, as for reminders; she says it, so listen to that.
+- **«Холодно» and the like are numbers**: inside below 19 °C, «прохладно» below 20, «тепло» above 23,
+  «жарко» above 27; outside below 0, below 10, above 15 and above 28; «сыро» above 60 %, «сухо» below
+  30 %. The room of the station is meant if none is named. What is told once is not told again
+  before it was a degree, or 3 %, back on the other side, and not within three hours. A thing that
+  is switched is told each time it changes. Where it is that warm or damp already when this is set,
+  what is to be switched is switched at once.
+- She knows of temperature, humidity and of what is on or off. Another condition, «если придёт
+  курьер, …», she refuses and says so.
+- **News of a condition is told in every room** and waits where it is night or
+  [nobody is to be disturbed](#not-to-be-disturbed). What was ordered for a time sounds only at that
+  station, and if somebody has named the hour also in the night hours (`--night`), as an alarm does.
+  What comes every so many minutes or with the sun only switches then, and neither speaks nor plays;
+  she says so when it is set, and refuses what would be nothing else. In a calm room nothing of this
+  speaks or plays.
+- **What heats is confirmed**: a heater, kettle, iron, stove or the like, a socket, and an air
+  conditioner unless it is told to cool, dry or blow, are switched on by themselves only after «Включу
+  обогреватель без присмотра. Точно?» and a yes. Switching off needs none. **Locks, doors and gates she
+  never opens by herself.**
+- It survives a restart of the program; what was missed by more than five minutes is left out. They
+  are the whole home's, in `scenes.json` of the `--state` folder, which only the user of this program
+  can read. There are at most fifty.
+- **Who gets to know it**: the conditions go to Home Assistant, all in one question a minute and only
+  while there are any ([`vega_scenes.yaml`](../integrations/home-assistant/packages/vega_scenes.yaml)).
+  It answers with a letter for each, so that its voice makes that sound only once. If a thermometer is
+  away, or Home Assistant, nothing happens until it is back. Outside that is a thermometer in the area
+  «Улица», or the forecast. Only how many things did not work is logged.
+- «Каждый вечер в десять выключи свет» stands here now, too, and not [among the
+  reminders](#what-вега-does-without-the-internet); what had been set there before goes on there.
+  Alarms, timers and reminders stay what they are.
+- Of 313 phrases made up for this, 150 before the program and 163 after it, 133 and 136 were
+  understood at first and 312 are now: «в шесть сорок» is in the evening for her. Of 166 that only
+  sound like it none is taken, and of the 9,213 in `scripts/router.txt` one, which is an order with a
+  condition and is refused.
+- Tried in a throw-away Home Assistant with invented thermometers, lamps, heaters and a vacuum, and
+  with imitated stations: thirty conditions were answered within 0.02 s. Not tried aloud, on a real
+  station, nor over a whole day.
+
 ### What is near
 
 | Say | What she says |

@@ -89,6 +89,7 @@ from alice_mcp import (
     rooms,
     router,
     routines,
+    scenes,
     signs,
     songs,
     station_commands,
@@ -639,7 +640,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                  about: dict[str, str] | None = None, room: str = "",
                  home: dict[str, Satellite] | None = None, notes: notes.Notes | None = None,
                  places: places.Places | None = None,
-                 letters: letters.Letters | None = None) -> None:
+                 letters: letters.Letters | None = None,
+                 scenes: scenes.Scenes | None = None) -> None:
         super().__init__(address, _Connection)
         self.controller, self.station_id = controller, station_id
         self.client, self.voice, self.detector, self.named = client, voice, detector, named
@@ -658,6 +660,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.home[room] = self
         self.notes, self.places = notes, places  # What she is to remember, and what is near.
         self.letters = letters  # What the owners leave for each other.
+        self.scenes = scenes  # And what she does by herself, here and elsewhere.
+        if scenes is not None:
+            scenes.stations[station_id] = self
         # And whether she is asked the rest: this, for which the hub's regret is dropped.
         self.refers, self.request, self.dropped = refers, "", False
         # Whether the hub could do what `through` has asked it for, and whether it answers aloud.
@@ -1450,6 +1455,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.letters is not None and (mail := self.letters.wish(said)) is not None:
             return partial(self.post, self.letters, mail, self.hush)
         words = " ".join(_spoken(said))
+        if self.scenes is not None and (answer := self.scenes.wish(words, self)) is not None:
+            return partial(self.attune, answer, self.hush)
         if (ends := intercom.ENDS.fullmatch(words)) and self.linked and self.line is not None:
             return partial(self.line.over.set)
         if ends and ends["sure"] and not claude.ENOUGH.fullmatch(words):
@@ -2086,7 +2093,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             threading.Thread(target=self.guarded, args=(partial(self.hand_out, self.hush),),
                              daemon=True).start()
         try:
-            if two and (not later.AND.search(said) and (self.sounds(words) or self.everywhere(
+            if two and (self.scenes is not None and self.scenes.wish(words, self)
+                        or not later.AND.search(said) and (self.sounds(words) or self.everywhere(
                     words) or self.elsewhere(said, words))
                         or self.places is not None and places.asked(words)
                         or any(each.wish(words) for each in self.knows)):
@@ -2238,6 +2246,21 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.say("Не получилось выполнить отложенную команду.", self.hush)
         return True
 
+    def perform(self, words: str, aloud: bool) -> bool:
+        """What nobody has asked for just now, and whether that was possible. Only an answer is to
+        be heard, not that something was switched."""
+        hush, work = self.hush, self.own(words)
+        if work is not None and work.func == self.attune and not aloud:
+            told = work.args[0]()
+            return not (told if isinstance(told, str) else told()).startswith("Не ")
+        if work is None:
+            done = bool(self.through(words, quiet=not aloud))
+        elif done := work.func != self.refer:  # Nobody is there to talk to Alice.
+            work()
+        if aloud:
+            self.calm(hush)
+        return done
+
     def kept(self, said: str) -> str | None:
         """The answer to a phrase about reminders, alarms, timers or what is to be done later."""
         for those in (self.later, self.reminders):
@@ -2361,7 +2384,11 @@ class Satellite(socketserver.ThreadingTCPServer):
     def asleep(self) -> bool:
         """At night, or while nobody wants to be disturbed here, whatever is no order is met with
         silence."""
-        return self.late or self.peace.until > 0
+        return self.late or self.undisturbed
+
+    @property
+    def undisturbed(self) -> bool:
+        return self.peace.until > 0
 
     @property
     def late(self) -> bool:
@@ -3828,6 +3855,7 @@ def main(argv: list[str] | None = None) -> int:
         audius.Audius(args.state / "audius.json", _log) if args.audius else None)
     kept = notes.Notes(args.state / "notes.json", _log)
     mail = letters.Letters(args.state / "letters.json", people, _log) if people else None
+    alone = scenes.Scenes(args.state / "scenes.json", _log)
     about, ways = herself.facts(bool(args.claude), args.ask_alice), herself.ways(
         bool(args.claude), plays, bool(args.shows), len(args.stations) > 1, people is not None,
         prints=bool(args.printer))
@@ -3843,7 +3871,7 @@ def main(argv: list[str] | None = None) -> int:
                          partial(named, args.recognizer), hears, quick, voice, chime, args.state,
                          os.environ.get("ALICE_HUB_COMMANDS", ""), people, args.ask_alice,
                          shows.get(alias), judge, args.encyclopedia, confirm, library, thinker,
-                         knows, args.night, about | ways, room, home, kept, nearby, mail)
+                         knows, args.night, about | ways, room, home, kept, nearby, mail, alone)
                for alias, port, room in args.stations]
     scribe = Scribe((args.listen, args.scribe), hears, devices)
     threading.Thread(target=scribe.serve_forever, daemon=True).start()
@@ -3867,6 +3895,7 @@ def main(argv: list[str] | None = None) -> int:
     cookbook = recipes.Recipes(args.state / "recipes.json", thinker, _log)
     for device in devices:
         device.recipes = cookbook
+    threading.Thread(target=alone.run, args=(closing,), daemon=True).start()
     try:
         while True:
             signal.pause()

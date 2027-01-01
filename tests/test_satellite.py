@@ -42,6 +42,7 @@ from alice_mcp import (
     owners,
     recipes,
     reminders,
+    scenes,
     shows,
     voice_player,
     whispers,
@@ -2481,10 +2482,10 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     monkeypatch.setattr(sat.wl, "Mww", lambda *_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(sat, "Scribe", lambda *_: SimpleNamespace(serve_forever=lambda: None))
     made, about, where, own = list[Any](), list[dict[str, str]](), list[Any](), list[Any]()
-    devices = list[Any]()
+    devices, alone = list[Any](), list[Any]()
     monkeypatch.setattr(sat, "Satellite", lambda *args: (
-        made.append(args[-14:-6]) or about.append(args[-6]) or where.append(args[-5:-3])
-        or own.append(args[-3:]) or devices.append(SimpleNamespace(
+        made.append(args[-15:-7]) or about.append(args[-7]) or where.append(args[-6:-4])
+        or own.append(args[-4:-1]) or alone.append(args[-1]) or devices.append(SimpleNamespace(
             start=lambda: None, stop=lambda: None, join=lambda: None, tidings=print, knows=[]))
         or devices[-1]))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
@@ -2497,6 +2498,7 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
                      "/off", *common]) == 0
     assert made[2] == (None, str, Path("/y"), {"on": CHIME, "off": CHIME}, *[None] * 4)
     assert [room for room, _ in where[:2]] == ["кухня", ""] and where[0][1] is where[1][1]
+    assert alone[0] is alone[1] and alone[0].path == Path("/x/scenes.json")  # The whole home's.
     assert made[3][1:] == made[2][1:]
     assert made[3][0].args[1:] == ("study", sat.vl.LIGHTS_SHA256.encode())
     monkeypatch.setattr(sat.importlib.util, "find_spec", lambda name: None)
@@ -4000,6 +4002,43 @@ def test_what_has_been_at_home_is_asked_of_the_hub_since_somebody_left(
                   "вега история всё|202612300910|202612301802|с девяти десяти утра||||",
                   "С девяти десяти утра ничего.")
         room.speaks(1)
+
+
+def test_what_she_does_by_herself_is_set_here_and_done_as_if_somebody_said_so(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path,
+) -> None:
+    heard, _ = listening(room, hub)
+    at = [datetime(2026, 12, 30, 20, 1, 2, 300000)]
+    device.scenes = alone = scenes.Scenes(tmp_path / "scenes.json", device.log,
+                                          lambda: at[0].timestamp())
+    alone.stations["kitchen"] = device
+    with sounding(heard):
+        hub.send("transcript", {"text": "Вега, каждое утро в девять включай свет и говори погоду."})
+        passed_on(device, hub, "знаком ли тебе свет", "Да.")  # One wish, and not two.
+        room.speaks(1)
+        assert device.script >= {"каждый", "девять", "включаю", "свет", "говорю", "погоду"}
+        assert device.calm(device.hush)
+        at[0] = datetime(2026, 12, 31, 9, 0, 0, 400000)
+        alone.step()
+        passed_on(device, hub, "включи свет", "Включаю.")
+        passed_on(device, hub, "какая погода", "Ясно.")
+        room.speaks(2)  # The weather, and not that there is light.
+        assert device.calm(device.hush) and len(room.played) == 2
+
+
+@pytest.mark.parametrize("words, told, done", [
+    ("включи радио", "Включаю.", True), ("включи радио", "Не нашла такое радио.", False),
+    ("включи радио", lambda: "", True), ("включи радио", lambda: "Не получилось.", False)])
+def test_what_nobody_asked_for_just_now_is_done_without_a_word(
+    room: Room, device: sat.Satellite, monkeypatch: pytest.MonkeyPatch, words: str,
+    told: Any, done: bool,
+) -> None:
+    monkeypatch.setattr(device, "own", lambda said: partial(
+        device.attune, lambda: told, device.hush))
+    assert device.perform(words, False) is done
+    monkeypatch.setattr(device, "own", lambda said: partial(device.refer, said, "", device.hush))
+    assert device.perform(words, False) is False  # Never by Alice.
+    assert room.played == []
 
 
 @pytest.mark.parametrize("said, on, reply", [

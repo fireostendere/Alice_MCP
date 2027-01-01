@@ -439,24 +439,27 @@ def home(file: str, things: dict[str, tuple[str, dict[str, Any]]], **rooms: list
     """One of custom_templates in a home with these things, in the same way."""
     env = Environment(loader=FileSystemLoader(HOME / "custom_templates"),
                       extensions=["jinja2.ext.loopcontrols"])
-    called = {"study": "Кабинет", "bedroom": "Спальня", "hall": "Зал", "corridor": "Коридор"}
+    called = {"study": "Кабинет", "bedroom": "Спальня", "hall": "Зал", "corridor": "Коридор",
+              "yard": "Улица"}
     states = States({kind: [{"entity_id": name, "state": state, "attributes": known,
                              "name": known.get("friendly_name", name)}
                             for name, (state, known) in things.items() if name.startswith(kind)]
                      for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum",
-                                  "lock", "binary_sensor", "media_player", "automation", "event")})
+                                  "lock", "binary_sensor", "media_player", "automation", "event",
+                                  "sun")})
     env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
                     "from_json": json.loads,
                     "regex_findall": lambda text, pattern: re.findall(pattern, text),
                     "regex_replace": lambda text, find, put: re.sub(find, put, text),
                     "as_datetime": datetime.fromisoformat, "as_timestamp": datetime.timestamp,
                     "timestamp_local": lambda at: datetime.fromtimestamp(at).isoformat(),
-                    **dict.fromkeys(("difference", "intersect", "states"), str)}
+                    "states": states, **dict.fromkeys(("difference", "intersect"), str)}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
                   "contains": lambda some, one: one in some,
                   "is_state": lambda name, state: states(name) == state,
-                  "is_number": str.isdigit, "is_state_attr": bool}
+                  "is_number": lambda text: bool(re.fullmatch(r"-?\d+(\.\d+)?", str(text))),
+                  "is_state_attr": lambda name, which, value: things[name][1].get(which) == value}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get,
                     "now": lambda: PRESENT, "as_timestamp": datetime.timestamp,
                     "strptime": datetime.strptime, "timedelta": timedelta,
@@ -1209,3 +1212,65 @@ def test_what_the_recorder_does_not_give_is_said() -> None:
     ask = "дверь|202612270000|202612271521|сегодня||||"
     assert words.past({"things": [], "bells": ["automation.ring"], "told": ""}, ask) == (
         "Не получилось заглянуть в историю приборов.")
+
+
+SUN = datetime(2026, 12, 27, 16, 10), datetime(2026, 12, 28, 7, 20, 40)
+
+
+def watched(**now: Any) -> Any:
+    """The home with what is waited for, as it is or with these instead."""
+    def meter(kind: str, value: str) -> tuple[str, dict[str, Any]]:
+        return value, {"device_class": kind}
+
+    sun = dict(zip(("next_setting", "next_rising"), SUN, strict=True))
+    valid = now.pop("valid", "2026-12-27T14:00:00")
+    things: dict[str, tuple[str, dict[str, Any]]] = {
+        "sensor.bed": meter("temperature", "21.5"), "sensor.damp": meter("humidity", "45"),
+        "sensor.hall": meter("temperature", "unavailable"),
+        "light.bed": ("off", {"friendly_name": "Лампа"}),
+        "switch.kettle": ("on", {"friendly_name": "Чайник"}),
+        "vacuum.one": ("docked", {"friendly_name": "Пылесос"}), "sun.sun": ("below_horizon", sun),
+        "sensor.vega_facts": ("", {"known": {"fact": {
+            "@valid": valid, "values": {"@t": "-10.6"}}}})}
+    for name, state in now.items():
+        name = name.replace("__", ".")
+        things[name] = state, things[name][1]
+    return home("vega_scenes.jinja", things, bedroom=["sensor.bed", "sensor.damp", "light.bed"],
+                hall=["sensor.hall", "vacuum.one"], study=["switch.kettle"])
+
+
+EXPOSED = ["light.bed", "switch.kettle", "vacuum.one"]
+
+
+@pytest.mark.parametrize(("one", "now", "letter"), [
+    *(("t|спальне|<|19", {"sensor__bed": value}, letter) for value, letter in (
+        ("21.5", "н"), ("20", "н"), ("19.9", "м"), ("19.0", "м"), ("18.9", "д"),
+        ("unavailable", "х"))),
+    *(("h|спальне|>|60", {"sensor__damp": value}, letter) for value, letter in (
+        ("60.1", "д"), ("60", "м"), ("58", "м"), ("57", "н"))),
+    ("t|зале|<|19", {}, "х"), ("t|ванной|<|19", {}, "х"),
+    ("t|улице|<|-10", {}, "д"), ("t|улице|<|-20", {}, "н"),
+    ("t|улице|<|-10", {"valid": "2026-12-27T11:00:00"}, "х"),  # That forecast is too old.
+    ("s||light|on", {}, "н"), ("s|спальне|light|on", {"light__bed": "on"}, "д"),
+    ("s||чайн|off", {}, "н"), ("s||чайн|off", {"switch__kettle": "off"}, "д"),
+    ("s||чайн|off", {"switch__kettle": "unavailable"}, "х"), ("s||принтер|off", {}, "х"),
+    *(("s||vacuum|off", {"vacuum__one": state}, letter) for state, letter in (
+        ("docked", "д"), ("cleaning", "н"), ("returning", "х"), ("error", "х")))])
+def test_what_is_waited_for(one: str, now: dict[str, str], letter: str) -> None:
+    sun = [str(round(at.timestamp() / 60)) for at in SUN]
+    assert str(watched(**now).watch(one, EXPOSED)).split() == [letter, *sun]
+
+
+def test_all_that_is_waited_for_is_told_in_one_row() -> None:
+    told = str(watched().watch("t|спальне|<|19;s||light|off;t|улице|<|-10", EXPOSED))
+    assert told.split()[0] == "ндд"
+
+
+@pytest.mark.parametrize(("one", "told"), [
+    ("t|спальне|<|19", "21.5"), ("t|улице|<|0", "-10.6"), ("t|зале|<|19", "х"),
+    ("t|ванной|<|19", "нет"), ("h|спальне|>|60", "45.0"), ("h|улице|>|60", "нет"),
+    ("s||vacuum|off", "off пылесос"), ("s||чайн|off|чайник", "on чайник в кабинете"),
+    ("s||принтер|off", "нет")])
+def test_what_it_is_now(one: str, told: str) -> None:
+    assert str(watched().measure(one, EXPOSED)).strip() == told  # After a «?» she would listen.
+    assert one[0] != "s" or str(watched().measure(one, [])).strip() == "нет"

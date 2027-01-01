@@ -253,6 +253,22 @@ def test_two_questions_about_it_have_one_answer(words: str, kind: str) -> None:
     assert printer.asked(words) == kind
 
 
+@pytest.mark.parametrize(("words", "tells"), [
+    ("скажи когда принтер закончит", True), ("сообщи мне когда печать закончится", True),
+    ("когда принтер допечатает скажи", True), ("если печать остановится предупреди нас", True),
+    ("дай мне знать как только деталь будет готова", True), ("когда принтер закончит", False),
+    ("скажи сколько осталось печатать", False), ("скажи когда пылесос закончит", False),
+    ("когда принтер закончит выключи свет", False), ("скажи когда печатать книгу", False)])
+def test_whoever_wants_to_be_told_when_it_is_ready_hears_that_she_will(
+    home: Home, words: str, tells: bool,
+) -> None:
+    assert printer.awaited(words) == tells
+    assert not tells or home.says(words) == "Принтер включён, но ничего не печатает."
+    home.there.prints(0.5, 3600)
+    assert not tells or home.says(words) == (
+        "Хорошо, скажу. Ещё примерно час, закончит около пяти сорока пяти вечера.")
+
+
 def test_what_only_sounds_like_it_is_left_to_others() -> None:
     assert not {phrase for phrase in listed(OTHERS)
                 if printer.asked(phrase) or printer.asked(wishes.plain(phrase))}

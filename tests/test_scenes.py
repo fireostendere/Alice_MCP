@@ -1059,6 +1059,11 @@ def test_what_is_going_on_is_no_scene(home: Home, said: str) -> None:
     assert home.scenes.wish(heard(said), home.kitchen) is None
 
 
+def test_the_end_of_a_print_is_told_by_who_watches_the_printer(home: Home) -> None:
+    assert scenes.asked("скажи когда принтер закончит", NOW) is None
+    assert scenes.asked("скажи когда пылесос закончит", NOW)
+
+
 def test_looking_at_words_changes_nothing(home: Home) -> None:
     for said in ("каждое утро в семь включай свет", "отмени все сценарии", "завтра не надо",
                  "если в спальне станет холодно скажи"):

@@ -534,7 +534,10 @@ Home Assistant's.
   Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
 - «Включи ночник до утра» is two requests, too: now, and the other way round at that time. «До
   утра» is nine o'clock, «до обеда» one, «до вечера» seven, «до ночи» eleven.
-- **A reminder is spoken on the station where it was asked for.** The words about the time may
+- **A reminder is spoken on the station where it was asked for**, one «в спальне» there, and what
+  everybody is to hear, «напомни всем в семь, что ужин» or «напомни везде …», on all of them, where
+  it is moved and deleted together, too. In a room that is
+  [not to be disturbed](#not-to-be-disturbed) that one waits. The words about the time may
   stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
   месяц пятого числа». Without a part of the day it is the next such hour, on another day one
   between seven in the morning and six in the evening, and only a day means nine o'clock; the
@@ -1272,6 +1275,7 @@ shops, parks, playgrounds, and the stops of buses and trams.
 | «сколько процентов напечатано» | «Готово 43 процента.» |
 | «как там принтер», «что с печатью», «почему принтер остановился» | that it prints, pauses or has stopped, and why, with the two above |
 | «что печатает принтер» | the name of the file, if it reads like words, and how much of it is ready |
+| «скажи, когда принтер закончит», «предупреди, если печать остановится» | «Хорошо, скажу. Ещё примерно …», and then she does, as after every print |
 | «печать закончилась?», «допечатал ли принтер» | «Пока нет. Ещё примерно …» or «Печать закончилась в пять тридцать вечера.» |
 | «какая температура стола», «сопло нагрелось?», «принтер остыл?» | «Стол 41 градус, греется до 60.» |
 | «останови печать», «поставь печать на паузу» | «Печатью я не управляю.» |

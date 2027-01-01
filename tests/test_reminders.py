@@ -354,6 +354,34 @@ def test_what_is_understood_already_is_kept_like_what_somebody_says(station: Sta
     assert [*station.reminders.due] == ["2026-12-24T19:00:00 once ужин с анной"]
 
 
+def test_what_all_are_to_be_reminded_of_every_station_tells(tmp_path: Path) -> None:
+    here, there = (Station(tmp_path / f"{room}.json") for room in ("kitchen", "bedroom"))
+    here.reminders.others = lambda: [there.reminders]
+    there.reminders.others = lambda: [here.reminders]
+    for station in here, there:
+        station.reminders.tell_all = lambda text, own=station: own.tell(f"Всем: {text}")
+    here.say("напомни всем завтра в семь вечера, что скоро ужин")
+    here.say("напомни всем завтра в восемь, что пора вставать")
+    here.say("напомни завтра в девять полить цветы")
+    there.say("перенеси напоминание про ужин на шесть")
+    there.say("отмени напоминание вставать")
+    assert here.reminders.due.keys() - there.reminders.due.keys() == {
+        "2026-12-24T09:00:00 once полить цветы"}
+    assert [*there.reminders.due] == ["2026-12-24T18:00:00 once скоро ужин\tвсем"]
+    there.talking = True  # Who is talked to there hears it later, though it is over here.
+    for station in here, there:
+        station.at(24, 18)
+        threading.Thread(target=station.reminders.run, daemon=True).start()
+    until(lambda: not here.reminders.due)
+    assert here.told == ["Напоминаю: полить цветы.", "Всем: Напоминаю: скоро ужин."]
+    assert there.reminders.due and not there.told
+    there.talking = False
+    until(lambda: not there.reminders.due)
+    assert there.told == here.told[1:]
+    for station in here, there:
+        station.closing.set()
+
+
 def test_a_reminder_calls_whom_it_is_for_by_name(station: Station) -> None:
     speaks = [""]
 
@@ -466,8 +494,14 @@ def test_a_reminder_calls_whom_it_is_for_by_name(station: Station) -> None:
      "двадцать пятого числа в девять утра: передать показания."),
     ("новое напоминание: завтра в двенадцать обед с Андреем",
      "Хорошо, напомню завтра в двенадцать дня: обед с андреем."),
-    ("напомни нам всем в девять вечера, что пора спать",
-     "Хорошо, напомню сегодня в девять вечера: пора спать."),
+    *((said, "Хорошо, напомню всем сегодня в девять вечера: пора спать.") for said in (
+        "напомни нам всем в девять вечера, что пора спать",
+        "в девять вечера напомни везде, что пора спать",
+        "напомни в девять вечера во всех комнатах, что пора спать")),
+    ("напомни вечером полить цветы везде",
+     "Хорошо, напомню сегодня в семь вечера: полить цветы везде."),
+    ("напомни детям в девять вечера, что пора спать",
+     "Хорошо, напомню сегодня в девять вечера: детям — пора спать."),
     ("что ты должна мне напомнить завтра", "Завтра напоминаний нет."),
     ("о чем я просил напомнить", NONE),
     ("напомни в два позвонить", "Хорошо, напомню завтра в два дня: позвонить."),

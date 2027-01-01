@@ -88,6 +88,11 @@ _ASKED = {kind: (re.compile(rf"(?=.*\b(?:{has})\b)(?=.*\b(?:{about})\b).*"),
      rf"{_PRINT}|печатается", r"дела|с|со|о|об|у|в|во|на|все|не|так|продвигается|поживает|успехи"
      rf"|делает|занят|стоит|молчит|встал|случилось|или|{_PART}"))}
 _ALONE = re.compile(rf"(?:(?:о|об|про) )?(?:{_PRINT})")  # «Проверь принтер».
+_TELL = (r"(?:скажи|сообщи(?:шь)?|предупреди|напомни|объяви|позови|дай (?:мне |нам )?знать)(?:те)?"
+         r"(?: (?:мне|нам|меня|нас|пожалуйста))*")
+_AWAITS = re.compile(rf"(?P<before>{_TELL} )?(?:когда|как только|если) (?P<what>.+?)"
+                     rf"(?P<behind> {_TELL})?")
+_FAILS = re.compile(r"\b(?:остановится|сломается|прервется|сорвется|зависнет|закончится пластик)\b")
 
 
 def asked(words: str) -> str:
@@ -96,6 +101,15 @@ def asked(words: str) -> str:
     first, *second = re.split(" (?:и|а|или) ", words, maxsplit=1)
     kinds = {_asked(first), *(_asked(f"{each} печать") for each in second)}
     return _asked(words) or "how" * bool(second and not kinds & {"", "hands"})
+
+
+def awaited(words: str) -> bool:
+    """«Скажи, когда принтер закончит»: that she does anyway."""
+    found = _AWAITS.fullmatch(words)
+    if not found or not (found["before"] or found["behind"]):
+        return False
+    end = _FAILS.sub("закончится", found["what"])
+    return bool({_asked(f"когда {end}"), _asked(end.replace("будет ", ""))} & {"left", "done"})
 
 
 def _asked(words: str) -> str:
@@ -136,7 +150,7 @@ class Printer:
 
     def wish(self, words: str) -> Callable[[], str] | None:
         """What answers this phrase in small letters, None if it is about something else."""
-        kind = asked(words)
+        kind = "tell" if awaited(words) else asked(words)
         return partial(self.answer, kind, words) if kind else None
 
     def answer(self, kind: str, words: str) -> str:
@@ -152,7 +166,8 @@ class Printer:
                     "complete": self.ended() or "Печать уже закончена.",
                     "cancelled": "Печать отменили.", "error": _stopped(job.why),
                     }.get(job.state, "Принтер включён, но ничего не печатает.")
-        said = ["Пока нет."] * (kind == "done")
+        said = [{"done": "Пока нет.", "tell": "Хорошо, скажу."}[kind]] if kind in {
+            "done", "tell"} else []
         if kind == "what":
             name = named(job.file)
             said.append(f"Печатается «{name}»." if name else "Название файла вслух не прочитать.")
@@ -163,7 +178,7 @@ class Printer:
         if kind in {"what", "share", "how"}:
             percent = sums.amount(Fraction(int(100 * job.share)), "процент|процента|процентов")
             said.append(f"Готово {percent}.")
-        if kind in {"left", "done", "how"}:
+        if kind in {"left", "done", "how", "tell"}:
             said.append(self.left(job))
         return " ".join(said)
 

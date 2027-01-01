@@ -3691,6 +3691,23 @@ def test_a_reminder_for_another_room_sounds_there(
     assert device.elsewhere("", "напомни через час проверить окно в спальне") is None
 
 
+def test_a_reminder_for_all_waits_where_somebody_wants_his_peace(
+    device: sat.Satellite, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, told = bedroom[0], list[tuple[str, str]]()
+    for room, each in device.home.items():
+        monkeypatch.setattr(each, "announce", lambda text, room=room: told.append((room, text)))
+    work = device.own("напомни всем завтра в семь вечера, что ужин")
+    assert work is not None
+    work()
+    assert [*other.reminders.due] == [*device.reminders.due] and len(device.reminders.due) == 1
+    other.peace.wish("не беспокой меня до вечера")()
+    for each in device, other:
+        each.reminders.tell_all("Напоминаю: ужин.")
+    assert told == [("кухня", "Напоминаю: ужин.")]
+    assert [key.split(" ", 2)[2] for key in other.peace.mail] == ["Напоминаю: ужин."]
+
+
 def test_a_mode_of_another_room_is_asked_for_and_ended_from_here(
     device: sat.Satellite, room: Room, bedroom: tuple[Any, Room],
 ) -> None:

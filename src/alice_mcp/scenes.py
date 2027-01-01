@@ -20,7 +20,7 @@ from os.path import commonprefix
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from alice_mcp import agenda, alarms, later, moments, past, router, station_commands
+from alice_mcp import agenda, alarms, later, moments, past, printer, router, station_commands
 from alice_mcp.encyclopedia import words as _plain
 
 LOOK, MEASURE = "вега сценарии ", "вега датчик "
@@ -422,6 +422,8 @@ def asked(words: str, now: datetime) -> list[Scene] | str | None:
     """What these words want to have done by itself, or why that cannot be. None if they are about
     something else. Small letters, and «е» for «ё»."""
     words = _TAIL.sub("", words)
+    if printer.awaited(words):
+        return None
     lead = _LEAD.match(words)
     if lead or "пусть" in words.split():
         words = re.sub(r"\bпусть ", "", words[lead.end() if lead else 0:])

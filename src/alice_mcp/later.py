@@ -48,7 +48,10 @@ START = re.compile(
 # What somebody is to be told may have an « и » of its own.
 TELLS = re.compile(r"(?:(?:напиши(?! со? )|ответь(?= )|передай)(?:те)?"
                    r"|скажи(?= (?:во? |на )?\w+ что\b))\b", re.IGNORECASE)
-ASKS = re.compile(rf"(?:рецепт|погода|новости|курс) |{START.pattern}", re.IGNORECASE)
+_DISH = re.compile(r"рецепт |как (?:(?:мне|нам|правильно|вкусно) )*(?:при|с|за|ис|по)?"
+                   r"(?:готовить|варить|печь|жарить|тушить) ", re.IGNORECASE)
+_OF_IT = re.compile(r"(?:как|сколько|кто|что|где|когда)\b", re.IGNORECASE)
+ASKS = re.compile(rf"(?:погода|новости|курс) |{_DISH.pattern}|{START.pattern}", re.IGNORECASE)
 AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|затем|ещ[её]|также|заодно))? ",
                  re.IGNORECASE)
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
@@ -75,7 +78,8 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
     for joint in AND.finditer(phrase):
         first, second = phrase[:joint.start()], phrase[joint.end():]
         tells = TELLS.match(second)
-        if not ASKS.match(f"{first} ") or AND.search(second) and not tells:
+        if (not ASKS.match(f"{first} ") or AND.search(second) and not tells
+                or _DISH.match(f"{first} ") and _OF_IT.match(second)):
             continue
         said, more = _plain(first), _plain(second)
         verb = said.split()[0]

@@ -788,7 +788,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                                    lambda: self.known or self.asking, self.log, self.closing,
                                    count=lambda at: self.count(at, countdown.WISH, self.hush,
                                                                loudness.least),
-                                   who=self.speaker, addressed=self.addressed)
+                                   who=self.speaker, addressed=self.addressed,
+                                   tell_all=lambda text: self.peace.keep(text) if (
+                                       self.undisturbed) else self.announce(text),
+                                   others=lambda: [each.reminders for each in self.home.values()
+                                                   if each is not self])
         self.peace = peace.Peace(state / f"{station_id}.peace.json", self.hears_out,
                                  lambda: self.busy, lambda: self.late, self.log, self.closing,
                                  home=lambda: [each.peace for each in self.home.values()],

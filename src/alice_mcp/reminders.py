@@ -167,6 +167,16 @@ class Reminders(alarms.Kept):
                 key = f"{at.isoformat()} {every or 'once'} {what}{mine}"
                 due[key] = at.timestamp()
             told.append(f"{moments.together(times)}: {self.text(key)}")
+        return self._add(due, told)
+
+    def once(self, what: str, at: datetime) -> str:
+        """That at this time, which is understood already."""
+        whom, now = self.who(), datetime.fromtimestamp(self.now())
+        key = f"{at.isoformat()} once {what}" + (f"\t{whom}" if whom else "")
+        return self._add({key: at.timestamp()},
+                         [f"{moments.spoken(at, '', now)}: {self.text(key)}"])
+
+    def _add(self, due: dict[str, float], told: list[str]) -> str:
         if len(self.due) + len(due) > MOST:
             return "Напоминаний уже слишком много."
         if self.change(set(), due):

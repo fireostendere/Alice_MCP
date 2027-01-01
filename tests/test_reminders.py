@@ -255,6 +255,13 @@ def test_nobody_deletes_what_somebody_else_is_to_be_reminded_of(station: Station
     assert not station.reminders.due
 
 
+def test_what_is_understood_already_is_kept_like_what_somebody_says(station: Station) -> None:
+    at = NOW.replace(day=24, hour=19, minute=0)
+    assert station.reminders.once("ужин с анной", at) == (
+        station.say("напомни завтра в семь вечера ужин с анной"))
+    assert [*station.reminders.due] == ["2026-12-24T19:00:00 once ужин с анной"]
+
+
 def test_a_reminder_calls_whom_it_is_for_by_name(station: Station) -> None:
     speaks = [""]
 

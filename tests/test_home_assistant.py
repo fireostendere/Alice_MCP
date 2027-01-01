@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -423,6 +424,9 @@ WHERE = {"hall": ["climate.hall"], "bedroom": ["climate.bed", "switch.bed"],
          "study": ["switch.study", "switch.pc", "climate.study"]}
 
 
+PRESENT = datetime(2026, 12, 27, 15, 20, 31, 500000)
+
+
 class States(dict[str, Any]):
     """`states.light` and `states('light.bed')`."""
 
@@ -440,18 +444,22 @@ def home(file: str, things: dict[str, tuple[str, dict[str, Any]]], **rooms: list
                              "name": known.get("friendly_name", name)}
                             for name, (state, known) in things.items() if name.startswith(kind)]
                      for kind in ("light", "switch", "climate", "sensor", "humidifier", "vacuum",
-                                  "lock", "binary_sensor", "media_player")})
+                                  "lock", "binary_sensor", "media_player", "automation", "event")})
     env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
                     "from_json": json.loads,
                     "regex_findall": lambda text, pattern: re.findall(pattern, text),
                     "regex_replace": lambda text, find, put: re.sub(find, put, text),
-                    **dict.fromkeys(("difference", "intersect", "states", "as_datetime"), str)}
+                    "as_datetime": datetime.fromisoformat, "as_timestamp": datetime.timestamp,
+                    "timestamp_local": lambda at: datetime.fromtimestamp(at).isoformat(),
+                    **dict.fromkeys(("difference", "intersect", "states"), str)}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
                   "contains": lambda some, one: one in some,
                   "is_state": lambda name, state: states(name) == state,
                   "is_number": str.isdigit, "is_state_attr": bool}
     env.globals |= {"areas": lambda: list(called), "area_name": called.get,
+                    "now": lambda: PRESENT, "as_timestamp": datetime.timestamp,
+                    "strptime": datetime.strptime, "timedelta": timedelta,
                     "area_entities": lambda area: rooms.get(area, []), "states": states,
                     "area_id": lambda name: next((area for area, some in rooms.items()
                                                   if name in some), None),
@@ -947,3 +955,254 @@ def test_the_weather_of_a_place_that_was_asked_for_is_there_at_once(
     clock[0] += cities.ASKED + 1  # Nobody has asked for it any more.
     del loads[:]
     assert told() == 0 and not loads
+
+
+@lru_cache
+def calendars(*names: str, writes: str = "Семья Работа") -> Any:
+    """The wording of the calendars, of which there are these. It is Sunday, the 27th, 15:20."""
+    env = jinja()
+    there = [SimpleNamespace(
+        entity_id=f"calendar.{name}", name=name, state="off",
+        attributes={"supported_features": 7 if name in writes else 0}) for name in names]
+    env.globals |= {"strptime": datetime.strptime, "states": SimpleNamespace(calendar=there),
+                    "state_attr": lambda entity, _: entity.partition(".")[2]}
+    env.filters |= {"as_local": lambda at: at, "apply": lambda value, macro: macro(value),
+                    "state_attr": env.globals["state_attr"]}
+    env.tests["search"] = lambda text, pattern, ignorecase=False: bool(
+        re.search(pattern, text, re.IGNORECASE if ignorecase else 0))
+    return env.get_template("vega_agenda.jinja").module
+
+
+def event(what: str, start: str, end: str = "", where: str = "") -> dict[str, str]:
+    """«28 10:30» of December or a day that is taken as a whole, like «28»."""
+    def at(text: str) -> str:
+        day, _, hour = text.partition(" ")
+        on = datetime(2026, 12, 1) + timedelta(days=int(day) - 1)
+        return f"{on:%Y-%m-%d}" + f"T{hour}:00" * bool(hour)
+    return {"summary": what, "start": at(start), "end": at(end or (
+        f"{start[:-2]}59" if " " in start else f"{int(start) + 1}"))} | (
+            {"location": where} if where else {})
+
+
+DENTIST, DINNER = event("Стоматолог", "28 10:30", where="Клиника"), event("Ужин", "28 19:00")
+LEAVE, BIRTH = event("Отпуск", "30", "43"), event("День рождения Маши", "31")
+YOGA = [event("Йога", f"{day} 09:15") for day in (28, 30, 32, 35, 37, 39)]
+
+
+@pytest.mark.parametrize(("ask", "events", "told"), [
+    ("дела|27|28|сегодня|||", [], "Сегодня ничего нет."),
+    ("дела|27|28|сегодня|||", [event("Врач", "27 10:00")], "Сегодня больше ничего нет."),
+    ("дела|28|29|завтра||| Напомню завтра~ в семь= маме# папе", [],
+     "Завтра в календаре ничего нет. Напомню завтра, в семь: маме; папе."),
+    ("дела|28|29|завтра|||", [DENTIST], "Завтра в половине одиннадцатого Стоматолог."),
+    ("дела|28|29|завтра|||", [DINNER, DENTIST, DINNER | {"summary": "ужин"}],
+     "Завтра два дела: в половине одиннадцатого Стоматолог, в семь вечера ужин."),
+    ("дела|28|29|завтра|вечером||", [DINNER, event("Кино", "28 21:45")],
+     "Завтра вечером два дела: в семь вечера Ужин, без четверти десять вечера Кино."),
+    ("дела|28|29|завтра|||", [event("Ночь", "27 23:00", "28 02:00"), event("Ремонт", "28")],
+     "Завтра весь день Ремонт."),
+    ("дела|31|32|в четверг|||", [LEAVE, BIRTH],
+     "В четверг два дела: Отпуск по одиннадцатое января, День рождения Маши."),
+    ("дела|27|34|в ближайшие семь дней|||", [DENTIST, LEAVE, BIRTH, DINNER],
+     "В ближайшие семь дней четыре дела: завтра в половине одиннадцатого Стоматолог, в семь вечера"
+     " Ужин; с тридцатого декабря по одиннадцатое января Отпуск; в четверг День рождения Маши."),
+    ("дела|27|45|до конца месяца|||", YOGA,
+     "По понедельникам, средам и пятницам в девять пятнадцать утра Йога."),
+    ("дела|28|29|завтра|||", [event(f"Дело {n}", f"28 1{n}:05") for n in range(9)],
+     "Завтра девять дел: " + ", ".join(
+         f"в {hour} ноль пять Дело {n}" for n, hour in enumerate(
+             "десять одиннадцать двенадцать час два три".split())) + " и ещё три."),
+    ("дела|31|32|в четверг||рожден|", [BIRTH, LEAVE], "В четверг День рождения Маши."),
+    ("дела|28|29|завтра||рожден|", [DENTIST], "Завтра дней рождения нет."),
+    ("дела|28|29|завтра||маш|", [DENTIST], "Завтра такого в календаре нет."),
+    ("было|26|27|вчера|||", [event("Врач", "26 10:00")], "Вчера в десять Врач."),
+    ("было|26|27|вчера|||", [], "Вчера ничего не было."),
+    ("когда|27|400|||стомат|", [DINNER, DENTIST],
+     "Стоматолог: завтра в половине одиннадцатого."),
+    ("когда|27|400|||отпу|", [LEAVE], "Отпуск: с тридцатого декабря по одиннадцатое января."),
+    ("когда|27|400|||рожден маш|", [BIRTH], "День рождения Маши: в четверг."),
+    ("когда|27|400|||дач|", [event("Дача", "38 10:00")],
+     "Дача: в четверг, седьмого января, в десять."),
+    ("когда|27|400|||маникюр|", [DENTIST], "В календаре такого нет."),
+    ("где|27|400|||стомат|", [DENTIST],
+     "Стоматолог: завтра в половине одиннадцатого. Место: Клиника."),
+    ("где|27|400|||ужин|", [DINNER], "Ужин: завтра в семь вечера. Место не записано."),
+    ("дальше|27|400|||||", [event("Праздник", "28"), event("Врач", "27 15:00"), DINNER],
+     "Завтра в семь вечера Ужин."),
+    ("дальше|27|400||||", [], "Впереди в календаре ничего нет."),
+    ("утро|27|28|сегодня|||", [], "Ничего."),
+    ("утро|27|28|сегодня|||", [event("Кино", "27 18:30")], "Сегодня в половине седьмого Кино.")])
+def test_what_stands_in_the_calendars_is_told(
+    ask: str, events: list[dict[str, str]], told: str,
+) -> None:
+    how, since, until, rest = ask.split("|", 3)
+    begins, ends = (f"{datetime(2026, 12, 1) + timedelta(days=int(day) - 1):%Y%m%d%H%M}"
+                    for day in (since, until))
+    day, part, about, mine = rest.split("|")[:4]
+    asked = "|".join((how, begins, ends, day, part, about, mine.strip()))
+    half = len(events) // 2
+    found = {"calendar.Семья": {"events": events[half:]}, "calendar.Дом": {"events": events[:half]}}
+    assert calendars("Семья", "Дом").agenda(found, asked) == told
+    if how in {"дела", "когда"} and "Напомню" not in told:  # One of them does not answer.
+        assert calendars("Семья", "Дом", "Школа").agenda(found, asked) == (
+            f"{told} Не отвечает календарь Школа.")
+
+
+def test_without_a_calendar_it_is_told_how_to_get_one() -> None:
+    ask = "дела|202612270000|202612280000|сегодня|||"
+    assert "ещё не подключён" in calendars().agenda({}, ask)
+    assert calendars().agenda({}, ask.replace("дела", "утро")) == "Ничего."
+    assert calendars("Семья").agenda({}, ask) == "Не получилось заглянуть в календарь."
+    assert "ещё не подключён" in json.loads(calendars().place(""))["told"]
+
+
+@pytest.mark.parametrize(("names", "which", "into", "told"), [
+    (["Семья", "Школа"], "", "calendar.Семья", ""),
+    (["Семья", "Работа"], "", "", "В какой календарь записать: Семья или Работа?"),
+    (["Семья", "Работа"], "семейный", "calendar.Семья", ""),
+    (["Семья", "Работа"], "рабочий", "calendar.Работа", ""),
+    (["Семья", "Школа"], "школьный", "", "В календарь Школа записать нельзя"),
+    (["Семья", "Школа"], "маши", "", "Такого календаря нет, есть только Семья."),
+    (["Школа"], "", "", "Во все календари здесь можно только заглянуть")])
+def test_an_entry_goes_where_it_can_be_written(
+    names: list[str], which: str, into: str, told: str,
+) -> None:
+    place = json.loads(calendars(*names).place(which))
+    assert place["id"] == into and place["told"].startswith(told) and bool(told) != bool(into)
+
+
+def named(name: str, state: str = "off", **more: Any) -> tuple[str, dict[str, Any]]:
+    return state, {"friendly_name": name, **more}
+
+
+WAS = {"light.one": named("Лампа у окна"), "light.two": named("Лампочка", "on"),
+       "light.bed": named("Ночник"), "switch.heat": named("Обогреватель", "on"),
+       "switch.far": named("Обогреватель", "unavailable"), "switch.kettle": named("Чайник"),
+       "switch.ion": named("Ионизатор", "on", device="dry"),
+       "switch.mute": named("Без звука", "on", device="station"),
+       "assist_satellite.hall": named("Колонка", device="station"),
+       "humidifier.dry": named("Осушитель", device="dry"),
+       "vacuum.robot": named("Пылесос", "docked"),
+       "climate.hall": named("Кондиционер", hvac_modes=["off", "cool", "heat"]),
+       "automation.ring": named("Дверной звонок", "on", id="doorbell"),
+       "automation.other": named("Что-то", "on", id="1")}
+HEARS = [name for name in WAS if not name.startswith("climate")]
+ROOMED = {"hall": ["light.one", "light.two", "climate.hall"],
+          "bedroom": ["light.bed", "switch.heat"], "study": ["switch.far"]}
+
+
+def history(ask: str, on: dict[str, list[tuple[str | None, str | None, bool]]],
+            rings: str = "", since: str = "17 00:00", without: str = "-") -> str:
+    """What is told of these times: «26 22:10», or today if that is only an hour."""
+    def at(text: str | None) -> float | None:
+        return text and datetime.strptime(
+            f"2026-12-{text if ' ' in text else f'27 {text}'}", "%Y-%m-%d %H:%M"
+        ).timestamp() or None
+    things = {name: thing for name, thing in WAS.items() if without not in name}
+    how, begins, ends, *rest = ask.split("|")
+    ask = "|".join((how, *(f"{datetime.fromtimestamp(at(each) or 0):%Y%m%d%H%M}"
+                           for each in (begins, ends)), *rest))
+    words = home("vega_past.jinja", things, **ROOMED)
+    meant = json.loads(words.things(HEARS, ask))
+    bells = json.loads(words.bells(ask))
+    args = words.about(meant, bells, ask).split()
+    assert args[:2] == [str(int(at(begins) or 0)), str(int(at(ends) or 0))]
+    assert args[2 + len(bells):] == [
+        ",".join(f"{name}={things[name][0]}" for name in one["ids"]) for one in meant]
+    told = {"since": at(since), "rings": [at(each) for each in rings.split(", ") if each],
+            "on": [[(at(a), at(b), lost) for a, b, lost in on.get(one["ids"][0], [])]
+                   for one in meant]}
+    return str(words.past({"things": meant, "bells": bells, "told": json.dumps(told)}, ask))
+
+
+ALL_DAY, NIGHT = "00:00|15:21|сегодня", "26 23:00|07:00|ночью"
+EVER = "17 15:20|15:21|"
+
+
+@pytest.mark.parametrize(("ask", "on", "rings", "told"), [
+    (f"всё|{ALL_DAY}||||", {}, "", "Сегодня ничего: в дверь не звонили, ничего не включалось."),
+    (f"всё|{ALL_DAY}||||", {}, "10:40", "Сегодня в дверь звонили в десять сорок."
+     " Ничего не включалось."),
+    (f"всё|{ALL_DAY}||||", {"switch.heat": [("09:15", "11:30", False)]}, "",
+     "Сегодня в дверь не звонили. Обогреватель в спальне включился в девять пятнадцать утра,"
+     " выключился в половине двенадцатого."),
+    # What was on all the time has not been switched, and of six things four are told.
+    (f"всё|{ALL_DAY}||||", {"light.one": [(None, None, False)]}, "",
+     "Сегодня ничего: в дверь не звонили, ничего не включалось."),
+    (f"всё|{ALL_DAY}||||", {"switch.heat": [("09:00", None, False)],
+                            "light.bed": [("06:00", "06:10", False)],
+                            "switch.kettle": [("08:00", "08:04", False), ("13:00", "13:04", False)],
+                            "light.one": [("07:00", "08:00", False)],
+                            "humidifier.dry": [("05:00", "05:30", False)],
+                            "vacuum.robot": [("12:00", "12:40", False)]}, "13:05, 15:04",
+     "Сегодня в дверь звонили в час ноль пять и в три ноль четыре. Чайник включался в восемь утра"
+     " и в час. Пылесос начал уборку в двенадцать, закончил в двенадцать сорок. Обогреватель в"
+     " спальне включился в девять утра и ещё включён. Свет в зале включился в семь утра,"
+     " выключился в восемь утра. И ещё два прибора."),
+    (f"дверь|{ALL_DAY}||||", {}, "", "Сегодня в дверь не звонили."),
+    (f"дверь|{ALL_DAY}||||кто", {}, "10:40", "Сегодня в дверь звонили в десять сорок."
+     " Кто это был, я не знаю."),
+    (f"дверь|{ALL_DAY}|раз|||", {}, "10:40", "Сегодня в дверь звонили один раз, в десять сорок."),
+    (f"дверь|{ALL_DAY}|раз|||", {}, "10:40, 13:05",
+     "Сегодня в дверь звонили два раза: в десять сорок и в час ноль пять."),
+    (f"дверь|{ALL_DAY}||||", {}, "10:00, 11:00, 12:00, 13:00, 14:00",
+     "Сегодня в дверь звонили пять раз, в последний раз в два."),
+    (f"дверь|{EVER}||||", {}, "26 15:00", "В последний раз в дверь звонили вчера в три."),
+    (f"дверь|{EVER}||||", {}, "", "За последние десять дней в дверь не звонили."),
+    (f"приборы|{NIGHT}|ran|light||", {"light.bed": [("03:05", "03:12", False)],
+                                      "light.one": [(None, "26 23:40", False)]}, "",
+     "Ночью свет в спальне включился в три ноль пять ночи, выключился в три двенадцать ночи."
+     " Свет в зале выключился в одиннадцать сорок вечера."),
+    (f"приборы|{NIGHT}|ran|||", {"switch.heat": [(None, None, False)]}, "",
+     "Ночью обогреватель в спальне был включён всё это время."),
+    (f"приборы|{NIGHT}|on|light||", {}, "", "Ночью свет не включался."),
+    (f"приборы|{ALL_DAY}|off||спальне|", {}, "", "Сегодня в спальне ничего не выключалось."),
+    (f"когда|{EVER}|on|light|зале|", {"light.one": [("26 21:00", None, False)]}, "",
+     "Свет в зале включился вчера в девять вечера и ещё включён."),
+    (f"когда|{EVER}|off|heater||кто", {"switch.heat": [("24 21:00", "24 23:00", False),
+                                                       ("09:00", None, False)]}, "",
+     "Обогреватель в спальне выключился в четверг в одиннадцать вечера."
+     " Кто это сделал, я не знаю."),
+    (f"когда|{EVER}|now|heater||", {"switch.heat": [(None, None, False)]}, "",
+     "Обогреватель в спальне включён дольше, чем ведётся запись."),
+    (f"когда|{EVER}|now|heater||", {}, "", "Обогреватель сейчас выключен."),
+    (f"когда|{EVER}|now|heater|кабинете|", {}, "", "Обогреватель в кабинете сейчас не отвечает."),
+    (f"когда|{EVER}|on|heater|кабинете|", {"switch.far": [("09:00", "09:30", True)]}, "",
+     "Обогреватель в кабинете включился сегодня в девять утра, перестал отвечать в половине"
+     " десятого утра."),
+    (f"когда|{EVER}|on|ламп окн||", {"light.one": [("09:00", "09:00", False)]}, "",
+     "Лампа у окна в зале включилась ненадолго сегодня в девять утра."),
+    (f"когда|{EVER}|on|ламп окн||", {}, "",
+     "За последние десять дней лампа у окна в зале не включалась."),
+    (f"когда|{ALL_DAY}|ran|air||", {}, "", "Сегодня кондиционер в зале не включался."),
+    (f"сколько|{ALL_DAY}|ran|heater|спальне|", {"switch.heat": [
+        (None, "02:20", False), ("15:00", None, False)]}, "",
+     "Сегодня обогреватель в спальне работал два часа сорок одну минуту и ещё включён."),
+    ("сколько|26 00:00|00:00|вчера|ran|light||", {"light.two": [], "light.one": [
+        ("26 18:00", None, False)], "light.bed": [("26 07:00", "26 07:00", False)]}, "",
+     "Вчера свет в зале горел шесть часов. Свет в спальне горел меньше минуты."),
+    (f"раз|{ALL_DAY}|on|чайник||", {"switch.kettle": [("08:00", "08:04", False)] * 7}, "",
+     "Сегодня чайник включался семь раз, в последний раз в восемь утра."),
+    (f"раз|{ALL_DAY}|on|чайник||", {}, "", "Сегодня чайник не включался."),
+    # Neither a part of another thing nor a switch of a voice station is a thing of its own.
+    (f"когда|{EVER}|on|ионизатор||", {}, "", "Такого прибора я не вижу."),
+    (f"когда|{EVER}|on|звук||", {}, "", "Такого прибора я не вижу."),
+    ("всё|15 00:00|16 00:00|в позапрошлый вторник||||", {}, "",
+     "Так далеко записи не идут: они есть только с семнадцатого декабря.")])
+def test_what_has_been_at_home_is_told_in_words(
+    ask: str, on: dict[str, list[tuple[str | None, str | None, bool]]], rings: str, told: str,
+) -> None:
+    assert history(ask, on, rings) == told
+
+
+def test_without_a_doorbell_the_door_is_not_spoken_of() -> None:
+    asks = (f"всё|{ALL_DAY}||||", f"дверь|{ALL_DAY}||||")
+    assert [history(ask, {}, without="ring") for ask in asks] == [
+        "Сегодня ничего не включалось.", "Дверного звонка в Home Assistant я не вижу."]
+
+
+def test_what_the_recorder_does_not_give_is_said() -> None:
+    words = home("vega_past.jinja", WAS, **ROOMED)
+    ask = "дверь|202612270000|202612271521|сегодня||||"
+    assert words.past({"things": [], "bells": ["automation.ring"], "told": ""}, ask) == (
+        "Не получилось заглянуть в историю приборов.")

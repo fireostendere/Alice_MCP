@@ -1,0 +1,27 @@
+# When somebody rang at the door and what was switched on, from what Home Assistant's recorder keeps
+# anyway. Sentences: custom_sentences/ru/vega_past.yaml, wording: custom_templates/vega_past.jinja.
+# The doorbell is an automation with the id `doorbell` or any event of that class.
+shell_command:
+  # Two times, and ids with how they are now: no words of anybody.
+  vega_past: "python3 /config/packages/vega_past.py {{ about | regex_replace('[^a-z0-9_.,= ]', '') }}"
+
+intent_script:
+  VegaPast:
+    action:
+      - variables:
+          things: >-
+            {% from 'vega_past.jinja' import things %}
+            {{ things((targets | default({})).get('entities', []), ask) }}
+          bells: "{% from 'vega_past.jinja' import bells %}{{ bells(ask) }}"
+          found: {}
+      - action: shell_command.vega_past
+        data:
+          about: "{% from 'vega_past.jinja' import about %}{{ about(things, bells, ask) }}"
+        response_variable: found
+        continue_on_error: true
+      - variables:
+          all: {things: "{{ things }}", bells: "{{ bells }}", told: "{{ found.get('stdout', '') }}"}
+      - stop: ""
+        response_variable: all
+    speech:
+      text: "{% from 'vega_past.jinja' import past %}{{ past(action_response, ask) }}"

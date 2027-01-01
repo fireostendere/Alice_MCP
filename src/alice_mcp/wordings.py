@@ -724,45 +724,9 @@ _STILL = re.compile(
 _SLEEPS = re.compile(
     r"(?:(?:дай|дайте|давай|можно|хочу|я|мне|нам|еще|немного|немножко|пожалуйста|поспать|полежать"
     r"|поваляться|подремать|сна)(?: |$))+")
-_DIARY = rf"""(?:{_ways('календар+ расписани+ ежедневник* планировщик* распорядок* график* повестк+'
-                        ' дневник*')})"""
-_MONTHLY = rf"(?:в|на) (?:{'|'.join(moments._IN)}|эт(?:ом|от) месяце?)"
-_AGENDA = _known(
-    ("when", f"{_WHEN}|{_MONTHLY}"), ("part", _PART),
-    ("day", rf"{_DIARY}|{_MEETS}|запланировано|намечено|намечается|назначено|предстоит"),
-    ("ask", _ways(
-        "какие какой какое какая что сколько когда есть скажи покажи прочитай расскажи перечисли"
-        " назови проверь открой мои мое предстоящ+ ближайш+ ли")),
-    also=_ways(
-        "у в на о об обо по все всех из день дня сегодняшн+ завтрашн+ следующ+ текущ+ нибудь будет"
-        " будут должен должна моем моего моих нашем как выглядит остаток оставш+ часть"
-        " ближайшее_время в_ближайшее_время запланированн+ сделать делать сейчас я"))
-_MINE = re.compile(rf"(?:а )?что (?:у меня|я (?:буду )?дела(?:ю|ть)) (?P<when>{_WHEN})"
-                   rf"(?: (?P<part>{_PART}))?")
-_WHOSE = r"(?:мо\w+ |наш\w+ |эт\w+ |семейн\w+ |рабоч\w+ )?"
-_ENTER = re.compile(
-    r"(?:добавь|внеси|запиши|занеси|поставь|создай|запланируй|назначь|отметь|сделай|установи"
-    r"|помести|заведи|забронируй)(?: пожалуйста)?"
-    rf"(?P<in>(?: (?:во?|на) {_WHOSE}{_DIARY})?)(?P<what> .+?)"
-    rf"(?P<also> (?:во?|на) {_WHOSE}{_DIARY})?(?: пожалуйста)?")
-_EVENT = re.compile(
-    r"^(?:нов\w+ )?(?:событие|мероприятие|запись(?! (?:к|на)\b)|пометку|заметку|уведомление"
-    rf"|оповещение)(?: в {_WHOSE}{_DIARY})?"
-    r"(?: (?:под названием|о том что|что|обо?|про|на тему|для))?\b ?")
-_STRIKE = re.compile(
-    r"(?:удали|отмени|убери|сотри|вычеркни)(?: пожалуйста)?"
-    rf" (?P<what>(?:мо\w+ |сво\w+ |эт\w+ |следующ\w+ )?{_MEETS}.*?)(?: (?:из|в) {_WHOSE}{_DIARY})?")
-# What is entered is heard again as it is called: «встречу с врачом» is «встреча с врачом».
-_HEAD = re.compile(
-    r"^(?:(?:мо|тво|наш|сво|нов|эт|следующ|предстоящ)(?:й|ю|я|е|и|у|его|ее|ую|ий|ая|ое|ые|ие|щую"
-    r"|щее)\b ?)*(?P<how>(?:\w+(?:ую|юю) )*)"
-    r"(?P<what>\w{3,}(?:[чкцтнрлдвсзм]у|ию|[^аеиоуыэ]ю)\b)?")
-
-
-def _is(head: re.Match[str]) -> str:
-    how = re.sub(r"ую\b", "ая", re.sub(r"юю\b", "яя", head["how"]))
-    what = head["what"] or ""
-    return how + (what[:-1] + {"у": "а", "ю": "я"}[what[-1]] if what else "")
+# «Уведомление о встрече»: she reminds of that.
+_NOTICE = re.compile(r"(?:добавь|поставь|создай|установи|сделай)(?: (?:мне|нам|пожалуйста))*"
+                     r" (?:нов\w+ )?(?:уведомление|оповещение)(?= )")
 
 
 def _alarm(when: str) -> str | None:
@@ -822,32 +786,10 @@ def _alarms(words: str) -> str | None:
         return f"разбуди меня {when}" if at and not what else None
     if words.startswith("предупреди "):
         return re.sub("^предупреди (?:меня |нас )?", "напомни ", words)
+    if _NOTICE.match(words):
+        return _NOTICE.sub("напомни", words)
     if asked := re.match(r"напомни (?:мне |нам )?на (утр|вечер)о?\b", words):
         return f"напомни {asked[1]}ом{words[asked.end():]}"
-    return None
-
-
-def _on(when: str) -> str:
-    return re.sub("^(?=(?:после)?завтра|сегодня)", "на ", when)
-
-
-def _agenda(words: str) -> str | None:
-    """There is no calendar here, but reminders are kept for a day, too."""
-    if mine := _MINE.fullmatch(words):
-        return _join("какие у меня напоминания", _on(mine["when"]), mine["part"])
-    if (is_ := _read(words, _AGENDA)) and {"ask", "day"} <= is_.keys():
-        return _join("какие у меня напоминания", _on(is_.get("when", "")), is_.get("part"))
-    if enter := _ENTER.fullmatch(words):
-        what = enter["what"].strip()
-        noted = bool(enter["in"] or enter["also"])
-        named = _EVENT.sub("", what)
-        if (noted or named != what or re.match(rf"(?:мо\w+ |нов\w+ |следующ\w+ )?{_MEETS}\b", what)
-                ) and named and not re.fullmatch(
-                rf"(?:на |в )?{_DIARY}|эт\w+|его|ее|это событие", named):
-            return f"напомни {_HEAD.sub(_is, named, count=1)}"
-    if (strike := _STRIKE.fullmatch(words)) and not re.search(
-            r" и (?:перенеси|добавь|обнови|создай)\b", words):
-        return f"отмени напоминание {strike['what']}"
     return None
 
 
@@ -957,8 +899,7 @@ def _in_degrees(number: str) -> str:
     return f"{number} {name}"
 
 
-_DOMAINS = (_weather, _calendar, _money, _news, _lists, _light, _loudness, _alarms, _agenda,
-            _others)
+_DOMAINS = (_weather, _calendar, _money, _news, _lists, _light, _loudness, _alarms, _others)
 
 
 # A request does not end with these: somebody goes on after a pause.

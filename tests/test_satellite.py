@@ -3463,6 +3463,7 @@ def test_an_owner_is_greeted_by_name_and_nobody_else(
     device.people = owners.Owners(tmp_path / "owners.json", lambda pcm: voice, "", device.log)
     assert device.people.change(set(), {"Саша": {"": [1, 1, 2]}})
     device.clip = bytes(2)
+    device.agenda.now = lambda: datetime(2026, 12, 30, 8, 1, 2, 3)
     heard, _ = listening(room, hub)
     with sounding(heard):
         hub.send("transcript", {"text": "Привет!"})
@@ -3474,6 +3475,7 @@ def test_an_owner_is_greeted_by_name_and_nobody_else(
         hub.send("transcript", {"text": "доброе утро"})
         passed_on(device, hub, "какое сегодня число", UNKNOWN)
         passed_on(device, hub, "какая сегодня погода", UNKNOWN)
+        passed_on(device, hub, "вега календарь утро|202612300000|202612310000|сегодня|||", UNKNOWN)
         room.speaks(2)
         assert ("саша" in device.script) is ("саша" in script)
 
@@ -3937,14 +3939,60 @@ def test_good_morning_tells_what_is_worth_knowing_then_and_offers_the_news(
 ) -> None:
     heard, _ = listening(room, hub)
     assert device.reminders.said("напомни через минуту позвонить маме")
+    device.agenda.now = lambda: datetime(2026, 12, 30, 8, 1, 2, 3)
     with sounding(heard):
         hub.send("transcript", {"text": "Доброе утро, Вега."})
         passed_on(device, hub, "какое сегодня число", "Сегодня среда, 30 декабря")
         passed_on(device, hub, "какая сегодня погода", "Сейчас 11 градусов тепла, ясно")
+        passed_on(device, hub, "вега календарь утро|202612300000|202612310000|сегодня|||",
+                  "Сегодня в десять стоматолог.")
         replies(hub, "Да, давай.")
-        assert device.script >= {"среда", "11", "маме", "новости"}
+        assert device.script >= {"среда", "11", "стоматолог", "маме", "новости"}
         passed_on(device, hub, "какие новости", "Всё спокойно")
         room.speaks(2)
+
+
+def test_the_hub_tells_what_stands_in_the_calendar(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    device.agenda.now = lambda: datetime(2026, 12, 30, 8, 1, 2, 3)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Вега, что у меня завтра?"})
+        passed_on(device, hub, "вега календарь дела|202612310000|202701010000|завтра|||",
+                  "Завтра ничего нет.")
+        room.speaks(1)
+
+
+def test_what_is_written_into_the_calendar_is_confirmed_here(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    device.agenda.now = lambda: datetime(2026, 12, 30, 8, 1, 2, 3)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Добавь в календарь ужин с Машей завтра."})
+        while hub.read()[1] != sat.NOTHING:  # It need not think about that.
+            pass
+        replies(hub, "В семь вечера.")
+        passed_on(device, hub, "вега запись в календарь Ужин с машей|202612311900|202612312000||",
+                  "Записано Семья.")
+        room.speaks(2)
+    assert device.script >= set("записала ужин с машей завтра в семь вечера".split())
+
+
+def test_what_has_been_at_home_is_asked_of_the_hub_since_somebody_left(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    heard, _ = listening(room, hub)
+    device.past.now = lambda: datetime(2026, 12, 30, 9, 10, 2, 3)
+    assert device.hello("leaving")
+    device.past.now = lambda: datetime(2026, 12, 30, 18, 1, 2, 3)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Вега, что было, пока меня не было?"})
+        passed_on(device, hub,
+                  "вега история всё|202612300910|202612301802|с девяти десяти утра||||",
+                  "С девяти десяти утра ничего.")
+        room.speaks(1)
 
 
 @pytest.mark.parametrize("said, on, reply", [

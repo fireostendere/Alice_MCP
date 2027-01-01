@@ -1,0 +1,13 @@
+# For custom_sentences/ru/. The calendars; the answers are in packages/vega_agenda.yaml.
+# Nobody says these: the station has understood already which days and what is meant (agenda.py).
+language: ru
+lists:
+  vega_agenda:
+    wildcard: true
+intents:
+  VegaAgenda:
+    data:
+      - sentences: ["вега календарь {vega_agenda:ask}"]
+  VegaAgendaPut:
+    data:
+      - sentences: ["вега запись в календарь {vega_agenda:put}"]

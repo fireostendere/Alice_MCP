@@ -17,10 +17,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from alice_mcp import (
+    agenda,
     encyclopedia,
     later,
     moments,
     music,
+    past,
     places,
     radio,
     remarks,
@@ -190,8 +192,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
         if later.WAKES.match(two[0]):
             return ""  # «Разбуди меня в семь и включи свет», «нет, в восемь»: that is both.
         before = known(*two, book=book, now=now) or two[1]  # «Кто такой Пушкин и когда он умер».
-    for rule in (_calmed, _kept, _listed, _delayed, _undone, _stepped, _reckoned, _swapped, _placed,
-                 _other):
+    for rule in (_calmed, _kept, agenda.another, past.another, _listed, _delayed, _undone,
+                 _stepped, _reckoned, _swapped, _placed, _other):
         if means := rule(before, said, now):
             return means
     with contextlib.suppress(sqlite3.Error):

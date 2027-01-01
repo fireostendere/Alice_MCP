@@ -1,0 +1,12 @@
+# For custom_sentences/ru/. What has been at home; the answers are in packages/vega_past.yaml.
+# Nobody says this: the station has understood already what is asked and about which time (past.py).
+# `domain` is what is looked at, and of that only what the voice may hear of.
+language: ru
+lists:
+  vega_past:
+    wildcard: true
+intents:
+  VegaPast:
+    data:
+      - sentences: ["вега история {vega_past:ask}"]
+        slots: {domain: ["light", "switch", "humidifier", "fan", "vacuum"]}

@@ -52,6 +52,7 @@ from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
 from alice_mcp import (
+    agenda,
     air,
     alarms,
     aloud,
@@ -76,6 +77,7 @@ from alice_mcp import (
     music,
     notes,
     owners,
+    past,
     peace,
     places,
     printer,
@@ -774,7 +776,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.peace = peace.Peace(state / f"{station_id}.peace.json", self.hears_out,
                                  lambda: self.busy, lambda: self.late, self.log, self.closing,
                                  home=lambda: [each.peace for each in self.home.values()])
-        self.knows: list[Knows] = []
+        self.agenda = agenda.Agenda(self.through, self.ask, self.reminders)
+        self.past = past.Past(self.through, lambda: [each.past for each in self.home.values()])
+        self.knows: list[Knows] = [self.agenda, self.past]
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.away, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
@@ -1519,6 +1523,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             if which == "morning":
                 yield asked(routines.DATE)
                 yield asked(routines.WEATHER)
+                yield "" if hush.is_set() else self.agenda.today()
                 yield self.reminders.today()
                 asks = routines.MORE
             else:
@@ -1558,6 +1563,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Who says «доброе утро» here is up, and may be disturbed."""
         if which == "morning" and self.peace.until:
             self.peace.end()
+        if which == "leaving":
+            self.past.leaves()
         return self.hails(routines.hello(which, datetime.now().hour))
 
     def plays_own(self) -> bool:

@@ -403,7 +403,7 @@ def within(phrase: str, now: datetime) -> tuple[str, datetime, datetime] | None:
             since = today.replace(today.year + (number < today.month), number, 1)
             return month[0], max(since, now), _later(since, 1)
     if day := re.search(
-            rf"{_BESIDE}|(?:на )?(?:{_any(NTH)})(?: (?:числа|{_any(MONTHS)}))?", phrase):
+            rf"\b(?:{_BESIDE}|(?:на )?(?:{_any(NTH)})(?: (?:числа|{_any(MONTHS)}))?)", phrase):
         said = day[0].removeprefix("на ") if day[0].split()[-1] not in DAYS else day[0]
         if at := today if said == "сегодня" else understood(said, today.replace(hour=12))[1]:
             since = at.replace(hour=0, minute=0)

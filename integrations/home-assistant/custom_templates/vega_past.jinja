@@ -1,0 +1,204 @@
+{#- What has been at home, in words (packages/vega_past.yaml): rings at the door and what was on, never who was there. `ask` is
+    what the station has made of the question (past.py): how|since|until|how that time is called|did|thing|room|who. -#}
+{%- from 'vega.jinja' import at, near, plural, sentence, weekday, where -%}
+{%- from 'vega_agenda.jinja' import TEENS, date, hour_of, names -%}
+{%- from 'vega_state.jinja' import called, lit, whole -%}
+
+{%- set KINDS = {'light': 'свет', 'air': 'кондиционер', 'heater': 'обогреватель', 'humidifier': 'осушитель', 'vacuum': 'пылесос'} -%}
+{%- set LAMPS = '^(свет|ламп|люстр|торшер|ночник|гирлянд)' -%}
+
+{#- Whether that is a `thing`: a kind, or what has every word that begins like these in its name. -#}
+{%- macro fits(one, thing) -%}
+{%- set name = one.name | lower | replace('ё', 'е') -%}
+{%- set cools = 'cool' in (one.attributes.get('hvac_modes') or []) -%}
+{%- set domain = one.entity_id.split('.')[0] -%}
+{%- if thing == 'light' %}{{ domain == 'light' or domain == 'switch' and name is search(LAMPS) }}
+{%- elif thing == 'air' %}{{ cools }}
+{%- elif thing == 'heater' %}{{ name is match('(обогреват|радиатор|конвектор)') or domain == 'climate' and not cools }}
+{%- elif thing in KINDS %}{{ domain == thing }}
+{%- else -%}
+{%- set ns = namespace(all=true) -%}
+{%- for word in thing.split() if name is not search('\\b' ~ word) -%}{%- set ns.all = false -%}{%- endfor -%}
+{{ ns.all }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- What is meant, as JSON: `all` are the things that the voice may hear of. The lamps of a room are one. What a switch only
+    sets, or belongs to a voice station, is none. -#}
+{%- macro things(all, ask) -%}
+{%- set how, since, until, name, did, thing, room, who = ask.split('|') -%}
+{%- set ns = namespace(ids=[], rows=[]) -%}
+{%- for one in states.light | list + states.switch | list + states.climate | list + states.humidifier | list + states.fan | list
+      + states.vacuum | list if how != 'дверь' and (one.entity_id in all or one.entity_id is match('climate\\.')) and fits(one, thing) == 'True'
+      and not whole(one.entity_id) | from_json
+      and not device_entities(device_id(one.entity_id) or '') | select('match', 'assist_satellite\\.') | list -%}
+{%- set ns.ids = ns.ids + [one.entity_id] -%}
+{%- endfor -%}
+{%- for id in (near(ns.ids, room, '') | from_json if room else ns.ids) -%}
+{%- set place = '' if id is match('vacuum\\.') else where(id) -%}
+{%- set lamp = place and id is match('light\\.') and thing in ('', 'light') -%}
+{%- set own = called(id) -%}
+{%- set name = 'свет ' ~ place if lamp else own ~ (' ' ~ place if place and place not in own | lower else '') -%}
+{%- set ns.rows = ns.rows + [[name, id]] -%}
+{%- endfor -%}
+{%- set ns.ids = [] -%}
+{%- for name in ns.rows | map('first') | unique -%}
+{%- set ns.ids = ns.ids + [{'name': name, 'ids': ns.rows | selectattr(0, 'eq', name) | map('last') | list}] -%}
+{%- endfor -%}
+{{- ns.ids | to_json -}}
+{%- endmacro -%}
+
+{%- macro bells(ask) -%}
+{{- (states.automation | selectattr('attributes.id', 'defined') | selectattr('attributes.id', 'eq', 'doorbell') | list
+     + states.event | selectattr('attributes.device_class', 'defined') | selectattr('attributes.device_class', 'eq', 'doorbell') | list)
+    | map(attribute='entity_id') | list | to_json if ask.split('|')[0] in ('всё', 'дверь') else '[]' -}}
+{%- endmacro -%}
+
+{#- What vega_past.py is asked. -#}
+{%- macro about(things, bells, ask) -%}
+{%- set since, until = ask.split('|')[1:3] -%}
+{{- strptime(since, '%Y%m%d%H%M') | as_timestamp | int }} {{ strptime(until, '%Y%m%d%H%M') | as_timestamp | int }} {{ bells | join(' ') -}}
+{%- for one in things %} {% for id in one.ids %}{{ id ~ '=' ~ states(id) ~ ('' if loop.last else ',') }}{% endfor %}{% endfor -%}
+{%- endmacro -%}
+
+{#- «В семь утра», and with `days` «вчера в семь утра», unless that day was told right `before`. -#}
+{%- macro moment(at, days, before=0) -%}
+{%- set local = (at | timestamp_local) | as_datetime -%}
+{%- set day = local.date() -%}
+{%- set ago = (now().date() - day).days -%}
+{{- '' if not days or before and (before | timestamp_local | as_datetime).date() == day else
+    ({0: 'сегодня', 1: 'вчера', 2: 'позавчера'}.get(ago) or (weekday(day.weekday()) if ago < 7 else date(day | string))) ~ ' ' -}}
+{{- hour_of(local.strftime('%Y-%m-%dT%H:%M')) -}}
+{%- endmacro -%}
+
+{#- «В семь утра, в девять и вчера в три». -#}
+{%- macro moments(all, days) -%}
+{%- set ns = namespace(said=[], before=0) -%}
+{%- for at in all -%}
+{%- set ns.said = ns.said + [moment(at, days, ns.before)] -%}
+{%- set ns.before = at -%}
+{%- endfor -%}
+{{- names(ns.said) -}}
+{%- endmacro -%}
+
+{%- macro count(n, her=false) -%}
+{%- set last = n % 10 if n > 19 else n -%}
+{%- if n > 99 %}{{ n }}
+{%- else %}{{ ('двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто')[n // 10 - 2] ~ (' ' if last else '') if n > 19 else '' }}
+{{- {1: 'одну' if her else 'один', 2: 'две' if her else 'два'}.get(last) or TEENS[last] }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro times(n) -%}{{ count(n) ~ ' ' ~ plural(n, 'раз', 'раза', 'раз') }}{%- endmacro -%}
+
+{#- «Три часа двадцать минут». -#}
+{%- macro lasting(seconds) -%}
+{%- set minutes = (seconds / 60) | round | int -%}
+{%- set h, m = minutes // 60, minutes % 60 -%}
+{{- [(count(h) ~ ' ' if h > 1 else '') ~ plural(h, 'час', 'часа', 'часов') if h else '',
+     count(m, true) ~ ' ' ~ plural(m, 'минуту', 'минуты', 'минут') if m else ''] | select | join(' ') or 'меньше минуты' -}}
+{%- endmacro -%}
+
+{#- What one thing has done: `on` are its times from when until when, and whether it stopped answering then. «Включился в девять
+    утра, выключился в одиннадцать». -#}
+{%- macro doing(one, on, ask, days, until) -%}
+{%- set how, _, _, name, did, _, _, _ = ask.split('|') -%}
+{%- set end = lit(one.name)[-1] | replace('н', '') | replace('ы', 'и') -%}
+{%- set self = {'а': 'ась', 'о': 'ось', 'и': 'ись'}.get(end, 'ся') -%}
+{%- set cleans = one.ids[0] is match('vacuum\\.') -%}
+{%- set present = until > as_timestamp(now()) - 120 -%}
+{%- set still = present and on and on[-1][1] is none -%}
+{%- set starts = on | map('first') | reject('none') | list -%}
+{%- set ends = on | map(attribute=1) | reject('none') | list -%}
+{%- set a, b, lost = on[-1] if on else (none, none, false) -%}
+{%- set over = 'перестал' ~ end ~ ' отвечать' if lost else 'закончил' ~ end ~ ' уборку' if cleans else 'выключил' ~ self -%}
+{%- set does = ('убирал' ~ end if cleans else 'включал' ~ self) -%}
+{%- if how == 'сколько' and on -%}
+{%- set ns = namespace(all=0) -%}
+{%- for a, b, _ in on -%}{%- set ns.all = ns.all + (b or [until, as_timestamp(now())] | min) - (a or since_of(ask) | float) -%}{%- endfor -%}
+{{ ('убирал' if cleans else 'горел' if one.name is match('свет ') else 'работал') ~ end }} {{ lasting(ns.all) }}{{ ' и ещё ' ~ working(one, cleans) if still }}
+{%- elif did == 'off' and how != 'раз' -%}
+{%- if not ends %}{{ 'не выключал' ~ self }}
+{%- elif ends | length == 1 or not name %}{{ over }} {{ moment(ends[-1], days) }}
+{%- else %}{{ 'выключал' ~ self }} {{ moments(ends, days) if ends | length < 4 else times(ends | length) ~ ', в последний раз ' ~ moment(ends[-1], days) }}
+{%- endif -%}
+{%- elif not on or how == 'раз' and not starts %}{{ 'не ' ~ does }}
+{%- elif not starts and still %}{{ working(one, cleans) ~ (' всё это время' if name else ' дольше, чем ведётся запись') }}
+{%- elif not starts and not ends %}{{ 'был' ~ end ~ ' ' ~ lit(one.name) ~ ' всё это время' }}
+{%- elif starts | length < 2 and how != 'раз' or not name -%}
+{%- set short = a and b and b - a < 60 and not lost and not cleans -%}
+{%- set began = ('начал' ~ end ~ ' уборку' if cleans else 'включил' ~ self) ~ (' ненадолго' if short else '') -%}
+{{ began ~ ' ' ~ moment(a, days) if a }}
+{%- if b and not short %}{{ ', ' if a }}{{ over | replace(' уборку', '' if a else ' уборку') }} {{ moment(b, days, a or 0) }}
+{%- elif still %} и ещё {{ working(one, cleans) }}
+{%- endif -%}
+{%- else -%}
+{{ does }} {{ times(starts | length) ~ (': ' if 1 < starts | length < 4 else ', ') if how == 'раз' or starts | length > 3 }}
+{{- moments(starts, days) if starts | length < 4 else 'в последний раз ' ~ moment(starts[-1], days) }}{{ ', сейчас ' ~ working(one, cleans) if still }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro working(one, cleans) -%}{{ 'убирает' if cleans else lit(one.name) }}{%- endmacro -%}
+{%- macro since_of(ask) -%}{{ strptime(ask.split('|')[1], '%Y%m%d%H%M') | as_timestamp }}{%- endmacro -%}
+
+{#- The rings: «в дверь звонили два раза: в три и в пять». -#}
+{%- macro rang(all, ask, days) -%}
+{%- set did, n = ask.split('|')[4], all | length -%}
+в дверь {{ 'не звонили' if not n else 'звонили ' ~ (times(n) ~ ', в последний раз ' ~ moment(all[-1], days) if n > 4 else
+    (times(n) ~ (', ' if n == 1 else ': ') if did == 'раз' else '') ~ moments(all, days)) }}
+{%- endmacro -%}
+
+{#- The answer. `found` has what was asked about, and what the recorder told of it. -#}
+{%- macro past(found, ask) -%}
+{%- set how, since, until, name, did, thing, room, who = ask.split('|') -%}
+{%- set since, until = since_of(ask) | float, strptime(until, '%Y%m%d%H%M') | as_timestamp -%}
+{%- if how == 'дверь' and not found.bells %}Дверного звонка в Home Assistant я не вижу.
+{%- elif thing and not found.things %}Такого прибора я не вижу.
+{%- elif not found.told %}Не получилось заглянуть в историю приборов.
+{%- else -%}
+{%- set told = found.told if found.told is mapping else found.told | from_json -%}
+{%- set known = told.since or as_timestamp(now()) -%}
+{%- set days = not name or until - since > 57600 and (since | timestamp_local)[:10] != ((until - 60) | timestamp_local)[:10] -%}
+{%- set back = (([until - 600 - [since, known] | max, 1] | max) / 86400) | round(0, 'ceil') | int -%}
+{%- set when = name or 'за последние ' ~ ('сутки' if back == 1 else count(back) ~ ' ' ~ plural(back, 'день', 'дня', 'дней')) -%}
+{%- set ns = namespace(rows=[], said=[]) -%}
+{%- for one in found.things -%}
+{%- set on = told.on[loop.index0] -%}
+{%- set some = (on[-1:] if on and on[-1][1] is none else []) if did == 'now' else on if thing or did == 'ran' else on | rejectattr(1, 'none') | list if did == 'off' else on | rejectattr(0, 'none') | list if did == 'on'
+    else on | reject('eq', [none, none, false]) | list -%}
+{%- if some -%}{%- set ns.rows = ns.rows + [[[some[-1][0] or 0, some[-1][1] or 0] | max, one, some]] -%}{%- endif -%}
+{%- endfor -%}
+{%- set rows = ns.rows | sort(attribute=0, reverse=true) -%}
+{%- if until <= known %}Так далеко записи не идут: они есть только с {{ date((known | timestamp_local)[:10]) }}.
+{%- elif how == 'дверь' -%}
+{%- if not name and told.rings %}В последний раз в дверь звонили {{ moment(told.rings[-1], true) }}.
+{%- else %}{{ sentence(when ~ ' ' ~ rang(told.rings, ask, days)) }}.
+{%- endif -%}
+{{ ' Кто это был, я не знаю.' if who and told.rings }}
+{%- elif how in ('всё', 'приборы') -%}
+{%- if how == 'всё' and found.bells and (told.rings or rows) -%}{%- set ns.said = [rang(told.rings, ask, days)] -%}{%- endif -%}
+{%- for _, one, on in rows[:4] -%}
+{%- set ns.said = ns.said + [one.name ~ ' ' ~ doing(one, on, ask, days, until)] -%}
+{%- endfor -%}
+{%- if not rows -%}
+{%- set nothing = ('свет' ~ (' ' ~ at(room) if room else '') ~ ' не включался' if thing == 'light' else
+    (at(room) ~ ' ' if room else '') ~ 'ничего не ' ~ ('выключалось' if did == 'off' else 'работало' if did == 'ran' else 'включалось')) -%}
+{%- set ns.said = ns.said + [nothing if ns.said or how != 'всё' or not found.bells else 'ничего: в дверь не звонили, ' ~ nothing] -%}
+{%- endif -%}
+{{ sentence(when) }} {% for one in ns.said %}{{ one if loop.first else sentence(one) }}.{{ '' if loop.last else ' ' }}{% endfor -%}
+{%- set more = rows | length - 4 -%}
+{{ ' И ещё ' ~ count(more) ~ ' ' ~ plural(more, 'прибор', 'прибора', 'приборов') ~ '.' if more > 0 }}
+{%- else -%}
+{%- set of = {'name': KINDS.get(thing, found.things[0].name) ~ (' ' ~ at(room) if room and thing in KINDS else ''), 'ids': found.things[0].ids} if
+    found.things | length > 1 else found.things[0] -%}
+{%- for _, one, on in rows[:4] -%}
+{%- set text = one.name ~ ' ' ~ doing(one, on, ask, days, until) -%}
+{{ sentence((when ~ ' ' if loop.first and name else '') ~ text) }}.{{ '' if loop.last else ' ' }}
+{%- else -%}
+{{ sentence(of.name ~ ' сейчас ' ~ (lit(of.name, false) if of.ids | reject('is_state', 'unavailable') | list else 'не отвечает') if did == 'now' else when ~ ' ' ~ of.name ~ ' ' ~ doing(of, [], ask, days, until)) }}.
+{%- endfor -%}
+{{ ' Кто это сделал, я не знаю.' if who and rows }}
+{%- endif -%}
+{{ ' Записи есть только с ' ~ date((known | timestamp_local)[:10]) ~ '.' if name and known - since > 86400 and until > known }}
+{%- endif -%}
+{%- endmacro -%}

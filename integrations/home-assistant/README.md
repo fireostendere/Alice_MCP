@@ -21,6 +21,8 @@ among them. No account, no key.
 | «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта»; «новости коротко» for three instead of five | nine RSS feeds, named in the file | `vega_news.yaml` |
 | «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «есть ли хлеб в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок», «какие у меня списки» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
+| «что у меня завтра», «когда у меня стоматолог», «добавь в календарь ужин в субботу в семь», only from a [station](../../docs/SMART_HOME.md#the-familys-calendar), whose program understands the day | every calendar of Home Assistant | `vega_agenda.yaml` |
+| «что было дома сегодня», «когда звонили в дверь», «сколько сегодня работал обогреватель», only from a [station](../../docs/SMART_HOME.md#what-has-been-at-home), whose program understands the time | Home Assistant's recorder, read by `vega_past.py`: an automation with the id `doorbell`, and the devices that the voice may hear of | `vega_past.yaml` |
 | «включи красный свет», «свет на тридцать процентов», «сделай свет теплее в спальне», «включи режим свеча», «выключи свет везде» | the lamps in the area of the station that hears it, or in the one that is named | `vega_light.yaml` |
 | «включи кондиционер», «кондиционер на двадцать два градуса», «включи кондиционер на охлаждение», «сделай кондиционер теплее», «тихий режим кондиционера», «выключи обогреватель в спальне» | the air conditioners and heaters in that area, or the only one that answers | `vega_climate.yaml` |
 | «включён ли обогреватель», «горит ли свет в спальне», «что сейчас включено», «мы ничего не забыли выключить», «на сколько градусов стоит кондиционер», «в каком он режиме» | how the lamps, switches, air conditioners, dehumidifiers, fans and vacuums are in Home Assistant | `vega_state.yaml` |
@@ -43,20 +45,23 @@ it with «выключи свет через час», but only if «знако�
 2. For the lists, add the integrations *Shopping List* and *Local To-do*, the second with a list
    named «Дела»; the entities must be `todo.shopping_list` and `todo.dela`. Both lists are also
    in Home Assistant's app, under *To-do lists*.
-3. `configuration.yaml` must load packages:
+3. For the calendar, add *Local calendar*, *Google Calendar*, *CalDAV* or whichever you use, in
+   *Settings → Devices & services*. She tells its name, so a Russian one is best: «Семья», «Работа».
+4. `configuration.yaml` must load packages:
 
    ```yaml
    homeassistant:
      packages: !include_dir_named packages
    ```
 
-4. Copy `packages/`, `custom_sentences/` and `custom_templates/` into the configuration folder.
-5. Check the configuration in *Developer tools → YAML* and restart Home Assistant.
+5. Copy `packages/`, `custom_sentences/` and `custom_templates/` into the configuration folder.
+6. Check the configuration in *Developer tools → YAML* and restart Home Assistant.
 
 To undo it, delete the copied files and restart.
 
-The first time the restart is needed: `vega_services.yaml` brings a `shell_command`, which runs
-`packages/vega_city.py` with Home Assistant's own Python.
+The first time the restart is needed: `vega_services.yaml` and `vega_past.yaml` each bring a
+`shell_command`, which runs `packages/vega_city.py` or `packages/vega_past.py` with Home Assistant's
+own Python.
 
 ## Change it
 

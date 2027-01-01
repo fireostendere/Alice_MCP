@@ -883,7 +883,7 @@ libraries of ffmpeg.
 
 | Say | What she says |
 |---|---|
-| «доброе утро», «я проснулась», «утренняя сводка» | the date, the weather of the day and what is to be done today, then «Рассказать новости?» |
+| «доброе утро», «я проснулась», «утренняя сводка» | the date, the weather of the day, what stands in the [calendar](#the-familys-calendar) and what she is to remind of today, then «Рассказать новости?» |
 | «спокойной ночи», «я ложусь спать» | when the alarm rings, if it does within fourteen hours; the light that is still on in other rooms, then «Выключить?» |
 | «я ухожу», «мы пошли гулять» | which lights and whatever heats or cools are still on, then «Выключить?» |
 
@@ -1016,6 +1016,78 @@ Stock Alice has this only in her app, for the same hours of every day.
 - With twenty notes made up for this she took 7 of the 9,334 phrases in `scripts/router.txt`, all
   of which ask where one of those things is.
 - Tried aloud on one station.
+
+### The family's calendar
+
+| Say | What she says |
+|---|---|
+| «что у меня завтра», «какие планы на выходные», «что в календаре двадцать первого», «свободна ли я в пятницу вечером», «что у меня было вчера» | «Завтра три дела: в половине одиннадцатого стоматолог, …»; over several days by days, at most six things and then «и ещё четыре»; «В субботу ничего нет.» |
+| «когда у меня стоматолог», «во сколько встреча с Петром», «где завтра тренировка» | «Стоматолог: завтра в половине одиннадцатого.», and the place if that was asked for |
+| «когда следующая встреча», «что у меня дальше» | the next thing with an hour |
+| «у кого на этой неделе день рождения», «когда у Маши день рождения», «что у Маши в субботу» | what has these words in its name, its place or the name of its calendar |
+| «добавь в календарь ужин с родителями в субботу в семь», «поставь встречу с Петром завтра с трёх до пяти», «запланируй отпуск с первого по десятое февраля», «запиши в семейный календарь …» | «Записала: ужин с родителями, в субботу, …, в семь вечера.» What is missing she asks for: «На какое время?» |
+| «а послезавтра?», «а в воскресенье?», «а у Маши?» | the same of then, or of Maša |
+
+- **It is whatever calendar Home Assistant has**: its own (*Local calendar*), Google's, CalDAV and
+  others; nothing is set up here. Without one she says how to add it, and offers to remind of a new
+  entry instead. All of them are looked up, the
+  same thing in two is told once, and one that does not answer is named.
+- The days and hours are understood in the station's program (`moments.py`, like those of alarms),
+  and [`vega_agenda.yaml`](../integrations/home-assistant/packages/vega_agenda.yaml) of Home
+  Assistant gets them as digits. What she reminds of on those days is told behind it.
+- An entry lasts an hour unless one says how long. A birthday, a holiday or a journey without an
+  hour takes the whole day, and «ужин в семь» is in the evening. If several calendars can be written
+  to she asks which one.
+- **She cannot change, delete or repeat an entry**: Home Assistant has no action for that. She says
+  so in one sentence, also to «перенеси на восемь» or «удали её» right after it.
+- «Доброе утро» has what is still to come today, and not a word about an empty day.
+- **Who gets to know it**: what stands in a calendar and what is asked about it stays between the
+  station's program and Home Assistant, which passes a new entry to that calendar's own service, for
+  example Google. Claude and Alice get neither, not even if she has not understood: whatever names the
+  calendar or somebody's plans is then answered with what one can say. Nothing of it is logged.
+  She tells it to whoever asks.
+- «Какие у меня дела» is still the [to-do list](../integrations/home-assistant/README.md), «напомни …»
+  a reminder, and «какой завтра праздник» a question for the encyclopedia.
+- Of 140 phrases made up before the program and 45 after it 184 are understood, and of the 9,274 in
+  `scripts/router.txt` she takes 30, nearly all of which ask about plans.
+- Tried in a throw-away Home Assistant and with imitated stations: whole days, several days,
+  repeated things, a day with a hundred of them, midnight, the change of the clocks, a calendar that
+  can only be read and one that fails. The answers came within half a second. Not tried with Google's
+  calendar, nor aloud.
+
+### What has been at home
+
+| Say | What she says |
+|---|---|
+| «что было, пока меня не было», «что было дома сегодня», «… ночью», «… вчера вечером», «… за последние два часа» | «С девяти десяти утра в дверь звонили в три. Обогреватель в спальне включился в одиннадцать и ещё включён. …»: first the door, then at most four devices, the latest first, and «И ещё два прибора.» If there was nothing: «Сегодня ничего: в дверь не звонили, ничего не включалось.» |
+| «звонил ли кто-нибудь в дверь», «когда звонили в дверь», «сколько раз сегодня звонили», «кто приходил» | «Сегодня в дверь звонили два раза: в десять сорок и в три.» Who that was she does not know, and says so |
+| «что включали сегодня», «что работало ночью», «что выключали на кухне» | the same about devices alone |
+| «когда включили свет в спальне», «давно горит свет на кухне», «включали ли сегодня обогреватель» | «Свет в спальне включился сегодня в семь утра, выключился в девять утра.» |
+| «сколько сегодня работал обогреватель», «сколько раз включали чайник» | «Сегодня обогреватель в спальне работал два часа сорок минут и ещё включён.» |
+| «а вчера?», «а ночью?», «а на кухне?», «а кондиционер?» | the same of then, of there or of that |
+
+- **Only the door and devices, never people.** Who was at home, when somebody came or went, and what
+  anybody asked or said is not told, not even to whoever asks for it: «Кто был дома и что говорил, я
+  не рассказываю: …». It does tell when the light in a room was on. Whoever does not want a device to
+  be told of hides it from the voice in Home Assistant; only air conditioners are always among them.
+- **Nothing is written down for this.** Home Assistant's recorder keeps the last ten days anyway;
+  [`vega_past.py`](../integrations/home-assistant/packages/vega_past.py) reads from it, and only of
+  the things that are asked about. Neither Claude nor Alice gets the question or the answer, and
+  nothing of it is logged.
+- «Пока меня не было» is since somebody has last said [«я ухожу»](#good-morning-good-night-and-leaving)
+  on any of the stations. That time is only in the memory of this program, so after a restart, or if
+  nobody has said it, it is since nine in the morning or for twelve hours. Since when is always told.
+- The doorbell is every automation with the id `doorbell`, each time that it has run, and every
+  `event` entity of the class `doorbell`. Two rings within a minute are one.
+- A device is a lamp, a switch, an air conditioner, a humidifier, a fan or a vacuum; the lamps of a
+  room are one. What a switch only sets, a station's own switches, helpers and scripts are none.
+- **Not to answer is not to be switched off**: what comes through a cloud is often away and back. Of
+  what has gone for good she says «перестал отвечать», only a lamp like that is off.
+- Of 228 phrases made up for this, 177 before the program and 51 after it, 168 and 48 were
+  understood at first, and 225 are now.
+- Tried in a throw-away Home Assistant with invented devices and with imitated stations: the answers
+  came within 0.1 s, the first after loading within 0.6 s. Not tried aloud, nor with another
+  database than SQLite, where she says «Не получилось заглянуть в историю приборов».
 
 ### What is near
 

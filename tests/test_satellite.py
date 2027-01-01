@@ -641,11 +641,11 @@ def test_while_the_hub_begins_anew_she_goes_on_hearing_without_it(
     device.recognized = lambda pcm: device.quick(pcm)[0]
     room.sounds = {1000: "вега", 800: "поставь таймер на час", 700: "почему темно", 600: "темно",
                    500: "как меня зовут"}
-    _, stop = listening(room, hub)
+    listening(room, hub)
     room.reached = False  # At its address nothing answers any more.
     hub.send("pause-satellite")  # It says so when it ends, too.
     hub.close()
-    assert stop.wait(5) and room.opened.acquire(timeout=5)
+    assert room.opened.acquire(timeout=5)  # Closed, and open again at once.
     heard, stop = room.sessions[-1]
 
     def says(level: int) -> None:
@@ -2880,7 +2880,7 @@ def test_what_is_left_for_an_owner_waits_until_she_hears_that_voice(
         hub.send("transcript", {"text": "Передай Маше, что ужин готов."})
         there.speaks(1)
         assert other.script == {"маша", "саша", "просит", "передать", "ужин", "готов"}
-        room.speaks(1)  # Nobody has answered there.
+        room.speaks(2)  # Nobody has answered there.
         assert device.script == {"никто", "не", "ответил", "передам", "маше", "как", "только",
                                  "услышу"}
         hub_there.send("transcript", {"text": "повтори"})  # Somebody else talks to her there.
@@ -2903,7 +2903,7 @@ def test_what_is_left_for_an_owner_waits_until_she_hears_that_voice(
         hub_there.send("transcript", {"text": "не передавай саше"})
         there.speaks(7)
         assert other.script == {"хорошо", "не", "передам"} and left.kept == []
-        assert len(room.played) == 1  # «Когда придёт» was not said here.
+        assert len(room.played) == 2  # «Когда придёт» was not said here.
     hub_there.close()
     log = capfd.readouterr().err.casefold()
     assert "voice" in log and not any(word in log for word in ("маш", "саш", "ужин"))
@@ -2921,7 +2921,7 @@ def test_who_answers_in_another_room_ends_a_message(
         work = device.own("передай маше что ужин готов")
         assert work is not None
         work()
-        room.speaks(count)
+        room.speaks(2 * count)  # That she passes it on, too.
         assert device.script >= {"из", "спальни", "ответили"} and len(left.kept) == kept
         assert ("передам" in device.script) is bool(kept)
     monkeypatch.setattr(sat.Satellite, "asleep", True)  # Who sleeps there is not woken.
@@ -3090,6 +3090,24 @@ def test_the_conversation_ends_when_somebody_calls_her(
     assert device.people is not None and device.people.voices == {}
 
 
+def test_what_the_hub_has_from_here_is_looked_at_once(
+    room: Room, device: sat.Satellite, hub: Hub, tmp_path: Path,
+) -> None:
+    measured = known_by(device, tmp_path)
+    assert device.people is not None
+    assert device.people.change(set(), {"Саша": {device.model: [1.0, 1.0, 2.0]}})
+    listening(room, hub)
+    for said in (1, 2):  # The same words may be said again.
+        command, device.text, device.clip = Future[str](), Future(), tone(1000, 1000)
+        command.set_result("Какая погода?")
+        device.settle(device.text, device.hub, b"", command)
+        hub.send("transcript", {"text": device.text.result(0)})
+        hub.send("synthesize", {"text": "Тепло"})
+        reply(hub, tone(100, 100, 22050))
+        room.speaks(said)
+        assert len(measured) == said
+
+
 @pytest.mark.parametrize("text, listens", [
     ("На какой день?", True), ("Завтра будет дождь.", False)])
 def test_after_a_question_of_hers_she_listens_without_her_name(
@@ -3143,6 +3161,7 @@ def test_a_reply_that_the_hub_does_not_notice_is_written_down_all_the_same(
 
 @pytest.mark.parametrize("sounds, written", [
     ([], ""),  # A recognizer has words for the noise of a room, too.
+    ([(200, 190), (200, 100)], ""),  # Which is not the same all the time.
     ([(100, 400), (200, 100)], "да"),
     # Of a «нет» that is cut off here only the first sound is left, and that is taken for «да».
     ([(600, 400), (700, 100)], "нет"),
@@ -3621,7 +3640,7 @@ def test_what_the_hub_does_not_know_is_looked_up_here_before_alice_is_asked(
     article = builder.entry("Байкал", [], 9, f'<div id="mw-content-text"><p>{LONG}</p></div>')
     assert article and builder.write([article], device.book, 202610) == 1
     listening(room, hub)
-    for request, spoken in [("Что такое Байкал?", LONG), ("Кто такой Ктототам?", UNKNOWN)]:
+    for request, spoken in [("Что такое Байкал?", LONG), ("Кто такой Ктототам?", sat.SORRY)]:
         hub.send("transcript", {"text": request})
         hub.send("synthesize", {"text": UNKNOWN, "voice": None})
         reply(hub, tone(400, 8000, 22050))
@@ -3981,10 +4000,11 @@ def test_a_conversation_needs_her_name_only_once_and_the_home_helps(
     assert "Traceback" not in log and not any(word in log for word in ("Марс", "еклам", "холодно"))
 
 
-@pytest.mark.parametrize("reply, told", [
-    ("Пока!", []), ("Кто здесь?", ["Не получается ответить."])])
+@pytest.mark.parametrize("reply, left, told", [
+    ("Пока!", "пока", []), ("Ладно, пока, Вега.", "пока", []),
+    ("Ну всё, до свидания!", "до свидания", []), ("Кто здесь?", "", ["Не получается ответить."])])
 def test_a_conversation_ends_with_a_farewell_or_without_an_answer(
-    room: Room, device: sat.Satellite, hub: Hub, reply: str, told: list[str],
+    room: Room, device: sat.Satellite, hub: Hub, reply: str, left: str, told: list[str],
 ) -> None:
     device.claude = claude = Claude({})  # type: ignore[assignment]
     claude.talks = {"Поболтай со мной.": ["Давайте."]}
@@ -3995,8 +4015,8 @@ def test_a_conversation_ends_with_a_farewell_or_without_an_answer(
         hub.send("transcript", {"text": "Поболтай со мной."})
         assert hub.read()[1] == sat.NOTHING
         replies(hub, reply)
-        if not told:
-            passed_on(device, hub, reply, "Ладно")
+        if left:
+            passed_on(device, hub, left, "Ладно")
         room.speaks(2)
         time.sleep(0.5)
         assert device.replies is None and not device.prompted and not device.asking
@@ -4024,7 +4044,7 @@ def test_a_conversation_goes_on_when_she_is_called_soon_after_it_broke_off(
         hub.send("transcript", {"text": "О море."})
         assert hub.read()[1] == sat.NOTHING
         replies(hub, "Пока.")
-        passed_on(device, hub, "Пока.", "До встречи")
+        passed_on(device, hub, "пока", "До встречи")
         room.speaks(3)
         time.sleep(0.3)
     assert device.known_here("О море.") is None  # That one is over.
@@ -5438,7 +5458,10 @@ def test_a_fault_on_the_way_to_an_answer_is_no_silence(
     monkeypatch.setattr(device.claude, "answer", broken)
     device.refer("кто выиграл гонку", UNKNOWN, device.hush, True)
     room.speaks(1)
-    assert device.script == sat._words(UNKNOWN)
+    assert device.script == sat._words(sat.SORRY)  # Not «Обращение не распознано».
+    device.refer("включи ночник", "Лампа не отвечает", device.hush, True)
+    room.speaks(2)
+    assert device.script == {"лампа", "не", "отвечает"}  # That says something.
 
 
 @pytest.mark.parametrize("said, replying, sent", [

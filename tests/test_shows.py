@@ -467,6 +467,27 @@ def test_every_owner_has_a_place_of_their_own(
     assert again[0] == "Продолжаю: Дубровский, главы 1–2." and "Белые ночи" not in after.left
 
 
+def test_their_own_book_takes_the_place_of_somebody_elses(
+    station: Station, known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    speaks = ["Саша"]
+    monkeypatch.setattr(station.music, "who", lambda: speaks[0])
+    station.says("включи книгу белые ночи")
+    station.sounds(1)
+    station.music.since = 300.0
+    until(lambda: known.left.get("Белые ночи", {}).get("at", 0) >= 300)
+    speaks[0] = "Маша"
+    station.says("включи книгу дубровский")
+    station.sounds(2)
+    for who, said in (("Маша", "продолжи мою книгу"), ("Саша", "продолжи книгу"),
+                      ("Саша", "продолжи эту книгу"), ("", "продолжи мою книгу")):
+        speaks[0] = who
+        assert station.says(said) == "" and station.music.item.of == "Дубровский", (who, said)
+    speaks[0] = "Саша"
+    assert station.says("продолжи мою книгу") == "Продолжаю: Белые ночи, ночь первая."
+    station.sounds(3)
+
+
 def test_nobody_hears_at_every_chapter_who_reads_it_for_whom(
     station: Station, known: shows.Shows,
 ) -> None:

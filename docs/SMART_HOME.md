@@ -1145,7 +1145,7 @@ home's own words, «включи свет в зале», and the home does it as
 ### A conversation
 
 With `--claude`, described below, «Вега, давай поговорим», «поболтай со мной», «давай поговорим о
-космосе» or «давай обсудим книгу» begins one.
+космосе», «давай обсудим книгу» or «мне скучно» begins one.
 
 - **In it nobody has to call her.** She answers in a few sentences, with a view of her own, now and
   then asks something back, and listens again. It ends with «хватит», «мне пора» or «потом
@@ -1332,7 +1332,7 @@ misheard, «хватит» ends the conversation.
 | «передай Маше, что ужин готов», «скажи Маше, чтобы купила хлеб», «передай привет Маше» | says it [in the other rooms](#from-one-room-to-another). Unless somebody answers there, like «спасибо» or «иду», it is kept, and said as soon as she hears Маша on any station |
 | «когда придёт Маша, скажи ей, что суп в холодильнике», «передай Маше потом, что звонил папа» | keeps it at once, as she does with all of them in the hours of `--night` |
 | «есть для меня сообщения»; «отмени сообщение», «не передавай Маше» | says what was left for whoever asks; drops the last one, or those |
-| «продолжи книгу», «включи книгу Дубровский», «продолжи подкаст» | goes on where this owner has broken off, or if there is no such place where anybody has |
+| «продолжи книгу», «включи книгу Дубровский», «продолжи подкаст» | goes on where this owner has broken off, or if there is no such place where anybody has. While another owner's book is on or paused there, «продолжи книгу» is about that one, and «продолжи мою книгу» about one's own |
 
 It needs one of the
 [speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) for

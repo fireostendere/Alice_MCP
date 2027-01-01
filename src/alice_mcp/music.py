@@ -159,6 +159,7 @@ LEFT = re.compile(
 _MINUTES = re.compile(rf"({_TIMER}(?: на)? (?:{moments.COUNT}))$")
 # What this is, is known elsewhere.
 KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напомн|разбуди)")
+MINE = re.compile(r"\b(?:мо|сво)(?:ю|ей|его|й)\b")
 
 
 @dataclass(frozen=True)
@@ -548,7 +549,10 @@ class Music:
         lasts = moments.duration(said) if LASTS.search(said) else None
         plain, shows = lasts[1] if lasts else said, self.library.shows
         if shows is not None and not KEPT.search(said):
-            if self.items and self.item.kind and (order := shows.order(plain, self.item.kind)):
+            # «Продолжи мою книгу» is not about the one that somebody else of them has on here.
+            other = self.items and MINE.search(plain) and self.who() not in {"", self.item.whose}
+            if self.items and self.item.kind and not other and (
+                    order := shows.order(plain, self.item.kind)):
                 return partial(self.obey, order)
             if self.items and (told := shows.credit(plain, self.item)):
                 return lambda: told

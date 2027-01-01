@@ -226,6 +226,8 @@ WRITTEN = re.compile(
     r"|(?:расскажи|объясни)(?: мне)?(?: \w+)? (?:про|об?|обо|что|как|почему|зачем))\b")
 ALICE_S, ALONE_S = 15.0, 30  # She has answered by then; nobody hears her for so long at most.
 NOBODY, AWAY = "Яндекс сейчас не отвечает.", "Умный дом сейчас не отвечает."
+TECHNICAL = re.compile("Обращение не распознано|Функция не поддерживается")
+SORRY = "С этим я не помогу."  # What she says for those if nobody knows better.
 TIME = re.compile(r"(?:скажи |подскажи )?(?:который (?:сейчас |уже |там )?час"
                   r"|(?:точное )?время|сколько (?:сейчас |уже |там )?времени)(?: сейчас)?")
 DATE = re.compile(r"(?:скажи |подскажи )?как(?:ое|ой|ая) (?:сегодня |сейчас )?"
@@ -680,6 +682,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.asking = self.spoken = False
         self.ending = threading.Lock()
         self.taken = False  # This phrase was a command, carried out before the hub heard its end.
+        self.handed = ""  # What the hub writes down from here: that has been looked at.
         # Where the small recognizer heard the last one, up to where it listened, and which.
         self.words = 0, 0, ""
         self.phrase, self.left_bytes = bytearray(), 0
@@ -872,7 +875,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if kind != "voice-stopped":
                     self.free.set()  # The hub only had to write it down.
                     replies.put((str(data["text"]) if kind == "transcript" else "", self.clip))
-            elif kind == "transcript" and not (self.taken or self.replying):
+            elif kind == "transcript" and not (
+                    self.taken or self.replying or data["text"] == self.handed):
                 try:
                     self.do(peer, str(data["text"]))
                 except Exception as error:  # Not worth the connection: the hub answers it.
@@ -1621,7 +1625,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         letter = letters.letter(whom, sender, datetime.now(), words)
         there = {room: each for room, each in self.home.items() if each is not self}
         if there and not (mail.later or self.asleep):
-            self.mind.put("on")
+            self.say("Передаю.", hush)  # To say it there and wait for a reply takes ten seconds.
             with ThreadPoolExecutor(len(there)) as pool:
                 told = dict(zip(there, pool.map(lambda each: each.bring(
                     letters.told([letter], datetime.now()), True), there.values()), strict=True))
@@ -1964,9 +1968,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                     return
                 if asks := self.chats(said):
                     continue
-                said, self.chatting = wishes.plain(said), False  # What answers that is no talk.
+                left = claude.LEAVES.fullmatch(words)
+                said = left[1] if left else wishes.plain(LEADS.sub("", said))
+                self.chatting = False  # What answers that is no talk.
                 self.both(said, later.parts(said) or [said], hush)
-                if claude.LEAVES.fullmatch(words) or not self.calm(hush) or not sounded and (
+                if left or not self.calm(hush) or not sounded and (
                         self.music is not None and self.music.playing):
                     return
                 self.chatting = True
@@ -2026,6 +2032,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if threading.current_thread() is self.nameless:
             self.mind.put("off")
             return
+        regret = SORRY if TECHNICAL.match(regret) else regret
         try:
             self._refer(request, regret, hush, unknown)
         except Exception as error:
@@ -2310,7 +2317,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                     return
             except Exception as error:  # The hub may still know what to do.
                 self.log("fault", error=type(error).__name__)
-            self.taken = False
+            self.taken, self.handed = False, _written(said)
         with contextlib.suppress(InvalidStateError):
             text.set_result(_written(said))
 
@@ -2934,8 +2941,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         return self.loud(3, start, self.fed) and self.stands_out(start, self.fed)
 
     def stands_out(self, start: int, end: int) -> bool:
-        """Whether something there was more than the sound of the room itself."""
-        return loudness.loudest(self.memory(start, end)) > loudness.hum(self.recent)
+        """Whether something there was more than the sound of the room itself. In an empty one that
+        has come 1.9 dB over its hum, and replies from the next room 5 dB and more."""
+        return loudness.loudest(self.memory(start, end)) > 2 * loudness.hum(self.recent)
 
     def propose(self, at: int) -> None:
         """Her name may have been said there: it is to be looked at."""

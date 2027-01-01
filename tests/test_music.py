@@ -721,6 +721,22 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     assert station.signs == ["pause", "resume", "next", "previous", "pause"]
 
 
+@pytest.mark.parametrize(("plays", "ends"), [
+    ("включи радио маяк", "выключи маяк"), ("включи радио маяк", "выключи радио маяк"),
+    ("включи джаз", "выключи джаз"), ("включи группу кино", "останови кино"),
+    ("включи песню хочешь", "выключи эту земфиру"), ("включи музыку рок", "выруби рок")])
+def test_what_plays_is_ended_by_its_name(station: Station, plays: str, ends: str) -> None:
+    assert station.says(ends) is None  # That is somebody else's.
+    assert station.says(plays)
+    station.sounds(1)
+    for other in ("выключи свет", "выключи все", "выключи", "выключи тв", "выключи джазовую лампу"):
+        assert station.says(other) is None
+    assert station.music.plainly(f"{ends} через час") == "выключи музыку через час"
+    assert station.music.playing and station.says(ends) == ""
+    until(lambda: not station.player.turn.locked() and not station.music.playing)
+    assert station.says(ends) is None  # It may be stock Alice's that plays now.
+
+
 def test_the_player_waits_there_for_a_mode_of_the_ring_too(
     station: Station, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

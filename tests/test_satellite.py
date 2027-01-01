@@ -2225,7 +2225,7 @@ def test_enough_ends_what_sounds_before_it_ends_a_mode(
     work = device.own("включи лава-лампу")
     assert work is not None
     work()
-    plays = SimpleNamespace(means=lambda order: True, wish=lambda said: None)
+    plays = SimpleNamespace(means=lambda order: True, wish=lambda said: None, plainly=str)
     for music_of_ours, words, does in (
             (plays, "хватит", device.obey), (None, "ну хватит", device.attune),
             (None, "стоп", device.obey)):  # That is for what Alice plays.
@@ -3634,7 +3634,7 @@ def test_everything_that_is_switched_off_is_also_our_own_music(
     done = list[str]()
     owned: Any = SimpleNamespace(
         items=[1], playing=True, closing=threading.Event(), means=lambda order: order == "stop",
-        wish=lambda said: None, obey=lambda order: (done.append(order), "")[1])
+        wish=lambda said: None, plainly=str, obey=lambda order: (done.append(order), "")[1])
     device.music = owned
     listening(room, hub)
     assert device.do(device.hub, "Выключи всё.")
@@ -4238,7 +4238,7 @@ def test_radio_and_the_homes_own_music_take_the_place_of_alices(
 
     ours = SimpleNamespace(
         items=[], soften=lambda on, by: did.append("softer" if on else "as before"),
-        wish=lambda said: does(said) if said in wishes else None,
+        plainly=str, wish=lambda said: does(said) if said in wishes else None,
         bare=lambda said: does(said) if said == "включи кино" else None,
         means=lambda order: bool(ours.items) and order in {"pause", "next"},
         obey=lambda order: does(order)(), sleeps=lambda said, now: does(said)(),

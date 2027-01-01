@@ -1534,6 +1534,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return work
         if self.music is None:
             return None
+        words = self.music.plainly(words)
         if SLEEPS.search(words) or music.sleepy(words, datetime.now()) and self.music.items:
             return partial(self.music.sleeps, words, datetime.now()) if self.music.items else None
         return None if WAITS.search(words) else self.music.wish(words)

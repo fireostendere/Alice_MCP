@@ -89,8 +89,9 @@ NAMES = re.compile(
     rf"{_POLITE}(?:(?:назови|перечисли|скажи) )?(?:как(?:ие|ое) (?:{_NOW}|есть |ты |знаешь )*"
     r"(?:радио|радиостанции|станции)(?: (?:есть|ты|знаешь|у тебя|можешь|включить|бывают|доступны))*"
     r"|(?:список )?радиостанци[йи])")
-OFF = re.compile(rf"{_POLITE}(?:выключи|останови|выруби|отключи|заглуши|убери) "
-                 r"(?:эт[оу] )?(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
+_OFF = rf"{_POLITE}(?:выключи|останови|выруби|отключи|заглуши|убери) (?:эт\w+ )?"
+OFF = re.compile(rf"{_OFF}(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
+ITS_NAME = re.compile(rf"{_OFF}(?P<it>.+?)(?P<when> через .+)?")  # «Выключи джаз через час».
 _TITLE = rf"(?:{_RADIO}|музыку|песню|песенку|трек|мелодию)"
 OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
                    rf"|(?:переключи|смени|поменяй) {_TITLE})"
@@ -561,10 +562,20 @@ class Music:
             return partial(self.wind, seconds)
         if not self.items or what == "first" and not self.item.whole:
             return None
+        if self.plainly(said) == "выключи музыку":
+            what = "off"
         ways: dict[str, Callable[[], str]] = {
             "now": self.now, "first": self.again, "off": partial(self.obey, "stop"),
             "next": partial(self.obey, "next"), "previous": partial(self.obey, "previous")}
         return ways.get(what)
+
+    def plainly(self, said: str) -> str:
+        """«Выключи джаз» or «останови маяк через час»: it is «музыку» if that is what plays."""
+        off = ITS_NAME.fullmatch(said) if self.playing else None
+        if off and (asked(f"включи {off['it']}")[0] or (name := moments.stems(off["it"])) and (
+                name <= moments.stems(re.sub(r"\W+", " ", self.item.said.lower())))):
+            return f"выключи музыку{off['when'] or ''}"
+        return said
 
     def bare(self, said: str) -> Work | None:
         """«Включи Кино»: this may be anything, so it is asked about when nobody knew it."""

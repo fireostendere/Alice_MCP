@@ -622,6 +622,16 @@ _RINGS = re.compile(
     r"|запланируй|поставь|поставить|включи|активируй) )+(?:(?:новый|еще один|один) )?будильник"
     r"(?P<when> .+)?")
 _SETS = re.compile("(?:поставь|заведи|включи|установи|сделай|создай|добавь) будильник")  # As it is.
+_MAKES = "(?:поставь|заведи|включи|установи|сделай|создай|добавь) (?:мой |мне )?"
+# An alarm said in a longer way, if nothing but a time is left of the phrase then.
+_ALARM = re.compile(
+    rf"(?P<before>.*?)\b{_MAKES}(?:сигнал|звонок) будильника\b(?P<behind>.*)"
+    rf"|(?:{_MAKES}|пусть )?будильник (?:который |чтобы он )?"
+    r"(?:(?:про|за)?зв[ео]н|сработа|прозвуч)\w+(?P<when> .+)"
+    rf"|{_MAKES}будильник(?P<since> через .+) (?:с|от) этого (?:момента|времени)")
+_AHEAD = re.compile(rf"{_MAKES}будильник на (?P<long>.+) вперед")
+_NEEDS = re.compile(
+    r"(?:мне |нам )?(?:нужно|хочу|пришли|отправь|дай)(?: мне| нам)? (?=напоминание\b)")
 _STILL = re.compile(
     r"(?:мне |нам )?(?:больше )?не нужен (?:больше )?(?:мой )?будильник(?P<one>.*)"
     r"|(?:забудь|деактивируй|очисти|сотри|отмени|удали|убери|сбрось|выключи|отключи|сними)"
@@ -666,7 +676,18 @@ def _is(head: re.Match[str]) -> str:
     return how + (what[:-1] + {"у": "а", "ю": "я"}[what[-1]] if what else "")
 
 
+def _alarm(when: str) -> str | None:
+    what, at, _ = moments.understood(when, datetime.now(), alarm=True)
+    return f"поставь будильник {when}".strip() if not when or at and not what else None
+
+
 def _alarms(words: str) -> str | None:
+    if longer := _ALARM.fullmatch(words):
+        return _alarm(" ".join("".join(filter(None, longer.groups())).split()))
+    if ahead := _AHEAD.fullmatch(words):
+        return _alarm(f"через {ahead['long']}")
+    if needs := _NEEDS.match(words):
+        return f"поставь {words[needs.end():]}"
     if _WHEN_UP.fullmatch(words):
         return "какие у меня будильники"
     if still := _STILL.fullmatch(words):
@@ -688,6 +709,8 @@ def _alarms(words: str) -> str | None:
         return f"разбуди меня {when}" if at and not what else None
     if words.startswith("предупреди "):
         return re.sub("^предупреди (?:меня |нас )?", "напомни ", words)
+    if asked := re.match(r"напомни (?:мне |нам )?на (утр|вечер)о?\b", words):
+        return f"напомни {asked[1]}ом{words[asked.end():]}"
     return None
 
 

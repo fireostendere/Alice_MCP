@@ -375,6 +375,8 @@ def _unit(reader: _Reader) -> _Unit | None:
 def _converted(phrase: str) -> str | None:
     """«Сколько сантиметров в пяти дюймах», «сколько в дюйме сантиметров», «пять миль в
     километрах», «сто градусов по Фаренгейту это сколько по Цельсию»."""
+    if re.fullmatch(r"(?:\w+ ){1,2}час(?:а|ов)? дня", phrase):
+        return None  # A time.
     reader, into = _Reader(phrase), None
     if asks := reader.take("сколько"):
         into, start = _unit(reader), reader.left

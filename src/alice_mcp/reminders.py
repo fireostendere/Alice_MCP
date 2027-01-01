@@ -110,6 +110,7 @@ class Reminders(alarms.Kept):
         """The answer to a phrase, None if it is not about reminders."""
         words = alarms._words(text)
         words = words[words[:1] in (["вега"], ["vega"]):]
+        words = words[:-1] if words[-1:] == ["пожалуйста"] else words
         named = next((i for i, word in enumerate(words) if word.startswith("напоминани")), None)
         if "спасибо" in words:
             return None
@@ -133,6 +134,9 @@ class Reminders(alarms.Kept):
             return self.cancel(which, "все" in words)
         if named is None and "напомнишь" not in words:
             return None
+        if words[0] == "напоминание" and alarms.ASK.isdisjoint(words) and moments.understood(
+                which, datetime.fromtimestamp(self.now()))[0]:
+            return self.add(which)  # «Напоминание: завтра в десять позвонить маме».
         if within := moments.within(" ".join(words), datetime.fromtimestamp(self.now())):
             named_, since, until = within
             return self.told(since, until) or f"{named_.capitalize()} напоминаний нет."
@@ -146,6 +150,7 @@ class Reminders(alarms.Kept):
 
         def read(said: str) -> tuple[str, datetime | None, str]:
             what, at, every = moments.understood(said, now)
+            what = re.sub(r" ?\b(?:и )?повторя(?:й|ть)\b", "", what) if every else what
             return (moments.understood(f"каждый день {said}", now)
                     if again and at and not every and not ONCE.search(said) else
                     (what, at, every))

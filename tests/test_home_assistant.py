@@ -123,8 +123,9 @@ def jinja() -> Environment:
     env.filters |= {"to_json": json.dumps, "states": lambda name: state[name][1],
                     "from_json": lambda text, default=None: json.loads(text) if text else default,
                     "as_datetime": datetime.fromisoformat,
-                    # The headlines' own, not used here.
-                    **dict.fromkeys(("regex_findall", "difference", "intersect"), str)}
+                    "regex_findall": lambda text, pattern: re.findall(pattern, text),
+                    "difference": lambda some, others: [x for x in some if x not in others],
+                    "intersect": lambda some, others: [x for x in some if x in others]}
     env.tests |= {"match": lambda text, pattern: bool(re.match(pattern, text)),
                   "search": lambda text, pattern: bool(re.search(pattern, text)),
                   "is_number": lambda text: text.lstrip("-").replace(".", "").isdigit(),
@@ -140,6 +141,16 @@ def jinja() -> Environment:
 @pytest.fixture(scope="module")
 def services() -> Any:
     return jinja().get_template("vega.jinja").module
+
+
+def test_a_headline_is_told_once_and_without_its_newspaper(services: Any) -> None:
+    told = [("Выборы прошли спокойно – Коммерсантъ Саратов - Kommersant", "Kommersant"),
+            ("Мост через Дунай открыли после ремонта // Фото", ""),
+            ("После ремонта открыли мост через Дунай - РБК", "РБК")]
+    assert [headline for _, headline in json.loads(str(services.headlines(
+        [{"title": title, "source": {"title": paper}, "published": f"2026-12-27T1{9 - at}:00"}
+         for at, (title, paper) in enumerate(told)])))] == [
+        "Выборы прошли спокойно", "Мост через Дунай открыли после ремонта"]
 
 
 def answer(intent: str, known: dict[str, Any], **slots: str) -> str:

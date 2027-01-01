@@ -46,6 +46,8 @@ KINDS = [(kind, re.compile(rf"\b(?:{pattern})")) for kind, pattern in (
 # With a length this sets one, and the rest is what for: «на десять минут выключить суп».
 SETS = re.compile(r"(?:поставь|заведи|установи|запусти|засеки|включи|сделай)\b"
                   r"|таймер .*(?:отключ|выключ|удал|убра)\w*ть \w")
+AT = re.compile(r"\bна (?=(?:\w+ ){1,3}(?:утра|вечера|ночи)\b)")  # But «на два дня» is a length.
+HOW = re.compile(r"(?:а )?как (?:\w+ )?\w+(?:ть|ти)\b")  # «Как поставить таймер» sets none.
 LEAVE = re.compile(r"\bне (?:(?:надо|нужно) )?(?:отмен|отключ|выключ|удал|убир|сбрас|сним"
                    r"|останавл|трог)")
 # «Два таймера на пять и на десять минут». Of one timer only «на … и на …» makes several.
@@ -91,8 +93,11 @@ def said(kept: Kept, phrase: str) -> str | None:
     """The answer to a phrase, None if it is not about timers."""
     stand = standing(kept)
     now = datetime.fromtimestamp(kept.now())
-    length, rest = moments.until(phrase, now) or moments.duration(phrase) or (0, phrase)
+    length, rest = (moments.until(AT.sub("до ", phrase), now) or moments.until(phrase, now)
+                    or moments.duration(phrase) or (0, phrase))
     longer = stand and length and re.fullmatch("(?:добавь|прибавь|накинь)(?: еще)?", rest)
+    if HOW.match(phrase):
+        return None
     if not (longer or ABOUT.search(phrase)):
         name = moments.stems(_WAITS.sub("", phrase)) if WAITS.search(phrase) else set()
         meant = [timer for timer in stand if name and name <= moments.stems(timer.name)]

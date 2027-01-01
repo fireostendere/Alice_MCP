@@ -43,6 +43,7 @@ OF = {re.sub("ь$", "и", word): word for word in NAMES.values() if word.endswit
     "восьми": "восемь", "сорока": "сорок", "пятидесяти": "пятьдесят", "ноля": "ноль",
     "полуночи": "двенадцать ночи", "полудня": "двенадцать дня"}
 _OF = {word: form for form, word in OF.items() if word != "ноль"}
+_NO_GREETING = r"(?<!\bс )(?<!добрым )"  # «Поздравить с днём рождения» is at no time.
 PARTS = {"утром": "утра", "днем": "дня", "вечером": "вечера", "ночью": "ночи"}
 # When only a part of the day is said, or only the day.
 HOUR = {"утра": 9, "дня": 13, "вечера": 19, "ночи": 23, "": 9}
@@ -346,7 +347,7 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
     elif clock(words) is not None:
         hands, words = words, []
     phrase = " ".join(words)
-    if match := cut(rf"(?:с )?({_any(PARTS)}|утра)"):
+    if match := cut(rf"{_NO_GREETING}({_any(PARTS)})|(?:с )?утра"):
         part = PARTS.get(match[1], "утра")
     if hands is None and (alarm or not (part or day or every)) or (
             day is None and not every and _DAY_OFF.match(phrase)):
@@ -531,7 +532,8 @@ _MORE = (rf"(?:{_any(word for word, number in NUMBERS.items() if number > 9)}|\d
 _PIECES = [(kind, re.compile(rf"(?:{pattern})(?!\w)")) for kind, pattern in (
     ("clock", rf"через (?:пол ?(?:часа|часика|минуты)|четверть часа|{_PART}"
               rf"(?: (?:и )?{_PART})*(?: (?:и )?(?:{_MORE}))?)"),
-    ("part", r"кажд\w+ (?:утро|вечер)|(?:по )?(?:утрам|вечерам)|утром|днем|вечером|ночью"),
+    ("part", r"кажд\w+ (?:утро|вечер)|(?:по )?(?:утрам|вечерам)"
+             rf"|{_NO_GREETING}(?:утром|днем|вечером|ночью)"),
     ("day", rf"{_ON}(?:{_any(DAYS)})|(?:на )?(?:сегодня|завтра|послезавтра)|ежедневно"
             rf"|кажд\w+ (?:день|неделю|месяц|год|выходные|{_any(DAYS)})"
             rf"|по (?:{_any(ON)}|(?:будням|рабочим|выходным)(?: дням)?)"

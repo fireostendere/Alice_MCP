@@ -45,6 +45,9 @@ AND = re.compile(r",? (?:а )?(?:и|потом|затем)(?: (?:потом|за
 # How something is to work, which does not matter to who switches it off: «на охлаждение».
 _HOW = (rf" на (?:(?:{moments.COUNT}) (?:градус|процент)\w*|\w+ режим\w*|(?:охлажд|обогрев|нагрев"
         r"|тепл|холод|осушен|сушк|вентил|проветр|макс|мин|полную)\w*)")
+# «Включи Короля и Шута» is one name: of two things without a verb each the home has one at least.
+THING = re.compile(rf"{router._THING.pattern}|{router.NAMED.pattern}"
+                   r"|\b(?:гирлянд|кофе|проектор|бра\b)")
 LONGEST = 4  # Words of a second thing without a verb of its own: «и телевизор на кухне».
 # But this is no thing: «выключи свет и всё» does not want everything switched off.
 NOTHING = re.compile(
@@ -67,10 +70,15 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
                 at, every = moments.understood(said, now, alarm=True)[1:]
                 if at is not None:  # «Разбуди в семь и включи свет»: not now.
                     return [first, f"{more} {_plain(moments.spoken(at, every, now))}"]
+            bare = re.match(rf"({SETS})(?: его)?(?= (?:на|в|во|через)\b)", more)
+            if bare and (kept := re.search(r"\b(?:таймер|будильник)", said)):
+                second = f"{bare[1]} {kept[0]}{more[bare.end():]}"  # «… и поставь на девять».
             return [first, second]
         if (ends := ENDS.match(said)) and re.match(r"(?:все )?(?:таймер|будильник|напомин)", more):
             return [first, f"{verb} {'все ' * bool(ends['all'] and 'все ' not in more)}{more}"]
-        if (verb in DO and not NOTHING.match(more) and (not OTHER.search(said) or (
+        if (verb in DO and not NOTHING.match(more) and THING.search(f"{said} {more}")
+                and not re.search(r"(?<!гостин)(?:ую|юю|ые|ие)$", said)  # «Старые и новые песни».
+                and (not OTHER.search(said) or (
                 PLAYS.fullmatch(said) and router._THING.match(more) and not OTHER.search(more)))
                 and len(more.split()) <= LONGEST
                 and moments.duration(more) is None and _moment(more, now)[1] is None

@@ -500,7 +500,7 @@
 {%- for entry in entries | selectattr('published', 'defined') | sort(attribute='published', reverse=true) if ns.kept | length < 8 -%}
 {%- set publisher = ' - ' ~ (entry.get('source') or {}).get('title', '') -%}
 {%- set headline = entry.title[:-(publisher | length)] if entry.title.endswith(publisher) else entry.title -%}
-{%- set headline = headline.split(' // ')[0] | trim -%}
+{%- set headline = headline.split(' // ')[0].split(' – Коммерсант')[0] | trim -%}
 {%- set stems = headline | lower | regex_findall('\\b([а-яёa-z]{4})[а-яёa-z]*')
       | difference(['росс', 'укра', 'серб', 'белг', 'през', 'прав', 'ново', 'новы', 'года', 'году', 'годо', 'янва', 'дека',
                     'чело', 'тыся', 'числ', 'посл', 'боле', 'выро']) -%}

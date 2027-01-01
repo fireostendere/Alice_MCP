@@ -258,7 +258,8 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     # Asked about a song or a tale she plays none, but which one sounds here only she can hear.
     ("кто написал песню катюша", False), ("а в какой сказке живёт кощей", False),
     ("кто поёт эту песню", True), ("как называется песня которая играет", True),
-    ("давай поболтаем", False), ("давай музыку", True), ("найди рецепт борща", False),
+    ("давай поболтаем", False), ("давай поговорим с мамой", True), ("давай музыку", True),
+    ("найди рецепт борща", False),
     ("найди песню катюша", True)])
 def test_what_alice_knows_better_is_left_to_her(
     anthropic: Anthropic, ask: Callable[..., Any], said: str, hers: bool,
@@ -294,6 +295,55 @@ def test_a_question_may_go_on_from_the_last_answers_on_that_station_alone(
     anthropic.says("Не знаю.")
     ask("а сколько ему было лет")
     assert len(anthropic.said()) == 1
+
+
+def test_a_conversation_goes_on_from_all_that_was_said_and_may_ask_back(
+    anthropic: Anthropic, vega: claude.Claude, monkeypatch: Any,
+) -> None:
+    def talks(said: str) -> list[str] | str | None:
+        told = vega.answer("hall", said, threading.Event(), talks=True)
+        return told if told is None or isinstance(told, str) else list(told)
+
+    monkeypatch.setattr(claude, "RECALLS", 1)  # What is asked goes on from fewer.
+    anthropic.knows = ["С радостью! О чём?", "Оно солёное. А вы там были?", "—", None]
+    assert talks("давай поболтаем") == ["С радостью!", "О чём?"]
+    assert talks("о море") == ["Оно солёное.", "А вы там были?"]
+    assert talks("а теперь новости спорта") == ""  # That was the television.
+    anthropic.does = ["Завидую."]  # The middle one has nothing to say, the small one has.
+    assert talks("был") == ["Завидую."]
+    assert anthropic.said() == [
+        ("user", "давай поболтаем"), ("assistant", "С радостью! О чём?"), ("user", "о море"),
+        ("assistant", "Оно солёное. А вы там были?"), ("user", "был")]
+    assert "tools" not in anthropic.asked[-1] and "собеседница" in anthropic.asked[-1]["system"]
+    assert talks("а ты") is None and not vega.lost  # Neither has.
+    assert [note["answered"] for note in anthropic.notes if note["event"] == "writes"] == [
+        True, True, True, True, False]
+    assert not any(word in str(anthropic.notes) for word in ("мор", "солён", "был"))
+
+
+@pytest.mark.parametrize("way, those, others", [
+    (claude.TALKS, "давай поговорим|поболтай со мной|хочу с тобой поговорить|поговорим об искусстве"
+     "|давай обсудим книгу|мне просто поговорить|давай лучше поговорим про нашу поездку",
+     "поговори с мамой|давай поговорим с женой|говори тише|обсудим|хватит болтать|давай поговорим "
+     "потом|хочу поговорить по телефону|расскажи о космосе"),
+    (claude.ENOUGH, "хватит|ну всё хватит|все спасибо|мне пора идти|хватит болтать|закончим на этом"
+     "|не хочу больше говорить|потом поговорим|ладно все",
+     "спасибо|хорошо|все хорошо|хватит ли нам воздуха|все люди разные|пора бы на море|да|нет"),
+    (claude.LEAVES, "пока|все пока вега|спокойной ночи|ладно я пошла|хорошо до свидания",
+     "пока не знаю|я пошел в магазин и купил хлеб|до завтра далеко"),
+    (claude.HOMES, "какая погода завтра|а погода завтра какая|что там с погодой|который час"
+     "|курс евро|новости|что нового в мире|добавь хлеб в список покупок|будет ли завтра дождь"
+     "|какие у меня дела|сколько градусов на улице|громче|говори потише|сделай свет ярче"
+     "|включи джаз|сколько времени|напомни завтра позвонить маме",
+     "погода хорошая|сколько времени лететь до марса|новости какие то грустные|будет ли война"
+     "|какая температура на солнце|сделай мне комплимент|продолжай|тише едешь дальше будешь"
+     "|домой|какая у тебя любимая погода")])
+def test_what_is_said_in_a_conversation(way: Any, those: str, others: str) -> None:
+    found = {said for said in f"{those}|{others}".split("|")
+             if way.fullmatch(said.replace("ё", "е"))}
+    assert found == {*those.split("|")}
+    assert not any(claude.goes_on(said.replace("ё", "е")) for said in those.split("|")
+                   if way is not claude.TALKS)
 
 
 @pytest.mark.parametrize("results, found", [

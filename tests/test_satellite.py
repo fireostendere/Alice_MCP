@@ -956,6 +956,16 @@ def test_a_request_is_over_soon_after_its_last_word(
     room.shows("ready", "on", "again")
 
 
+@pytest.mark.parametrize("words, waits", [("там холодно", 1200), ("ну потому что", 1800)])
+def test_whoever_talks_has_time_to_think(
+    room: Room, device: sat.Satellite, hub: Hub, words: str, waits: int,
+) -> None:
+    room.fires, room.sounds, device.chatting = [1000], {1000: "вега", 800: words}, True
+    device.recognized = lambda pcm: device.quick(pcm)[0]
+    called(room, hub, (300, 100), (700, 800), (2100, 100))
+    assert waits - 64 <= silence_before_its_end(device, hub, 800) <= waits + 250
+
+
 def test_only_what_is_to_be_set_waits_for_the_rest() -> None:
     for words in ("поставь новый таймер", "Таймер.", "добавь в список покупок", "измени громкость",
                   "перенеси будильник", "разбуди меня", "выключи свет в", "передай Маше",
@@ -2947,7 +2957,7 @@ def test_another_station_does_there_what_it_is_told_from_here(
         room.obeys(("kitchen", "louder" if here else "quieter"))
     room.speaks(1)  # Whoever tells another station something hears here that it was done.
     work = device.own("поставь будильник в спальне на семь утра")
-    assert work is not None
+    assert work is not None and not other.alarms.due  # To look at it does nothing yet.
     work()
     assert len(other.alarms.due) == 1 and not device.alarms.due
     assert device.own("включи свет в спальне") is None  # The hub knows which one that is.
@@ -3917,11 +3927,12 @@ class Claude:
         self.answers, self.orders, self.prepared = answers, orders or {}, 0
         self.begun, self.asked, self.hard = list[str](), list[str](), list[str]()
         self.judged: list[tuple[str, bool]] = []
+        self.talks: dict[str, list[str]] = {}
 
     def prepare(self) -> None:
         self.prepared += 1
 
-    def begin(self, station: str, said: str, hard: bool) -> None:
+    def begin(self, station: str, said: str, hard: bool = False, talks: bool = False) -> None:
         self.begun.append(said)
         self.hard += [said] * hard
 
@@ -3932,10 +3943,126 @@ class Claude:
         self.hard += [said] * hard
         return self.orders.get(said)
 
-    def answer(self, station: str, said: str, hush: Any) -> Any:
+    def answer(self, station: str, said: str, hush: Any, talks: bool = False) -> Any:
         assert station == "kitchen" and hush is not None
         self.asked.append(said)
-        return iter(self.answers[said]) if said in self.answers else None
+        told = (self.talks if talks else self.answers).get(said)
+        return iter(told) if told else "" if told is not None else None
+
+
+def test_a_conversation_needs_her_name_only_once_and_the_home_helps(
+    room: Room, device: sat.Satellite, hub: Hub, capfd: Any,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"Давай поговорим о космосе.": ["С радостью.", "Куда хотите?"],
+                    "На Марс.": ["Там холодно."], "А теперь реклама.": [], "И что?": ["Много."]}
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Давай поговорим о космосе."})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, "На Марс.")
+        replies(hub, "А теперь реклама.")
+        replies(hub, "Сколько будет дважды два?")
+        replies(hub, "И что?")
+        replies(hub, "Какая погода завтра?")
+        passed_on(device, hub, "Какая погода завтра?", "Снег")
+        replies(hub, "Включи свет.")
+        passed_on(device, hub, "Включи свет.", "Включила")
+        replies(hub, "Ну всё, хватит.")
+        room.speaks(7)
+        time.sleep(0.5)
+        assert device.replies is None and not device.asking and room.orders == []
+    assert said == ["С радостью.", "Куда хотите?", "Там холодно.", "4", "Много.",
+                    "Хорошо, поговорим ещё."]
+    assert claude.asked == [*claude.talks]
+    log = capfd.readouterr().err
+    assert "Traceback" not in log and not any(word in log for word in ("Марс", "еклам", "холодно"))
+
+
+@pytest.mark.parametrize("reply, told", [
+    ("Пока!", []), ("Кто здесь?", ["Не получается ответить."])])
+def test_a_conversation_ends_with_a_farewell_or_without_an_answer(
+    room: Room, device: sat.Satellite, hub: Hub, reply: str, told: list[str],
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"Поболтай со мной.": ["Давайте."]}
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Поболтай со мной."})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, reply)
+        if not told:
+            passed_on(device, hub, reply, "Ладно")
+        room.speaks(2)
+        time.sleep(0.5)
+        assert device.replies is None and not device.prompted and not device.asking
+    assert said == ["Давайте.", *told]
+
+
+def test_a_conversation_goes_on_when_she_is_called_soon_after_it_broke_off(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"Поговорим.": ["О чём?"], "О море.": ["Оно солёное."]}
+    monkeypatch.setattr(sat, "REPLY", sat.SECOND // 2)
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Поговорим."})
+        assert hub.read()[1] == sat.NOTHING
+        while hub.read()[0] != "audio-stop":
+            pass  # Nobody says anything.
+        hub.send("error", {"text": "nothing", "code": "stt-no-text-recognized"})
+        time.sleep(0.5)
+        assert device.replies is None and not device.chatting
+        for said in ("Включи свет.", "Тише.", "Хватит."):
+            assert getattr(device.known_here(said), "func", None) != device.chat
+        device.replying = False  # Her name was said.
+        hub.send("transcript", {"text": "О море."})
+        assert hub.read()[1] == sat.NOTHING
+        replies(hub, "Пока.")
+        passed_on(device, hub, "Пока.", "До встречи")
+        room.speaks(3)
+        time.sleep(0.3)
+    assert device.known_here("О море.") is None  # That one is over.
+
+
+def test_in_a_conversation_claude_is_asked_in_the_first_pause(device: sat.Satellite) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    device.router = SimpleNamespace()  # type: ignore[assignment]
+    device.chatting = device.replying = True
+    for said in ("а почему", "включи свет", "хватит", "сколько будет дважды два", "пока", ""):
+        heard: Future[str] = Future()
+        heard.set_result(said)
+        device.foresee(heard)
+    assert claude.begun == ["а почему"]
+    device.chatting = device.replying = False  # What begins one, and no reply to her.
+    heard = Future()
+    heard.set_result("давай поговорим о море")
+    device.foresee(heard)
+    device.replying = True
+    device.foresee(heard)
+    assert claude.begun == ["а почему", "давай поговорим о море"]
+
+
+def test_a_conversation_ends_when_only_others_talk(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"Поговорим.": ["О чём?"], "Реклама.": []}
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Поговорим."})
+        assert hub.read()[1] == sat.NOTHING
+        for _ in range(3):
+            replies(hub, "Реклама.")
+        room.speaks(1)
+        time.sleep(0.5)
+        assert device.replies is None and not device.prompted and not device.asking
+    assert len(claude.asked) == 4
 
 
 def test_claude_is_asked_before_alice(room: Room, device: sat.Satellite, hub: Hub) -> None:
@@ -4866,6 +4993,7 @@ def test_what_goes_on_soon_after_her_answer_needs_no_name(
     for request, answer in passes:
         passed_on(device, hub, request, answer)
     room.speaks(len(passes))
+    time.sleep(0.2)
     assert device.previous[0] == " и ".join(each for each, _ in passes)  # Now that goes on.
     assert '"no name needed", "by": "last phrase"' in capfd.readouterr().err
 

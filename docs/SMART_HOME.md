@@ -1080,7 +1080,8 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   request that the home itself can answer, «а какие новости?», «выключи свет в зале». It must have
   silence around it, 0.4 s before and half a second after it; a pause inside it, «нет… на десять»,
   is part of it. No light comes on for that. What nobody at home knows is met with silence, for
-  **neither Claude nor Alice is told what was said without the name**. It is not taken at all
+  **neither Claude nor Alice is told what was said without the name**, but in a conversation that
+  somebody has asked for. It is not taken at all
   between the hours of `--night`, or if she was called or has just spoken in another room, too. All
   448 short phrases in synthetic voices were noticed. Of 1,000 lines from films that are talk
   between people 0.3 would go on from a typical last request, 4 from one about a list, and one
@@ -1140,6 +1141,32 @@ home's own words, «включи свет в зале», and the home does it as
     begins or ends stays as it is until it goes out. Tried with imitated stations only.
 - Phrases and numbers are of a list made up for this, not of anybody's home. On a station only some
   of them were tried.
+
+### A conversation
+
+With `--claude`, described below, «Вега, давай поговорим», «поболтай со мной», «давай поговорим о
+космосе» or «давай обсудим книгу» begins one.
+
+- **In it nobody has to call her.** She answers in a few sentences, with a view of her own, now and
+  then asks something back, and listens again. It ends with «хватит», «мне пора» or «потом
+  поговорим», with «пока» or «спокойной ночи», after ten seconds of silence, and after forty
+  exchanges at the latest. Her light is on all the time.
+- **All that is said there meanwhile goes to Anthropic as text**, whoever says it, for somebody has
+  asked for that; with each phrase go the last twelve exchanges of this conversation. Nothing else
+  that is said without her name ever does.
+- **What only the home knows or does stays there**, and the conversation goes on: «а какая завтра
+  погода», «сделай свет ярче», «напомни завтра позвонить маме», «расскажи анекдот». It is over when
+  something begins to play.
+- What is said to somebody else, or by a television, she is told to pass over, and three such
+  phrases in a row end it. In 56 exchanges made up for this she passed over the three that were not
+  for her and answered the others.
+- **Whoever talks thinks meanwhile.** A phrase is over 1.2 s after the beginning of its last word,
+  not after 0.6 s as a request is, and after 1.8 s if that is one like «потому что». The answer is
+  begun in the first pause and is dropped if somebody goes on. `claude-sonnet-5-6` gives it: its
+  first sentence was there after 0.8 s in half of those cases and after 1.1 s in all. An exchange
+  costs between a fifth and half of a US cent.
+- Called in the middle of it, or within a minute after a silence, she goes on with it. In the night
+  hours of `--night` she begins none.
 
 ### What nobody at home can answer
 
@@ -1215,7 +1242,8 @@ The voice is always that of «Вега».
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
-    reply. A question that goes on from the answer needs her name, or only the home hears of it.
+    reply, but in a conversation. A question that goes on from the answer needs her name, or only
+    the home hears of it.
   - If there is no sign of an answer for 2.5 s, it is asked once more, but not without the
     internet: then «Вега» says that there is none. After that, and without means, Alice is asked,
     or «Вега» says that she did not understand. In some 2,700 calls made for these numbers, on the

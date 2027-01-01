@@ -41,7 +41,8 @@ HEARS_S, WAITS_S = 2.5, 8.0  # For the next sign of either: the slowest took 2.0
 TRIES = 2  # The library would wait for as long as a busy server tells it to.
 FRESH_S = 60.0  # For so long a connection is kept: a new one takes 0.12 s.
 SEARCHES, SEARCHES_S = 4, 4.0  # At once.
-RECALLS_S, RECALLS = 180.0, 3  # A question may go on from so many answers of hers.
+RECALLS_S, RECALLS = 180.0, 3  # A question may go on from so many answers of hers,
+TALKED = 12  # and a conversation from so many.
 KEEPS_S = 10.0  # An answer that was begun so long ago is for another time, and nobody waits longer.
 ENDS_S = 60.0  # A busy server's signs of life hide from the timeouts above that nothing else comes.
 # Results, and signs of one and of an answer. With 8 results it did not find out who had won.
@@ -136,6 +137,17 @@ thinking, using only numbers. Your reply should still be complete.
 латиницей, другие иностранные — русскими буквами, как они звучат. Не здоровайся первой, не повторяй
 вопрос, в конце ничего не спрашивай и не предлагай. Вопрос записан на слух и может быть с ошибками.
 {about} Сейчас {now}."""
+TALK = """Use zero thinking. Go on instinct and reply immediately. Even one line of thinking is too
+slow.
+
+Ты «Вега», собеседница в домашней колонке: умная, тёплая, с чувством юмора и своим мнением. Это
+живой разговор вслух, по-русски, на «вы». Отвечай как человек: одно-три коротких предложения,
+сначала отклик на то, что сказали. Не поучай, не льсти, не перечисляй, о доме и хозяевах не
+выдумывай, о часе и дате без повода не вспоминай. Вопросом заканчивай не чаще чем через раз. Если
+просят рассказать, рассказывай, можно дольше. Не знаешь — так и скажи. Никакой разметки и смайликов.
+Числа пиши цифрами, английские слова — латиницей, другие иностранные — русскими буквами, как они
+звучат. Реплики записаны на слух и могут быть с ошибками. Если слова явно не тебе, например обрывок
+телепередачи или чужого разговора, ответь одним знаком «—». {about} Сейчас {now}."""
 TELL = """Ты «Вега», голосовая помощница в домашней колонке: умная, спокойная, с лёгким юмором,
 когда он к месту. Отвечай по-русски, на «вы», как в живом разговоре. Первое предложение — сам вывод,
 не длиннее десяти слов; потом почему. Обычно хватает трёх-пяти предложений, до пятисот знаков;
@@ -203,7 +215,44 @@ THINKS = re.compile(r"^(?:(?:а|ну|вега|пожалуйста) )*(?:под�
 # What is Alice's if the home does not know it: an order, and what she has recorded.
 HERS = {*signs.ORDERS, *"""вызови закажи купи позвони набери сыграй играй поиграй давай спой
     покажи повтори почитай прочитай прочти""".split()}
-CHATS = re.compile(r"^давай (?:\w+ )?по(?:болта|говор|обща|бесед)")
+# «Давай поговорим о космосе»: a conversation, in which nobody has to call her any more,
+TALKS = re.compile(
+    r"(?:(?:а|ну|слушай|давай(?:те)?|хочу|хочется|можешь|можем|можно|мы|я|мне|нам|просто|немного|еще"
+    r"|с тобой|со мной|лучше) )*"
+    r"(?:по(?:болта(?:ем|й|ть)|говор(?:им|и|ить)|бесед(?:уем|уй|овать)|обща(?:емся|йся|ться))"
+    r"|(?:болтать|разговаривать|общаться)(?= с тобой)|обсудим(?= .))"
+    r"(?: (?:с тобой|со мной))?(?: (?!(?:со?|потом|позже|завтра|по телефону)\b).+)?")
+# which ends like this,
+ENOUGH = re.compile(
+    r"(?:(?:ну|все|ладно|хорошо|ок(?:ей)?|спасибо|да|нет|давай|вега|а|тогда|мне|я|нам) )*"
+    r"(?:все|хватит|стоп|достаточно|довольно|замолчи|помолчи|прекрати|законч(?:им?|или)"
+    r"|поговорили|пора|надо идти|потом (?:поговорим|продолжим|договорим)"
+    r"|не хочу (?:больше )?(?:говорить|разговаривать|болтать))"
+    r"(?: (?:болтать|разговаривать|говорить|разговор|на (?:сегодня|этом)|спасибо|пожалуйста|идти"
+    r"|поговорим|потом|вега))*")
+# or like this, for which the home has words of its own.
+LEAVES = re.compile(
+    r"(?:(?:ну|все|ладно|хорошо|ок(?:ей)?|спасибо|давай|вега|а|тогда) )*"
+    r"(?:пока|до (?:свидания|встречи|завтра)|(?:спокойной|доброй) ночи|сладких снов"
+    r"|я (?:пошел|пошла|ухожу|ушел|ушла)(?: \w+)?)(?: (?:вега|пока))*")
+# What only the home knows or does of all that may be said meanwhile.
+HOMES = re.compile(
+    r"(?:(?:а|ну|вега|пожалуйста|давай) )*(?:"
+    r"(?:включи|выключи|поставь|запусти|останови|приглуши|погаси|зажги|убавь|прибавь|добавь|запиши"
+    r"|вычеркни|удали|отмени|перенеси|напомни|напоминай|разбуди|засеки|перемотай|установи|вызови"
+    r"|закажи|позвони|набери)(?: .+)?"
+    r"|(?:(?:сделай|говори) )?(?:чуть |немного )?(?:по)?(?:громче|тише)"
+    r"|сделай .*\b(?:громк|тих|тише|ярче|теплее|темнее|тусклее|холоднее|свет|звук|музык).*"
+    r"|(?:скажи )?(?:какая|что (?:там )?[сп]о?) (?!.*любим).*погод\w*.*|погода .*(?:какая|будет)"
+    r"|погода (?:на|в|за|сегодня|завтра)\b.*"
+    r"|(?:какая|сколько) (?:(?:сейчас|сегодня|завтра|там) )?(?:температура|градусов)"
+    r"(?: (?:(?:сейчас|на|в|за) )?(?:улице|дома|комнате|окном|сейчас|спальне|зале))?"
+    r"|будет ли .*\b(?:дождь|снег)|какой (?:сейчас |сегодня )?курс .+|курс \w+"
+    r"|который (?:\w+ )?час"
+    r"|сколько (?:сейчас )?врем(?:ени|я)|(?:расскажи |какие |последние )*новости"
+    r"|что (?:нового|происходит|творится) в мире|какие у меня .+"
+    r"|что у меня .*(?:список|списке|дел).*"
+    r"|сколько (?:там )?осталось|(?:что (?:сейчас )?|какой свет )включено?|все ли работает)")
 RECORDED = re.compile(r"\b(?:сказк|стих(?:а|и|ов|отвор\w+)?\b|пес(?:н|ен)|подкаст|аудиокниг"
                       r"|анекдот|шутк|загад)")
 # «Кто написал песню» is a question like others, but «кто поёт эту песню» only she can hear.
@@ -247,17 +296,20 @@ class Claude:
         for _ in range(2):
             self.pool.submit(self.client.models.list, limit=1)
 
-    def begin(self, station: str, said: str, hard: bool = False, answers: bool = True) -> _Begun:
+    def begin(self, station: str, said: str, hard: bool = False, answers: bool = True,
+              talks: bool = False) -> _Begun:
         """What this means and the answer to it, while somebody may still go on. If it is known
-        already that it is `hard`, the large model is asked at once."""
+        already that it is `hard`, the large model is asked at once. In a conversation (`talks`)
+        it means nothing but what it says."""
         begun = self.begun.pop(station, None)
-        if begun and (begun.drop.is_set() or begun.said != said
+        if begun and (begun.drop.is_set() or (begun.said, begun.talks) != (said, talks)
                       or time.monotonic() - begun.since > KEEPS_S):
             begun.drop.set()
             begun = None
         if begun is None:
-            begun = _Begun(said)
-            begun.answer = self.pool.submit(self._answer, begun, station, hard, answers)
+            begun = _Begun(said, talks)
+            begun.answer = (self.pool.submit(self._says, begun, station) if talks else
+                            self.pool.submit(self._answer, begun, station, hard, answers))
             begun.answer.add_done_callback(begun.known)
         self.begun[station] = begun
         return begun
@@ -275,11 +327,12 @@ class Claude:
             begun.drop.set()
         return orders
 
-    def answer(self, station: str, said: str, hush: threading.Event) -> str | Iterator[str] | None:
+    def answer(self, station: str, said: str, hush: threading.Event,
+               talks: bool = False) -> str | Iterator[str] | None:
         """What she says to that, sentence by sentence while it is still being written: nothing if
         `hush` is set meanwhile, None if this is for nobody here or no answer came. Without the
         internet nobody else would know it, either."""
-        begun = self.begin(station, said)
+        begun = self.begin(station, said, talks=talks)
         self.begun.pop(station, None)
         while not wait([begun.answer], 0.05).done:
             if hush.is_set() or time.monotonic() - begun.since > KEEPS_S:
@@ -289,8 +342,9 @@ class Claude:
             self.log("claude has not answered", error=type(error).__name__)
             return None
         told = begun.answer.result()
-        if hush.is_set() or told is None:
-            return "" if hush.is_set() else internet.LOST if self.lost else None
+        if hush.is_set() or not told:
+            return "" if hush.is_set() or told == "" else internet.LOST if self.lost else None
+        assert not isinstance(told, str)
         return self._kept(station, begun, told)
 
     def _kept(self, station: str, begun: _Begun, sentences: Iterator[str]) -> Iterator[str]:
@@ -300,22 +354,40 @@ class Claude:
                 told.append(each)
                 yield each
         finally:
-            self.past[station] = [*self._recent(station),
+            self.past[station] = [*self._recent(station, TALKED),
                                   (time.monotonic(), begun.said, " ".join(told), begun.web)]
 
-    def _recent(self, station: str) -> list[tuple[float, str, str, bool]]:
-        now = time.monotonic()
-        return [turn for turn in self.past.get(station, []) if now - turn[0] < RECALLS_S][-RECALLS:]
+    def _recent(self, station: str, most: int = RECALLS) -> list[tuple[float, str, str, bool]]:
+        """What was said last there, if each followed soon after the one before."""
+        recent, since = list[tuple[float, str, str, bool]](), time.monotonic()
+        for turn in self.past.get(station, [])[:-most - 1:-1]:
+            if since - turn[0] >= RECALLS_S:
+                break
+            recent, since = [turn, *recent], turn[0]
+        return recent
+
+    def _says(self, begun: _Begun, station: str) -> Iterator[str] | str | None:
+        """What she says to that in a conversation: "" if somebody else was meant."""
+        began, self.lost = time.monotonic(), False
+        messages = _messages(self._recent(station, TALKED), begun.said)
+        for model in (QUICK, EASY):
+            sentences = _sentences(self._told(messages, begun.drop, model, TALK))
+            first = next(sentences, None)
+            if first is not None or begun.drop.is_set() or self.lost:
+                break
+        self.log("writes", station=station, who=model["model"], answered=first is not None,
+                 after_s=round(time.monotonic() - began, 1))
+        if first is None or not re.search(r"\w", first):
+            return None if first is None else ""
+        return chain([first], sentences)
 
     def _answer(self, begun: _Begun, station: str, hard: bool, answers: bool,
-                ) -> Iterator[str] | None:
+                ) -> Iterator[str] | str | None:
         """Its sentences, as soon as there is one. What the phrase means is known before that."""
         began, said, hush = time.monotonic(), begun.said, begun.drop
         self.lost = False
         recent = self._recent(station)
-        turns = [turn for _, asked, told, _ in recent
-                 for turn in (("user", asked), ("assistant", told))]
-        messages = [{"role": role, "content": text} for role, text in (*turns, ("user", said))]
+        messages = _messages(recent, said)
         low, name, given = " ".join(re.findall(r"\w+", said.lower())), "think", dict[str, Any]()
         tale = WRITES.search(low)
 
@@ -452,10 +524,11 @@ class Claude:
 class _Begun:
     """What is being made of a phrase, which may be dropped."""
 
-    answer: Future[Iterator[str] | None]
+    answer: Future[Iterator[str] | str | None]
 
-    def __init__(self, said: str) -> None:
+    def __init__(self, said: str, talks: bool) -> None:
         self.said, self.since, self.drop = said, time.monotonic(), threading.Event()
+        self.talks = talks
         self.web = False  # Whether the answer is made of what others have written.
         self.meant: Future[list[str] | None] = Future()
 
@@ -500,9 +573,21 @@ def hers(low: str) -> bool:
     words = [word for word in low.split() if word not in POLITE]
     said = " ".join(words)
     if words and words[0] in HERS:
-        return not CHATS.match(said)
+        return not TALKS.fullmatch(said)
     return not words or bool(RECORDED.search(said)) and (
         not ASKS.match(said) or bool(SOUNDS.search(said)))
+
+
+def goes_on(words: str) -> bool:
+    """Whether a conversation does with these words: no end of it, and nothing for the home."""
+    return not any(way.fullmatch(words) for way in (ENOUGH, LEAVES, HOMES))
+
+
+def _messages(recent: list[tuple[float, str, str, bool]], said: str) -> list[dict[str, str]]:
+    """What was said before, and this."""
+    turns = [turn for _, asked, told, _ in recent
+             for turn in (("user", asked), ("assistant", told))]
+    return [{"role": role, "content": text} for role, text in (*turns, ("user", said))]
 
 
 def _now() -> str:

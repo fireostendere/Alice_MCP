@@ -157,7 +157,7 @@ KEPT = SECOND * 6  # Of the last sound: the name is still there when that has pa
 # two.
 PAUSE, OVER, OPEN = SECOND // 4, SECOND * 3 // 5, SECOND * 6 // 5
 GOES_ON = re.compile(
-    r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
+    r"\b(?:на|во?|со?|и|или|ко?|по|от|до|для|об?|про|через|что|чтобы|как|а|как(?:ая|ой|ое|ие)|сколько"
     r"|включи|выключи|поставь|сделай|установи|запомни|мне|меня|скажи|расскажи|добавь"
     r"|разбуди|прочитай|почитай|выбери|купи|поздравь|(?:передай|напомни)(?: \w+)?)\W*$"
     r"|^\W*(?:(?:поставь|заведи|включи|запусти|установи|сделай|создай|добавь|запиши"
@@ -271,6 +271,13 @@ DOOR_S = 1.0  # And so long after the doorbell.
 WORDS_S = 2.0  # So long what rings waits for the end of what she says.
 BRINGS_S = 20.0  # So long somebody else's words wait until nobody talks to a station.
 HANDS_S = 1.0  # And so long after an answer comes what was left for whoever has asked.
+EXCHANGES = 40  # A conversation is no longer than this: what answers may be the television.
+TALKS_S = 60.0  # So long after a silence, or her name in the middle of it, one may go on with it.
+# Whoever talks thinks meanwhile: these are not the end of what they want to say.
+HESITATES = re.compile(
+    r"\b(?:ну|но|а|и|что|чтобы|потому|поэтому|если|когда|как|или|вот|это|типа|короче|значит"
+    r"|просто|я|мы|он|она|они|котор\w+|в|на|с|у|к|о|про|из|от|до|для|по|не|мой|моя|мои|мне|меня)"
+    r"\W*$", re.IGNORECASE)
 PEAK = 20000  # The loudest sample of a usual sentence.
 GLOW = "#00ffff", "#002020"  # Stock Alice is purple. At night an eighth, as in voice_lights.NIGHT.
 RENEW_S = 200.0  # A light that waits for a phrase is ended by its station after 240 s.
@@ -699,6 +706,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.picture: vl.Picture | None = None  # What the display shows during that answer.
         self.uttered = "", -math.inf  # What she said last, and when,
         self.previous = "", -math.inf  # and what somebody has asked of her last.
+        self.chatting, self.talked = False, -math.inf  # A conversation, and when one broke off.
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
         self.answer = Answer(0, self.hush)
@@ -1388,6 +1396,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.day, which, self.hush)
         if (game := self.games.begun(said)) is not None:
             return partial(self.play, game, self.hush)
+        if self.claude is not None and not self.asleep and claude.TALKS.fullmatch(words):
+            return partial(self.chat, self.claude, said, self.hush)
         if (counts := countdown.asked(words)) is not None:
             return partial(self.attune, partial(self.counted, *counts, self.hush), self.hush)
         if (work := self.sounds(words)) is not None:
@@ -1405,6 +1415,11 @@ class Satellite(socketserver.ThreadingTCPServer):
                            self.hush)
         told = (self.about.get(herself.asked(words)) or moon.answer(words, datetime.now())
                 or sums.answer(words, datetime.now()))
+        if told is None and self.claude is not None and not self.asleep and (
+                time.monotonic() - self.talked < TALKS_S and claude.goes_on(words)
+                and threading.current_thread() is not self.nameless
+                and station_commands.understood(said) is None):
+            return partial(self.chat, self.claude, said, self.hush)
         return None if told is None else partial(self.say, told, self.hush)
 
     def own(self, said: str) -> partial[None] | None:
@@ -1480,10 +1495,16 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.attune, work, self.hush)
         if (order := station_commands.understood(words)) is not None:
             return partial(self.order, other, words, *order)
-        if (other is not self and re.search(r"\b(?:будильник|таймер|разбуди)", words)
-                and (answer := other.kept(words)) is not None):
-            return partial(self.converse, words, answer, self.hush, other)
+        if other is not self and re.search(r"\b(?:будильник|таймер|разбуди)", words):
+            return partial(self.arrange, said, words, other, self.hush)
         return None
+
+    def arrange(self, said: str, words: str, other: Satellite, hush: threading.Event) -> None:
+        """An alarm or a timer in another room. What is none of these the hub may know."""
+        if (answer := other.kept(words)) is not None:
+            self.converse(words, answer, hush, other)
+        elif self.through(said) == "":
+            self.refer(said, "Не получилось.", hush, True)
 
     def order(self, other: Satellite, words: str, order: str, level: int | None) -> None:
         """What another station is told from here is confirmed here."""
@@ -1917,6 +1938,48 @@ class Satellite(socketserver.ThreadingTCPServer):
             said, hush = reply[0], self.hush
         self.both(said, later.parts(said) or [said], hush)
 
+    def chat(self, other: claude.Claude, said: str, hush: threading.Event) -> None:
+        """A conversation with Claude, without her name, until somebody has had enough of it or
+        says nothing more. What only the home knows or does is asked of the home."""
+        asks, strange = True, 0  # How often it was somebody else who talked, or the television.
+        self.chatting, self.talked = True, -math.inf
+        sounded = self.music is not None and self.music.playing
+        try:
+            for _ in range(EXCHANGES):
+                say: str | Iterator[str] = ""
+                if asks:
+                    self.mind.put("on")
+                    told = other.answer(self.station_id, said, hush, talks=True)
+                    if told is None or told == internet.LOST:
+                        self.say(told or "Не получается ответить.", hush)
+                        return
+                    say, strange = told, 0 if told else strange + 1
+                reply = self.ask(say, leisure=2) if strange < 3 else None
+                if reply is None or not (words := " ".join(_spoken(reply[0]))):
+                    self.talked = time.monotonic()
+                    break
+                said, hush = reply[0], self.hush
+                if claude.ENOUGH.fullmatch(words):
+                    self.say("Хорошо, поговорим ещё.", hush)
+                    return
+                if asks := self.chats(said):
+                    continue
+                said, self.chatting = wishes.plain(said), False  # What answers that is no talk.
+                self.both(said, later.parts(said) or [said], hush)
+                if claude.LEAVES.fullmatch(words) or not self.calm(hush) or not sounded and (
+                        self.music is not None and self.music.playing):
+                    return
+                self.chatting = True
+            self.mind.put("off")
+        finally:
+            self.chatting = False
+
+    def chats(self, said: str) -> bool:
+        """Whether that is for Claude in a conversation, and not for the home."""
+        words = " ".join(_spoken(said))
+        return claude.goes_on(words) and (
+            bool(claude.TALKS.fullmatch(words)) or self.known_here(said) is None)
+
     @property
     def further(self) -> bool:
         """Whether anybody is asked what the hub cannot answer."""
@@ -2158,7 +2221,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                     return
             if self.enough(take=True):
                 self.do(hub, said)
-        elif now - last >= (OPEN if more or said and GOES_ON.search(said) else OVER):
+        elif now - last >= (OPEN + OVER * bool(said and HESITATES.search(said)) if self.chatting
+                            else OPEN if more or said and GOES_ON.search(said) else OVER):
             if self.loud(2, self.fed - PAUSE, self.fed) and (said is None or said != self.before):
                 if said is not None:  # Whoever goes on is as loud, and so is a television.
                     self.inquire(said)
@@ -2175,15 +2239,20 @@ class Satellite(socketserver.ThreadingTCPServer):
     def foresee(self, command: Future[str]) -> None:
         """An answer from Claude takes longer than what is left of this pause. If this is a question
         for sure, it is begun now, and in vain if somebody goes on. Not what is known at home, nor
-        what replies to her: that may be a name or a reminder."""
-        if (None in (self.claude, self.router) or self.asleep or self.replying
-                or command.exception()):
+        what replies to her: that may be a name or a reminder, unless they talk."""
+        if (None in (self.claude, self.router) or self.asleep and not self.chatting
+                or self.replying and not self.chatting or command.exception()):
             return
         assert self.claude and self.router
-        if said := _written(self.asks(command)):
+        if not (said := _written(self.asks(command))):
+            return
+        work = self.known_here(said)
+        if self.chats(said) if self.chatting else work is not None and work.func == self.chat:
+            self.claude.begin(self.station_id, said, talks=True)
+        elif work is None and not self.chatting:
             name, sure = self.router.meant(said)
             if sure >= router.SURE and name in router.QUESTIONS and not (
-                    self.known_here(said) or later.parts(said) or self.looked_up(said)):
+                    later.parts(said) or self.looked_up(said)):
                 self.claude.begin(self.station_id, said, name == "think")
 
     def looked_up(self, said: str) -> str | None:
@@ -2463,7 +2532,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.voice.glow(bytes(round(255 * part) for part in (
                 blue, modes.GREEN * green, red)) * 6 if on else b"")
 
-    def ask(self, text: str, leisure: int = 1) -> tuple[str, bytes] | None:
+    def ask(self, text: str | Iterator[str], leisure: int = 1) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None
         if somebody called or silenced her meanwhile."""
         hush = self.hush

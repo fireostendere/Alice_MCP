@@ -27,7 +27,8 @@ KEPT = timedelta(days=10)  # So far back Home Assistant remembers by itself.
 _DAY = timedelta(days=1)
 _ME = "(?:меня|нас|никого)"
 _AWAY = (rf"(?:пока (?:{_ME} (?:тут |здесь )?не было|(?:я|мы) (?!спа|леж|сид|болт|разгов)(?:не )?"
-         r"\w+л[аи]?с?[ья]?(?: (?:на|в|у|по|за|из|к|с|со) \w+(?: \w+)?)?)"
+         r"(?:(?:на|в|у|по|за|из|к) \w+ )?\w+л[аи]?с?[ья]?"
+         r"(?: (?:на|в|у|по|за|из|к|с|со) \w+(?: \w+)?)?)"
          r"|(?:(?:с тех пор )?как|когда) (?:я|мы) у(?:шел|шла|шли|ехал[аи]?)"
          rf"|без {_ME}|в (?:мо|наш)\w+ отсутстви\w|после (?:мо|наш)\w+ (?:ухода|отъезда))")
 _ASLEEP = r"пока (?:(?:я|мы|все) )?спал[аи]?(?: все)?"
@@ -38,7 +39,7 @@ _PARTS = {"утр": ("утром", 4, 8), "дн": ("днём", 12, 6), "веч":
           "ноч": ("ночью", 23, 8)}
 _PART = (r"(?:(?:с )?(утр|дн|веч)(?:ом|ем|ером)|(?:эт\w+ )?(ноч)ью"
          r"|за (?:эт\w+ )?(утр|веч|ноч)(?:о|ер|ь))")
-_SINCE = {"утра": ("с утра", 4), "обеда": ("с обеда", 13)}
+_SINCE = {"утра": ("с утра", 4), "обеда": ("с обеда", 13), "вечера": ("с вечера", 17)}
 
 
 class Span(NamedTuple):
@@ -83,13 +84,21 @@ def span(words: str, now: datetime, left: datetime | None = None) -> Span:
             name = {1: "последние сутки", 7: "последнюю неделю"}.get(
                 days) or f"последние {moments._counted(days, 'день дня дней', False)}"
         return Span(now - long, now, f"за {name}", rest, "yes")
-    words = re.sub(r"\bза (?:весь |целый )?день\b", "сегодня", words)
+    words = re.sub(r"\bпосле (?=обеда\b)", "с ", words)
+    words = re.sub(r"\b(?:весь|целый) день\b", "за день", words.replace("за весь", "весь"))
+    words = re.sub(r"\bза (?:целый )?день\b", "" if agenda._gone(
+        words.replace("за день", ""), today, now) else "сегодня", words)
     words = re.sub(r"\b(сегодня|вчера)шн\w+ (?=утр|дн|веч|ноч)", r"\1 ", words)
-    found, rest = agenda._cut(rf"с (?:само\w+ )?({'|'.join(_SINCE)})", words)
+    found, rest = agenda._cut(
+        rf"с(?P<over>о вчера)? (?:само\w+ )?(?P<of>{'|'.join(_SINCE)})|со вчера дня", words)
     if found:
-        name, hour = _SINCE[found[1]]
-        return Span(today + timedelta(hours=hour), now, name, rest, "yes")
-    since, until, name, rest, named = _day(words, today, now)
+        name, hour = _SINCE.get(found["of"] or "", ("", 0))
+        since = today + timedelta(hours=hour)
+        over = found["over"] or not found["of"]
+        return Span(since - _DAY * bool(over or since > now), now,
+                    f"со вчерашнего {found['of'] or 'дня'}" if over else name, rest, "yes")
+    gone = agenda._gone(words, today, now)
+    since, until, name, rest = gone or (today, today + _DAY, "сегодня", words)
     found, rest = agenda._cut(_PART, rest)
     if found:
         part, begin, long_ = _PARTS[next(filter(None, found.groups()))]
@@ -101,7 +110,7 @@ def span(words: str, now: datetime, left: datetime | None = None) -> Span:
             since, name = since - _DAY, "вчера" if begin != 23 else ""
         return Span(since, min(since + timedelta(hours=long_), now), f"{name} {part}".strip(),
                     rest, "yes")
-    if begins := moments.behind("с", rest):
+    if begins := moments.behind("с", rest) or moments.behind("после", rest):
         ends = moments.behind("до", begins[1])
         hours = moments._span(begins[0], ends[0] if ends else "двенадцать ночи")[1:].split("-")
         midnight = since + _DAY
@@ -111,41 +120,7 @@ def span(words: str, now: datetime, left: datetime | None = None) -> Span:
             since, until, name = since - _DAY, until - _DAY, "вчера"
         name += f" с {moments.of(since)}" + f" до {moments.of(until)}" * bool(ends)
         return Span(since, min(until, now), name, ends[1] if ends else begins[1], "yes")
-    return Span(since, min(until, now), name, rest, "yes" * named)
-
-
-def _day(words: str, today: datetime, now: datetime) -> tuple[datetime, datetime, str, str, bool]:
-    """A day or some days before this one."""
-    found, rest = agenda._cut(r"(?:на|за) (?P<last>прошл\w+|эт\w+) недел[еюи]", words)
-    if found:
-        monday = today - _DAY * today.weekday()
-        last = found["last"][0] == "п"
-        return (monday - 7 * _DAY * last, monday + 7 * _DAY * (not last),
-                "на прошлой неделе" if last else "на этой неделе", rest, True)
-    found, rest = agenda._cut(rf"(?:(?P<count>{moments.COUNT}) )?(?P<of>день|дня|дней|недел[юи]"
-                              r"|месяц(?:а|ев)?) назад", words)
-    if found:
-        since = today - _DAY * agenda._LONG[found["of"][0]][0] * round(
-            float(moments.NUMBERS.get(found["count"], found["count"] or 1)))
-        return since, since + _DAY, agenda._named(since, now, now - since > 7 * _DAY), rest, True
-    words = re.sub(r"\b(?:прошл\w+|минувш\w+) ", "", words)
-    found, rest = agenda._cut(r"(?:в|на) (?:эт\w+ )?выходн\w+", words)
-    if found:
-        since = today - _DAY * ((today.weekday() + 2) % 7)
-        return since, since + 2 * _DAY, "в выходные", rest, True
-    if not (days := agenda._days(words, today + timedelta(hours=12))):
-        return today, today + _DAY, "сегодня", words, False
-    since, until, name, rest = days
-    if until - since > 7 * _DAY:  # «В декабре».
-        since = since.replace(day=1)
-    if "завтра" not in words and (since > today or since == today and "сегодня" not in words):
-        if until - since > 7 * _DAY or re.search(moments._any(moments.NTH), words):
-            since, until = (moments._later(at, -12) for at in (since, until))
-        else:  # «В субботу» is the last one.
-            back = 7 * _DAY * (1 + (since - 7 * _DAY >= today))
-            since, until = since - back, until - back
-            name = agenda._named(since, now)
-    return since, until, name, rest, True
+    return Span(since, min(until, now), name, rest, "yes" * bool(gone))
 
 
 class Ask(NamedTuple):
@@ -161,7 +136,8 @@ class Ask(NamedTuple):
 
 
 _ROOM = rf"(?:во?|на|из) (?P<room>{router._ROOM.pattern})"
-_HOME = r"(?:(?:у (?:меня|нас) )?(?:дома|в (?:доме|квартире))|у нас|здесь|тут)"
+_HOME = (r"(?:(?:(?:здесь|тут) )?(?:(?:у (?:меня|нас|вас) )?(?:дома|в (?:доме|квартире))|у нас)"
+         r"|(?:здесь|тут)(?: у вас)?|у вас (?:здесь|тут))")
 _KINDS = [(kind, re.compile(way)) for kind, way in (
     ("light", r"(?:весь )?(?:свет\w?|освещени\w|ламп(?:а|у|ы|очк\w+)|люстр\w)"),
     ("air", r"(?:кондиционер\w?|кондей|сплит(?: систем\w)?)"),
@@ -199,11 +175,11 @@ _RANG = re.compile(
     r"(?:(?:(?:по)?звон(?:ил[аи]?|ок|к[иа]|ков)|дверн\w+|в|двер[ьи]|у|к|на|был[аои]?|кто|нибудь|то"
     r"|никто|не|ли|когда|во сколько|в котором часу|сколько|много|раз|последн\w+|срабатывал|сработал"
     r"|приходил[аи]?|пришел|приехал|заходил[аи]?|курьер\w*|доставк\w|гости|гостей|почтальон|мне"
-    r"|нам|нас|еще|уже|там|часто|как|а|и)(?: |$))+")
+    r"|давно|нам|нас|еще|уже|там|часто|как|а|и)(?: |$))+")
 _HAPPENED = re.compile(
     r"(?:(?:что|чего|как|нибудь|то|интересн\w+|важн\w+|нов\w+|особенн\w+|было|были|происходило"
     r"|произошло|случил[оа]сь|случалось|творилось|делалось|я|мы|пропустил[аи]?|прош(?:ел|ла|ло)"
-    r"|день|ночь|там|все|ли|и|а|за)(?: |$))+")
+    r"|день|ночь|там|все|ли|и|а|за|нормально|спокойно|тихо|в порядке)(?: |$))+")
 _EVENTS = re.compile(r"\b(?:был[оаи]|происходило|произошло|случил[оа]сь|случалось|творилось"
                      r"|делалось|нов\w+|пропустил[аи]?|прош(?:ел|ла|ло))\b")
 _CAME = (r"(?:(?:при|у|вы)(?:шел|шла|шли|ходил\w?|ехал\w?|езжал\w?)|верну(?:лся|лась|лись)"
@@ -249,7 +225,7 @@ def asked(words: str, now: datetime, left: datetime | None = None) -> Ask | None
         if door or re.search("приходил|заходил|курьер", rest) or (
                 re.search("звонил|звонк", rest) and "мне" not in rest and (
                     at.named == "away" or re.search("кто нибудь|сколько раз", rest))):
-            last = re.search(r"\b(?:когда|последн\w+|во сколько|в котором часу)\b", rest)
+            last = re.search(r"\b(?:давно|когда|последн\w+|во сколько|в котором часу)\b", rest)
             if last and not at.named:
                 at = at._replace(since=now - KEPT, until=now, name="")
             return Ask("дверь", at, "раз" if re.search("(?<!во )сколько", rest) else "", who=who)
@@ -274,17 +250,22 @@ def _device(rest: str, at: Span, room: str, home: bool, now: datetime) -> Ask | 
     off_too = "и " in rest and _DID[0][1].search(rest) and _DID[1][1].search(rest)
     what = re.sub(rf"{_DID[0][1].pattern}|{_DID[1][1].pattern}|{_DID[2][1].pattern}", " ", rest)
     what = " ".join(_IDLE.sub(" ", " ".join(what.split())).split())
-    kind = next((kind for kind, way in _KINDS if way.fullmatch(what)), "")
+    kind = next((kind for kind, way in _KINDS if way.fullmatch(what)),
+                "vacuum" if not what and "пылесос" in did[1][0] else "")
     if what and not kind:
         if not _NAMED.fullmatch(what):
             return None
         kind = " ".join(map(agenda._begins, what.split()))
     which, done = how[0] if how else "", "" if off_too else did[0]
     who = bool(re.search(r"\bкто\b(?! нибудь| то)", rest))
-    if _NOW.search(did[1][0]) and not did[1][0].startswith("был"):  # «Давно горит свет?»
-        if not how or not re.fullmatch(_LONG_AGO, how[1][0]):
+    if _NOW.search(did[1][0]) and not re.search(r"\bбыл", rest):  # «Давно горит свет?»
+        if how and how[0] == "сколько" and not re.search(r"\bеще\b", rest) and (
+                how[1][0] != "сколько" or kind in dict(_KINDS)):  # Not «сколько горит ламп».
+            which, done = (which, "ran") if at.named else ("когда", "now")
+        elif how and re.fullmatch(_LONG_AGO, how[1][0]):
+            done = "now"
+        else:
             return None
-        done = "now"
     elif not how and not at.named and (  # «Выключил ли я свет» is about what is on now.
             not who and not re.search(r"\bли\b", rest) or re.search(r"\b(?:я|мы|ты)\b", rest)):
         return None

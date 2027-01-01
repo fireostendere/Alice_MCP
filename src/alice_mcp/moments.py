@@ -732,6 +732,8 @@ _OOPS = re.compile(
     r"(?: (?:нет|точнее|вернее|то есть|лучше|давай|уж|все таки))* ")
 _TIMED = rf"(?:во?|на|через|к|до|сегодня|завтра|послезавтра|{_any(PARTS)})"
 _RATHER = re.compile(rf"\bне (?P<not>{_TIMED}\b[\w ]*?) а (?:лучше )?(?={_TIMED}\b)")
+# What she does every day has both hours: «включай радио не в восемь, а в девять» changes it.
+_EVERY_DAY = re.compile(r"\b(?:(?:в|вы)ключай|говори|рассказывай|(?:от|за)крывай|зажигай|гаси)\b")
 
 
 def _is_time(words: list[str]) -> bool:
@@ -748,7 +750,8 @@ def _is_time(words: list[str]) -> bool:
 def rather(phrase: str) -> str:
     """Only the time that somebody means in the end: «в девять, ой нет, в десять», «не завтра, а
     послезавтра»."""
-    phrase = _RATHER.sub(lambda told: "" if _is_time(told["not"].split()) else told[0], phrase)
+    if not _EVERY_DAY.search(phrase):
+        phrase = _RATHER.sub(lambda told: "" if _is_time(told["not"].split()) else told[0], phrase)
     for oops in _OOPS.finditer(phrase):
         before, after = phrase[:oops.start()].split(), phrase[oops.end():].split()
         old = next((at for at in range(max(0, len(before) - 7), len(before))

@@ -155,13 +155,15 @@
 {%- elif how == 'дальше' %}
 {%- set e = (ns.next or left | rejectattr('since', 'le', moment) | list) | first | default(none) -%}
 {{ head([e], e.since[:10], '', '', false) if e else 'Впереди в календаре ничего нет.' }}
-{%- elif how in ('когда', 'где') -%}
+{%- elif how in ('когда', 'где', 'сколько', 'до') -%}
 {%- if not left %}{{ when ~ ' такого в календаре нет' if when else 'В календаре такого нет' }}.
 {%- else -%}
 {%- set e = left[-1] if past else left[0] -%}
 {%- set of = day_of(e.since[:10], true) -%}
-{{ sentence(e.what) }}: {{ days_of(e.since, e.last, e.since <= moment[:10]) if e.whole and e.last > e.since else of | trim(',') if e.whole
-    else of ~ ' ' ~ hour_of(e.since) }}.
+{%- set ahead = (strptime(e.since[:10], '%Y-%m-%d') - strptime(moment[:10], '%Y-%m-%d')).days -%}
+{{ sentence(e.what) }}: {{ 'через ' ~ number(ahead) ~ ' ' ~ plural(ahead, 'день', 'дня', 'дней') ~ ', '
+    if how == 'сколько' and ahead > 2 }}{{ days_of(e.since, e.last, e.since <= moment[:10]) if e.whole and e.last > e.since else of | trim(',') if e.whole
+    else of ~ ' ' ~ hour_of(e.since) ~ (', закончится ' ~ hour_of(e.until) if how == 'до' else '') }}.
 {%- if how == 'где' %} {{ 'Место: ' ~ e.where if e.where else 'Место не записано' }}.{% endif -%}
 {%- endif -%}
 {%- elif left %}{{ head(left, first, day, part, one_day, about) }}

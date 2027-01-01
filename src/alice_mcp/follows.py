@@ -27,6 +27,7 @@ from alice_mcp import (
     radio,
     remarks,
     router,
+    scenes,
     station_commands,
     sums,
     today,
@@ -186,6 +187,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
     if not said:
         return ""  # «?» is all that the recognizer has written.
     now = now or datetime.now()
+    if means := _by_herself(before, said, told, now):
+        return means
     if (two := later.parts(before, now)) and later.AND.search(before) and not (
             places.asked(before)):  # «Где аптека и когда она закроется» is one question.
         if _UNDO.fullmatch(said):
@@ -284,6 +287,41 @@ def _calmed(before: str, said: str, now: datetime) -> str:
     found = moments.until(time, now) or moments.duration(time)
     return (f"не беспокоить{' еще' * bool(re.search(r'^(?:и |а |ну )*еще', said))} {time}{there}"
             if found and not found[1] else "")
+
+
+def _by_herself(before: str, said: str, told: str, now: datetime) -> str:
+    """After what she is to do by herself from now on, and after what there is of that."""
+    if scenes._LIST.fullmatch(before) or scenes._DOES.fullmatch(before):
+        drop = re.fullmatch(rf"{_AND}(?:удали|убери|отмени|сотри) (?:(?P<which>последн\w+|все|"
+                            rf"(?:{scenes._WHICH})\w+)|(?P<about>(?:про|со?|на|во?|где) .+))", said)
+        return "" if not drop else f"удали {drop['which']} сценарий" if drop["which"] else (
+            f"удали сценарий {drop['about']}")
+    if not re.match("Хорошо, (?!не )", told):
+        return ""
+    made = scenes.asked(re.sub("^замени новый сценарий на ", "", before), now)
+    if not isinstance(made, list):
+        made = []
+    again = bool(made) or before.startswith("измени новый сценарий")
+    if _UNDO.fullmatch(said):
+        return "удали новый сценарий" if again or re.search(
+            r" (?:пропущу|остальное сделаю)\.$", told) else ""
+    way, instead = _MOVES.fullmatch(said) or _RATHER.fullmatch(said), "замени новый сценарий на"
+    if way and again:
+        when = re.sub(rf"^(?=(?:{moments.COUNT})\b)", "на ", way["it"])
+        rest, at, every = moments.understood(re.sub("^на ", "в ", when), now)
+        if (at or every) and not rest or scenes._SUN.fullmatch(when) or when in scenes._ONTO:
+            return f"измени новый сценарий {when}"
+        if isinstance(scenes.asked(when, now), list):
+            return f"{instead} {when}"
+    if not made:
+        return ""
+    if way and [len(each.acts) for each in made] == [1] and re.fullmatch(_ANYWHERE, way["it"]):
+        return f"{instead} {_without(_ANYWHERE, before)} {way['it']}"
+    both = scenes.asked(f"{before} {said}", now) if re.match("(?:и|а) ", said) else None
+    if isinstance(both, list) and sum(len(each.acts) for each in both) > sum(
+            len(each.acts) for each in made) and both[0].acts[:len(made[0].acts)] == made[0].acts:
+        return f"{instead} {before} {said}"  # «И говори погоду», «и выключай в девять».
+    return ""
 
 
 def _kept(before: str, said: str, now: datetime) -> str:

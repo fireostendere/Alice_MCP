@@ -1161,7 +1161,10 @@ Stock Alice has this only in her app, for the same hours of every day.
 | «скажи, когда пылесос закончит», «если включится обогреватель, скажи», «когда выключат телевизор, выключи свет в зале» | «Хорошо, скажу один раз, когда пылесос закончит уборку.» |
 | «какие у меня сценарии», «что ты делаешь в семь утра», «что ты делаешь по утрам» | all of them, or those |
 | «удали сценарий про свет», «удали последний сценарий», «больше не включай радио по утрам», «отмени все сценарии» | «Хорошо, удалила сценарий: …»; if several fit she asks which one, and before all of them «Точно удалить все сценарии?» |
-| «завтра не включай свет утром», «сегодня не надо», «завтра без сценариев» | «Хорошо, завтра пропущу.», and the day after it is done again |
+| «больше не говори погоду», where the light comes on with it | «Хорошо, больше не буду. Осталось: по будням в семь утра включаю свет.» |
+| «завтра не включай свет утром», «сегодня не надо», «завтра без сценариев», «в субботу не включай радио», «на следующей неделе без радио» | «Хорошо, завтра пропущу.», or «Хорошо, завтра не включу свет, остальное сделаю.», and the day after it is done again |
+| «измени сценарий про радио на девять», «перенеси последний сценарий на выходные» | «Хорошо, каждый день в девять утра включаю радио.» |
+| right after it «отмени», «нет, в восемь», «нет, в спальне», «и говори погоду» | that one is deleted, changed or has one thing more |
 
 - **One to four things in a row**, each as if somebody said it at that station then: what Home
   Assistant switches, the light of the ring, the volume, radio and music, the weather, the news, the
@@ -1170,7 +1173,9 @@ Stock Alice has this only in her app, for the same hours of every day.
   the home does not have is refused when it is set.
 - **«Если» is every time, «когда» is once**, and she says which it is. «Говори», «включай» are every
   time, too, and without a day that is every day: «включай свет в семь». An hour without «утра» or
-  «вечера» is the next one that fits, as for reminders; she says it, so listen to that.
+  «вечера» is the next one that fits, as for reminders, but «говори, что пора спать» and «выключай
+  свет в десять» are for the evening; she says it, so listen to that. «Говори погоду на завтра» tells
+  each time that of the next day.
 - **«Холодно» and the like are numbers**: inside below 19 °C, «прохладно» below 20, «тепло» above 23,
   «жарко» above 27; outside below 0, below 10, above 15 and above 28; «сыро» above 60 %, «сухо» below
   30 %. The room of the station is meant if none is named. What is told once is not told again

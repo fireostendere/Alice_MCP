@@ -253,6 +253,19 @@ def test_a_question_goes_on_from_the_last_one(
     assert not means or encyclopedia.answer(book, means, NOW) == answer
 
 
+@pytest.mark.parametrize("before, said, means", [
+    ("столица франции", "о китае", "столица китая"),  # So «а Китая» is heard.
+    ("столица франции", "айталии", "столица италии"),
+    ("кто такой пушкин", "а когда он умер", "когда умер пушкин"),
+    ("когда родился пушкин", "а илон маск", "когда родился илон маск"),
+    # Of everybody there is an article, and somebody else may be meant.
+    ("кто такой пушкин", "а мама", ""), ("что такое эверест", "и москва", "")])
+def test_a_question_goes_on_without_her_name(
+    book: Path, before: str, said: str, means: str,
+) -> None:
+    assert follows.alone(before, said, "", book) == means
+
+
 @pytest.mark.parametrize("said", [
     "а когда он", "а сколько ему", "а в спальне", "а включи свет", "а погода", "как там погода",
     "а мы идём гулять", "и что", "а он придёт сегодня", "спасибо", "а слонопотам", "а поближе",

@@ -1067,6 +1067,19 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   last one, and Claude is told no more than the name that was left out. Of 75 such pairs that were
   written down beforehand 22 went on before, and now all do; behind 74 typical requests 1,995
   requests of strangers from MASSIVE stay what they are, but for three that could go on there.
+  The recognizer writes some of these short words as «о Китае» or «adolara»: they are compared by
+  their sound with about seventy usual ones. Of 400 in eight synthetic voices 362 then mean exactly
+  what they mean in writing.
+- **For ten seconds after she has spoken her name may be left out.** Then the station that spoke
+  takes what goes on, «а завтра?», «нет, на десять», «и хлеб», «ещё один», «повтори», and any
+  request that the home itself can answer, «а какие новости?», «выключи свет в зале». It must have
+  silence around it, 0.4 s before and half a second after it; a pause inside it, «нет… на десять»,
+  is part of it. No light comes on for that. What nobody at home knows is met with silence, for
+  **neither Claude nor Alice is told what was said without the name**. It is not taken at all
+  between the hours of `--night`, or if she was called or has just spoken in another room, too. All
+  448 short phrases in synthetic voices were noticed. Of 1,000 lines from films that are talk
+  between people 0.3 would go on from a typical last request, 4 from one about a list, and one
+  would be taken for a request of its own, most often for the time, the weather or a light.
 
 What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.
@@ -1195,7 +1208,7 @@ The voice is always that of «Вега».
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
-    reply. A question that goes on from the answer needs her name.
+    reply. A question that goes on from the answer needs her name, or only the home hears of it.
   - If there is no sign of an answer for 2.5 s, it is asked once more, but not without the
     internet: then «Вега» says that there is none. After that, and without means, Alice is asked,
     or «Вега» says that she did not understand. In some 2,700 calls made for these numbers, on the

@@ -10,7 +10,9 @@ from __future__ import annotations
 import contextlib
 import re
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,7 +20,9 @@ from alice_mcp import (
     encyclopedia,
     later,
     moments,
+    music,
     places,
+    radio,
     router,
     station_commands,
     sums,
@@ -72,6 +76,7 @@ _STEPS = re.compile(r"громче|тише|ярче|темнее|тусклее
                     r"|перемотай|монетк|кубик|случайн)|^(?:дальше|назад|следующ|предыдущ)")
 _LIGHTER = re.compile(rf"{_AND}(?:(?:сделай|чуть|немного) )*(?:по)?(?P<way>ярче|темнее|тусклее"
                       r"|теплее|холоднее)")
+_COLOURED = re.compile(rf"{_AND}(?:сделай )?(?P<it>{wordings._COLOUR})")
 _LIGHT = re.compile(r"\b(?:свет|ламп|яркост|люстр)")
 # What this station keeps for later, and how it is told that the last of that shall be otherwise.
 _KEPT = [(re.compile(way), change, last) for way, change, last in (
@@ -129,6 +134,29 @@ _THEIRS = re.compile(rf"(?:{encyclopedia.OWN.pattern})(?!\w)|(?:музык|ра�
 _PEOPLE = {"автор", "композитор", "исполнитель", "режиссёр", "основатель", "владелец", "тренер",
            "король", "муж", "жена", "отец", "мать"} | set(today.OFFICES)
 _PLACES = {"столица", "родина", "страна"}
+# Without her name: what goes on begins like that. «Не надо» people say to each other all day.
+_LEADS = re.compile(r"(?:а|и|нет|ой|еще|лучше|теперь|тогда|плюс|минус|прибавь|отними|умножь"
+                    r"|раздели) .+|еще|отмен[аи]")
+# And so begins a whole request that people seldom have for each other.
+_LEAD = re.compile(
+    r"^(?:(?:а|и|ну|так|ладно|хорошо|окей|отлично|спасибо|теперь|тогда|еще|лучше|вега) )+")
+_BEGINS = re.compile(
+    r"(?:включи|выключи|поставь|запусти|останови|продолжи|приглуши|погаси|зажги|сделай|убавь|прибавь"
+    r"|добавь|запиши|вычеркни|удали|очисти|отмени|перенеси|отложи|продли|напомни|напоминай|разбуди"
+    r"|засеки|перемотай|следующ\w+ (?:песн|трек|станци)\w*|расскажи|прочитай|почитай|загадай"
+    r"|сыграем|подбрось|брось|кинь|назови|выбери|переведи|курс|погода|новости|громкость|яркость"
+    r"|температура|влажность|как(?:ая|ой|ие|ое|ую|ого)|который|сколько|когда|во сколько|до скольки"
+    r"|будет|нуж(?:ен|ны|на) ли|как одеться|какие|что (?:такое|у меня|в списке|сейчас играет"
+    r"|играет|идет|включено)|кто (?:так(?:ой|ая|ие)|написал|снял|поет|изобрел|открыл|президент)"
+    r"|где (?:находится|ближайш\w+|родился|родилась)|столица|население)\b")
+_USUAL = [f"а {each}" for each in (
+    "доллара евро рубля динара юаня фунта франка йены лиры франции италии испании германии англии"
+    " великобритании америки россии китая японии индии бразилии канады австралии мексики египта"
+    " турции греции сербии черногории хорватии болгарии румынии венгрии австрии швейцарии польши"
+    " чехии украины белоруссии казахстана грузии армении норвегии швеции финляндии дании"
+    " португалии голландии бельгии кореи израиля завтра послезавтра утром днем вечером ночью"
+    " ветер дождь снег влажность").split()] + [
+    "а в зале", "а в спальне", "а в кабинете", "а на улице", "а на выходных", "а в москве"]
 _WHOLE = {"кто он": "кто такой", "кто она": "кто такая", "где он": "где находится",
           "где она": "где находится", "где оно": "где находится"}
 
@@ -138,7 +166,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
           now: datetime | None = None) -> str:
     """What this means after that phrase, to which she has answered so; "" if it is one of its
     own. The book is the encyclopedia."""
-    before, said = (" ".join(wishes._words(each)) for each in (before, said))
+    before, said = (wishes._corrected(" ".join(wishes._words(each)), wishes._MISHEARD)
+                    for each in (before, said))
     now = now or datetime.now()
     if (two := later.parts(before, now)) and later.AND.search(before) and not (
             places.asked(before)):  # «Где аптека и когда она закроется» is one question.
@@ -152,8 +181,55 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
         if means := rule(before, said, now):
             return means
     with contextlib.suppress(sqlite3.Error):
-        return _about(book, before, said, told, now) if book else ""
-    return ""
+        if book and (means := _about(book, before, said, told, now)):
+            return means
+    return next(filter(None, (known(before, other, told, book, now) for other in _slips(said))), "")
+
+
+def _sounds(said: str) -> str:
+    return radio.key(said).replace(" ", "").replace("e", "i")
+
+
+def _slips(said: str) -> Iterator[str]:
+    """What was «а Китая» or «а доллара» if the recognizer writes «о Китае» or «adolara»."""
+    if re.match("[аоиaoi]", said) and len(said.split()) < 4:
+        heard, usual = _sounds(re.sub("^[оo]", "а", said)), {_sounds(each): each for each in _USUAL}
+        sure = {each: SequenceMatcher(None, each, heard).ratio() for each in usual}
+        near = max(usual, key=sure.__getitem__)
+        if usual[near] != said and sure[near] > (0.85 if len(near) > 5 else 0.9):
+            yield usual[near]
+    if re.fullmatch(r"о \w+", said):
+        yield f"а{said[1:]}"
+
+
+def alone(before: str, said: str, told: str = "", book: Path | None = None) -> str:
+    """The same for what is said soon after her answer without her name: "" also if somebody else
+    may be meant. Whoever carries it out must know all of it."""
+    words = wishes._corrected(" ".join(wishes._words(said)), wishes._MISHEARD)
+    words = words if _LEADS.fullmatch(words) else next(_slips(words), "")
+    if not _LEADS.fullmatch(words) or len(words.split()) > 6:
+        return ""
+    means = known(before, words, told, book)
+    for each in later.parts(means) or [means]:
+        if each.partition(" ")[0] in later.DO and not (
+                _THINGS.search(each) or music.asked(each)[0]):
+            return ""  # «И пошли домой» after «включи свет».
+    if (add := re.match(r"добавь (.+) в (?:список|дела)", means)) and len(re.sub(
+            rf"\b(?:{moments.COUNT}|и)\b", "", add[1]).split()) > 2:
+        return ""  # «И он тогда ушёл».
+    last, asks = encyclopedia.asked(" ".join(wishes._words(before))), encyclopedia.asked(means)
+    # «А мама»: of everybody there is an article.
+    return "" if last and asks and not asks[1] and asks[2] != last[2] else means
+
+
+def whole(said: str, before: str = "") -> str:
+    """A request that is complete in itself, said then, as the home knows it; "" if it may well be
+    meant for somebody else."""
+    words = " ".join(wishes._words(said))
+    means = wishes.plain(_LEAD.sub("", words))  # «А ветер».
+    # «Что такое счастье» is one for her only after another question of that kind.
+    return "" if " " not in words or not _BEGINS.match(means) or (
+        encyclopedia.asked(means) and not encyclopedia.asked(before)) else means
 
 
 def _named(thing: str, most: int = 5) -> bool:
@@ -189,14 +265,15 @@ def _kept(before: str, said: str, now: datetime) -> str:
             return ""
         return (f"{f'{change} {last}' if rather else 'поставь таймер'} на "
                 f"{moments.length(length)}")
-    what, at, _ = moments.understood(way["it"], now)
+    when = re.sub(rf"^(?=(?:{moments.COUNT})\b)", "в ", way["it"])  # «Нет, в восемь» is heard so.
+    what, at, _ = moments.understood(when, now)
     if at is None or what:
         return ""
     if rather:
-        return f"{change} {last} {way['it']}"
+        return f"{change} {last} {when}"
     if "напомин" in last:
-        return f"напомни {way['it']} {moments.understood(before.partition(' ')[2], now)[0]}"
-    return f"{'разбуди меня' if before.startswith('разбуди') else 'поставь будильник'} {way['it']}"
+        return f"напомни {when} {moments.understood(before.partition(' ')[2], now)[0]}"
+    return f"{'разбуди меня' if before.startswith('разбуди') else 'поставь будильник'} {when}"
 
 
 def _listed(before: str, said: str, _now: datetime) -> str:
@@ -276,9 +353,13 @@ def _stepped(before: str, said: str, _now: datetime) -> str:
         return f"{before}{places.MORE}"
     if _AGAIN.fullmatch(said):
         return before if _STEPS.search(before) else ""
-    room = re.search(rf"\b(?:{_ANYWHERE})(?!\w)", before)
-    if (lighter := _LIGHTER.fullmatch(said)) and room and _LIGHT.search(before):
-        return f"сделай свет {lighter['way']} {room[0]}"  # Without a room it is known as it is.
+    if not _LIGHT.search(before):
+        return ""
+    room = re.search(rf" (?:{_ANYWHERE})(?!\w)", before)
+    if lighter := _LIGHTER.fullmatch(said):
+        return f"сделай свет {lighter['way']}{room[0] if room else ''}"
+    if colour := _COLOURED.fullmatch(said):
+        return wishes.plain(f"сделай свет {colour['it']}{room[0] if room else ''}")
     return ""
 
 

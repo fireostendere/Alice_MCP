@@ -100,6 +100,40 @@ def test_a_word_of_its_own_has_silence_around_it(
     assert begins is None or abs(found[0] - begins) <= 100
 
 
+@pytest.mark.parametrize("sounds, begins", [
+    (((400, 1000), (450, 0), (700, 1000), (900, 0)), [2000, 2000]),  # «Нет… на десять».
+    (((100, 1000), (450, 0), (700, 1000), (900, 0)), [2000]),  # «А… в зале».
+    (((400, 1000), (1000, 0), (700, 1000), (900, 0)), [2000, 3400]),  # That is another one.
+    (((3500, 1000), (900, 0)), [2000]),  # «Добавь молоко и хлеб в список покупок».
+    (((4700, 1000), (400, 0), (700, 1000), (900, 0)), []),  # Somebody talks.
+    (((1500, 1000), (450, 0), (3500, 1000), (400, 0), (700, 1000), (900, 0)), [2000])])
+def test_a_phrase_is_told_again_with_each_part_that_follows(
+    sounds: tuple[tuple[int, int], ...], begins: list[int],
+) -> None:
+    apart, passed, found = loudness.Apart(), 0, []
+    for milliseconds, level in ((2000, 5), *sounds):
+        for _ in range(milliseconds // 10):
+            passed += 10
+            pcm = array("h", [level or 5, -(level or 5)] * 80).tobytes()
+            if since := apart.heard(pcm, phrase=True):
+                found.append(passed - since // 32)
+    assert found == [pytest.approx(at, abs=100) for at in begins]
+
+
+def test_of_what_was_heard_before_only_the_silence_counts() -> None:
+    def room(milliseconds: int, level: int) -> bytes:
+        return array("h", [level, -level] * (8 * milliseconds)).tobytes()
+
+    def soon(before: bytes) -> bool:
+        apart = loudness.Apart(before)
+        pcm = room(50, 5) + room(400, 1000) + room(600, 5)
+        return any([apart.heard(pcm[at:at + 320]) for at in range(0, len(pcm), 320)])
+
+    assert soon(room(1000, 5)) and not soon(b"")
+    assert soon(room(500, 200) + room(400, 5))  # Her own voice, as far as the microphone hears it.
+    assert not soon(room(700, 5) + room(300, 200))  # Nor does she answer that.
+
+
 def test_what_goes_on_rises_like_an_alarm_that_rings_again_and_again() -> None:
     for model in (MINI1, MINI3, PRO):
         scale = loudness.SCALE[model]

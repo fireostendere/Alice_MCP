@@ -52,6 +52,25 @@ def home(tmp_path: Path) -> Home:
     return Home(tmp_path)
 
 
+def test_what_is_for_anybody_is_told_in_one_room_and_what_is_for_a_room_in_that(
+    home: Home, tmp_path: Path,
+) -> None:
+    there = Home(tmp_path / "there")
+    there.path.parent.mkdir()
+    home.peace.home = lambda: [home.peace, there.peace]
+    for each in home, there:
+        each.night = True
+        each.peace.keep("Сообщение из кухни: чай готов.")
+        each.peace.keep("Печать закончена.", NOW.timestamp())
+    home.peace.hand_out()
+    assert "чай готов" in home.said[0] and "Печать закончена" in home.said[0]
+    assert not home.peace.mail and len(there.peace.mail) == 1
+    there.passes(seconds=1)
+    assert there.peace.waits
+    there.peace.hand_out()
+    assert "чай готов" in there.said[0] and "Печать" not in there.said[0]
+
+
 @pytest.mark.parametrize(("words", "until", "answer"), [
     ("не беспокоить", "24 09:00", "до девяти утра"),
     ("не беспокой меня", "24 09:00", "до девяти утра"),

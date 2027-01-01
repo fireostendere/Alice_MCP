@@ -3259,6 +3259,42 @@ def test_what_has_waited_comes_when_somebody_may_be_disturbed_again(
     hub_there.close()
 
 
+def test_what_she_says_by_herself_is_said_in_every_room_or_told_once_later(
+    device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, there = bedroom
+    assert device.tidings("Печать закончена.") == ["", ""]
+    room.speaks(1)
+    there.speaks(1)
+    other.peace.wish("тихий час")()
+    assert device.tidings("Суп готов.") == [""] and len(there.played) == 1
+    assert not device.peace.mail and len(other.peace.mail) == 1
+    monkeypatch.setattr(sat.Satellite, "late", True)
+    assert device.tidings("Принтер остановился.") is None and len(room.played) == 2
+    assert len(device.peace.mail) == 1 and len(other.peace.mail) == 2
+    told = list[tuple[Any, ...]]()
+    monkeypatch.setattr(device, "tell", lambda *args: told.append(args) or True)
+    device.peace.hand_out()  # Whoever is awake hears it no louder than an answer.
+    assert told[0][0].endswith("Принтер остановился.") and told[0][2:] == (None,)
+    assert not device.peace.mail and len(other.peace.mail) == 1  # And there nobody hears it again.
+
+
+def test_what_she_says_by_herself_waits_if_she_has_no_voice(
+    device: sat.Satellite, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(sat.Satellite, "bring", lambda *_: None)
+    assert device.tidings("Печать закончена.") is None
+    assert device.peace.mail == bedroom[0].peace.mail != []
+
+
+def test_what_others_know_is_asked_of_them_before_the_hub(device: sat.Satellite) -> None:
+    device.knows = [SimpleNamespace(wish=lambda words: (
+        (lambda: "Ещё час.") if words == "сколько еще печатать" else None))]
+    work = device.known_here("Сколько ещё печатать?")
+    assert work is not None and work.args[0]() == "Ещё час."
+    assert device.known_here("Сколько ещё ждать?") is None
+
+
 def test_the_peace_of_another_room_is_asked_for_and_ended_from_here(
     device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], monkeypatch: Any,
 ) -> None:

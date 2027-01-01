@@ -12,7 +12,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -22,8 +22,9 @@ from alice_mcp import alarms, letters, moments
 MORNING = 9  # When it is over if nobody says how long it is to last,
 RETRY_S = 30.0
 # What is in the file, and until when that counts. After an OPEN end, and in the night, what has
-# waited is told to the first who says something there; else as soon as it is over.
-TIMED, OPEN, BEGINS, SKIPS, MAIL = "timed", "open", "begins", "skips", "mail "
+# waited is told to the first who says something there; else as soon as it is over. NEWS is for
+# anybody: once it was told in one room, the others keep it no longer.
+TIMED, OPEN, BEGINS, SKIPS, MAIL, NEWS = "timed", "open", "begins", "skips", "mail ", "news "
 
 _NAMED = "Режим «не беспокоить»"
 _MODE = r"(?:(?:режим\w* )?не беспокоить|режим\w* (?:полной )?тишины|тихий режим)"
@@ -82,9 +83,11 @@ class Peace(alarms.Kept):
 
     def __init__(self, path: Path, tell: Callable[[str], bool | None], busy: Callable[[], bool],
                  night: Callable[[], bool], log: Callable[..., None], closing: threading.Event,
-                 now: Callable[[], float] = time.time) -> None:
+                 now: Callable[[], float] = time.time,
+                 home: Callable[[], Iterable[Peace]] = tuple) -> None:
         super().__init__(path, log, now, math.inf)
         self.tell, self.busy, self.night, self.closing = tell, busy, night, closing
+        self.home = home
 
     @property
     def until(self) -> float:
@@ -108,16 +111,17 @@ class Peace(alarms.Kept):
 
     @property
     def daily(self) -> list[str]:
-        return [key for key in self.due if "@" in key and not key.startswith(MAIL)]
+        return [key for key in self.due if "@" in key and not key.startswith((MAIL, NEWS))]
 
     @property
     def mail(self) -> list[str]:
-        return [key for key in self.due if key.startswith(MAIL)]
+        return [key for key in self.due if key.startswith((MAIL, NEWS))]
 
-    def keep(self, text: str) -> bool:
-        """This from another room waits. Whether it is on disk."""
+    def keep(self, text: str, news: float = 0) -> bool:
+        """This from another room waits, or the `news` of then. Whether it is on disk."""
         now, end = self.now(), self.until
-        key = f"{MAIL}{datetime.fromtimestamp(now).isoformat(timespec='seconds')} {text}"
+        at = datetime.fromtimestamp(news or now).isoformat(timespec="seconds")
+        key = f"{NEWS if news else MAIL}{at} {text}"
         # It is told at the end of that, also of some hours of every day.
         if self.change(set(), {key: now}) if self.due.get(OPEN, 0) > now else (
                 self.change({OPEN}, {key: now, TIMED: end})):
@@ -232,11 +236,14 @@ class Peace(alarms.Kept):
         mail, now = self.mail, datetime.fromtimestamp(self.now())
         said = ["Пока вас не беспокоили, пришл" + ("и сообщения." if mail[1:] else "о сообщение.")]
         for key in mail:
-            at, text = key.removeprefix(MAIL).split(" ", 1)
+            _, at, text = key.split(" ", 2)
             said.append(text + letters._when(datetime.fromisoformat(at), now))
         heard = self.tell(" ".join(said))
         if heard:
             self.change({*mail, TIMED, OPEN})
+            for each in self.home():
+                if told := {key for key in each.mail if key.startswith(NEWS) and key in mail}:
+                    each.change(told)
         elif heard is None:  # Whoever has cut it off is there, and will hear it behind an answer.
             self.change({TIMED}, {OPEN: 0})
         else:

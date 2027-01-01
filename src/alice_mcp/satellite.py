@@ -48,7 +48,7 @@ from datetime import datetime
 from functools import partial
 from io import BufferedIOBase
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
 from alice_mcp import (
@@ -366,6 +366,13 @@ class Answer:
             peak = max(peak, max(samples), -min(samples))
             yield array("h", (each * voice_player.LOUDEST // peak for each in samples)).tobytes()
             late = time.monotonic() + LOST_S
+
+
+class Knows(Protocol):
+    """Something else at home that can be asked about, or told."""
+
+    def wish(self, words: str) -> Callable[[], str] | None:
+        """What answers these, None if they are about something else."""
 
 
 class Wishes(queue.SimpleQueue[str]):
@@ -760,7 +767,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                                                                loudness.least),
                                    who=self.speaker, addressed=self.addressed)
         self.peace = peace.Peace(state / f"{station_id}.peace.json", self.hears_out,
-                                 lambda: self.busy, lambda: self.late, self.log, self.closing)
+                                 lambda: self.busy, lambda: self.late, self.log, self.closing,
+                                 home=lambda: [each.peace for each in self.home.values()])
+        self.knows: list[Knows] = []
         self.later = later.Later(state / f"{station_id}.later.json", self.carry,
                                  lambda: self.busy or self.away, self.log, self.closing)
         # Radio and the home's own music, if there is any. Its light on a Mini 1 has the orange of
@@ -1425,6 +1434,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         if (other := self.moves(words) or self.elsewhere(said, words)
                 or self.everywhere(words)) is not None:
             return other
+        for each in self.knows:
+            if (answer := each.wish(words)) is not None:
+                return partial(self.attune, answer, self.hush)
         if which := routines.meant(words):
             return partial(self.day, which, self.hush)
         if greets := routines.also(words):
@@ -1769,13 +1781,27 @@ class Satellite(socketserver.ThreadingTCPServer):
             return None
         return "" if reply is None else reply[0]
 
+    def tidings(self, text: str, asks: bool = False) -> list[str] | None:
+        """What she says by herself, in every room at once, and what is answered there if it
+        `asks`. Where it is night or nobody wants to be disturbed it waits for whoever speaks
+        there first after that; so it does everywhere, and this is None, if no room has heard it."""
+        now, rooms = time.time(), [*self.home.values()] or [self]
+        there = [each for each in rooms if not each.asleep]
+        with ThreadPoolExecutor(len(there) or 1) as pool:
+            told = [*pool.map(lambda each: each.bring(text, asks), there)]
+        said = [words for words in told if words is not None]
+        for each in rooms:
+            if not said or each not in there:
+                each.peace.keep(text, now)
+        return said or None
+
     def hears_out(self, text: str) -> bool | None:
         """As `announce`, after that sound. None if somebody has cut it off."""
         with self.floor:
             hush = self.hush
             if sign := self.signs.get(signs.ON):
                 self.confirm(sign, hush)
-            told = self.tell(text, hush, loudness.least)
+            told = self.tell(text, hush, None if self.late else loudness.least)
             return told if told is False or not hush.is_set() else None
 
     def announce(self, text: str) -> bool | None:

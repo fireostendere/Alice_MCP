@@ -6786,6 +6786,21 @@ def test_a_call_ends_by_her_name_and_not_by_another_one(
     assert device.script == {"сейчас", "никто", "ни", "с", "кем", "не", "говорит"}
 
 
+def test_a_stop_in_a_call_ends_what_rings_and_not_the_call(
+    device: sat.Satellite, room: Room, hub: Hub, bedroom: tuple[Any, Room],
+) -> None:
+    with connected(device, bedroom[0], room, hub) as (_, _, call):
+        due(device)
+        assert soon(lambda: device.alarms.ringing)
+        for said in ("Хватит", "Положи трубку"):
+            work = device.own(said)
+            assert work is not None and device.linked
+            work()
+            assert soon(lambda: not device.alarms.ringing)
+        call.join(5)
+        assert not call.is_alive()
+
+
 def test_while_one_room_rings_the_other_may_give_up(
     device: sat.Satellite, room: Room, bedroom: tuple[Any, Room], capfd: Any,
 ) -> None:

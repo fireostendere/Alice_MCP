@@ -1473,7 +1473,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         words = " ".join(_spoken(said))
         if self.scenes is not None and (answer := self.scenes.wish(words, self)) is not None:
             return partial(self.attune, answer, self.hush)
-        if (ends := intercom.ENDS.fullmatch(words)) and self.linked and self.line is not None:
+        if (ends := intercom.ENDS.fullmatch(words)) and self.linked and self.line is not None and (
+                ends["sure"] or not self.alarms.ringing):  # Else «хватит» is for what rings.
             return partial(self.line.over.set)
         if ends and ends["sure"] and not claude.ENOUGH.fullmatch(words):
             return partial(self.say, intercom.NOBODY, self.hush)
@@ -1946,6 +1947,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if self.known or self.asking or self.alarms.ringing:
             return None
         answer = Answer(intercom.RATE, self.hush, self.fits)
+        self.waits = 0.0  # As in `announce`.
         self.speech.put(answer)
         return answer
 

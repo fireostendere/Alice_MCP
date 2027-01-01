@@ -1178,6 +1178,37 @@ shops, parks, playgrounds, and the stops of buses and trams.
   with an imitated Moonraker that printed, paused, failed, hung and was gone. Not tried with a
   printer yet.
 
+### How far something long is
+
+Something that runs for hours on another computer can write into a file how it is getting on:
+
+| Say | What she says |
+|---|---|
+| «как там обучение», «что с обучением», «когда закончится обучение», «обучение уже закончилось?» | what is written there about it |
+| «что делают агенты», «чем заняты агенты», «статус агентов» | the same: everything in the file has its own name |
+| «доложи обстановку», «какой статус» | all of it |
+
+- **`--progress FILE`** is that file, in UTF-8. Whoever writes it writes another one beside it and
+  renames that, so that nobody reads half of it:
+
+  ```json
+  {"at": "2027-01-01T14:50:00+01:00",
+   "subjects": [
+    {"name": "обучение", "also": ["тренировка модели"],
+     "text": "Готово семьдесят процентов, закончится около девяти вечера.", "done": false},
+    {"name": "агенты", "text": "Работают двое: один проверяет плату, другой разбирает архив."}]}
+  ```
+
+  `name` and `also` are the words by which one asks, in any case. `text` is what she says, one to
+  three sentences for the ear, and at most 400 letters. If `at` is more than an hour ago, she says
+  from when it is: «В два пятьдесят дня было так. …»
+- **By herself she says a `text` with `"done": true`**, in every room and once. At night, and where
+  nobody [wants to be disturbed](#not-to-be-disturbed), it waits.
+- It is only read: nobody can be told to do anything this way. Neither the questions nor the texts
+  are logged, and Claude and Alice get nothing of them.
+- Of 60 questions that were written down before the patterns, 52 were understood at first and all
+  but one now; of 40 others about training, agents or how something is, one was taken, now none.
+
 ### Games, riddles, jokes and poems
 
 | Say | What happens |

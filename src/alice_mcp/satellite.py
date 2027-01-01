@@ -81,6 +81,7 @@ from alice_mcp import (
     peace,
     places,
     printer,
+    progress,
     radio,
     remarks,
     reminders,
@@ -3716,6 +3717,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="Moonraker of a 3D printer with Klipper, such as "
                              "http://localhost:7125: how far it is and when it is ready. It is "
                              "only asked, never told to do anything")
+    parser.add_argument("--progress", type=Path, metavar="FILE",
+                        help="Where other programs write how they are getting on with something "
+                             "long (docs/SMART_HOME.md): what one can ask about then, and what "
+                             "she says when it is done")
     parser.add_argument("--radio", type=_countries, metavar="COUNTRY[,COUNTRY]",
                         help="Internet radio without Yandex: the stations that radio-browser.info "
                              "knows in these countries, such as RU,RS; needs alice-mcp[music]")
@@ -3831,12 +3836,17 @@ def main(argv: list[str] | None = None) -> int:
         library.run(closing)
     for device in devices:
         device.start()
+    tell, others = devices[0].tidings, list[printer.Printer | progress.Progress]()
     if args.printer:
-        prints = printer.Printer(args.printer, args.state / "printer.json", devices[0].tidings,
-                                 _log, closing)
+        others.append(printer.Printer(
+            args.printer, args.state / "printer.json", tell, _log, closing))
+    if args.progress:
+        others.append(progress.Progress(
+            args.progress, args.state / "progress.json", tell, _log, closing))
+    for other in others:
         for device in devices:
-            device.knows.append(prints)
-        threading.Thread(target=prints.run, daemon=True).start()
+            device.knows.append(other)
+        threading.Thread(target=other.run, daemon=True).start()
     try:
         while True:
             signal.pause()

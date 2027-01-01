@@ -2553,6 +2553,11 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     (prints,), (same,) = devices[-2].knows, devices[-1].knows
     assert prints is same is looked.get(timeout=5) and prints.url == "http://localhost:7125"
     assert prints.path == Path("/x/printer.json") and prints.tell is print
+    monkeypatch.setattr(sat.progress.Progress, "run", lambda other: looked.put(other))
+    assert sat.main(["--progress", "/y/status.json", *common]) == 0
+    (other,) = devices[-1].knows
+    assert other is looked.get(timeout=5) and other.source == Path("/y/status.json")
+    assert other.path == Path("/x/progress.json") and other.tell is print
 
 
 def test_an_answer_that_the_station_fails_to_play_leaves_no_light(room: Room, hub: Hub) -> None:

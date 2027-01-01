@@ -221,6 +221,22 @@ def test_a_recipe_is_led_through_step_by_step(
     assert "орщ" not in str(notes)
 
 
+@pytest.mark.parametrize("said", [
+    "рецепт", "дай рецепт", "какой нибудь рецепт", "хочу приготовить что нибудь вкусное",
+    "давай готовить", "рецепт нас на двоих"])
+def test_which_dish_is_asked_if_none_was_heard(
+    book: Recipes, kitchen: Station, writer: Writer, said: str,
+) -> None:
+    assert says(book, kitchen, said, "борща") == ["Какого блюда?", OVERVIEW, "?"]
+    assert writer.asked == ["Блюдо: борща."]
+    assert says(book, kitchen, said) == [OVERVIEW, "?"]  # It is open now.
+    says(book, kitchen, "стоп рецепт")
+    assert says(book, kitchen, said, "не надо") == ["Какого блюда?", "Хорошо."]
+    assert says(book, kitchen, said, "включи свет") == ["Какого блюда?", "-"]
+    kitchen.late = True  # Nothing new is written in the night.
+    assert book.wish(said, kitchen) is None
+
+
 @pytest.mark.parametrize("reply, then", [
     ("начинаем", FIRST), ("нет сразу начинаем", FIRST), ("дальше", FIRST), ("давай начнем", FIRST),
     ("да", "Вода"), ("назови продукты", "Вода"), ("какие продукты", "Вода"),

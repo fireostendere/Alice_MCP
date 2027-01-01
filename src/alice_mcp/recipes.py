@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from alice_mcp import alarms, claude, internet, moments, music
+from alice_mcp import alarms, claude, internet, moments, music, station_commands
 from alice_mcp.encyclopedia import stem
 
 MOST = 50  # Recipes, the newest ones.
@@ -98,7 +98,7 @@ _IDLE = (r"(?:(?:а|и|ну|так|все|вега|vega|пожалуйста|х�
 _ALSO = r"(?: (?:пожалуйста|вега|уже|там|теперь|спасибо))*"
 # What is asked for, and what one wants to do.
 _WANTS = (r"(?:(?:а|и|ну|так|вега|пожалуйста|скажи|подскажи|расскажи|объясни|покажи|напомни|найди"
-          r"|найти"
+          r"|найти|нибудь"
           r"|дай|научи|помоги|помогите|давай|давайте|хочу|хотим|хочется|хотел|хотела|хотели|бы|надо"
           r"|нужно|можешь|можно|будем|буду|начнем|начинаем|ты|я|мы|мне|нам|меня|нас|сегодня|вместе"
           r"|с тобой|знаешь|нужен|нужны|дать|включи|открой|прочитай|поищи|запиши|есть|какой|у тебя"
@@ -160,6 +160,10 @@ _MADE_OF = [(re.compile(way), always) for verb, always in ((_COOK, True), (_MAKE
     rf"(?:(?:а|ну|вега) )*{_HAVE} (.+?) (?:а )?{_WHAT}{_OF_IT} {verb}{_OF_IT}{_MEAL}",
     rf"(?:(?:а|ну|вега) )*из (.+?) {_WHAT} {verb}{_MEAL}",
     rf"{_WANTS}+{verb}{_MEAL} (?:что|чего) (?:нибудь|то)(?: \w+ое)?{_MEAL} из (.+?){_MEAL}")]
+# «Рецепт», «рецепт нас»: what dish it is about was not said, or not heard.
+_BARE = re.compile(rf"{_WANTS}*рецепт\w*(?: \w{{1,3}})*{_ALSO}|{_WANTS}+"
+                   rf"(?:{_COOK} )?(?:что (?:нибудь|то) )?(?:вкусн\w+ )?{_COOK}"
+                   r"(?: что (?:нибудь|то))?(?: вкусн\w+)?")
 _PEOPLE = {word: count for count, word in enumerate(
     "одного двоих троих четверых пятерых шестерых семерых восьмерых девятерых десятерых".split(),
     1)}
@@ -463,6 +467,12 @@ class Recipes:
                     or threading.current_thread() is station.nameless):  # Nobody else hears of it.
                 return None
             return Cooking(self, station, lambda cooking: cooking.opens(dish))
+        if _BARE.fullmatch(_FOR.sub("", words)):
+            if self.recipe is not None:
+                return Cooking(self, station, lambda cooking: cooking.does(GOES_ON))
+            return None if self.writer is None or station.late or (
+                threading.current_thread() is station.nameless) else Cooking(
+                    self, station, lambda _: ("Какого блюда?", "dish"))
         order, shared, things = self.meant(words)
         if order < 0 or self.recipe is None and order != GOES_ON:
             return None
@@ -644,6 +654,11 @@ class Cooking:
 
     def replied(self, words: str) -> tuple[str | Iterator[str], str] | None:
         asks = self.asks
+        if asks == "dish" and not _NO.fullmatch(words) and (
+                dish := asked(words) or _FOOD.search(words) and asked(f"рецепт {words}")
+                or " " not in words and not station_commands.understood(words)
+                and asked(f"рецепт {words}")):
+            return self.opens(dish)
         if asks != "timer" and self.book.recipe and _BEGINS.fullmatch(words):
             return self.step(0)
         if asks == "names" and (_YES.fullmatch(words) or _NAMES.fullmatch(words)):

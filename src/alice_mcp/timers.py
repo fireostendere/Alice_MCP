@@ -106,8 +106,8 @@ def said(kept: Kept, phrase: str) -> str | None:
     if HOW.match(phrase):
         return None
     if not (longer or bare or ABOUT.search(phrase)):
-        name = moments.stems(_WAITS.sub("", phrase)) if WAITS.search(phrase) else set()
-        meant = [timer for timer in stand if name and name <= moments.stems(timer.name)]
+        name = _WAITS.sub("", phrase) if WAITS.search(phrase) else ""
+        meant = _called(stand, name) if moments.stems(name) else []
         return _all(stand, meant) if meant else None
     if LEAVE.search(phrase):
         return _all(stand) if stand else NONE
@@ -229,9 +229,12 @@ def _chosen(stand: list[Timer], rest: str, length: int, last: set[str]) -> list[
             return stand[at:at + 1]
     if re.search(r"\bпоследн", rest):
         return [timer for timer in stand if timer.key in last]
-    name = moments.stems(_name(rest))
-    return [timer for timer in stand if (not length or timer.length == length)
-            and name <= moments.stems(timer.name)]
+    return _called([timer for timer in stand if not length or timer.length == length], _name(rest))
+
+
+def _called(stand: list[Timer], name: str) -> list[Timer]:
+    keys = moments.those(name, {timer.key: timer.name for timer in stand})
+    return [timer for timer in stand if timer.key in keys]
 
 
 def _title(stand: list[Timer], timer: Timer) -> str:

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import re
 from calendar import monthrange
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
+from os.path import commonprefix
 
 from alice_mcp import realtime_voice as rv
 
@@ -685,7 +686,24 @@ def length(seconds: int, *, within: bool = False) -> str:
     return " ".join(said) or "меньше секунды"
 
 
+def _named(text: str) -> list[str]:
+    return [word for word in text.split()
+            if len(word) > 2 and word not in {"для", "под", "про", "над"}]
+
+
 def stems(text: str) -> set[str]:
     """The words of a name in whatever case they are said."""
-    return {word[:max(3, len(word) - 2)] for word in text.split()
-            if len(word) > 2 and word not in {"для", "под", "про", "над"}}
+    return {word[:max(3, len(word) - 2)] for word in _named(text)}
+
+
+def alike(one: str, other: str) -> bool:
+    """Whether these are forms of one word: «врача» and «врачом», «таблетках» and «таблетки»."""
+    same, sizes = len(commonprefix([one, other])), (len(one), len(other))
+    return same >= max(3, min(sizes) - 2) and max(sizes) - same < min(same, 4)
+
+
+def those(about: str, names: Mapping[str, str]) -> set[str]:
+    """Whose name has all words of that, whatever their endings if nothing fits better."""
+    return {key for key, name in names.items() if stems(about) <= stems(name)} or {
+        key for key, name in names.items() if all(
+            any(alike(word, other) for other in _named(name)) for word in _named(about))}

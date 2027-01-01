@@ -607,6 +607,20 @@ def test_reminders_are_listed_and_deleted(station: Station) -> None:
     assert station.started().due == {}
 
 
+@pytest.mark.parametrize("what, about", [
+    ("купить подарок врачу", "про врача"), ("забрать справку у врача", "о враче"),
+    ("выпить таблетки", "о таблетках"), ("оплатить интернет", "об интернете"),
+    ("сходить к стоматологу", "про стоматолога")])
+def test_a_reminder_is_found_whatever_the_endings_are(
+    station: Station, what: str, about: str,
+) -> None:
+    station.say(f"напомни завтра в девять {what}")
+    station.say("напомни завтра в десять полить цветы")
+    assert station.say(f"удали напоминание {about}") == f"Удалила напоминание: {what}."
+    # A word that only begins alike is another one.
+    assert station.say("удали напоминание про пол").startswith("Такого напоминания нет.")
+
+
 @pytest.mark.parametrize("said", [
     "больше не напоминай пить воду", "не напоминай больше про воду", "хватит напоминать",
     "перестань напоминать мне пить воду", "не надо напоминать о воде"])

@@ -112,6 +112,9 @@ def test_a_timer_is_asked_about_by_what_it_is_for(kept: Kept) -> None:
                  "скоро новый год", "сколько еще будет идти дождь", "где паста", "паста",
                  "когда будет готова паста болоньезе", "добавь пасту в список покупок"):
         assert kept.say(said) is None, said
+    kept.say("поставь таймер для макарон на двадцать минут")
+    for said in ("когда будут готовы макароны", "сколько осталось макаронам"):
+        assert "для макарон, на двадцать минут: осталось" in str(kept.say(said)), said
 
 
 def test_several_are_told_apart(kept: Kept) -> None:

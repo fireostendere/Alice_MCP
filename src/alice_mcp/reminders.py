@@ -254,13 +254,12 @@ class Reminders(alarms.Kept):
             return self.latest()
         about = re.sub(r"^(?:о|об|обо|про|что|чтобы|для) ", "", about)
         # «Напоминание Маше» is one by what it is about, too.
-        stems = {key: moments.stems(" ".join(alarms._words(key.partition(" ")[2])))
-                 for key in self.due}
-        found = {key for key in self.due if moments.stems(about) <= stems[key]}
+        texts = {key: " ".join(alarms._words(key.partition(" ")[2])) for key in self.due}
+        found = moments.those(about, texts)
         what, at, _ = moments.understood(about, datetime.fromtimestamp(self.now()))
         if found or at is None:
             return found
-        there = {key for key in self.due if moments.stems(what) <= stems[key]}
+        there = moments.those(what, texts)
         return {key for key in there if self.due[key] == at.timestamp()} or {
             key for key in there if datetime.fromtimestamp(self.due[key]).date() == at.date()}
 

@@ -114,10 +114,12 @@ class Apart:
         self.rest = b""
         self.silent = self.since = 0  # For how long now, and since when it is no longer.
         self.whole = 0  # Since when there is a phrase.
+        # Whether something has lasted as long as a word so far, and whether before this began.
+        self.word = self.others = False
         self.after = False  # Whether there was silence before that.
         self.old = 0  # So many of these are from before.
         self.heard(before)
-        self.since, self.whole, self.old = 0, 0, len(self.power)
+        self.since, self.whole, self.old, self.word = 0, 0, len(self.power), False
 
     def heard(self, pcm: bytes, phrase: bool = False) -> int:
         """How many bytes ago such a sound began, if it is known just now, else 0."""
@@ -137,6 +139,8 @@ class Apart:
             if loud:
                 if self.since == 1:
                     self.after = self.silent >= self.BEFORE or self.whole > 0
+                    if not self.whole:
+                        self.others = self.word
                 self.silent = 0
                 continue
             self.silent += 1
@@ -149,6 +153,7 @@ class Apart:
                     self.whole = lasts if phrase and fits else 0
                     if fits and self.since - self.AFTER >= self.LEAST:
                         began = lasts * 2 * WINDOW
+                self.word |= self.since - self.AFTER >= self.LEAST
                 self.since = 0
         self.rest = self.rest[whole:]
         return began and began + len(self.rest)

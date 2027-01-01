@@ -5838,6 +5838,29 @@ def test_what_goes_on_is_done_here_if_the_hub_need_not_know_it(
     assert 590 < left - time.time() < 601 and hub.quiet()
 
 
+@pytest.mark.parametrize("sounds, ago, passes", [
+    ((), 12, True), (((90, 800), (1900, 100)), 12, True),  # Steps are no talk.
+    (((900, 800), (1100, 100)), 12, False), (((900, 800), (1100, 100)), 8, True),
+    (((6000, 800), (700, 100)), 12, False)])  # A television is.
+def test_late_it_needs_no_name_only_as_the_first_that_is_said(
+    room: Room, device: sat.Satellite, hub: Hub, monkeypatch: Any,
+    sounds: tuple[tuple[int, int], ...], ago: int, passes: bool,
+) -> None:
+    said: list[str] = []
+    monkeypatch.setattr(device, "proceed", lambda means, hush: said.append(means))
+    heard, _ = listening(room, hub)
+    just_answered(device, "какая погода", 2)
+    room.words = "Ну да"
+    spoken(heard, (1500, 100), *sounds)
+    time.sleep(0.2)
+    now = time.monotonic()
+    device.previous, device.ceased = ("какая погода", now - ago - 3), now - ago
+    room.words = "А завтра?"
+    spoken(heard, (900, 700), PAUSE)
+    time.sleep(0.3)
+    assert said == ["какая погода завтра"] * passes
+
+
 @pytest.mark.parametrize("before, words, seconds", [
     ("какая погода", "А завтра?", 20),  # That is long ago.
     ("какая погода", "завтра", 1), ("включи свет", "не надо", 1), ("включи свет", "и пошли", 1),

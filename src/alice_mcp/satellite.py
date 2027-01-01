@@ -205,7 +205,8 @@ HOW_LOUD = re.compile(
 NO_LAMP = "Отсутствует лампа", "Лампа не отвечает"  # Then the ring can be the candle.
 SAID_S = 1.5  # So long after her own voice its last word may still be on its way to a model.
 FOLLOWS_S = 90.0  # So long «а завтра?» goes on from the last phrase,
-ONWARD_S = 10.0  # and so long after her answer it needs no name for that, like one more of a kind.
+ONWARD_S = 20.0  # and so long after her answer it needs no name for that, like one more of a kind.
+LONE_S = 10.0  # But after so long only the first that is said: what a television says goes on.
 MORE = re.compile(r"(?:(?:а|ну|и|давай|расскажи) )*"
                   r"(?:еще(?: (?:один|одну|одно|раз|разок))?|друг(?:ой|ую|ое))")
 ENOUGH = {"хватит", "ну хватит", "хватит пожалуйста"}  # That ends a mode of the ring, too.
@@ -1370,28 +1371,34 @@ class Satellite(socketserver.ThreadingTCPServer):
                     threading.Thread(target=self.step, args=(QUICK[word],), daemon=True).start()
 
     @property
+    def idles(self) -> float:
+        """For how many seconds she has done nothing and said nothing."""
+        return time.monotonic() - max(self.ceased, self.previous[1])
+
+    @property
     def onward(self) -> bool:
         """Whether she has answered just now. At night nobody is heard who does not call her, nor
         in a call to another room."""
-        return (time.monotonic() - max(self.ceased, self.previous[1]) < ONWARD_S
-                and not self.asleep and self.line is None)
+        return self.idles < ONWARD_S and not self.asleep and self.line is None
 
-    def aside(self, began: int, ended: int, words: Future[str]) -> None:
+    def aside(self, began: int, ended: int, talk: bool, words: Future[str]) -> None:
         """What was said on its own while her music plays, or soon after her answer, unless her
-        name was in that."""
+        name was in that. Or whether that is only more of the talk in the room."""
         if (self.over < began and not (self.known or self.asking) and words.exception() is None
                 and not self.heeds(words.result()) and self.onward):
             work = partial(self.unnamed, ended, self.memory(began, ended),
-                           ECHOED.sub("", words.result()))
+                           ECHOED.sub("", words.result()), talk)
             self.nameless = threading.Thread(target=self.guarded, args=(work,), daemon=True)
             self.nameless.start()
 
-    def unnamed(self, ended: int, pcm: bytes, said: str) -> None:
+    def unnamed(self, ended: int, pcm: bytes, said: str, talk: bool) -> None:
         """«А завтра?» or «какие новости» without her name is obeyed if that can be done here.
-        Nobody else is told."""
+        Nobody else is told. Whoever cooks is waited for among other sounds, too."""
         words, hush = " ".join(_spoken(said)), self.hush
-        if (ENCORE.fullmatch(words) or MORE.fullmatch(words)
-                or self.recipes is not None and self.recipes.wish(words, self)):
+        cooks = self.recipes is not None and self.recipes.wish(words, self)
+        if talk and not cooks:
+            return
+        if cooks or ENCORE.fullmatch(words) or MORE.fullmatch(words):
             work = self.known_here(words)
         else:
             means = self.goes_on(said, follows.alone) or follows.whole(said, self.previous[0])
@@ -3479,9 +3486,10 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.apart = loudness.Apart(self.since(self.fed - SECOND, self.fed - len(pcm)))
             if since := self.apart.heard(pcm, onward):
                 self.part = self.fed
+                talk = self.apart.others and self.idles - since / SECOND > LONE_S
                 self.asker.submit(
                     written, self.recognized, bytes(self.recent[-since - SECOND // 5:])
-                ).add_done_callback(partial(self.aside, self.fed - since, self.fed))
+                ).add_done_callback(partial(self.aside, self.fed - since, self.fed, talk))
         for event in self.mww.poll():
             if event[:2] == ("p", MODEL):
                 self.claims.append((event[2] * SECOND // 1000, event[3]))

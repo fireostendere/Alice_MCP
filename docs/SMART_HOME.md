@@ -1349,7 +1349,8 @@ With `--claude` she leads through a dish while somebody's hands are full (`recip
   at the station that has said the last step, for three hours, and while music or a book of her own
   plays only if it did so at that step already, and for five minutes. What the station's own Alice
   plays this program cannot see: then «Вега, дальше» is the recipe's. A bare «стоп» or «хватит» is
-  never the recipe's. Without her name all this counts for ten seconds after she has spoken.
+  never the recipe's. Without her name all this counts for twenty seconds after she has spoken,
+  whatever else sounds there.
 - **Safe to cook.** Claude is told to name temperatures and times in the step where they matter: for
   poultry, pork, mince, raw eggs, wild mushrooms, dry beans and preserves. This program does not
   rely on that for the meat: if there is poultry, pork or mince and no step says how one sees that
@@ -1433,9 +1434,11 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   The recognizer writes some of these short words as «о Китае» or «adolara»: they are compared by
   their sound with about seventy usual ones. Of 400 in eight synthetic voices 362 then mean exactly
   what they mean in writing.
-- **For ten seconds after she has spoken her name may be left out.** Then the station that spoke
+- **For twenty seconds after she has spoken her name may be left out.** Then the station that spoke
   takes what goes on, «а завтра?», «нет, на десять», «и хлеб», «ещё один», «повтори», and any
-  request that the home itself can answer, «а какие новости?», «выключи свет в зале». It must have
+  request that the home itself can answer, «а какие новости?», «выключи свет в зале». In the last ten
+  of them that must be the first that is said in the room: among 101 answers put into a podcast and
+  two readings none was followed by anything that was still looked at then. It must have
   silence around it, 0.4 s before and half a second after it; a pause inside it, «нет… на десять»,
   is part of it. No light comes on for that. What nobody at home knows is met with silence, for
   **neither Claude nor Alice is told what was said without the name**, but in a conversation that

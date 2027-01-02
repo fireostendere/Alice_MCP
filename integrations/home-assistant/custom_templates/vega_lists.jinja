@@ -29,12 +29,16 @@
 {{- ns.named | to_json -}}
 {%- endmacro -%}
 
-{#- Which entries of a list were named, by the whole text or else as a part of it, and which are missing. -#}
+{#- Which entries of a list were named, by the whole text, as a part of it or by their place, «первое»,
+    and which are missing. -#}
+{%- set PLACES = {'перв': 0, 'втор': 1, 'трет': 2, 'четверт': 3, 'последн': -1} -%}
+{%- set PLACE = '^(' ~ PLACES | join('|') ~ ')[а-я]{2,4}$' -%}
 {%- macro chosen(named, entries) -%}
 {%- set ns = namespace(uids=[], names=[], missing=[]) -%}
 {%- for name in named | from_json -%}
 {%- set same = entries | selectattr('summary', 'search', '^' ~ name ~ '$', ignorecase=True) | list
-      or entries | selectattr('summary', 'search', name, ignorecase=True) | list -%}
+      or entries | selectattr('summary', 'search', name, ignorecase=True) | list
+      or (entries[PLACES[name | lower | regex_replace(PLACE, '\\1')]:][:1] if name | lower is search(PLACE) else []) -%}
 {%- if same -%}
 {%- set ns.uids, ns.names = ns.uids + [same[0].uid], ns.names + [same[0].summary] -%}
 {%- else -%}

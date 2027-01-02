@@ -138,7 +138,7 @@ def test_several_are_told_apart(kept: Kept) -> None:
     assert kept.say("сколько осталось до таймера на пиццу") == (
         "Второй, на пиццу, на десять минут: осталось восемь минут.")
     assert (kept.say("отмени таймер на пасту") or "").startswith("Такого таймера нет.")
-    assert kept.say("отмени таймер для пиццы") == "Таймер на пиццу отменён."
+    assert kept.say("пицца уже готова отмени таймер") == "Таймер на пиццу отменён."
     assert kept.say("выключи второй таймер") == "Таймер для яиц отменён."
     assert kept.say("поставь ещё один таймер на час".replace("ё", "е")) == (
         "Поставила таймер на час.")
@@ -244,6 +244,16 @@ def test_a_timer_that_is_not_to_end_goes_on(kept: Kept, said: str) -> None:
 def test_a_timer_ends_in_fewer_words(kept: Kept, said: str, left: int) -> None:
     kept.say("поставь таймер на десять минут")
     assert "На сколько" not in str(kept.say(said)) and len(timers.standing(kept)) == left
+
+
+def test_a_timer_ends_by_its_name_alone(kept: Kept) -> None:
+    for said in ("поставь таймер на пасту на десять минут", "поставь таймер на соус на пять минут",
+                 "поставь таймер на семь минут"):
+        kept.say(said)
+    assert kept.say("отмени пасту") == "Таймер на пасту отменён."
+    assert kept.say("отмени рис") is None and kept.say("отмени встречу") is None
+    assert kept.say("сбрось на соус") == "Таймер на соус отменён."
+    assert [timer.name for timer in timers.standing(kept)] == [""]
 
 
 @pytest.mark.parametrize(("said", "answer", "left"), [

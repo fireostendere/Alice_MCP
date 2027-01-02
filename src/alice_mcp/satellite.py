@@ -203,6 +203,7 @@ HERE = re.compile(r"(?!.*\b(?:буди|будильник|напом))(?:каж�
                   r"|кто звонил|как там печать|где рядом |давай поиграем|расскажи |загадай )")
 ENCORE = re.compile(
     r"(?:(?:а|ну|я|тебя|вега|пожалуйста|скажи) )*(?:повтори(?:те)?|(?<=скажи )еще раз"
+    r"|(?:прочитай|прочти|зачитай|перечитай) еще раз"
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
     r"(?: (?:пожалуйста|еще раз|ответ|последнее|тебя|что (?:ты )?(?:сказала|говорила)))*")
 TOLD_S = 600.0
@@ -219,12 +220,15 @@ LONE_S = 10.0  # But after so long only the first that is said: what a televisio
 MORE = re.compile(r"(?:(?:а|ну|и|давай|расскажи) )*"
                   r"(?:еще(?: (?:один|одну|одно|раз|разок))?|друг(?:ой|ую|ое))")
 ENOUGH = {"хватит", "ну хватит", "хватит пожалуйста"}  # That ends a mode of the ring, too.
+# While her music plays it is that which somebody wants to end.
+SWITCHES_OFF = re.compile(r"(?:(?:а|ну|все|теперь|пожалуйста) )*(?:выключ(?:и|ай|ись|айся)"
+                          r"|выруби(?:сь)?|останови)(?: (?:это|его|ее|их|уже|все это|пожалуйста))*")
 # The timer that ends the music is that of the station's own Alice.
 SLEEPS = re.compile(
     r"\bтаймер\w* (?:для )?сна\b|\bвыключись (?:через|в|во|после|когда)\b|^через .* выключись$"
     r"|^через (?:\w+ ){0,3}(?:минут\w?|час\w*|полчаса) выключи$"
     r"|\b(?:выключи|останови|отключи|выруби|заглуши) (?:музык\w+|радио|песн\w+|сказк\w+|звук"
-    r"|колонку|станцию|книгу|аудиокнигу|подкаст|воспроизведение|все|колыбельн\w+|пение птиц"
+    r"|колонку|станцию|книгу|аудиокнигу|подкаст|воспроизведение|колыбельн\w+|пение птиц"
     r"|звуки(?: \w+)?|(?:\w+ )?шум(?: \w+)?|треск костра) (?:через|после|когда"
     rf"|во? (?:{moments.COUNT}|час|пол(?:ночь|день|ови\w+|\w*ого)?))\b")  # Not «в спальне».
 # What an alarm plays is to go on after it.
@@ -427,13 +431,18 @@ def recognized(url: str, pcm: bytes) -> str:
         return str(json.loads(reply.read(FRAME))["text"])
 
 
+# GigaAM-v4 writes these as their makers do, with a Russian ending behind: «в Telegram'е».
+_RUSSIAN = {"telegram": "телеграм", "whatsapp": "вотсап", "printer": "принтер", "jazz": "джаз"}
+_LATIN = re.compile(rf"\b({'|'.join(_RUSSIAN)})(?:['’ ](?=(?:а|у|ы|е|ом|ов)\b))?", re.IGNORECASE)
+
+
 def written(recognized: Callable[[bytes], str], pcm: bytes) -> str:
     """The words of a phrase. For one in thirteen GigaAM-v4 writes nothing at all, however clear it
     is: that depends on where the sound begins and ends. So then it is asked once more."""
     said = recognized(pcm)
-    if said or loudness.loudest(pcm) <= loudness.hum(pcm):
-        return said
-    return recognized(loudness.clear(pcm))
+    if not said and loudness.loudest(pcm) > loudness.hum(pcm):
+        said = recognized(loudness.clear(pcm))
+    return _LATIN.sub(lambda word: _RUSSIAN[word[1].lower()], said)
 
 
 def heard_by(recognized: Callable[[bytes], str], quick: Callable[..., tuple[str, float]],
@@ -759,6 +768,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.picture: vl.Picture | None = None  # What the display shows during that answer.
         self.uttered = "", -math.inf  # What she said last, and when,
         self.previous = "", -math.inf  # and what somebody has asked of her last.
+        self.nudged = "", -math.inf  # «Погромче» since then: that is no request to go on from.
+        # What was said to her now as it was heard, and what it may go on from.
+        self.worded = "", (self.previous, self.uttered)
         self.chatting, self.talked = False, -math.inf  # A conversation, and when one broke off.
         # Her name sets it, and another takes its place: all that began before falls silent.
         self.hush = threading.Event()
@@ -1392,7 +1404,7 @@ class Satellite(socketserver.ThreadingTCPServer):
     @property
     def idles(self) -> float:
         """For how many seconds she has done nothing and said nothing."""
-        return time.monotonic() - max(self.ceased, self.previous[1])
+        return time.monotonic() - max(self.ceased, self.previous[1], self.nudged[1])
 
     @property
     def onward(self) -> bool:
@@ -1443,7 +1455,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                 if (told := self.looked_up(each)) is None:
                     return
                 self.say(told, hush)
-            self.previous = means, time.monotonic()
+            self.remember(means)
             if not self.calm(hush):
                 return
 
@@ -1566,6 +1578,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             return partial(self.attune, self.modes.end, self.hush)
         if (order := station_commands.understood(said)) is not None:
             return partial(self.obey, *order)
+        if SWITCHES_OFF.fullmatch(words) and self.plays_own():
+            return partial(self.obey, "stop", None)
         # The hub must not hear of it, but others may know: «какая погода через час».
         return (partial(self.refer, said, "Не получилось.", self.hush, True)
                 if self.refers and WAITS.search(words) else None)
@@ -1745,8 +1759,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.confirm(sign, self.hush)
         return said
 
-    def pass_on(self, what: rooms.Message | str, hush: threading.Event) -> None:
-        """Somebody speaks to other rooms from here, or asks something there."""
+    def pass_on(self, what: rooms.Message | str, hush: threading.Event, sure: bool = False) -> None:
+        """Somebody speaks to other rooms from here, or asks something there. Whoever has named the
+        hour for it is `sure`, and need not be here any more."""
         if isinstance(what, str):
             self.say(what, hush)
             return
@@ -1759,7 +1774,7 @@ class Satellite(socketserver.ThreadingTCPServer):
                  if (room in what.rooms if what.rooms else each is not self)}
         urgent = what.calls and what.words == rooms.HELP
         calm = [room for room, each in there.items() if each.peace.until and not urgent]
-        if self.late and not urgent or calm and len(calm) == len(there):
+        if not sure and (self.late and not urgent or calm and len(calm) == len(there)):
             # Whoever sleeps there would be frightened by a mistake.
             reply = self.ask(rooms.SURE if self.late else rooms.calm(calm, what.asks))
             hush = self.hush
@@ -2196,10 +2211,18 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.say(f"Не получилось включить {item.said}." if internet.there()
                      else internet.LOST, self.hush)
 
+    def remember(self, said: str) -> None:
+        """What the next phrase may go on from: «погромче» and «другую» change nothing of that."""
+        now, asked = time.monotonic(), max(self.previous[1], self.nudged[1])
+        if self.previous[0] and now - asked < FOLLOWS_S and station_commands.understood(said):
+            self.nudged = said, now
+        else:
+            self.previous = said, now
+
     def do(self, hub: Hub, said: str) -> bool:
         """Whether it is done here; else it is the hub's."""
         self.request, two, words = said, self.split(said), " ".join(_spoken(said))
-        self.previous = said, time.monotonic()
+        self.remember(said)
         if claude.ENOUGH.fullmatch(words):
             self.talked = -math.inf  # No conversation goes on after that.
         self.listen_to(said, self.clip)
@@ -2209,7 +2232,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                              daemon=True).start()
         try:
             if two and (self.scenes is not None and self.scenes.wish(words, self)
-                        or not later.AND.search(said) and (self.sounds(words) or self.everywhere(
+                        or not (later.AND.search(said) or later.BESIDE.fullmatch(said)) and (
+                            self.sounds(words) or self.everywhere(
                     words) or self.elsewhere(said, words))
                         or self.places is not None and places.asked(words)
                         or any(each.wish(words) for each in self.knows)
@@ -2277,8 +2301,9 @@ class Satellite(socketserver.ThreadingTCPServer):
     def both(self, said: str, two: list[str], hush: threading.Event,
              unknown: bool = False) -> None:
         """Two requests in one phrase, one after the other. What only Alice can do comes last: it
-        takes longest. `unknown` as in `refer`: only the hub was asked for them before."""
-        hers = []
+        takes longest, and of the others she hears nothing. `unknown` as in `refer`: only the hub
+        was asked for them before."""
+        hers, several = list[str](), later.AND.search(said) is not None
         for each in two:
             self.mind.put("on")
             work = (partial(self.say, each, hush) if isinstance(each, claude.Said)
@@ -2286,7 +2311,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             if (self.through(each) == "" and self.further if work is None
                     else work.func == self.refer):
                 hers.append(each)
-                if later.AND.search(said):
+                if several or each is not two[0]:
                     continue
                 break  # «Включи ночник на полчаса»: she does all of that.
             if work is not None:
@@ -2294,7 +2319,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if not self.calm(hush):
                 return
         if hers:
-            self.refer(hers[0] if len(hers) == 1 and later.AND.search(said) else said,
+            self.refer(" и ".join(hers) if len(hers) < len(two) and (
+                several or hers[0] is not two[0]) else said,
                        AWAY if self.away else "Не получилось.", hush, unknown)
 
     def calm(self, hush: threading.Event) -> bool:
@@ -2345,7 +2371,7 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def postpone(self, said: str, thing: str, hush: threading.Event) -> None:
         """What the hub cannot switch is Alice's from the beginning: she does it without a word."""
-        if self.through(f"{later.KNOWS} {thing}", quiet=True) == "":
+        if thing != "все" and self.through(f"{later.KNOWS} {thing}", quiet=True) == "":
             self.refer(said, "Не получилось.", hush)
         else:
             self.converse(said, self.later.said(said), hush)
@@ -2367,6 +2393,10 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def carry(self, words: str) -> bool:
         """What has waited until now. While the hub is away it waits on, but not for long."""
+        if routines.ALL.fullmatch(words):  # «Выключи всё через час».
+            if self.music is not None and self.plays_own():
+                self.music.obey("stop")
+            words = routines.OFF["leaving"]
         known = [self.through(each, quiet=True) for each in later.parts(words) or [words]]
         if None in known or self.away:
             return False
@@ -2387,7 +2417,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         if work is None:
             done = bool(self.through(words, quiet=not aloud))
         elif done := work.func != self.refer:  # Nobody is there to talk to Alice.
-            work()
+            work(**({"sure": True} if work.func == self.pass_on else {}))
         if not done:
             self.mind.put("off")
         elif aloud:
@@ -2421,8 +2451,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             if NEVER.search(" ".join(_spoken(reply[0]))):
                 answer = "Хорошо."
                 break
-            said, hush = f"{said} {reply[0]}", self.hush
-            answer = (other or self).kept(said, self)
+            asks = re.search("Когда|время", answer or "")
+            said = f"{said} {moments.replied(reply[0]) if asks else reply[0]}"
+            hush, answer = self.hush, (other or self).kept(said, self)
         else:
             answer = "Не поняла, всё осталось как было."
         self.say("Не поняла." if answer is None else answer, hush)
@@ -2451,7 +2482,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 return
             (said, pcm), hush = reply, self.hush
         self.listen_to(said, pcm)  # It need not be who has begun it.
-        self.both(said, self.split(said) or [said], hush)
+        # Said without her name: of that Claude hears what it has promised a cook to know.
+        self.both(said, self.split(said) or [said], hush, bool(self.cooked(said)))
 
     def chat(self, other: claude.Claude, said: str, hush: threading.Event) -> None:
         """A conversation with Claude, without her name, until somebody has had enough of it or
@@ -2657,12 +2689,16 @@ class Satellite(socketserver.ThreadingTCPServer):
 
     def passes_over(self, request: str, hush: threading.Event) -> bool:
         """Whether the home knows this without what was only told beside it, and deals with that."""
-        if not (asks := wishes.plain(remarks.without(" ".join(_spoken(request))))):
+        asks, (said, after) = wishes.plain(remarks.without(" ".join(_spoken(request)))), self.worded
+        if not asks and wishes.plain(LEADS.sub("", said)) == request:  # «Нет, на пять, хватит».
+            asks = self.goes_on(said, follows.beside, after)
+        if not asks:
             return False
         self.free.wait(1)  # The sound of the hub's regret has to end first.
         if hush.is_set():
             return True
-        self.previous = asks, time.monotonic()
+        self.previous = after[0]  # Not these words, which nobody knew.
+        self.remember(asks)
         self.mind.put("on")
         if two := later.parts(asks):
             self.both(asks, two, hush, True)
@@ -2868,14 +2904,19 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.hailed = not SPELLED.isdisjoint(_spoken(command.result())[:1])
         if not self.called:
             return "" if self.theirs else said
+        self.worded = said, (self.previous, self.uttered)
         said = self.goes_on(said) or wishes.plain(LEADS.sub("", said))
         return "" if station_commands._EMPTY.issuperset(_spoken(said)) else said
 
-    def goes_on(self, said: str, way: Callable[..., str] = follows.known) -> str:
+    def goes_on(self, said: str, way: Callable[..., str] = follows.known,
+                after: tuple[tuple[str, float], tuple[str, float]] | None = None) -> str:
         """What that means after the last phrase, "" if it is a request of its own."""
-        (before, asked), (answer, told) = self.previous, self.uttered
-        return way(before, said, answer if told > asked else "", self.book) if (
-            time.monotonic() - asked < FOLLOWS_S) else ""
+        (before, asked), (answer, told) = after or (self.previous, self.uttered)
+        between, since = self.nudged
+        if time.monotonic() - max(asked, since) >= FOLLOWS_S:
+            return ""
+        return (since > asked and way(between, said, "", self.book)) or way(
+            before, said, answer if told > asked else "", self.book)
 
     def write_down(self) -> None:
         """The words of a phrase that is over: mostly they were asked for in its last pause."""

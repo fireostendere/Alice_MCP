@@ -95,5 +95,7 @@ intent_script:
         {% set topics = state_attr('sensor.vega_news', 'topics') or {} %}
         {% set since = (now() - timedelta(days=3)).strftime('%Y-%m-%dT%H:%M:%S%z') %}
         {% set fresh = (topics.get(topic) or []) | selectattr(0, 'gt', since) | map(attribute=1) | list %}
-        {% if fresh %}{{ titles[topic] }}.{% for headline in fresh[:most | default(5) | int] %} {{ headline }}{{ '' if headline[-1] in '.!?…' else '.' }}{% endfor %}
-        {% else %}Свежих новостей на эту тему пока нет{% endif %}
+        {% set told = (begins | default(1) | int) - 1 %}
+        {% set next = fresh[told:told + most | default(5) | int] %}
+        {% if next %}{{ '' if told else titles[topic] ~ '. ' }}{% for headline in next %}{{ headline }}{{ '' if headline[-1] in '.!?…' else '.' }} {% endfor %}
+        {% else %}{{ 'Больше новостей на эту тему пока нет' if told else 'Свежих новостей на эту тему пока нет' }}{% endif %}

@@ -35,7 +35,8 @@ from alice_mcp.encyclopedia import words as _plain
 
 LOOK, MEASURE = "вега сценарии ", "вега датчик "
 MOST, MOST_ACTS, MOST_WORDS = 50, 4, 40  # A recognizer may say one thing again and again.
-LATE_S, AWAY_S = 300.0, 60.0  # What could not be done for so long is not done any more.
+# What could not be done for so long is not done any more.
+LATE_S, AWAY_S, ONCE_S = 300.0, 60.0, 1800.0
 LOOKS_S = 60.0  # So often the hub is asked about everything that is waited for.
 RESTS_S = 10800.0  # So long nothing measured is told again.
 TALKS_S = 60.0  # So long the next step waits for somebody who talks to her.
@@ -102,7 +103,7 @@ _LEAD = re.compile(
 _TAIL = re.compile(r"(?: (?:пожалуйста|вега|хорошо|ладно|автоматически|сама))+$")
 _ALONE = re.compile(r"\b(?:автоматически|сам[аи]?|пожалуйста)\b ?")
 _JOINT = re.compile(r" (?:(?:и|а) )?(?:(?:потом|затем|после этого) (?:еще )?|(?:еще|также|заодно) )"
-                    r"| (?:и|плюс) | а (?=(?:в|на|за|через) )")
+                    r"| (?:и|плюс) | а (?=(?:в|на|за|через|по) )")
 _TO = re.compile(r"^(?:(?:мне|нам|всем|вслух|пожалуйста|детям|ребенку|нас|меня|об этом|про это|это"
                  r"|что(?! (?:у (?:меня|нас)|(?:там )?на улице)\b)|чтобы|о том|про|обо?) ?)+(?!\w)")
 # «Каждое утро делать зарядку» is nothing for her, and «что будет, если …» a question.
@@ -113,8 +114,8 @@ _WONDERS = re.compile(r"\b(?:что (?:будет|делать|если|лучш
                       r"|котор\w+)\b")
 _TELLS = re.compile(r"(?:анекдот|шутк|сказк|факт|стих|истори|загадк)")
 # What is set elsewhere, or is nothing to be done again and again by itself.
-_OTHERS = re.compile(r"\b(?:таймер|будильник|напомин|напомни|разбуди|беспокоить|сценари|календар"
-                     r"|печат|(?:закажи|купи|позвони)\b)")
+_OTHERS = re.compile(r"\b(?:таймер|будильник|напомин|напомни|разбуди|беспокоить|сценари|печат"
+                     r"|календар(?!е\b)|(?:закажи|купи|позвони)\b)")
 _PLAYS = re.compile(rf"{later.OTHER.pattern}|\b(?:джаз|рок|колыбельн|плейлист|волн)")
 # The delayed orders only switch things: what is once to be heard, or how loud, is a scene, too.
 _ONCE = re.compile(
@@ -282,6 +283,8 @@ def _ordered(verb: str) -> str:
 
 def _act(verb: str, rest: str) -> str | None:
     """One thing to do in words that she knows, None if nobody can do that by itself."""
+    if re.search(r"(?:^| )(?:до|с|на|в|через|по|к|от|за)$", rest):
+        return None  # «Играй до утра» is for now.
     if verb in _TELLING:
         topic = _TO.sub("", rest).strip()
         if not topic:
@@ -431,15 +434,25 @@ def asked(words: str, now: datetime) -> list[Scene] | str | None:
         return warned if isinstance(warned, list) else None
     if _OTHERS.search(words) or len(words.split()) > MOST_WORDS:
         return None
+    if (end := moments.ends(words)) and isinstance(ended := asked(end[0], now), list) and all(
+            re.match(r"\S+T\S+ (?!once)", each.when) for each in ended):  # «… до пятницы».
+        begin = [datetime.fromisoformat(each.when.split(" ")[0]) for each in ended]
+        till = moments.to(end[1], max(begin), "", now)
+        lasting = [each._replace(when=each.when.partition("<")[0] + till)
+                   for each, at in zip(ended, begin, strict=True) if not moments.over(till, at)]
+        return lasting or None
     if not _SUN.search(words) and (given := _IF.search(words)):
         return _on_condition(words, given, now)
+    words = moments.steady(words)
     for joint in _JOINT.finditer(words):  # «Включай свет на закате и выключай в одиннадцать».
         first, then = _timely(words[:joint.start()], now), words[joint.end():]
         lasts = moments.duration(then) if then.startswith("через ") else None
         if first and lasts and "T" in first[0].when:  # «А через час выключай».
             at = datetime.fromisoformat(first[0].when.split(" ")[0]) + timedelta(seconds=lasts[0])
             then = f"{lasts[1]} в {moments.hours(at)}"
-        if first and not re.fullmatch(f"(?:на )?{_ABOUT.pattern}", then) and (
+        same = joint[0] == " а " and not _bare(then, now)  # «… а по выходным в девять».
+        asks = _WILL_TELL.match(then) and not moments.CLOCKED.search(then)  # «… погоду на завтра».
+        if first and not asks and not re.fullmatch(f"(?:на )?{_ABOUT.pattern}", then) and (
                 _SUN.search(then) or later._moment(then, now)[1]):
             every = first[0].when.split(" ")[1]
             thing = first[-1].acts[-1].partition(" ")[2]
@@ -447,12 +460,16 @@ def asked(words: str, now: datetime) -> list[Scene] | str | None:
                 then = then.replace(verb[0], f"{verb[0]} {thing}")
             elif _VERB.match(_bare(then, now)):
                 then = _whose(then, thing)
+            elif same:
+                then = f"{then} {_bare(words[:joint.start()], now)}"
             days = moments._by(every) if every.isdigit() else "каждый день" * (every != "once")
             second = _timely(then if re.search(r"\bпо |\bкажд", then) else f"{days} {then}", now,
                              once=every == "once")
             if second and not re.search(r"\b(?:утр|дн[яе]|вечер|ноч)", then):
-                second = [_behind(first[0].when, each) for each in second]
+                second = [_behind(first[0].when, each, same) for each in second]
             if second:
+                if same:
+                    first = [_but(each, second[0].when.split(" ")[1]) for each in first]
                 return [*first, *second]
     scene = _timely(words, now)
     if not scene and _SUN.search(words) and (other := re.sub(
@@ -463,6 +480,7 @@ def asked(words: str, now: datetime) -> list[Scene] | str | None:
 
 _ABOUT = re.compile(r"\b(сегодня|завтра|послезавтра)\b")
 _WEEKDAY = moments._any(moments.DAYS)
+_WILL_TELL = re.compile(r"\b(?:скажи|говори|расскажи|рассказывай|сообщи|прочитай|объяви)\b")
 _ON_A_DAY = rf"(?:по|кажд\w+) (?:{moments._any(moments.ON)}|{_WEEKDAY})"
 
 
@@ -473,7 +491,15 @@ def _moment(words: str, now: datetime) -> tuple[str, datetime | None, str]:
         kept = kept[:found.end()] + re.sub(rf"\b(во?) (?=(?:{_WEEKDAY})\b)", r"\1_ ",
                                            kept[found.end():])
     text, at, every = later._moment(kept, now)
-    return (text.replace("_", ""), at, every) if every else later._moment(words, now)
+    if every:
+        return text.replace("_", ""), at, every
+    if (tells := _WILL_TELL.search(words)) and moments.CLOCKED.search(head := words[
+            :tells.start()]):  # «В девять скажи погоду на завтра»: this evening.
+        asks = re.sub(rf"\b(во?) (?=(?:{_WEEKDAY})\b)", r"\1_ ",
+                      _ABOUT.sub(r"\1_", words[tells.start():]))
+        text, at, every = later._moment(f"{head}{asks}", now)
+        return text.replace("_", ""), at, every
+    return later._moment(words, now)
 
 
 def _timely(words: str, now: datetime, once: bool = False) -> list[Scene] | None:
@@ -486,16 +512,26 @@ def _timely(words: str, now: datetime, once: bool = False) -> list[Scene] | None
     return found
 
 
-def _behind(when: str, scene: Scene) -> Scene:
-    """«Включай на закате и выключай в одиннадцать»: in the evening, if that is sooner then."""
+def _but(scene: Scene, days: str) -> Scene:
+    """Not on these days."""
+    at, every = scene.when.split(" ")
+    if "T" in at:
+        due, every = moments.without(datetime.fromisoformat(at), every, days)
+        at = due.isoformat()
+    return scene._replace(when=f"{at} {moments.spare(every, days)}")
+
+
+def _behind(when: str, scene: Scene, near: bool = False) -> Scene:
+    """«Включай на закате и выключай в одиннадцать»: in the evening, if that is the next one. Or
+    the one that is `near`, before or behind: «по будням в семь, а в пятницу в шесть»."""
     at, _, every = scene.when.partition(" ")
     if at.startswith("sun"):
         return scene
     hour = (18 if "sunset" in when else 6 if "sunrise" in when
             else datetime.fromisoformat(when.split(" ")[0]).hour)
     due = datetime.fromisoformat(at)
-    due = min((due, due.replace(hour=(due.hour + 12) % 24)),
-              key=lambda each: (each.hour - hour) % 24)
+    due = min((due, due.replace(hour=(due.hour + 12) % 24)), key=lambda each: min(
+        (each.hour - hour) % 24, (hour - each.hour) % 24 if near else 24))
     if every == "once" and "T" in when:
         first = datetime.fromisoformat(when.split(" ")[0])
         due = datetime.combine(first, due.time())
@@ -602,8 +638,9 @@ def _at_times(words: str, now: datetime, once: bool = False) -> list[Scene] | No
             return None
         if not every:
             acts = [*map(_loud, acts)]
-            if since or not (once or _for_once(each, acts)):
-                return None
+            if since or not (once or _for_once(each, acts)) or (
+                    len(acts) > 1 and later.apart(each, now)):
+                return None  # «Выключи свет и в семь включи радио»: now, and at seven.
             every = "once"
         elif not (_OFTEN.search(text) or re.search(r"\bво?\b", each)) and any(
                 _PLAYS.search(act) and not act.startswith("включи радио") for act in acts):
@@ -739,7 +776,7 @@ def _timed(key: str) -> bool:
 
 def _hour(key: str) -> bool:
     """Whether somebody has named the hour: then she is to speak, be it night or not."""
-    return _timed(key) and not re.match(r"sun|\S+ \d+m(?!\S)", key)
+    return _timed(key) and not re.match(r"sun|\S+ \d+m(?![^\s<])", key)
 
 
 class Scenes(alarms.Kept):
@@ -755,9 +792,11 @@ class Scenes(alarms.Kept):
         super().__init__(path, log, now, LATE_S)
 
     def miss(self) -> None:
-        late = self.now() - self.late
-        if missed := {key for key, due in self.due.items() if due <= late and (
-                _timed(key) or key.startswith("skip "))}:
+        """What is to be done only once waits longer for the end of a game or a conversation."""
+        now = self.now()
+        if missed := {key for key, due in self.due.items()
+                      if due <= now - (ONCE_S if " once\t" in key else self.late)
+                      and (_timed(key) or key.startswith("skip "))}:
             self.over(missed)
 
     def over(self, keys: set[str]) -> bool:
@@ -881,7 +920,7 @@ class Scenes(alarms.Kept):
                    else moments.following(due, every, midnight - timedelta(seconds=1)))
             if key.startswith("sun") and not _on(every, due):
                 return None
-        return due if due.date() == day.date() else None
+        return due if due.date() == day.date() and not moments.over(every, due) else None
 
     # --- What she answers ---
 
@@ -902,7 +941,20 @@ class Scenes(alarms.Kept):
         return f"{comes.replace('кроме ночи', 'кроме ночи,')} {does}"
 
     def standing(self, about: str = "") -> str:
-        keys = self.scenes if not about else self.chosen(about)
+        now, keys = datetime.fromtimestamp(self.now()), self.scenes
+        every = moments.understood(f"{about} в полдень", now)[2]
+        days, left = [*map(now.__add__, map(timedelta, range(7)))], about
+        if named := agenda._days(about, now):  # «На завтра», «в пятницу утром».
+            since, until, _, left = named
+            days = [since + timedelta(days=each) for each in range((until - since).days)]
+        elif every.isdigit():  # «По выходным».
+            days, left = [day for day in days if str(day.weekday()) in every], ""
+        if left != about:
+            keys = [key for key in keys if _timed(key) and any(
+                self._comes(key, day, now) and f"skip {day:%Y-%m-%d} {key}" not in self.due
+                for day in days)]
+        if left.strip():
+            keys = [key for key in keys if key in self.chosen(left)]
         if about and not keys:
             return "В это время сама ничего не делаю."
         return f"{_sentences(map(self.told, keys))}." if keys else NONE
@@ -1093,7 +1145,8 @@ class Scenes(alarms.Kept):
         def wanted(key: str) -> list[Scene] | str | None:
             return asked(when.removeprefix("на "), now) or self._moved(key, when, now)
 
-        for at in re.finditer(r"(?<!\S)(?:на|во?|по|за|через|без|кажд\w+) ", about):
+        for at in re.finditer(r"(?<!\S)(?:(?:на|во?|по|за|через|без|кажд\w+) |(?:сегодня|завтра"
+                              r"|послезавтра)(?!\S))", about):
             named, when = f"{found['part'] or ''}{about[:at.start()]}".strip(), about[at.start():]
             there = [key for key in keys if key in self.chosen(named)] if named else keys
             if wanted((there or keys)[0]):
@@ -1109,31 +1162,41 @@ class Scenes(alarms.Kept):
             here, [], False)
 
     def _moved(self, key: str, when: str, now: datetime) -> list[Scene] | None:
-        """That scene «в восемь», «по выходным», «на закате»."""
+        """That scene «в восемь», «по выходным», «на закате», «завтра», «через два часа»."""
         if not _timed(key):
             return None
         due, (head, acts) = datetime.fromtimestamp(self.due[key]), _parted(key)
-        old, every = head.split("\t")[0].split(" ")
-        days, _, hour = moments.spoken(due, "" if every == "once" else every, now).rpartition(" в ")
+        old, often = head.split("\t")[0].split(" ")
+        every, *end = often.split("<")  # «Каждый день до пятницы».
+        once = every == "once"
+        days, _, hour = moments.spoken(due, "" if once else every, now).rpartition(" в ")
         if old.startswith("sun"):
-            days, hour = "" if every == "once" else "каждый день" if every == "day" else (
+            days, hour = "" if once else "каждый день" if every == "day" else (
                 moments._by(every)), _sun(old)
         else:
             hour = f"в {hour}"
-        when = _ONTO.get(when, when)
+        if shift := alarms._shift(when):  # «На час раньше».
+            when = f"в {moments.hours(due + timedelta(seconds=shift[0]))}"
+        when, until = moments.ending(when, now)
+        when = re.sub(r"^на (?=(?:после)?завтра|сегодня|кажд)", "", _ONTO.get(when, when))
+        named = _ITS_DAY.search(when)
         clock = f"в {re.sub('^(?:на|в) ', '', when)}"
         # «Нет, в восемь»: in the same half of the day.
         near = sorted(_hours(clock, now), key=lambda at: min(
             (at.hour - due.hour) % 24, (due.hour - at.hour) % 24))
-        if near and not later._moment(clock, now)[0]:
+        if near and not named and not later._moment(clock, now)[0]:
             when = f"в {moments.hours(near[0])}"
-        elif not _SUN.search(when):
+        elif not (_SUN.search(when) or moments.CLOCKED.search(when)):
             when = f"{when} {hour}"
-        if not re.search(r"\bпо \w+м\b|\bкажд|\bежедневно", when):
-            when = f"{days} {when}"
-        found = _timely(f"{when} {'включи' if every == 'once' else 'включай'} свет", now, True)
-        return [found[0]._replace(acts=acts)] if found and len(found) == 1 and (
-            found[0].acts == ["включи свет"]) else None
+        # Said at nine «нет, в восемь» is no longer today.
+        for each in [when] if named else [f"{days} {when}"] + [when] * once:
+            found = _timely(f"{each} {'включи' if once else 'включай'} свет", now, True)
+            if found and len(found) == 1 and found[0].acts == ["включи свет"]:
+                then, clocked = found[0].when, "T" in found[0].when
+                return [Scene(then + moments.to(
+                    until, datetime.fromisoformat(then.split(" ")[0]), "", now)
+                    if until and clocked else "<".join([then, *end]), acts)]
+        return None
 
     def skip(self, here: Station, name: str, comes: dict[datetime, list[str]],
              meant: dict[str, list[str]], sure: bool) -> str:
@@ -1283,6 +1346,7 @@ class Scenes(alarms.Kept):
             f", {_measured(kind, now)}." if now is not None else ".")
 
 
+_ITS_DAY = re.compile(rf"{alarms.DAY.pattern}|\b(?:сегодня|через|ежедневно|кажд\w+|по \w+м)\b")
 _ONTO = {"на закат": "на закате", "на рассвет": "на рассвете", "на восход": "на рассвете",
          "на выходные": "по выходным", "на будни": "по будням"}
 _MANY = "сценарий сценария сценариев"

@@ -57,7 +57,8 @@ OVER = {"утра": 12, "дня": 17, "вечера": 23}
 # Parts of the day with an hour of their own.
 MEALS = {"рано утром": "семь утра", "утром пораньше": "семь утра", "с утра пораньше": "семь утра",
          "под утро": "шесть утра", "к обеду": "двенадцать дня", "к вечеру": "семь вечера",
-         "под вечер": "семь вечера",
+         "под вечер": "семь вечера", "в конце рабочего дня": "шесть вечера",
+         "в конце дня": "семь вечера",
          "перед школой": "семь утра", "перед работой": "семь утра", "в обед": "час дня",
          "в обеденный перерыв": "час дня", "после обеда": "два часа дня",
          "после школы": "два часа дня", "после работы": "семь вечера",
@@ -187,7 +188,7 @@ def _that(words: list[str], pieces: list[tuple[str, int, int]]) -> int:
     return words.index("что", pieces[0][2]) if pieces and "что" in words[pieces[0][2]:] else 0
 
 
-def apart(phrase: str, *, alarm: bool = False) -> list[str]:
+def apart(phrase: str, *, alarm: bool = False, lone: bool = False) -> list[str]:
     """The phrase once for each of the times or days that it names in a row: «каждый день в восемь
     утра и в восемь вечера выпить таблетку», «по будням в семь, а по выходным в десять». For an
     alarm any numbers in a row are times: «на семь, семь тридцать и восемь»."""
@@ -227,9 +228,11 @@ def apart(phrase: str, *, alarm: bool = False) -> list[str]:
         if ours.isdisjoint(theirs):
             continue
         rest = words[after[-1][2]:]
-        # «Завтра и послезавтра в девять» is nine o'clock both times.
-        shared = [word for kind, start, stop in after if kind != "day" and "time" not in ours
-                  for word in words[start:stop]]
+        # «Завтра и послезавтра в девять» is nine o'clock both times, and of «в семь и в восемь по
+        # будням» both are on weekdays.
+        late = after[0][0] != "day" and "day" not in ours and words[end:begin] != ["а"]
+        shared = [word for kind, start, stop in after
+                  if (late if kind == "day" else "time" not in ours) for word in words[start:stop]]
         first = [*words[:before[0][1]], *(
             word for kind, start, stop in before
             for word in (_same_half(words[start:stop], words, after) if kind == "clock"
@@ -238,10 +241,12 @@ def apart(phrase: str, *, alarm: bool = False) -> list[str]:
                 if ("day" if kind == "day" else "time") not in theirs
                 for word in words[start:stop]]
         second = [*words[:before[0][1]], *kept, *words[begin:after[-1][2]], *rest]
-        one, *others = apart(" ".join(first))
+        # «В семь, в восемь и в девять»: nine comes with both, once is enough.
+        one, *others = apart(" ".join(first), lone=lone or "time" in ours and {
+            kind for kind, *_ in pieces[number:]} == {"clock"})
         daily = "" if "кажд" in phrase else "каждый день"
-        return [*dict.fromkeys(re.sub(_MANY, daily, each)
-                               for each in (one, *apart(" ".join(second)), *others))]
+        return [*dict.fromkeys(re.sub(_MANY, daily, each) for each in (
+            one, *([] if lone else apart(" ".join(second))), *others))]
     return [phrase]
 
 
@@ -298,20 +303,19 @@ def understood(phrase: str, now: datetime, *, alarm: bool = False,
     eve = False  # «Первого января в двенадцать ночи» is when that day begins.
     todays = False
     working = cut("в (?:рабочее время|рабочие часы)")
-    if working or cut(r"(?:по|каждый|на|в) (?:будн\w+|рабочи\w+)(?: (?:дням|день|дни))?"):
+    if match := cut(rf"{_ON_DAYS}"
+                    rf"|кажд\w+ (?:{_any(DAYS)})(?: (?:и )?(?:кажд\w+ )?(?:{_any(DAYS)}))+"):
+        every = "".join(sorted({day for word in match[0].split() for day in _WHICH.get(word, "")}))
+    elif working or cut(r"(?:каждый|на|в) (?:будн\w+|рабочи\w+)(?: (?:день|дни))?"):
         every = WEEKDAYS
-    elif cut(r"по выходным(?: дням)?|каждые выходные"):
+    elif cut("каждые выходные"):
         every = WEEKEND
-    elif match := cut(rf"по (?:{_any(ON)})(?: (?:и )?(?:по )?(?:{_any(ON)}))*"
-                      rf"|кажд\w+ (?:{_any(DAYS)})(?: (?:и )?(?:кажд\w+ )?(?:{_any(DAYS)}))+"):
-        every = "".join(str(number) for number, names in enumerate(zip(ON, DAYS, strict=True))
-                        if not set(names).isdisjoint(match[0].split()))
-    days = _any(SPARED)
+    days = _any(SPARED | _WHICH)
     spared = cut(rf"(?:но )?кроме (?:по )?(?:{days})(?: (?:и )?(?:по )?(?:{days}))*")
     if spared:
         if match := cut(r"кажд\w+ (?:день|(утро|вечер))|ежедневно|по (утрам|вечерам)"):
             part = {"у": "утра", "в": "вечера"}.get((match[1] or match[2] or " ")[0], "")
-        not_on = "".join(SPARED.get(word, "") for word in spared[0].split())
+        not_on = "".join((_WHICH | SPARED).get(word, "") for word in spared[0].split())
         every = "".join(day for day in every or "0123456" if day not in not_on)
     if not alarm and (match := cut(rf"(?:(?:через )?кажд\w+|{_ONCE}) (?:({COUNT}) )?"
                                    r"(?:(полчаса|минуту?ы?)|час(?:а|ов)?)")):
@@ -462,12 +466,26 @@ class Ahead(NamedTuple):
 
 
 _AHEAD = re.compile(
-    r"(?:(?P<told>.+) )?(?P<asks>напом\w+|(?:раз)?буди(?:те)?|(?:поставь|заведи) будильник)"
+    r"(?:(?P<told>.+) )?(?P<asks>напом\w+|(?:раз)?буди(?:те?)?|(?:поставь|заведи) будильник)"
     rf"(?: (?:мне|нам|меня|нас|об этом|про это|заранее))*(?: (?P<day>{_BESIDE}))?"
     r" за (?P<long>.+?)"
-    r"(?: (?:до (?:этого|него|нее|начала)|(?P<how>до|что|об?|про) (?P<of>.+)))?")
+    r"(?: (?:до (?:этого|него|нее|начала)(?: (?P<errand>(?:что )?(?:(?:надо|нужно|пора) )?"
+    r"\w+(?:ть|ти|чь)(?:ся)?\b.*))?|(?P<how>до|что|об?|про) (?P<of>.+)))?")
+_DATIVE = OF | {"двум": "два", "трем": "три", "четырем": "четыре", "полудню": "двенадцать дня"}
+_BY_THEN = re.compile(rf"\bк (?:(?P<hour>{_any(_DATIVE)})(?: (?P<more>{_any(_DATIVE)}))?(?!\w)"
+                 r"|(?=половин|четверт))")  # «Мне к восьми», «к половине девятого».
+# Nobody goes to the theatre at seven in the morning.
+_EVENING = re.compile(r"\b(?:(?P<late>театр|спектакл|кино|фильм|концерт|ужин|вечеринк|матч"
+                      r"|дискотек|свидани|балет)|гост(?:и|ей)\b|собрани|ресторан)")
 _TO_DO = re.compile(r"(?:^| )(?:что )?((?:(?:надо|нужно|пора) )?\w+(?:ть|ти|чь)(?:ся)?\b.*)$")
 _HAS = re.compile(r"^(?:(?:у (?:меня|нас)|мне|нам|я|есть|будет|что|а|и) )+")
+
+
+def _evening(begins: datetime, event: str) -> datetime:
+    late = _EVENING.search(event)
+    return begins + timedelta(hours=12) if late and (
+        0 < begins.hour < (11 if late["late"] else 9)
+        and not re.search(r"\b(?:утр|дн[яе]|ноч|через)", event)) else begins
 
 
 def ahead(phrase: str, now: datetime) -> Ahead | None:
@@ -475,28 +493,89 @@ def ahead(phrase: str, now: datetime) -> Ahead | None:
     hour of that nobody knows what is an hour before it, but a day is."""
     if not (asks := _AHEAD.fullmatch(phrase)):
         return None
-    event = " ".join(part for part in (asks["told"], asks["day"], asks["of"]) if part)
+    how, of = asks["how"], asks["of"]
+    if of and asks["told"] and those(of, {"": asks["told"]}):
+        how = of = None  # «Урок в десять, напомни за час до урока».
+    event = _BY_THEN.sub(
+        lambda by: f"в {_DATIVE[by['hour']]} {_DATIVE.get(by['more'], '')}".rstrip()
+        if by["hour"] else "в ",
+        " ".join(part for part in (asks["told"], asks["day"], of) if part))
     wakes, hour = "буди" in asks["asks"], CLOCKED.search(event)
     what, begins, every = understood(event, now, alarm=wakes)
     if begins is None or not (hour or re.match(r"(?:\w+ )?(?:д(?:ень|н)|сут|недел)", asks["long"])):
         return None
     if not wakes and not every:
         begins = awake(begins, event, now)
+    if hour and not wakes:
+        begins = _evening(begins, event)
     does, then, _ = understood(f"через {asks['long']}", begins)
     if then is None or does and not _TO_DO.match(does):
         return None
     due, what = begins - (then - begins), _HAS.sub("", what)
     if every and due.date() != begins.date():
         return None
-    if to_do := _TO_DO.search(does or what):
+    if to_do := _TO_DO.search(asks["errand"] or does or what):
         return Ahead(to_do[1], due, every)
     when = f"в {hours(begins)}"
     if due.date() != begins.date():
         when = spoken(begins, "", due)
         when = when if hour else when.rpartition(" в ")[0].rstrip(",")
-    how = {"до": f"{asks['long']} до "}.get(asks["how"], f"{asks['how']} " * (
-        asks["how"] not in {None, "что"}))
+    if how == "до" and not hour:
+        return Ahead(f"{asks['long']} до {what}", due, every)  # «День до экзамена» says it all.
+    how = {"до": f"{asks['long']} до "}.get(how or "", f"{how} " * (how not in {None, "что"}))
     return Ahead(f"{how}{what} {when}", due, every)
+
+
+# «Мне надо завтра в десять позвонить в банк, напомни», «надо купить хлеб, напомни вечером».
+_TOLD_FIRST = re.compile(
+    r"(?P<told>.+?)(?: и)? (?:не забудь )?напом(?:н(?:и(?:те)?|ишь|ить)|инай(?:те)?)"
+    r"(?: (?:мне|нам|об этом|про это|потом|обязательно|пожалуйста))*(?: (?P<when>(?!за ).+))?")
+_MUST = re.compile(
+    r"^(?:(?:мне|нам|я|мы|еще|а|и|ну) )*(?:(?:будет|придется|долж(?:на|ен|ны)|надо|нужно"
+    r"|необходимо|пора|обязательно|хочу|хотела?|собираюсь) )+")
+_INFINITIVE = re.compile(rf"(?<!\w)(?:не )?(?!(?:есть|гости|дети|почти|опять|{_any(NUMBERS)})\b)"
+                         r"\w{2,}(?:ть|ти|чь)(?:ся)?\b")
+# A question, somebody else, or another request.
+_NO_EVENT = re.compile(
+    r"\b(?:как\w*|что|где|когда|сколько|кто|че[гм]\w*|куда|почему|зачем|ты|вы|тебя|можешь|если"
+    r"|(?:поза)?вчера|был[аои]?)\b"
+    r"|^(?:(?:вы|в)ключ|постав|завед|разбуд|буди|скаж|расскаж|добав|запиш|найд|покаж|откр|закр"
+    r"|сдела|запуст|отмен|удал|перенес|переда|отправ|напиш|прочит|засек|продолж)")
+
+
+def told_first(phrase: str, now: datetime) -> tuple[str, datetime | None, str] | None:
+    """A thing that is told before «напомни», when to remind of it and how often: at the time that
+    is named behind «напомни», or if none is at that of what is to be done. No time if nobody has
+    named one, or only that of the doctor."""
+    if not (asks := _TOLD_FIRST.fullmatch(phrase)):
+        return None
+    told, when = asks["told"], asks["when"] or ""
+    what, at, every = understood(told, now)
+    thing = _MUST.sub("", what)
+    if not (to_do := _INFINITIVE.match(thing)):
+        thing = _HAS.sub("", what)
+        if at is None or not thing or thing.count(" ") > 4 or _NO_EVENT.search(told) or (
+                phrase.endswith("напомнишь")):
+            return None
+    at = awake(at, told, now) if at and not every else at
+    at = _evening(at, told) if at and not to_do and CLOCKED.search(told) else at
+    rest, due, often = understood(when, now)
+    if rest and (to_do or not _INFINITIVE.search(rest)):
+        return None
+    if due is None:  # «Завтра концерт, напомни купить цветы».
+        return rest or thing, at if to_do else None, every
+    due, hour, day = awake(due, when, now), at and CLOCKED.search(told), ""
+    if at and not (often or re.search(rf"\b(?:через|числа|{_any(MONTHS)})\b|{_BESIDE}", when)):
+        day = spoken(at, "", now).rpartition(" в ")[0].replace(",", "")  # On the day of it.
+        due = awake(understood(f"{day} {when}", now)[1] or due, when, now)
+        if hour or not to_do:  # «Завтра в десять врач, напомни вечером», «напомни в девять».
+            step = timedelta(hours=12 if CLOCKED.search(when) and not SURE.search(when) else 24)
+            due = max((each for each in (due - step, due, due + step) if now < each < (
+                at if hour else at.replace(hour=12)) and each.hour > 5), default=due)
+    if at and not (every or often) and (hour or due.date() != at.date()):
+        begins = f"в {hours(at)}" if due.date() == at.date() else spoken(at, "", due)
+        thing = f"{begins if hour else begins.rpartition(' в ')[0]} {thing}"
+    return ", ".join(filter(None, (rest, thing))), due, often or every if to_do else often
 
 
 _IN = [f"{name[:-1]}(?:ь|е)?" for name in MONTHS]  # «В марте», «на январь».
@@ -559,6 +638,7 @@ def _hours(every: str) -> tuple[int, int, int, str]:
 def rests(every: str, at: datetime) -> bool:
     """Whether it is left alone at that time. What comes more often than every three hours, and
     is told no hours, rests at night."""
+    every = every.partition("<")[0]
     if "@" in every:
         _, begin, lasts, days = _hours(every)
         return not any(str((at - timedelta(days=ago)).weekday()) in days and (
@@ -569,6 +649,7 @@ def rests(every: str, at: datetime) -> bool:
 
 def following(first: datetime, every: str, now: datetime) -> datetime:
     """When something that began then and comes this often is due after `now`."""
+    every = every.partition("<")[0]
     if "@" in every:
         size, begin, lasts, days = _hours(every)
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -589,6 +670,45 @@ def following(first: datetime, every: str, now: datetime) -> datetime:
     return at
 
 
+def by_day(every: str) -> str:
+    """The days on which that comes, "" if it does not go by them."""
+    every = every.partition("<")[0]
+    return "0123456" if every == "day" else every if every.isdigit() else ""
+
+
+def spare(every: str, days: str) -> str:
+    """How often that comes without these days, as before if none were left."""
+    return days.isdigit() and "".join(day for day in by_day(every) if day not in days) or every
+
+
+def without(at: datetime, every: str, days: str) -> tuple[datetime, str]:
+    """When and how often that comes if it does not on these days."""
+    left = spare(every, days)
+    return at if left == every or str(at.weekday()) in left else following(at, left, at), left
+
+
+def weekdays(words: str) -> str:
+    """The days that are named there and nothing else: «в выходные», «субботы и воскресенья»."""
+    named = [(_WHICH | SPARED).get(word, "x") for word in words.split()
+             if word not in {"и", "в", "во", "по", "на", "дням", "дни", "дней"}]
+    return "" if "x" in named else "".join(sorted({*"".join(named)}))
+
+
+def on_days(days: str) -> str:
+    """As an order names them: «на каждый день», «по будням», «на каждый день кроме субботы»."""
+    return "на каждый день" if len(days) == 7 else (
+        "на " * (len(days) == 6) + _by(days)).replace(",", "")
+
+
+def instead(rows: list[tuple[str, datetime | None, str]]) -> list[tuple[str, datetime | None, str]]:
+    """«Каждый день в семь, а по выходным в девять»: at seven only on the other days."""
+    (what, at, every), *others = rows
+    for *_, days in others:
+        if at:
+            at, every = without(at, every, days)
+    return [(what, at, every), *others]
+
+
 def _listed(names: list[str]) -> str:
     return f"{', '.join(names[:-1])}{' и ' * (len(names) > 1)}{names[-1]}"
 
@@ -601,13 +721,19 @@ def _by(days: str) -> str:
         days, [ON[int(number)] for number in days]))
 
 
-def together(times: Iterable[str]) -> str:
-    """«каждый день в девять утра и в девять вечера»: what `spoken` says of each."""
+def together(times: Iterable[str], but: bool = False) -> str:
+    """«каждый день в девять утра и в девять вечера»: what `spoken` says of each. `but` is «…, а
+    по выходным в десять утра»."""
     each = [*dict.fromkeys(times)]
-    days = {time.rpartition(" в ")[0] for time in each}
-    if len(days) == 1 and (day := days.pop()):
-        return f"{day} {_listed([time[len(day) + 1:] for time in each])}"
-    return _listed(each)
+    if but and len(each) > 1:
+        return f"{each[0]}, а {together(each[1:])}"
+    days = dict[str, list[str]]()
+    for time in each:
+        day = time.rpartition(" в ")[0]
+        days.setdefault(day, []).append(time[len(day) + 1:])
+    if "" in days or 1 < len(days) == len(each):
+        return _listed(each)
+    return ", ".join(f"{day} {_listed(hours)}" for day, hours in days.items())
 
 
 # From when on something comes again: «с понедельника», «со второго января», «со следующей недели».
@@ -627,18 +753,59 @@ def _begins(since: re.Match[str], now: datetime) -> datetime:
         (_OF_DAY[since["day"]] - today.weekday()) % 7))
 
 
+def _date(at: datetime) -> str:
+    day = next(name for name, number in _OF_DAY.items() if number == at.weekday())
+    return f"{day}, {_NTH[at.day - 1]} {MONTHS[at.month - 1]}"
+
+
 def _from(at: datetime, every: str, now: datetime) -> str:
     """«, начиная с понедельника, …»: what comes again, but does not begin at once."""
     if every not in {"day", "week"} and not every.isdigit() or at <= following(
             at - timedelta(days=7 * ((at - now).days // 7 + 1)), every, now):
         return ""
-    day = next(name for name, number in _OF_DAY.items() if number == at.weekday())
-    return f", начиная с{'о' * (day[1] in 'тр')} {day}, {_NTH[at.day - 1]} {MONTHS[at.month - 1]}"
+    return f", начиная с{'о' * (_date(at)[1] in 'тр')} {_date(at)}"
+
+
+def pause(phrase: str, now: datetime, first: datetime) -> tuple[str, datetime, datetime] | None:
+    """As `within`, also «до понедельника» and «на три дня» of what is not to come until then:
+    `first` is when it would."""
+    found = [(end, phrase[:end.start()]) for end in _ENDS.finditer(phrase)]
+    for end, _ in found:
+        if not (end["unit"] or end["one"]):
+            last = datetime.fromisoformat(to(end, now, "", now)[1:])
+            return end[0], now, last + timedelta(days="включительно" in end[0] or bool(end["of"]))
+    if day := within(phrase, now):
+        return day
+    for end, before in found:
+        if not _NO_END.search(before.removesuffix("на ")):
+            return end[0].removeprefix("на "), now, datetime.fromisoformat(
+                to(end, first, "", now)[1:]) + timedelta(days=1)
+    return None
+
+
+def then(words: str) -> str:
+    """«На завтра», «на субботу» and «на эту неделю» of an order, as the answer to it says that."""
+    words = re.sub(r"^на (?=(?:после)?завтра|сегодня)", "", words)
+    words = re.sub(rf"^на (?={_any(DAYS)})", lambda _: "во " if "вторник" in words else "в ", words)
+    return re.sub(r"(?:эту|(\w+)ую) неделю$", lambda on: (
+        f"{f'{on[1]}ей' if on[1] else 'этой'} неделе"), words) if words[:3] == "на " else words
+
+
+def over(every: str, at: datetime) -> bool:
+    """Whether that is after the last day of what comes again."""
+    return f"{at:%Y-%m-%d}" > (every.partition("<")[2] or "9")
 
 
 def spoken(at: datetime, every: str, now: datetime) -> str:
     """«завтра в девять утра», «каждый понедельник в семь вечера», «по будням в восемь утра»,
     «каждый час, кроме ночи»."""
+    every, _, end = every.partition("<")
+    if end:
+        last, (when, _, hour) = datetime.fromisoformat(end), spoken(
+            at, every, now).rpartition(" в ")
+        date = _date(last) if last - now < timedelta(days=6) else _date(last).partition(", ")[2]
+        till = f"до {date}{',' * (',' in date)} включительно"
+        return f"{when} {till} в {hour}" if when else f"{hour}{',' * (',' in hour)} {till}"
     if every[-1:] == "m" or "@" in every:
         count = int(every.partition("m")[0])
         size = {"час": "каждый час", "час тридцать минут": "каждые полтора часа"}.get(
@@ -684,6 +851,12 @@ _PART = (rf"(?:({COUNT}) )?(с половиной )?(?:(час)(?:а|ов|ика
 # «Час двадцать», but «через час две таблетки».
 _MORE = (rf"(?:{_any(word for word, number in NUMBERS.items() if number > 9)}|\d\d)(?!\w)"
          rf"|(?:{_any(_UNITS)}|\d)$")
+_WHICH = {name: str(day) for names in (DAYS, ON) for day, name in enumerate(names)} | {
+    "будням": WEEKDAYS, "рабочим": WEEKDAYS, "выходным": WEEKEND, "будни": WEEKDAYS,
+    "выходные": WEEKEND}
+_ON_DAY_ROW = rf"(?:{_any(_WHICH)})(?: (?:и )?(?:(?:по|во?) )?(?:{_any(_WHICH)}))*(?!\w)"
+_ON_DAY = rf"(?:{_any(ON)}|(?:будням|рабочим|выходным)(?: дням)?)"
+_ON_DAYS = rf"по {_ON_DAY}(?: (?:и )?(?:по )?{_ON_DAY})*"
 _PIECES = [(kind, re.compile(rf"(?:{pattern})(?!\w)")) for kind, pattern in (
     ("clock", rf"через (?:пол ?(?:часа|часика|минуты)|(?:три )?четверт[ьи] часа|{_PART}"
               rf"(?: (?:и )?{_PART})*(?: (?:и )?(?:{_MORE}))?)"),
@@ -691,7 +864,7 @@ _PIECES = [(kind, re.compile(rf"(?:{pattern})(?!\w)")) for kind, pattern in (
              rf"|{_any(MEALS)}|{_NO_GREETING}(?:утром|днем|вечером|ночью)"),
     ("day", rf"{_ON}(?:{_any(DAYS)})|(?:на )?(?:сегодня|завтра|послезавтра)|ежедневно"
             rf"|кажд\w+ (?:день|неделю|месяц|год|выходные|{_any(DAYS)})"
-            rf"|по (?:{_any(ON)}|(?:будням|рабочим|выходным)(?: дням)?)"
+            rf"|{_ON_DAYS}"
             rf"|(?:на )?(?:{_any(NTH)}|\d{{1,2}}) (?:числа|{_any(MONTHS)})"
             rf"|через (?:(?:{COUNT}) )?(?:день|дн(?:я|ей)|недел[юиь]|{_MONTHS})"))]
 _UNIT = {"час": 3600, "минут": 60, "секунд": 1}
@@ -718,11 +891,12 @@ _SAME = [(re.compile(rf"\b(?:{said})"), plain) for said, plain in (
      rf"(?=(?:на|через|во?|к|до|без) (?:{COUNT}|час|минут|секунд|пол|четверт)"
      rf"|(?:{COUNT}) (?:час|минут|секунд)|(?:час|минут)\w* )", ""),
     (r"(?:по)?ближе (?=к )", ""),
-    (rf"({_any(NTH)}|\d{{1,2}}) числа каждого месяца\b", r"каждый месяц \1 числа"),
+    (rf"({_any(NTH)}|\d{{1,2}})(?: числа)? каждого месяца\b", r"каждый месяц \1 числа"),
     (rf"({_any(NTH)}) ({_any(MONTHS)}) каждого года\b", r"каждый год \1 \2"),
     (rf"кажд\w+ ({_any(NTH)}) числ[оа]\b", r"каждый месяц \1 числа"))]
 # «Около семи», «через около двух часов», «таймер около десяти минут».
-_NEAR = re.compile(rf"\b(через )?(?:около|в районе|не (?:позже|позднее)) ({_GEN}(?: {_GEN})*)(?!\w)"
+_NEAR = re.compile(rf"\b(через )?(?:около|в районе|не (?:позже|позднее|раньше|ранее)) "
+                   rf"({_GEN}(?: {_GEN})*)(?!\w)"
                    r"( минут| секунд)?")
 _ROW = re.compile(
     rf"\b{_ON}(?:{_any(DAYS)})(?: (?:и )?(?:(?:во?|на) )?(?:{_any(DAYS)}))+(?!\w)")
@@ -754,8 +928,8 @@ _FEW = {"день": "дня", "неделю": "недели", "месяц": "м�
 
 
 # «Через час и через два», «через десять и через двадцать минут».
-_NEXT = re.compile(rf"\b(через (?:(?:{COUNT}) )?(?:час|минут|полчаса)\w*(?: и(?: [\w ]+?)?)?"
-                   rf" через (?:{COUNT}))"
+_NEXT = re.compile(rf"\b(через (?:(?:{COUNT}) )?(?:час|минут|полчаса)\w*"
+                   rf"(?:(?: [\w ]+?)? [иа](?: [\w ]+?)?)? через (?:{COUNT}))"
                    r"(?!\w| (?:с пол|час|минут|секунд|полчас|дн|день|недел|месяц))")
 _BEFORE = re.compile(rf"\b(через (?:{COUNT}))((?: и)? через (?:{COUNT}) (час|минут))")
 
@@ -808,6 +982,44 @@ def weekly(phrase: str) -> str:
         ON[DAYS.index(day)] for day in row[0].split() if day in DAYS), phrase)
 
 
+_STEADY = re.compile(
+    rf"\b(?:кажд\w+ (?:день|утро|вечер)|ежедневно|по (?:будням|{_any(ON)}))\b.*? а "
+    rf"(?=во? (?:{_any(DAYS)})(?!\w))")
+
+
+# «Но в субботу на десять», «но не по выходным», «а в субботу не надо».
+_BUT_ON = re.compile(rf" но (?=(?:по|во?|на) (?:{_any(_WHICH)})(?!\w)|(?:на )?(?:после)?завтра\b)")
+_BUT_NOT = re.compile(
+    rf" (?:(?:но|а|только) )*(?:не (?:по|во?|на) (?P<a>{_ON_DAY_ROW})"
+    rf"|(?:по|во?|на) (?P<b>{_ON_DAY_ROW}) не (?:надо|нужно|буди|напоминай)(?: меня| нас)?)$")
+
+
+def steady(phrase: str) -> str:
+    """«Каждый день в семь, а в субботу в девять»: every Saturday."""
+    if " что " not in phrase:
+        phrase = _BUT_NOT.sub(lambda off: f" кроме {off['a'] or off['b']}", phrase)
+    phrase = _BUT_ON.sub(" а ", phrase)
+    begins = _STEADY.search(phrase)
+    return f"{phrase[:begins.end()]}{each(phrase[begins.end():])}" if begins else phrase
+
+
+def each(when: str) -> str:
+    """«В субботу в девять» of what comes again: every Saturday."""
+    return re.sub(rf"^во? ({_any(DAYS)})(?!\w)", lambda day: f"по {ON[DAYS.index(day[1])]}",
+                  weekly(when))
+
+
+_ALSO = re.compile(rf"(?P<one>.+) а (?P<but>(?:(?:по|во?|на) (?:{_any(_WHICH)})"
+                   r"|(?:на )?(?:завтра|послезавтра)|в эт\w+ \w+)\b.*)")
+
+
+def also(phrase: str, now: datetime) -> tuple[str, str]:
+    """«Каждый день в девять пить таблетки, а по выходным в десять»: the same at another time."""
+    if (said := _ALSO.fullmatch(phrase)) and not understood(said["but"], now)[0]:
+        return said["one"], said["but"]
+    return phrase, ""
+
+
 def least(phrase: str) -> str:
     """«Минут пять шесть» is «минут пять», «через два три часа» «через два часа»."""
     def first(told: re.Match[str]) -> str:
@@ -826,6 +1038,116 @@ _TIMED = rf"(?:во?|на|через|к|до|сегодня|завтра|пос�
 _RATHER = re.compile(rf"\bне (?P<not>{_TIMED}\b[\w ]*?) а (?:лучше )?(?={_TIMED}\b)")
 # What she does every day has both hours: «включай радио не в восемь, а в девять» changes it.
 _EVERY_DAY = re.compile(r"\b(?:(?:в|вы)ключай|говори|рассказывай|(?:от|за)крывай|зажигай|гаси)\b")
+
+
+# What comes again comes to an end: «до пятницы», «неделю», «пять дней подряд».
+_ENDS = re.compile(
+    rf"(?<!\S)(?:(?:вплоть )?до (?:конца (?:\w+[ей]го |этой )?(?P<of>недели|месяца|года)"
+    rf"|(?:(?:{_any(_OF_DAY)}) )?(?P<date>(?:{_any(NTH)}) (?:{_any(MONTHS)}|числа))"
+    rf"|(?:(?:эт|ближайш)\w+ )?(?P<day>{_any(_OF_DAY)}))"
+    rf"|(?:в течение |следующие |ближайшие |все )?(?P<count>{COUNT}"
+    rf"|{_any(word for word, name in OF.items() if name in NUMBERS)})"
+    r" (?P<unit>дн(?:я|ей)|недел[иь]|месяц(?:а|ев))"
+    r"|(?:(?:на )?(?:всю|целую|ближайшую|весь|целый) |в течение )?(?P<one>недел[юи]|месяца?))"
+    r"(?: подряд)?(?: включительно)?(?!\S)")
+# «Через неделю», «каждые три дня», «в два дня», «на следующую неделю» are something else.
+_NO_END = re.compile(r"(?:^| )(?:через|во?|на|за|ко?|со?|до|после|и|раз|кажд\w+|эту|этот"
+                     r"|\w+(?:ый|ой|ий|ую|ые|ых)) $")
+
+
+def ends(phrase: str) -> tuple[str, re.Match[str]] | None:
+    """The phrase without that, and that."""
+    head, that, text = phrase.partition(" что ")
+    for end in _ENDS.finditer(head):
+        if not (_NO_END.search(head[:end.start()]) or re.match("недели|месяца", end[0])):
+            return " ".join(f"{head[:end.start()]}{head[end.end():]}{that}{text}".split()), end
+    return None
+
+
+_AROUND = re.compile(r"\b(?:в|на|к) (?P<part>кон|нач|сер)\w+ (?P<which>(?:эт|следующ|кажд)\w+ )?"
+                     r"(?P<of>месяца|недели)(?!\w)")
+
+
+def around(phrase: str, now: datetime) -> str:
+    """«В конце месяца» as its day, «тридцать первого января», if no other day is named. Of a week
+    that is the Friday, «в начале» the Monday."""
+    head, that, text = phrase.partition(" что ")
+    if (found := _AROUND.search(head)) is None or re.search(
+            rf"\b(?:{_BESIDE}|числа|через|{_any(MONTHS)})(?!\w)", _AROUND.sub("", head)):
+        return phrase
+    which, week = (found["which"] or "")[:4], found["of"] == "недели"
+    part = ("нач", "сер", "кон").index(found["part"])
+    for ahead in range(which == "след", 3):  # The next one if that day is over.
+        begin = now.replace(hour=9, minute=0, second=0, microsecond=0)
+        if week:
+            at = begin + timedelta(days=7 * ahead - begin.weekday() + 2 * part)
+        else:
+            begin = _later(begin.replace(day=1), ahead)
+            at = (begin, begin + timedelta(days=14), _later(begin, 1) - timedelta(days=1))[part]
+        if at > now:
+            break
+    nth = _NTH[at.day - 1]
+    day = f"{nth} {MONTHS[at.month - 1]}"
+    if which == "кажд":
+        day = f"по {ON[2 * part]}" if week else f"каждый месяц {nth} числа"
+    return f"{head[:found.start()]}{day}{head[found.end():]}{that}{text}"
+
+
+def onto(phrase: str) -> str:
+    """«На вечер» as the time to which something is put off: «вечером»."""
+    return re.sub(r"\bна (утр|вечер)о?(?!\w)", r"\1ом", phrase)
+
+
+def ending(phrase: str, now: datetime) -> tuple[str, re.Match[str] | None]:
+    """The same of what is to come on other days: «на каждый день до пятницы». But what is put off
+    «до пятницы» comes then."""
+    if (ended := ends(phrase)) is None:
+        return phrase, None
+    rest, end = ended
+    if understood(rest, now)[2]:
+        return ended
+    day = f"в {DAYS[_OF_DAY[end['day']]]}" if end["day"] else end["date"]
+    return f"{rest} {day}" if day else phrase, None
+
+
+def to(end: re.Match[str], first: datetime, every: str, now: datetime) -> str:
+    """As often, but not after the last day: «day<2027-01-10». «Неделю» is one from the first."""
+    unit = end["unit"] or end["one"]
+    day = (first if unit else now).replace(hour=0, minute=0, second=0, microsecond=0)
+    if unit:
+        named = OF.get(end["count"], end["count"] or "1")
+        count = int(NUMBERS.get(named, named))
+        last = (_later(day, count) if unit[0] == "м" else
+                day + timedelta(days=count * (7 if unit[0] == "н" else 1))) - timedelta(days=1)
+    elif end["date"]:
+        last = understood(end["date"], day)[1] or day
+    elif end["day"]:
+        last = day + timedelta(days=(_OF_DAY[end["day"]] - day.weekday()) % 7)
+    else:
+        last = day + timedelta(days=6 - day.weekday()) if end["of"] == "недели" else _later(
+            day.replace(day=1, month=day.month if end["of"] == "месяца" else 12), 1
+            ) - timedelta(days=1)
+    return f"{every.partition('<')[0]}<{last:%Y-%m-%d}"
+
+
+_WELL = re.compile(
+    r"^(?:(?:ну|э+м*|ой|да|нет|а|и|так|хорошо|ладно|лучше|давай(?:те)?|наверное?|где (?:то|нибудь)"
+    r"|примерно|пусть|скажем|будет|может(?: быть)?|хотя бы|это) )+(?=\S)| пожалуйста$")
+
+
+def replied(said: str) -> str:
+    """«Восемь» as the answer to «Когда напомнить?» is «в восемь», and so is «все» «в семь»: it is
+    often heard like that."""
+    now = datetime.now()
+    words = _WELL.sub("", " ".join(re.findall(r"\w+", said.lower().replace("ё", "е"))))
+    words = re.sub(r"\b(сред|пятниц|суббот)а\b", r"\1у", words)
+    for each in (words, re.sub(r"(?<!\S)(?:на |часов )?(?:все|всем)(?!\S)", "в семь", words),
+                 re.sub(rf"(?<!\S)(?=(?:{COUNT})(?!\S))", "в ", words, count=1),
+                 f"в {words}", f"к {words}", f"через {words}"):
+        what, at, _ = understood(f"дело {each}", now)  # Behind something it is stricter.
+        if at and what == "дело":
+            return each
+    return said
 
 
 def _is_time(words: list[str]) -> bool:
@@ -938,6 +1260,14 @@ def _counted(number: int, forms: str, her: bool, *, within: bool = False) -> str
     elif last == 1:
         count = count[:-1] + "у"
     return f"{count} {name}"
+
+
+def remains(seconds: int) -> str:
+    """«осталось две минуты», «остался один час»."""
+    said = length(seconds, within=True)
+    ending = next((ending for one, ending in (("один", "ся"), ("одна", "ась"))
+                   if one in said.split()[:2]), "ось")
+    return f"остал{ending} {said}"
 
 
 def length(seconds: int, *, within: bool = False) -> str:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from alice_mcp import alarms, moments, reminders, router, wishes, wordings
+from alice_mcp import alarms, moments, reminders, router, routines, wishes, wordings
 
 NONE = "Отложенных команд нет."
 KNOWS = "знаком ли тебе"  # So the hub is asked whether it has this thing (vega_devices.yaml).
@@ -39,7 +39,7 @@ WAITS = {"включи", "открой", "подними", "запусти", "з
 _WHEN = (rf"(?:{moments.COUNT}|час\w*|пол|полчаса|полдень|полночь|половин\w+|завтра|послезавтра"
          rf"|{'|'.join(moments.DAYS)})\b")
 START = re.compile(
-    rf"(?:{_DO}|{SETS}|выруби|сделай|выставь|засеки|напомни|разбуди|запиши|удали|убери|отмени|сбрось"
+    rf"(?:{_DO}|{SETS}|выруби|сделай|выставь|засеки|напомни|напоминай|разбуди|запиши|удали|убери|отмени|сбрось"
     r"|расскажи|скажи|покажи|найди|прочитай|почитай|спой|продолжи|переключи|перемотай|прибавь|убавь"
     r"|увеличь|уменьши|позвони|начни|сыграй|переведи|как(?:ая|ой|ое|ие|ого)|сколько|кто|что|где"
     r"|когда|(?:в|вы)ключай|(?:от|за)крывай|запускай|потуши|вруби|приглуши|оставь|закажи|вызови"
@@ -66,6 +66,26 @@ _SIMPLE = re.compile(
     rf"(?P<one>(?:{_DO}) (?:весь |всю |эту )?(?:свет|музыку|радио|лампу|ночник|гирлянду|подсветку"
     r"|телевизор|чайник|кондиционер|обогреватель|пылесос)(?: (?:во?|на) \w+)?) "
     rf"(?P<two>(?:{_DO}|{SETS}|сделай|засеки|напомни|разбуди|скажи|расскажи|позови|помолчи)\b.+)",
+    re.IGNORECASE)
+# «Отмени будильник на семь, поставь на восемь», «не буди меня в семь, разбуди в девять».
+_INSTEAD = re.compile(
+    r"(?P<one>(?:\w+ )?(?:(?:отмени|убери|удали|выключи|отключи|сними|сбрось) (?:\w+ )?"
+    r"(?:будильник|таймер|напоминани)\w*|не буди(?:те)?(?: меня| нас)?)(?: .+?)?)(?<! и)(?<! а) "
+    rf"(?P<two>(?:{SETS}|разбуди|напомни|засеки)\b.+)", re.IGNORECASE)
+_NOUN = (r"(?:свет|музыку|радио|сказку|лампу|ночник|гирлянду|подсветку|торшер|телевизор|чайник"
+         r"|кофеварку|кофемашину|кондиционер|обогреватель|вентилятор|увлажнитель|осушитель"
+         r"|вытяжку|пылесос)")
+_HOW_MUCH = r"(?:по)?(?:ярче|тусклее|темнее|светлее|тише|громче|теплее|холоднее|прохладнее)"
+_IN = r"(?:во?|на) \w+"
+# «Выключи свет, музыку и чайник», «сделай свет ярче, а музыку тише».
+_ROW = re.compile(
+    rf"(?P<do>{_DO}) (?P<row>{_NOUN}(?:(?:,? {_NOUN})+,? и {_NOUN}|(?:, {_NOUN})+))"
+    r"(?P<there>(?: (?:во?|на) \w+)?)"
+    rf"|сделай (?:(?P<in>{_IN}) )?(?P<one>\w+ (?:{_IN} )?{_HOW_MUCH}(?: {_IN})?),? (?:а|и)"
+    rf" (?P<two>\w+ (?:{_IN} )?{_HOW_MUCH}(?: {_IN})?)", re.IGNORECASE)
+# «Включи на кухне радио, а в зале джаз».
+BESIDE = re.compile(
+    rf"(?P<one>(?P<do>{_DO}|поставь) .+?),? а (?P<there>(?:во?|на) \w+) (?P<two>.+)",
     re.IGNORECASE)
 _STANDS = r"(?:будильники|таймеры|напоминания|сценарии)"
 _STANDING = re.compile(
@@ -103,10 +123,13 @@ TOPICS = [(re.compile(way), asks) for way, asks in (
     (r"(?:точное )?время|сколько (?:сейчас )?времени|который (?:сейчас )?час", "сколько времени"),
     (r"(?:сегодняшн\w+ )?(?:число|дат[ауы]|день недели)|какое (?:сегодня )?число"
      r"|какой (?:сегодня )?день(?: недели)?", "какое сегодня число"),
-    (r"(?:мо[ию] |наши )?(?:план\w*|дела|календарь|расписание)(?: на (?:сегодня|день))?",
-     "что у меня сегодня"), ("что у (?:меня|нас) (?:на )?сегодня", "что у меня сегодня"),
+    (r"(?:мо[ию] |наши )?(?:план\w*|дела|календарь|расписание)(?: на (?:сегодня|день))?"
+     r"|что (?:(?:у (?:меня|нас)|там|есть|стоит|записано|запланировано) )*(?:в (?:мо[ей]м )?"
+     r"календаре|на сегодня)(?: на (?:сегодня|день))?", "что у меня сегодня"),
+    ("что у (?:меня|нас) сегодня", "что у меня сегодня"),
     (r"(?:мо[ию] |наши )?((?:план\w*|дела|расписание) (?:на|в) .+)", r"\1"),
     (r"температур[уы]( .+)?", r"какая температура\1"), (r"влажность( .+)?", r"какая влажность\1"),
+    (rf"({wordings._CASH})", r"курс \1"),
     (r"((?!загадай)(?:\w+ )?(?:анекдот|шутк[уи]|факт|стих\w*|сказку)(?: про \w+| дня)?)",
      r"расскажи \1"), (r"(?:загадай )?((?!загадай)(?:\w+ )?загадку(?: про \w+)?)", r"загадай \1"))]
 ASKED = re.compile(r"(?:как(?:ая|ой|ое|ие)|сколько|что у|что стоит|есть ли|будет ли|нужен ли"
@@ -181,6 +204,14 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
     phrase, now = phrase.strip(" .!?"), now or datetime.now()
     if _STANDING.fullmatch(words := _plain(phrase)):
         return [f"какие у меня {each}" for each in re.findall(_STANDS, words)]
+    if row := _ROW.fullmatch(phrase):
+        there = f" {row['in']}" if row["in"] else ""
+        return [
+            _known(f"сделай {row[each]}{there}") for each in ("one", "two")] if row["one"] else [
+            f"{row['do']} {each}{row['there']}" for each in re.findall(_NOUN, row["row"])]
+    if (two := BESIDE.fullmatch(phrase)) and router._ROOM.search(two["there"]) and (
+            not START.match(two["two"])):
+        return [two["one"], f"{two['do']} {two['two']} {two['there']}"]
     return questions(phrase) or [
         one for each in _two(phrase, now) for one in parts(each, now) or [_known(each)]]
 
@@ -191,9 +222,42 @@ def _known(each: str) -> str:
     return each if (means := wordings.known(words)) == words else means
 
 
+def _timed(words: str, now: datetime) -> tuple[str, str]:
+    """What is left without the time in them, and that as it was said, "" if there is none."""
+    left, at, _ = _moment(words, now)
+    if at is None:
+        return words, ""
+    rest, when = left.split(), list[str]()
+    for word in words.split():
+        if rest and word == rest[0]:
+            rest.pop(0)
+        else:
+            when.append(word)
+    return left, " ".join(when)
+
+
+def _then(words: str, now: datetime) -> tuple[str, str] | None:
+    """«Через час разбуди меня»: the order and the time before it, if it begins with one."""
+    for order in re.finditer(r"(?<= )(?=\w)", words):
+        when, rest = words[:order.start()].strip(), words[order.end():]
+        if START.match(rest):
+            left, at, _ = _moment(when, now)
+            return (rest, when) if at and not left else None
+    return None
+
+
+def apart(words: str, now: datetime) -> bool:
+    """Whether not all of these orders are for the same time: «выключи свет и в семь включи радио»
+    is, «в семь выключи свет и включи радио» is not."""
+    return _then(words, now) is None and any(
+        START.match(rest := words[at.end():]) or _then(rest, now) for at in AND.finditer(words))
+
+
 def _two(phrase: str, now: datetime) -> list[str]:
     """The first request and the rest, nothing if it is one."""
-    if simple := _SIMPLE.match(phrase):
+    if (lead := _then(_plain(phrase), now)) and not WAKES.match(lead[0]):
+        return [f"{lead[1]} {each}" for each in parts(lead[0], now)]  # All of that at this time.
+    if simple := _SIMPLE.match(phrase) or _INSTEAD.match(phrase):
         joints = [(simple["one"], simple["two"])]
     else:
         joints = [(phrase[:at.start()], phrase[at.end():]) for at in AND.finditer(phrase)]
@@ -214,6 +278,9 @@ def _two(phrase: str, now: datetime) -> list[str]:
             second = more = f"{its[1]} {_moment(thing, now)[0]}{its[2]}"
         elif _LETTER.match(first) and tells or simple and PLAYS.match(said) and PLAYS.match(more):
             continue
+        if then := _then(more, now):  # «… и через час разбуди меня», «… и через час выключи».
+            left = _timed(said, now)[0].partition(" ")[2]
+            return [first, f"{then[1]} {then[0]}{f' {left}' * (then[0] in DO)}"]
         if turned := re.fullmatch(rf"(?P<at>(?:во?|на) \w+) (?P<do>{_DO})"  # «… и в зале включи».
                                   rf"|(?P<does>{_DO}) (?P<there>(?:во?|на) \w+)", more):
             thing = re.sub(r" (?:во?|на) .*", "", said.partition(" ")[2])
@@ -228,9 +295,17 @@ def _two(phrase: str, now: datetime) -> list[str]:
             bare = re.match(rf"({SETS})(?: его)?(?= (?:на|в|во|через) {_WHEN})", more)
             if bare and (kept := re.search(r"\b(?:таймер|будильник)", said)):
                 second = f"{bare[1]} {kept[0]}{more[bare.end():]}"  # «… и поставь на девять».
+            if (simple and (day := re.search(rf"\b{moments._BESIDE}\b", said))
+                    and not re.search(moments._BESIDE, more)):
+                second = re.sub(r"^\w+(?: меня| нас| будильник| таймер)?",
+                                rf"\g<0> {day[0]}", second)  # «Завтра не буди в семь, разбуди в …».
             return [first, second]
         if (ends := ENDS.match(said)) and re.match(r"(?:все )?(?:таймер|будильник|напомин)", more):
             return [first, f"{verb} {'все ' * bool(ends['all'] and 'все ' not in more)}{more}"]
+        thing, when = _timed(more, now)
+        if verb in {*DO, "приглуши"} and " и " not in thing:  # «… свет и телевизор через час».
+            first, more = f"{first} {when}".strip(), thing
+            when = f" {when or _timed(said, now)[1]}".rstrip()
         if (verb in {*DO, "приглуши"} and not NOTHING.match(more)
                 and THING.search(f"{said} {more}")
                 and not re.search(r"(?<!гостин)(?:ую|юю|ые|ие)$", said)  # «Старые и новые песни».
@@ -242,10 +317,13 @@ def _two(phrase: str, now: datetime) -> list[str]:
             if router._ROOM.fullmatch(more) and re.search(r" (?:во?|на) ", said):
                 more = str(router._only(router._ROOM, router.ROOMS, more))  # «В спальне и детской».
             if re.match(r"(?:во?|на) ", more):  # «В спальне и на кухне» is one thing in two places.
-                return [first, f"{re.sub(' (?:во?|на) .*', '', said)} {more}"]
-            return [first, f"{verb} {more}"]
+                thing = re.sub(r" (?:во?|на) .*", "", _timed(said, now)[0])
+                return [first, f"{thing} {more}{when}"]
+            return [first, f"{verb} {more}{when}"]
         if re.match(rf"{SETS} .*\b{KEPT}", said) and re.match(KEPT, more):
             return [first, f"{verb} {more}"]
+        if verb in DO and re.search(_NOUN, said) and re.match(rf"{KEPT} (?:на|в|через)\b", more):
+            return [first, f"поставь {more}"]  # «Включи ночник и таймер на полчаса».
     said = _plain(phrase)
     verb, _, thing = said.partition(" ")
     if (verb in DO and re.search(r"\bна\b", said) and not re.search(r"\bчерез\b", said)
@@ -300,13 +378,15 @@ class Later(reminders.Reminders):
     def asked(phrase: str, now: datetime) -> tuple[str, datetime | None, str]:
         what, at, every = _moment(phrase, now)
         if (at is None or OTHER.search(phrase) or what.partition(" ")[0] not in DO
-                or re.search(r"\b(?:когда|если|пока|до$)\b", what)):  # Nobody here waits for that.
+                or re.search(r"\b(?:когда|если|пока|до$)\b", what)  # Nobody here waits for that,
+                or re.fullmatch(r"\w+ (?:его|ее|их|это)", what)  # or knows what it is.
+                or what.endswith(" все") and not routines.ALL.fullmatch(what)):
             return "", None, ""
         return (what, at, every) if " " in what else ("", None, "")
 
     def promise(self, key: str) -> str:
         verb, _, thing = self.what(key).partition(" ")
-        return f"{DO[verb][0]} {thing}"
+        return f"{DO[verb][0]} {'всё' if thing == 'все' else thing}"
 
     def standing(self) -> str:
         now = datetime.fromtimestamp(self.now())

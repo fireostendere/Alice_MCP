@@ -110,6 +110,15 @@ _TELLS = re.compile(r"^((?: мне| нам)?) пожалуйста\b(?! на \w+
 _FORGET = re.compile(r"(?:(?:ты|только|смотри|пожалуйста|и) )*не забудь(?:те)? (?:пожалуйста )?"
                      r"((?:\w+ ){0,4}?)(напомнить|разбудить|засечь"
                      r"|(?:поставить|завести)(?= (?:\w+ )?(?:таймер|будильник|напоминан)))\b")
+# «Не забудь завтра купить хлеб», «не дай мне забыть про хлеб»: she is to remind of that.
+_REMEMBER = re.compile(
+    rf"^(?:(?:ты|только|смотри|пожалуйста|и) )*(?:не забудь(?:те)? (?:пожалуйста )?(?=что |про "
+    rf"|обо? |(?:(?:{moments._BESIDE}|вечером|утром|днем|через \w+(?: \w+)?"
+    rf"|в (?:{moments.COUNT})) )+\w+(?:ть|ти|чь)\b)|не дай(?:те)? (?:мне |нам )?забыть )")
+_NOT_FORGET = re.compile(r"^(?P<told>.+) не дай(?:те)? (?:мне |нам )?"
+                         r"(?:об этом |про это |это )?забыть$")
+# «Напомни, что завтра в десять врач»: it need not be at ten.
+_THAT_EVENT = re.compile(r"напомни(?:те)?(?: (?:мне|нам))? (?:о том )?что (?P<told>.+)")
 # What the recognizer writes where people have said something else: nobody puts out a tap, and
 # «Вега, сдаюсь» grows together.
 _TELEPHONES = (
@@ -128,34 +137,46 @@ _MISHEARD = [(re.compile(heard), said) for heard, said in (
     (r"^(?:я|это|видео|время|[вбмпл][еи]\w{1,2}) (?=(?:стоп|хватит|замолчи)$)", ""),
     (r"^(?:я )?замолчу$", "замолчи"),
     (r"^(?:(?:вегас|vegas) ?с?[тt]?[оo]?[пp]?|сто|софт)$", "стоп"),
+    (r"^ставь (?=(?:мне )?(?:будильник|таймер|напоминание)\b)", "поставь "),
     (r"^погаси кран\b", "погаси экран"), (r"^(добавь|запиши) в дело ", r"\1 в дела "),
+    (r"^отмен[ея] (?=(?:\w+ )?(?:напоминани|будильник|таймер|сценари))", "отмени "),
+    (r"\b(?:капельку|капелюшку|чуточку|чуток|немножечко|(?:самую )?малость)(?= |$)", "чуть"),
     (r"^(добавь|запиши) список ", r"\1 в список "), (r"\bзвуки лиса\b", "звуки леса"),
     # Nobody has to answer a call for that.
     (rf"^{_TELEPHONES} и (?:скажи|передай|сообщи)(?:те)?(?: там| им)? ", r"передай в \1 "),
     (rf"^{_TELEPHONES} и (спроси|узнай)(?:те)?(?: там| у них)? ", r"\2 в \1 "),
-    (r"^буди (?=меня|нас)", "разбуди "),
-    (r"\bнапомина(?:лк|шк|ловк)[ауи]\b", "напоминание"), (r"^напомина(?:ю|ет) ", "напоминай "),
+    (r"^буди (?=меня|нас)", "разбуди "), (r"\b(меня|нас) всем\b", r"\1 в семь"),
+    (r"\bв семи (?=(?:включи|выключи|поставь|скажи|сделай|напомни)\b)", "в семь и "),
+    (r"\bнапомина(?:лк|шк|ловк)[ауи]\b", "напоминание"), (r"^напомина(?:ю|ет|я) ", "напоминай "),
     (r"^напомню (?=мне|нам|через|сегодня|завтра|послезавтра|во? )", "напомни "),
     (r"^подрось (?=монет|кубик|кост)", "подбрось "), (r"^как (?=(?:по)?(?:громче|тише)$)", ""),
     (rf"\b(пят|шест|сем|восем|девят)ь [ую] (?=(?:{moments.COUNT})$)", r"\1ью "),
     (r"^сколько (?=(?:\w+ью|дважды|трижды|четырежды) \w+$)", "сколько будет "),
-    (r"\bкажчас\b", "каждый час"), (r"^хватим поминать\b", "хватит напоминать"),
+    (r"\bнаполчаса\b", "на полчаса"),
+    (r"\bпо тем (?:ней?|мне)\b", "потемнее"), (r"\bкажчас\b", "каждый час"),
+    (r"^хватим поминать\b", "хватит напоминать"),
     (r"^тиш(?:ина|[еи]н) (?=один|два|две|три)", "тише на "),
     (r"^цвет (?=на \w+ процент)", "свет "),
     (r"^(брать|взять|нужен) [лр][ие]зонт?\b", r"\1 ли зонт"), (r"^(?:в )?сочине ", "сочини "),
     (r"^((?:давай )?(?:по|сы)?играем) гордо$", r"\1 в города"), (r"^игра (?=еще )", "играй "),
-    (r"^мена$", "отмена"), (r"^отмене$", "отмени"), (r"^рецеплинов\b", "рецепт блинов"),
-    (r"^(?=сейчас играет$)", "что "),
+    (r"^мена$", "отмена"), (r"(?<!об )\bотмене$", "отмени"), (r"^рецеплинов\b", "рецепт блинов"),
+    (r"^(?=сейчас играет$)", "что "), (r"^погодой (?=новости\b)", "погода и "),
+    (r"^время погод[ыа] (?=и )", "время погода "), (r"^нету (?=другую$)", "не эту "),
+    (r"^ложись (?=спать \w)", "ложусь "), (r"^на ком (?=огне\b)", "на каком "),
+    (r"^(мне (?:грустно|скучно|весело|страшно)) включить\b", r"\1 включи"),
+    (r"^нужен ли log$", "нужен ли лук"), (r"^сколько время (?=до\b)", "сколько времени "),
     (r"^(?:(?:мне|и) не|отныне|м[еи]ни) (?=(?:все )?(?:таймер|будильник|напоминани)\w*$)",
      "отмени "),  # Without its first sound.
     (r"^(?:в )?раздел(?:е|е?но|ино|ена|ина) (?:на )?(?=\w+$)", "раздели на "),
     (r"^лучш(?:е|ий) (?:ro(?:c|ck|ac|th)|рок?)$", "лучше рок"), (r"^лучше just$", "лучше джаз"),
     (r"^нет надеюсь$", "нет на десять"),
-    (r"\blo?una\b", "луна"), (r"\bщас\b", "сейчас"),
+    (r"\blo?una\b", "луна"), (r"\bщас\b", "сейчас"), (r"\bвоскресени([еяю])\b", r"воскресень\1"),
     (r"\bвысокосн", "високосн"), (r"\bмаслян?иц", "маслениц"),
     (r"^когда тро[ие]тся$", "когда троица"),
     (r"\bтоже сам(?=о|у)", "то же сам"), (r"\bbitcoin\b", "биткоин"),
-    (r"\btimer\b", "таймер"), (r"\bтемнея\b", "темнее"),
+    (r"\btimer\b", "таймер"), (r"\bтемнея\b", "темнее"), (r"\bк (?=покупки\b)", "в "),
+    (rf"\bвести (?={wordings._CASH})", "двести "), (rf"\bthe (?=(?:{moments.COUNT})\b)", "за "),
+    (rf"^(?:инн |инна |ино|инно)(?=\w+ (?:на )?(?:{moments.COUNT})$)", "и на "),
     (r"\bпод кастом\b", "подкастом"),
     (rf"^(?:а )?(?:можно|давай|нельзя ли) (?={_RATHER}(?: пожалуйста)?$)", ""),
     (rf"^(?:а )?({_RATHER}) можно$", r"\1"),
@@ -215,7 +236,7 @@ _PART = r"утром|днем|вечером|ночью|на (?:утро|ден�
 _WORDED = [(re.compile(asked), known) for asked, known in (
     (r"\b(на (?:сегодня|(?:после)?завтра))шн\w+ день\b", r"\1"),
     (r"\b(на (?:сегодня|(?:после)?завтра))шн\w+ (?=утро|вечер|ночь)", r"\1 на "),
-    (r" у нас\b|^у нас ", ""),
+    (r" у нас\b|^у нас ", ""), (r"\b(на|в) этих? (?=выходны)", r"\1 "),
     (rf"^((?:{_WHEN}|{_PART})(?: (?:{_WHEN}|{_PART}))*) ((?:какая|какой|сколько) .+)", r"\2 \1"))]
 _SKY = re.compile(
     rf"(?:(?:(?P<day>{_WHEN})|(?P<part>{_PART})|(?P<soon>когда)"
@@ -228,10 +249,18 @@ _SKY = re.compile(
     r"|ли|уже|скоро|очень|сильн\w+|не|там|какая|какой|сколько|воздуха|чем (?:сегодня|вчера))"
     r"(?: |$))+")
 _THAN = re.compile(r"\b(?:по)?(?:теплее|теплеет|холоднее|холодает)\b")
+_WARMER = re.compile(r"(?:(?:а|ну|можно|нужно|надо|чуть|немного|еще) )*по(?:теплее|холоднее)"
+                     r"(?: (?:чуть|немного|пожалуйста))*")
 def plain(said: str) -> str:
     """The order in these words, or they as they are."""
     words = " ".join(_words(said))
-    meant = _order(moments.rather(_politely(_corrected(words, _MISHEARD))))
+    meant = moments.rather(_politely(_seven(_corrected(words, _MISHEARD))))
+    event = _THAT_EVENT.fullmatch(meant)
+    if event and moments.CLOCKED.search(event["told"]):
+        first = moments.told_first(asks := f"{event['told']} напомни", datetime.now())
+        meant = asks if first and first[1] is None else meant
+    if moments.told_first(meant, datetime.now()) is None:  # «Надо выключить духовку, напомни».
+        meant = _order(meant)
     if played := _PLAYS.match(meant):
         meant = played[0] + _corrected(meant[played.end():], _STATION)
     meant = _dated(wordings.known(meant))
@@ -249,8 +278,9 @@ _LISTENS = re.compile(
 
 def _politely(words: str) -> str:
     """Without what tells only that somebody is friendly, or who else listens."""
-    words = _LISTENS.sub(r"\1", words)
-    words = _KA.sub(r"\1", _BESIDE.sub("", _FORGET.sub(r"\2 \1", words, 1), 1)).replace("  ", " ")
+    words = _FORGET.sub(r"\2 \1", _LISTENS.sub(r"\1", words), 1)
+    words = _NOT_FORGET.sub(r"\g<told> напомни", _REMEMBER.sub("напомни ", words))
+    words = _KA.sub(r"\1", _BESIDE.sub("", words, 1)).replace("  ", " ")
     words = _CALLED.sub(r"\1", words)
     if words.count(" ") < 2:
         return words
@@ -269,6 +299,8 @@ def _dated(words: str, now: datetime | None = None) -> str:
     now = now or datetime.now()
 
     def named(date: re.Match[str]) -> str:
+        if date.string[:date.start()].endswith("до "):
+            return date[0]  # «До десятого января говори погоду».
         said = FEASTS["новый год" if date["eve"] else date["date"]] if (
             date["eve"] or date["date"] in FEASTS) else date["date"]
         said = "в " * bool(date["named"]) + said + " числа" * (said in moments.NTH)
@@ -301,6 +333,8 @@ def _weather(words: str) -> str:
         return f"какой ветер {asks['day'] or 'сегодня' * bool(asks['ahead'])}".strip()
     if asks["sky"] and asks["soon"]:
         return "погода на неделю"
+    if _WARMER.fullmatch(words):
+        return words  # That is for the air of the room.
     if _THAN.search(words) and "вчера" not in words and "сегодня" not in (asks["day"] or ""):
         return f"будет ли {asks['day'] or 'завтра'} теплее"
     if when and (asks["sky"] or asks["part"] and asks["warm"]):
@@ -314,6 +348,42 @@ def _corrected(words: str, slips: list[tuple[re.Pattern[str], str]]) -> str:
     for heard, said in slips:
         words = heard.sub(said, words)
     return words
+
+
+# «В семь» sounds like «всем», and that is what the recognizer writes: «напомни всем позвонить
+# маме», «завтра всем скажи погоду», «всем включи радио».
+_EACH_DAY = (rf"(?:(?:{_WHEN}|кажд\w+ \w+|по \w+(?:ам|ям)(?: и \w+(?:ам|ям))?)"
+             r"(?: кроме \w+)? )")
+_DOES = (r"(?:(?:включ|выключ|отключ|говор|рассказыв|запуска)\w+|поставь|ставь|запусти|останови"
+         r"|сделай|расскажи|прочитай|позови|разбуди|напомни|напоминай|открой|закрой|зажги|погаси"
+         r"|убавь|прибавь|приглуши|спроси"
+         r"|скажи (?:как\w+|котор\w+|сколько|погод\w+|курс\w*|новост\w+|время))\b")
+_AT_SEVEN = re.compile(
+    rf"^((?:{_EACH_DAY})?)всем (?={_DOES})|^({_EACH_DAY})всем (?=(?:скажи|передай)\b)"
+    r"|\bвсем (?=всем\b|(?:утра|вечера|часов)\b)")
+# Nor is «в» heard at the beginning, «восемь включи радио», and seldom behind «напомни» or a day.
+_HOUR = (rf"(?:(?!один\b|1\b|ноль\b)(?:{moments.COUNT})(?: (?:тридцать|пятнадцать|двадцать|сорок))?"
+         r"|полдень|полночь)")
+_AT = [(re.compile(heard), said) for heard, said in (
+    (rf"^(?={_HOUR} {_DOES})", "в "), (rf"^напомнив (?=(?:{_HOUR}|пол ?\w+го) )", "напомни в "),
+    (r"\b(без (?:пяти|десяти|пятнадцати|двадцати(?: пяти)?|четверти)) в (?=\w)", r"\1 "),
+    (rf"^(напомни(?: мне| нам)?) (?={_HOUR} \w+(?:ть|ти|чь)(?:ся)?\b)", r"\1 в "),
+    (rf"\b((?:после)?завтра|сегодня|кажд(?:ый|ое) (?:день|утро|вечер)|по (?:будням|выходным)) "
+     rf"(?={_HOUR} (?:{_DOES}|\w+(?:ть|ти|чь)(?:ся)?\b))", r"\1 в "))]
+_REMINDED = re.compile(r"(?:напомни|напоминай)\w*\b")
+_ALL_TO_DO = re.compile(r"\bвсем (?=(?:\w+ )?\w+(?:ть|ти|чь)(?:ся)?\b)")
+
+
+def _seven(words: str) -> str:
+    """With the hour that was heard as «всем», if it has none without that."""
+    words = _corrected(words, _AT)
+    words = re.sub(r"\bв семь всем\b", "всем в семь", _AT_SEVEN.sub(
+        lambda found: f"{found[1] or found[2] or ''}в семь ", words))
+    if "всем" not in words or not _REMINDED.match(words) or moments.CLOCKED.search(words):
+        return words
+    day = moments.understood(words.replace("всем ", "", 1), datetime.now())[1]
+    # «Напомни завтра всем, что приедет бабушка» is for all of them.
+    return (_ALL_TO_DO if day else re.compile(r"\bвсем (?=\w)")).sub("в семь ", words, 1)
 
 
 def _order(words: str) -> str:

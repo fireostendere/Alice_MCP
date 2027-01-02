@@ -502,11 +502,19 @@ def _days(phrase: str, now: datetime) -> str | None:
         return None
     if re.fullmatch(r"через сколько(?: \w+)? полночь", phrase):
         phrase = "сколько времени осталось до полуночи"
-    if left := re.fullmatch(r"сколько (?:еще )?(?:осталось )?(?:(?:спать|ждать) )?"
+    if comes := re.fullmatch(r"через сколько(?: времени| минут| часов)?(?: будет| наступит| уже)* "
+                             r"(.+?)(?: час(?:ов|а)?)?(?: будет| наступит)?", phrase):
+        what, then, every = moments.understood(f"в {comes[1]}", now)
+        if then and not (what or every) and moments.clock(comes[1].split()):
+            return f"через {moments.length(round((then - now).total_seconds()))}"
+    if left := re.fullmatch(r"сколько (?:(?:мне|нам|еще) )*(?:осталось )?(?:(?:спать|ждать) )?"
                             r"(?:(дней|суток|недель|часов|минут|времени) )?"
                             r"(?:еще )?(?:осталось )?до (.+?)(?: осталось)?", phrase):
         if (at := _date(left[2], now)) is None:
-            return None
+            morning = " утра" * ("спать" in phrase and left[2] in moments.OF)  # «До семи».
+            hour = moments.until(f"до {left[2]}{morning}", now)
+            return f"до {left[2]} {moments.remains(hour[0])}" if hour and not (
+                hour[1] or left[1] in {"дней", "суток", "недель"}) else None
         if at.date() == now.date():
             return "сегодня"
         # The new year comes in the night of the thirty-first: Alice counts the days until then.
@@ -671,8 +679,10 @@ def money(said: str) -> str | None:
         if not re.match(rf"(?:\w+ )?{_MONEY}\b", rest):
             return None
         before = said[:word.start()]
-        if not re.search(rf"\b(?:во? |сколько (?:это )?(?:будет )?)(?:\w+ )?{_MONEY}$", rest) and (
-                not re.search(rf"\bсколько (?:\w+ )?{_MONEY} (?:в|за) $", before)):
+        if not (re.search(rf"\b(?:во? |сколько (?:это )?(?:будет )?)(?:\w+ )?{_MONEY}$", rest)
+                or re.search(rf"\bсколько (?:\w+ )?{_MONEY} (?:в|за) $", before)
+                or re.search(r"\b(?:сто[ия]т|почем) $", before)
+                and re.fullmatch(rf"(?:\w+ )?{_MONEY}", rest)):
             return None
         return f"{before}{float(value):g} {rest}" if value < 10**6 else (
             f"{before}{int(value)} {rest}")

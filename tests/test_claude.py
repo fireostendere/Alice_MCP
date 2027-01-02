@@ -304,6 +304,20 @@ def test_what_the_small_one_is_not_sure_of_the_better_one_decides(
     vega.able = lambda station, order: station == "hall" and "пылесос" not in order
     assert meant(vacuum, tells) == [said]
     vega.able = lambda station, order: True
+    # Nothing is left to say, in whatever way that is written. And an order may follow some words.
+    for said, orders in (("пропылесось", ["включи пылесос"]),
+                         ("пропылесось на кухне", ["пропылесось на кухне"])):
+        hazy = "do", {"commands": ["включи осушитель"], "lost": "пропылесось"}
+        for rest in ("", None, "Нет.", "-"):
+            assert meant(hazy, ("do", {"commands": ["включи пылесос"], "rest": rest},
+                                "Сейчас включу. Готово. ")) == orders, rest
+        assert meant(hazy, "Сейчас включу. Готово.") == [said]  # It has done nothing.
+    # If the small one fails, what the better one knows already is not thrown away.
+    for small in (None, 0.1):
+        assert meant(small, tells) == ["включи пылесос", "Только кухню он не умеет."]
+        assert meant(small, "Кухню отдельно не могу.") is None
+        assert ask(said) == ["Кухню отдельно не могу."]
+        assert meant(small, None) is None and ask(said) is None
     # At night nobody is asked for more than an order.
     assert meant(vacuum, tells, answers=False) == ["включи пылесос", "Только кухню он не умеет."]
     assert meant(vacuum, "Не умею.", answers=False) is None

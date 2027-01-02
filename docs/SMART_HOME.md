@@ -447,14 +447,14 @@ Home Assistant's.
 | «громче», «тише» (while she speaks without the name), «громче на два», «тише на 30 %», «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «какая громкость», «на какой ты громкости» | the satellite says the station's level, of ten | the same |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
-| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «когда будет готова пицца», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
-| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «у меня самолёт в девять, разбуди за три часа», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
-| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «напомни за час до поезда в девять», «у меня врач в пять, напомни за полчаса», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «перенеси звонок в банк на три», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
-| «выключи свет через пятнадцать минут», «включи ночник на полчаса», «включи свет до одиннадцати», «включи ночник до утра», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
+| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «поставь таймер на час и предупреди за пять минут до конца» (that is two of them), «сколько осталось», «когда будет готова пицца», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер», «отмени пиццу» | the satellite's own | the same |
+| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… каждый день в семь, а по выходным в девять», «… до пятницы в семь», «три будильника с семи каждые десять минут», «у меня самолёт в девять, разбуди за три часа», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени вечерний будильник», «разбуди меня завтра как обычно» (as the last one was), «не буди меня до понедельника», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «напоминай неделю в девять утра пить антибиотик», «надо купить хлеб, напомни вечером», «напомни за час до поезда в девять», «у меня врач в пять, напомни за полчаса», «больше не напоминай про воду», «не напоминай завтра про таблетки», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «перенеси звонок в банк на три», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
+| «выключи свет через пятнадцать минут», «выключи всё через два часа» (this program's own music, too), «включи ночник на полчаса», «включи свет до одиннадцати», «включи ночник до утра», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | «включи лава-лампу», «сделай свечу темнее», «режим ночник», «выключи лава-лампу» | the satellite's own light [on the ring](#lava-lamp-candle-and-night-light), if it has a player for music | the same with `--lights`, and there «погаси экран», «включи экран» |
-| several of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «погода, новости и курс доллара», «поставь таймер на пять минут и скажи погоду и новости», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
+| several of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «погода, новости и курс доллара», «поставь таймер на пять минут и скажи погоду и новости», «разбуди меня в семь и включи свет» or «… и включи радио» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
-| «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «сколько осталось до восьми», «какой день недели будет 8 марта» | the satellite reckons | the same |
 | «когда крещение», «когда начинается масленица», «сколько дней до троицы» and some 30 more feasts; «год какого животного наступает», «этот год високосный», «во сколько бой курантов» (at Moscow's midnight, by the clock here) | the satellite knows, with the eastern years until 2037 | the same |
 | «какая сейчас луна», «луна растёт или убывает», «какая луна на Новый год», «когда полнолуние», «сколько дней до новолуния» | the satellite reckons, to six minutes (compared with [NASA's table](https://eclipse.gsfc.nasa.gov/phase/phase2001gmt.html) of the 1,237 phases from 2001 to 2025) | the same |
 | «запомни, что ключи от гаража в синей коробке», «где ключи от гаража», «забудь про ключи» | the satellite's own [notes](#what-she-is-to-remember) | the same |
@@ -505,7 +505,10 @@ Home Assistant's.
   comes once, every day or on chosen days of the week. «Дай поспать» is ten more minutes. Not heard
   by a person yet.
 - **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
-  напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing.
+  напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing. «Восемь» is
+  enough for an hour. What is told before the request counts: of «мне надо завтра в десять
+  позвонить в банк, напомни» the hour is known, of «у меня завтра в десять врач, напомни» she asks
+  when, and «за час», «в девять» or «вечером» is before the doctor.
 - An alarm may play [radio, music or a sound](#radio-and-the-homes-own-music) instead of its ring.
   Without `--radio`, `--music` and `--shows` that is the station's own Alice's, and so is, unless
   this program's own music plays, the timer that ends it, «выключи музыку через час»: with
@@ -531,42 +534,53 @@ Home Assistant's.
 - **Two or more requests in one phrase** are cut at «и», «потом» or «затем» if each part begins like
   a request, or if one verb is for two things or places. Short questions need no verb, «погода и
   новости», and a plain order no «и» before the next one, «выключи свет выключи музыку». «Включи
-  свет на кухне и выключи его через час» is two, too. What belongs together stays so: «напиши Саше,
-  что я занята и ужин готов», «найди список и удали его». The parts are done in turn, but what only
-  Alice can do comes last, for that takes longest; if that is all, she gets the phrase as it was
-  said. Two were rehearsed with the real Home Assistant, recognizer and voice; none of this was said
-  by a person.
+  свет на кухне и выключи его через час» is two, too, as are «сделай свет ярче, а музыку потише» and
+  «включи на кухне радио, а в зале джаз»; «выключи свет, музыку и чайник» are three. Each has its
+  own time: «выключи свет и в семь утра включи радио» puts the light out at once. What belongs
+  together stays so: «напиши Саше, что я занята и ужин готов», «найди список и удали его». The parts
+  are done in turn, but what only Alice can do comes last, for that takes longest; if that is all,
+  she gets the phrase as it was said. Two were rehearsed with the real Home Assistant, recognizer
+  and voice; none of this was said by a person.
 - «Включи ночник до утра» is two requests, too: now, and the other way round at that time. «До
   утра» is nine o'clock, «до обеда» one, «до вечера» seven, «до ночи» eleven.
 - **A reminder is spoken on the station where it was asked for**, one «в спальне» there, and what
   everybody is to hear, «напомни всем в семь, что ужин» or «напомни везде …», on all of them, where
-  it is moved and deleted together, too. In a room that is
-  [not to be disturbed](#not-to-be-disturbed) that one waits. The words about the time may
-  stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
-  месяц пятого числа». Without a part of the day it is the next such hour, on another day one
-  between seven in the morning and six in the evening, and only a day means nine o'clock; going to
-  bed and supper are in the evening, «в девять, что пора спать». «За час до …» needs the hour of
-  that event, «за день до …» only its day. What comes again may begin later, «каждый день в девять
-  пить таблетки со следующей недели», and she says from when. The answer says which time was understood. Who corrects themselves in the middle means the last one,
-  «в семь, нет, в восемь», and «каждый день, кроме воскресенья» leaves that day out, as it does for
-  alarms. «Не буди меня до десяти» cancels the alarms before that hour. A station that is off at that moment is tried again
-  until it has spoken, so a reminder comes late rather than never; one that sounds without a
-  confirmed end is repeated twice. It is spoken at level 7 or at the station's own if that is
-  higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
-  was set, listed and spoken in its minute, and on a Mini 1 some were heard aloud.
-  «Каждый час», «раз в два часа» and all that comes more often than every three hours rests from
-  23 to 9, and she says so; «каждые шесть часов» comes at night, too. It may have hours and days:
-  «каждый час по будням с девяти до шести», «в рабочее время». «Каждую вторую пятницу» and «каждые
-  две недели по пятницам» begin on the next one. «Напоминай в девять» without a day is every day.
-  «Раз в полгода» begins after that time and not tomorrow. Several times or days in a row are as
-  many reminders: «в девять утра и в девять вечера», «через час и через два», «утром и вечером»,
-  «в субботу и воскресенье»; the same holds for alarms, «по будням в семь, а по выходным в десять».
-  So are two things with a time each: «завтра в девять позвонить маме и в десять папе». Only «три
-  раза в день» makes her ask when.
+  it is moved and deleted together, too. In a room that is [not to be
+  disturbed](#not-to-be-disturbed) that one waits. The words about the time may stand anywhere:
+  «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый месяц пятого числа».
+  Without a part of the day it is the next such hour, on another day one between seven in the
+  morning and six in the evening, and only a day means nine o'clock; going to bed and supper are in
+  the evening, «в девять, что пора спать». «За час до …» needs the hour of that event, «за день до
+  …» only its day, and who has to be somewhere by then may say so: «мне завтра к восьми, разбуди за
+  час». The answer says which time was understood. Who corrects themselves in the middle means the
+  last one, «в семь, нет, в восемь». A station that is off at that moment is tried again until it
+  has spoken, so a reminder comes late rather than never; one that sounds without a confirmed end is
+  repeated twice. It is spoken at level 7 or at the station's own if that is higher, as stock
+  Alice's settings have it. In a rehearsal with the real recognizer and voice one was set, listed
+  and spoken in its minute, and on a Mini 1 some were heard aloud. «Каждый час», «раз в два часа»
+  and all that comes more often than every three hours rests from 23 to 9, and she says so; «каждые
+  шесть часов» comes at night, too. It may have hours and days: «каждый час по будням с девяти до
+  шести», «в рабочее время». «Каждую вторую пятницу» and «каждые две недели по пятницам» begin on
+  the next one. «Напоминай в девять» without a day is every day.
+- **What comes again, a reminder or an alarm, may begin later and come to an end:** «каждый день в
+  девять пить таблетки со следующей недели», «… до десятого января», «неделю», «пять дней подряд».
+  The last day counts, and she says it: «каждый день до десятого января включительно». It may leave
+  days out, «кроме воскресенья», «но не по выходным», or have another hour on them, «каждый день в
+  семь, а по выходным в девять». «Не буди меня до понедельника», «не напоминай про таблетки на
+  выходных» and «перенеси завтрашний будильник на девять» are for these days only; it goes on behind
+  them. «Не буди меня до десяти» cancels the alarms before that hour. «Раз в полгода» begins after
+  that time and not tomorrow. Several times or days in a row are as many reminders: «в девять утра и
+  в девять вечера», «через час и через два», «утром и вечером», «в субботу и воскресенье»; the same
+  holds for alarms, «по будням в семь, а по выходным в десять». A day behind them is that of each,
+  «в семь и в восемь по будням». So are two things with a time each: «завтра в девять позвонить маме
+  и в десять папе». Only «три раза в день» makes her ask when.
 - **An alarm or a reminder that is moved keeps what was not said**: «на воскресенье» its hour, «на
-  восемь» its day, and that hour of the two that is nearer to the old one. «На час раньше» and «на
-  полчаса» go from its own time. A day of one that comes again, «перенеси завтрашний будильник на
-  девять», changes only that day. If several may be meant she lists them and asks which one.
+  восемь» and «на вечер» its day, and that hour of the two that is nearer to the old one. «На час
+  раньше» and «на полчаса» go from its own time. «В конце месяца» is its last day, «в начале недели»
+  a Monday, and she says the date. Days, an end and «на час позже» are for all that was set by one
+  phrase, «напоминай в девять утра и в девять вечера …» – «только неделю». A day of one that comes
+  again, «перенеси завтрашний будильник на девять», changes only that day. If several may be meant
+  she lists them and asks which one.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
@@ -747,17 +761,17 @@ libraries of ffmpeg.
 | Say | What happens |
 |---|---|
 | «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
-| «включи музыку», «включи джаз», «поставь что-нибудь спокойное», «музыку для тренировки» | with `--audius` streamed songs of that kind, or of the usual ones, in any order. What it does not have, as «классику» or «детскую музыку», is played from the home's files or by the most heard station of that kind |
+| «включи музыку», «включи джаз», «поставь что-нибудь спокойное», «музыку для тренировки», «… для гостей», «… под ужин» | with `--audius` streamed songs of that kind, or of the usual ones, in any order. What it does not have, as «классику» or «детскую музыку», is played from the home's files or by the most heard station of that kind |
 | «включи джазовое радио», «русский рок», «новогодние песни» | the most heard station of that kind; «дальше» leads to the next of them |
 | «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
 | «включи мою музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all of them, somebody's, a song and then others of the same people, an album from its beginning. Of all of them, or of a kind, every kind and artist comes in turn, however many pieces one has. Without files a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
-| «выключи джаз», «останови Маяк», «выключи джаз через час» | that ends, if it is what plays here now |
+| «выключи», «выключи джаз», «останови Маяк», «выключи джаз через час» | that ends, if it is what plays here now |
 | «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
 | «выключи радио через час», «включи радио на полчаса», «включи джаз до одиннадцати», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
 | «включи радио везде», «музыку везде», «включи джаз на всех колонках», «дальше везде» | all stations play the same at the same moment |
 | «разбуди меня в семь под радио Маяк», «поставь будильник на семь тридцать по будням с джазом», «… с шумом моря», «… под музыку» | that alarm plays this instead of its ring |
-| «поставь на будильник радио Маяк», «какая музыка на будильнике», «верни обычный будильник» | the alarms that stand, or if none does the next ones |
+| «поставь на будильник радио Маяк», «какая музыка на будильнике», «верни обычный будильник» | the alarms that stand, or if none does the next ones; right after one was set «под радио Маяк» is for that one only |
 | «оставь радио», «пусть играет», while an alarm plays it | it goes on after the alarm, as loud as it was |
 
 - **The stations are those of [radio-browser.info](https://www.radio-browser.info)**, a list that
@@ -1045,7 +1059,7 @@ Stock Alice has this only in her app, for the same hours of every day.
 | «не беспокой меня два часа», «помолчи час», «режим «не беспокоить» до шести», «… до пятницы», «у меня созвон, не отвлекай меня час» | «Хорошо, не беспокою два часа.» |
 | «тихий час», «тихий час в спальне до четырёх», «не беспокоить везде» | for two hours unless one says how long; in another room, or in all of them |
 | «не беспокоить», «не беспокой меня до утра», «… пока я сплю» | until somebody ends it, at the latest at nine in the morning |
-| «не беспокоить сегодня с пяти до семи», «… завтра с десяти до двенадцати», «не беспокоить по будням с девяти до шести», «… каждую ночь с одиннадцати до восьми» | then, or in those hours of every day, until «отмени режим «не беспокоить» каждый день» |
+| «не беспокоить сегодня с пяти до семи», «… завтра с десяти до двенадцати», «не беспокоить по будням с девяти до шести», «… каждую ночь с одиннадцати до восьми» | then, or in those hours of every day, until «отмени режим «не беспокоить» каждый день»; a time of peace that begins now leaves the one for tomorrow standing |
 | «ещё час», «нет, до семи», «и в спальне» | the last one is changed |
 | «до скольки не беспокоить», «в спальне можно беспокоить?» | «Режим «не беспокоить» включён до шести вечера.» |
 | «можно беспокоить», «выключи режим «не беспокоить»», «я освободилась», «я проснулась, можно беспокоить» | «Хорошо, снова на связи.», and then whatever has waited. «Доброе утро» ends it, too |
@@ -1068,11 +1082,11 @@ Stock Alice has this only in her app, for the same hours of every day.
 
 | Say | What happens |
 |---|---|
-| «запомни, что ключи от гаража в синей коробке», «запомни код от двери сорок пять» | «Запомнила.» |
+| «запомни, что ключи от гаража в синей коробке», «запомни код от двери сорок пять», «запиши, что соседка вернула дрель» | «Запомнила.» |
 | «где ключи от гаража», «куда я положил паспорт», «напомни, где ключи» | «Ключи от гаража в синей коробке.» or «Вы просили запомнить: я положил паспорт в сейф.» |
-| «что ты помнишь про гараж», «что я просил запомнить» | the notes that have these words, or all of them, the last one first |
+| «что ты помнишь про гараж», «что я просил запомнить», «какие у меня заметки» | the notes that have these words, or all of them, the last one first |
 | «какой код от двери», «напомни пароль от вайфая», «телефон сантехника» | the note that has all of these words |
-| «забудь про ключи» | «Забыла: ключи от гаража в синей коробке.» If there are several, or if the note is rather about something else, she tells them and asks first |
+| «забудь про ключи», «удали заметку про ключи» | «Забыла: ключи от гаража в синей коробке.» If there are several, or if the note is rather about something else, she tells them and asks first |
 | «забудь всё, что я просил запомнить» | «Точно забыть всё, что вы просили запомнить?», and only then |
 
 - **The notes belong to the home**, not to a station, and outlive a restart: they are in
@@ -1170,17 +1184,17 @@ Stock Alice has this only in her app, for the same hours of every day.
 
 | Say | What she says |
 |---|---|
-| «по будням в семь включай свет и говори погоду», «каждый вечер в десять выключай свет в зале», «по выходным в десять включай радио», «каждый час говори время» | «Хорошо, по будням в семь утра включаю свет и говорю погоду.» |
+| «по будням в семь включай свет и говори погоду», «каждый вечер в десять выключай свет в зале», «каждый день в семь включай радио, а по выходным в девять», «включай радио в семь всю неделю», «каждый час говори время» | «Хорошо, по будням в семь утра включаю свет и говорю погоду.» |
 | «через час включи радио», «завтра в семь скажи погоду», «в десять вечера сделай потише», «через десять минут позови всех ужинать» | once: «Хорошо, сегодня в девять двадцать вечера включу радио.» |
 | «на закате включай ночник», «за полчаса до заката закрывай шторы», «когда рассветет, выключи свет», «включай свет на закате и выключай в одиннадцать» | «Хорошо, каждый день на закате включаю ночник. Сегодня это в четыре тридцать дня.» |
 | «если в спальне станет холодно, скажи», «скажи, когда в зале станет теплее двадцати пяти», «если влажность в ванной поднимется выше шестидесяти, включи вытяжку», «если на улице будет ниже нуля, скажи» | «Хорошо, скажу каждый раз, когда в спальне станет ниже девятнадцати градусов. Сейчас в спальне двадцать один градус.» |
 | «скажи, когда пылесос закончит», «если включится обогреватель, скажи», «когда выключат телевизор, выключи свет в зале» | «Хорошо, скажу один раз, когда пылесос закончит уборку.» |
-| «какие у меня сценарии», «что ты делаешь в семь утра», «что ты делаешь по утрам» | all of them, or those |
+| «какие у меня сценарии», «что ты делаешь в семь утра», «что ты делаешь по утрам», «что ты делаешь в пятницу» | all of them, or those |
 | «удали сценарий про свет», «удали последний сценарий», «больше не включай радио по утрам», «отмени все сценарии» | «Хорошо, удалила сценарий: …»; if several fit she asks which one, and before all of them «Точно удалить все сценарии?» |
 | «больше не говори погоду», where the light comes on with it | «Хорошо, больше не буду. Осталось: по будням в семь утра включаю свет.» |
 | «завтра не включай свет утром», «сегодня не надо», «завтра без сценариев», «в субботу не включай радио», «на следующей неделе без радио» | «Хорошо, завтра пропущу.», or «Хорошо, завтра не включу свет, остальное сделаю.», and the day after it is done again |
 | «измени сценарий про радио на девять», «перенеси последний сценарий на выходные» | «Хорошо, каждый день в девять утра включаю радио.» |
-| right after it «отмени», «нет, в восемь», «нет, в спальне», «и говори погоду» | that one is deleted, changed or has one thing more |
+| right after it «отмени», «нет, в восемь», «нет, в спальне», «только по будням», «и говори погоду» | that one is deleted, changed or has one thing more |
 
 - **One to four things in a row**, each as if somebody said it at that station then: what Home
   Assistant switches, the light of the ring, the volume, radio and music, the weather, the news, the
@@ -1214,9 +1228,9 @@ Stock Alice has this only in her app, for the same hours of every day.
   conditioner unless it is told to cool, dry or blow, are switched on by themselves only after «Включу
   обогреватель без присмотра. Точно?» and a yes. Switching off needs none. **Locks, doors and gates she
   never opens by herself.**
-- It survives a restart of the program; what was missed by more than five minutes is left out. They
-  are the whole home's, in `scenes.json` of the `--state` folder, which only the user of this program
-  can read. There are at most fifty.
+- It survives a restart of the program; what was missed by more than five minutes, or by half an
+  hour if it was ordered for once, is left out. They are the whole home's, in `scenes.json` of the
+  `--state` folder, which only the user of this program can read. There are at most fifty.
 - **Who gets to know it**: the conditions go to Home Assistant, all in one question a minute and only
   while there are any ([`vega_scenes.yaml`](../integrations/home-assistant/packages/vega_scenes.yaml)).
   It answers with a letter for each, so that its voice makes that sound only once. If a thermometer is
@@ -1478,14 +1492,16 @@ This program and Home Assistant know fixed sentences, and «в зале темн
 - **One request has many wordings** (`wordings.py`): «расскажи, что там с погодой сейчас» is «какая
   сейчас погода», «здесь темно» «включи свет», «почем сейчас евро» «курс евро», «мне надо завтра
   встать в семь» «разбуди меня завтра в семь», «ты слишком громко говоришь» «тише»,
-  «купи молоко» «добавь молоко в список покупок», «закончился хлеб» the same for it, «что купить»
-  «что в списке покупок», «спой песню» «включи музыку», «оставь ночник» «включи ночник», «хочу
-  тишины» «хватит», «сделай, чтобы было темно» «выключи свет». A phrase is put
+  «купи молоко» «добавь молоко в список покупок», «закончился хлеб» and «надо купить хлеб, запиши»
+  the same for it, «мне надо помыть окна, запиши» is for the list «Дела», «что купить» «что в списке
+  покупок», «спой песню» «включи музыку», «оставь ночник» «включи ночник», «хочу
+  тишины» «хватит», «сделай темно» «выключи свет». After her name a word is often
+  enough: «будильники», «покупки», «сказку», «джаз», «свет в зале». A phrase is put
   into words that the home knows only if every word of it is accounted for; if one is left over, it
   goes on as it was said. The yardstick is [MASSIVE](https://github.com/alexa/massive) 1.1 (CC BY
   4.0): 16,521 requests to a voice assistant in Russian, many of them for what is not here, such as
   e-mail, taxis or recipes. Of the 2,910 different ones that are kept there for a test, and that
-  nobody has looked at here, 1,029 are now understood at home instead of 682.
+  nobody has looked at here, 1,030 are now understood at home instead of 682.
 - **What is told beside a request is no part of it** (`remarks.py`): «включи радио, пока завтракаем»,
   «поставь пять минут, я в душ», «у нас гости в семь, напомни в шесть поставить утку», «выключи
   музыку, дети спят», «ложусь спать, выключи музыку». What the hub
@@ -1502,7 +1518,10 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   from the same hand 147 were right at first, and 204 after that.
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
-  Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
+  Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant. «В семь» sounds like
+  «всем»: each of five voices that said «напомни в семь позвонить маме» was written down as
+  «напомни всем …». That is seven o'clock unless another hour stands there, and «восемь включи
+  радио» is «в восемь …». Of 180 phrases with fifteen times of the day all are understood now.
 - **More about the weather than one day:** «погода сегодня, завтра и послезавтра», «погода на
   пятницу и субботу», «погода с понедельника по пятницу», «погода завтра утром и вечером»; «на
   следующей неделе», «на десять дней» and «на две недели» are told by weeks, with the lowest and
@@ -1521,25 +1540,37 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   закончится дождь». A place that the hub does not know is asked of Alice at once, for Claude
   could only name it again.
 - **For a minute and a half a phrase may go on from the last one** (`follows.py`): «включи свет» –
-  «а в спальне?», or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра
-  утром?» – «а в Белграде?» – «а ветер?»; «курс евро» – «а доллара?»; «включи синий свет» – «а теперь
-  красный»; «где ближайшая аптека» – «а ещё?». A correction, an addition or a second thought is known,
-  too: «поставь таймер на пять минут» – «нет, на десять», «разбуди меня в семь» – «и в семь тридцать»,
-  «добавь молоко в список покупок» – «и хлеб», «включи кондиционер» – «отмени», «выключи свет через
-  час» – «нет, через два»; «громче» – «ещё чуть-чуть»; «сколько будет 5 умножить на 7» – «прибавь
-  10»; «включи музыку» – «не эту, другую» or «что-нибудь повеселее»; «включи свет в зале» – «а в
-  коридоре на минимум». «Последний» is what was asked for last: «перенеси последний будильник на восемь», «отмени
-  последнее напоминание», and «измени таймер на десять минут» gives a timer another length, counted
-  from now. After a question that the encyclopedia
-  has answered a pronoun, another question or another name is enough: «кто такой Гагарин» – «а когда
-  он умер?» – «а где родился?»; «столица Франции» – «а Италии?» – «а какое там население?». The
-  phrase becomes a whole request before anybody gets it, so whoever answers need not remember the
-  last one, and Claude is told no more than the name that was left out. Of 75 such pairs that were
-  written down beforehand 22 went on before, and now all do; behind 74 typical requests 1,995
-  requests of strangers from MASSIVE stay what they are, but for three that could go on there.
-  The recognizer writes some of these short words as «о Китае» or «adolara»: they are compared by
-  their sound with about seventy usual ones. Of 400 in eight synthetic voices 362 then mean exactly
-  what they mean in writing.
+  «а в спальне?», or «нет, в спальне», which switches the first off again; «какая погода» – «а
+  завтра утром?» – «а в Белграде?» – «а ветер?»; «курс евро» – «а доллара?»; «включи синий свет» –
+  «а теперь красный»; «какая температура в спальне» – «а влажность?»; «где ближайшая аптека» – «а
+  ещё?». A correction, an addition or a second thought is known, too: «поставь таймер на пять минут»
+  – «нет, на десять», «а на картошку на сорок», «добавь ещё две», «долго ещё?» or «начни сначала»;
+  «разбуди меня в семь» – «и в семь тридцать», «добавь ещё один на восемь», «нет, разбуди в восемь»,
+  «а во сколько?», «на час раньше», «и так каждый день», «только по будням», «под радио Маяк» or «не
+  надо, я сама»; «напоминай каждый день в девять пить таблетки» – «и ещё в двенадцать», «а по
+  выходным в десять», «только неделю» or «а завтра не надо»; «напомни завтра позвонить маме» –
+  «лучше вечером», «и купить хлеб» (for the same time), «нет, папе», «а послезавтра папе»; «напомни
+  за час до поезда в девять» – «нет, за два»; «какие у меня напоминания» – «удали второе», «перенеси
+  первое на десять»; «добавь молоко в список покупок» – «и хлеб», «нет, кефир», «а сыр там есть?»;
+  «что в списке покупок» – «вычеркни первое», «хлеб уже купила» or «всё купили», which empties it;
+  «включи свет» – «на половину», «выключи через час», «и в семь утра включи» or «нет, оставь»;
+  «приглуши свет» – «верни как было»; «включи кондиционер» – «на двадцать два», «посильнее» or
+  «отмени»; «выключи свет через час» – «нет, через два»; «громче» – «ещё чуть-чуть»; «включи музыку»
+  – «не эту, другую», «что-нибудь повеселее», «на полчаса» or «везде»; «новости» – «ещё», which are
+  the next five; «курс доллара» – «к динару» or «а сто евро»; «сколько будет 5 умножить на 7» –
+  «прибавь 10»; «включи свет в зале» – «а в коридоре на минимум». A remark may stand behind it,
+  «нет, в десять, завтра же воскресенье», and «погромче» in between changes nothing. «Последний» is
+  what was asked for last: «перенеси последний будильник на восемь», «отмени последнее напоминание»,
+  and «измени таймер на десять минут» gives a timer another length, counted from now. After a
+  question that the encyclopedia has answered a pronoun, another question or another name is enough:
+  «кто такой Гагарин» – «а когда он умер?» – «а где родился?»; «столица Франции» – «а Италии?» – «а
+  какое там население?». The phrase becomes a whole request before anybody gets it, so whoever
+  answers need not remember the last one, and Claude is told no more than the name that was left
+  out. Of 75 such pairs that were written down beforehand 22 went on before, and now all do; behind
+  74 typical requests 1,995 requests of strangers from MASSIVE stay what they are, but for three
+  that could go on there. The recognizer writes some of these short words as «о Китае» or «adolara»:
+  they are compared by their sound with about seventy usual ones. Of 400 in eight synthetic voices
+  362 then mean exactly what they mean in writing.
 - **For twenty seconds after she has spoken her name may be left out.** Then the station that spoke
   takes what goes on, «а завтра?», «нет, на десять», «и хлеб», «ещё один», «повтори», and any
   request that the home itself can answer, «а какие новости?», «выключи свет в зале». In the last ten

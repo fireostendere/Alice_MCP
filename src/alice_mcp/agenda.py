@@ -954,8 +954,7 @@ class Agenda:
                 whole, said = True, _ALL_DAY.sub("", said).strip()
             elif _NEVER.fullmatch(said):
                 return "Хорошо, ничего не записала."
-            if moments.clock(said.split()):
-                said = f"в {said}"
+            said = moments.replied(said)
             if question == WHAT:
                 text = f"{said} {text}"
             elif not said or not event(said, now).title:

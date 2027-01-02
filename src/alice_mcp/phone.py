@@ -80,10 +80,13 @@ _AND = re.compile(r"(.*\b(?:что|чтобы|пусть)\b.*?),? и (?:(?:по�
                   r"((?:включи|выключи|погаси|зажги|поставь|заведи|засеки|напомни|разбуди|добавь"
                   r"|открой|закрой|запусти|останови|убавь|прибавь)\b.*)", re.IGNORECASE)
 _MORE = re.compile(r"((?:[\w-]+,? )*?)и ([\w-]+)\b(\W*)", re.IGNORECASE)  # «Саше, Маше и Оле».
-_GROUP = re.compile(r"\bв (?:(?:наш|семейн|общ|домашн)\w* )*(?:чат|групп)\w*", re.IGNORECASE)
+# «Напиши в семейный чат, что …», but not «…, что в группе карантин».
+_GROUP = re.compile(r"^((?:(?!\b(?:что|чтобы|пусть)\b)[^:])*?)"
+                    r"\bв (?:(?:наш|семейн|общ|домашн)\w* )*(?:чат|групп)\w*", re.IGNORECASE)
 _TOO = re.compile(r"(?:(?:а|и|ну|еще|ещё|также|тоже|напиши|отправь|это) )*(?P<who>\w+)(?: \w+)?"
                   r"(?: (?:тоже|также|это|то же(?: самое)?))*")
 _THAT = re.compile(r"(что|чтобы|пусть)\b(?!\W(?:нибудь|то|либо)\b)\W*", re.IGNORECASE)
+_THEN = re.compile(r"(\w.*?)\W+(?:что|чтобы|пусть)\b", re.IGNORECASE)
 _ANY = re.compile(r"(?:что\W(?:нибудь|то|либо)|на (?:\w+ )?вопрос\w*)", re.IGNORECASE)
 _HIM = {"ему", "ей", "им"}
 # «Ответь, что такое любовь» asks her, and nobody is to be told.
@@ -395,7 +398,8 @@ class Phone:
             return Told([just], said.strip(" .,!"))
         if not just and (asked := _ASKED.fullmatch(said)) is not None:
             return self._question(asked["who"].lower(), asked["words"])
-        said = _GROUP.sub("всем в телеграм", said)  # «Напиши в семейный чат, что …».
+        said = _GROUP.sub(lambda found: found[1] + "всем " * (
+            not any(map(self._called, alarms._words(found[1])))) + "в телеграм", said)
         if (found := _ORDER.match(said)) is None:
             return None
         do = (found["do"] or found["be"]).lower()
@@ -429,6 +433,9 @@ class Phone:
             rest = fills(more)
         if (then := _THAT.match(rest)) is not None:
             that, rest = then[1].lower(), rest[then.end():]
+        elif (waits := _THEN.match(rest)) and (at := moments.understood(
+                " ".join(alarms._words(waits[1])), datetime.now()))[1] and not at[0]:
+            return None  # «Напиши Маше через час, что я выхожу»: nobody here waits with that.
         text = rest.strip(" .,!")
         asks = that == "что" and _ASKS.match(text) is not None
         if that == "чтобы" and text:

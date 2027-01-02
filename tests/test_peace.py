@@ -141,6 +141,7 @@ def test_more_of_it_and_its_end(home: Home) -> None:
 @pytest.mark.parametrize("words", [
     "я проснулась можно беспокоить", "я закончил можно шуметь", "можно шуметь", "можешь говорить",
     "хватит не беспокоить", "не надо режим не беспокоить", "созвон закончился", "хватит молчать",
+    "говори", "не молчи", "все можешь говорить", "выключи тишину",
     "больше не нужен режим не беспокоить", "не включай режим не беспокоить"])
 def test_the_end_of_it_in_other_words(home: Home, words: str) -> None:
     home.says("не беспокой меня час")
@@ -161,6 +162,31 @@ def test_on_another_day(home: Home, words: str, answer: str, begins: str, until:
     assert not home.until
     home.at += timedelta(seconds=1)
     assert home.until == until
+
+
+def test_what_is_planned_and_what_holds_now_leave_each_other_alone(home: Home) -> None:
+    home.says("не беспокоить завтра с десяти до двенадцати")
+    assert home.says("не беспокой меня час") and home.until == "23 15:30"
+    home.says("не беспокоить в субботу с девяти до десяти")
+    assert home.until == "23 15:30"
+    assert home.says("можно беспокоить") == "Хорошо, снова на связи." and not home.until
+    plans = "Режим «не беспокоить» пока выключен, он будет завтра с десяти утра до двенадцати дня."
+    assert home.says("можно беспокоить") == plans == home.says("включен ли режим не беспокоить")
+    home.says("не беспокоить завтра с одиннадцати до часа")  # Another time in place of that.
+    for at, until in (("2026-12-24T10:30", ""), ("2026-12-24T12:30", "24 13:00"),
+                      ("2026-12-26T09:30", "26 10:00")):
+        home.at = datetime.fromisoformat(at)
+        home.again()
+        assert home.until == until
+    home.peace.keep("Сообщение из кухни: чай готов.")
+    assert not home.said
+    home.passes(minutes=31)
+    assert home.said == ["Пока вас не беспокоили, пришло сообщение. Сообщение из кухни: чай готов. "
+                         "Сказано в девять тридцать утра."]
+    home.says("не беспокоить завтра с десяти до двенадцати")
+    assert home.says("отмени режим не беспокоить") == "Хорошо, снова на связи."
+    assert home.says("отмени режим не беспокоить").endswith("сейчас выключен.")
+    assert not [key for key in home.peace.due if key.startswith(peace.PLAN)]
 
 
 def test_she_names_the_day_if_it_is_another(home: Home) -> None:

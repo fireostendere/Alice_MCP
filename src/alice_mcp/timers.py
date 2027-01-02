@@ -34,6 +34,8 @@ ABOUT = re.compile(r"\bтаймер|^(?:засеки|засечь|отсчита
 WAITS = re.compile(r"\b(?:осталось|еще|скоро|там|готов\w*)\b")
 _WAITS = re.compile(r"\b(?:а|ну|сколько|когда|скоро|долго|как|там|еще|же|ли|уже|времени|осталось"
                     r"|буд[еу]т|готов\w*|вар\w+|печ\w+|жар\w+|ждать|до|для|наш\w*|мо[йяеи])\b")
+# «Отмени пасту», if one of them is for that.
+_NAMED = re.compile(r"(?:отмени|сбрось|удали|убери|останови) (?:для |на |про )?(\w+)")
 KINDS = [(kind, re.compile(rf"\b(?:{pattern})")) for kind, pattern in (
     ("resume", r"продолж|возобнов|с паузы"),
     ("pause", r"пауз|приостанов|останов|притормоз|стоп\b"),
@@ -84,7 +86,7 @@ PLAIN = re.compile(
     r"|измен|помен|смен|перестав|перевед|перенес"
     r"|назов|назван|имен|называ|запущен|нов|перв|втор|трет|четверт|последн|пожалуйст|как)\w*"
     r"|пят(?:ый|ого|ому|ом|ым)|мне|нам|меня|мой|мои|моего|еще|один|давай|нужен|нужно|надо|под|с|по"
-    r"|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|чтобы?|все|всех|оба|обоих|до"
+    r"|уже|готов[аоы]?|который|время|времени|сколько|когда|есть|стоит|стоят|скажи|что|чтобы?|все|всех|оба|обоих|до"
     r"|к|у|из|от|в|и|конца|там|же"
     r"|номер|состояние|стоп|отбой|не|больше|спасибо|это|хочу|ладно|хорошо|окей|давайте|так|ну|ка"
     r"|можно|бы|быстр\w+|срочно|скорее|просто|обычн\w+|звонок|сейчас|сразу|теперь")
@@ -126,6 +128,10 @@ def said(kept: Kept, phrase: str) -> str | None:
     bare = BARE.fullmatch(rest) and re.search(r"минут|секунд|полчаса", phrase)
     if HOW.match(phrase):
         return None
+    if (off := _NAMED.fullmatch(phrase)) and moments.stems(off[1]) and (
+            meant := _called([timer for timer in stand if timer.name], off[1])):
+        kept.change({timer.key for timer in meant})
+        return "Таймеры отменены." if len(meant) > 1 else f"{_title(stand, meant[0])} отменён."
     if not (longer or bare or ABOUT.search(phrase)):
         name = _WAITS.sub("", phrase) if WAITS.search(phrase) else ""
         meant = _called(stand, name) if moments.stems(name) else []
@@ -278,16 +284,8 @@ def _title(stand: list[Timer], timer: Timer) -> str:
     return f"{ORDER[at]} таймер" if 1 < len(stand) and at < len(ORDER) else "Таймер"
 
 
-def _left(timer: Timer) -> str:
-    """«осталось две минуты», «остался один час»."""
-    said = moments.length(timer.left, within=True)
-    ending = next((ending for one, ending in (("один", "ся"), ("одна", "ась"))
-                   if one in said.split()[:2]), "ось")
-    return f"остал{ending} {said}"
-
-
 def _state(stand: list[Timer], timer: Timer) -> str:
-    title, left = _title(stand, timer), _left(timer)
+    title, left = _title(stand, timer), moments.remains(timer.left)
     if timer.paused:
         return f"{title} на паузе, {left}."
     return f"{left.capitalize()}." if title == "Таймер" else f"{title}: {left}."
@@ -299,6 +297,6 @@ def _all(stand: list[Timer], chosen: list[Timer] | None = None) -> str:
         return _state(stand, stand[0])
     lines = [f"{ORDER[at] if at < len(ORDER) else 'Ещё один'}, "
              f"{timer.name}{', ' * bool(timer.name)}на {moments.length(timer.length)}: "
-             f"{'на паузе, ' * timer.paused}{_left(timer)}"
+             f"{'на паузе, ' * timer.paused}{moments.remains(timer.left)}"
              for at, timer in enumerate(stand) if chosen is None or timer in chosen]
     return f"{'; '.join([lines[0], *(line[0].lower() + line[1:] for line in lines[1:])])}."

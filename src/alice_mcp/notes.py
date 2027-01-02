@@ -24,7 +24,9 @@ MOST = 100
 NONE = "Вы пока ничего не просили запомнить."
 _POLITE = r"(?:(?:а|и|ну|вега|vega|пожалуйста)\b\W*)*"
 _ADD = re.compile(
-    rf"\W*{_POLITE}запомни(?:те)?\b\W*(?:(?:пожалуйста|вега|vega|вот|себе|для меня)\b\W*)*"
+    rf"\W*{_POLITE}(?:запомни(?:те)?|запиши(?:те)?(?=\W+(?:\w+\W+)?что\b(?! нуж[ен]))"
+    r"|(?P<note>(?:запиши|сделай|создай|добавь|оставь)(?:те)? (?:мне |себе )?заметку|заметка))\b"
+    r"\W*(?:(?:пожалуйста|вега|vega|вот|себе|для меня)\b\W*)*"
     r"(?P<that>что\b)?\W*(?P<what>.*?)\W*", re.IGNORECASE)
 _REPLY = re.compile(r"\W*(?:(?:запомни|что)\b\W*)*(.*?)\W*", re.IGNORECASE)
 _ASKED = r"(?:(?:а|и|ну|вега|vega|пожалуйста|скажи|расскажи|напомни|мне|нам|ты|не|помнишь) )*"
@@ -35,7 +37,13 @@ _WHAT = re.compile(rf"{_ASKED}что {_KEPT}(?: (?:про|обо?|о|насче�
 _WHICH = re.compile(rf"{_ASKED}(?:как(?:ой|ая|ое|ие) )?(?:(?:у|от) (?:нас|меня) )?"
                     r"(?P<what>(?:код|парол|пин|номер|телефон|адрес)\w* .+)")
 _FORGET = re.compile(rf"{_POLITE}забудь (?:пожалуйста )?(?:про|обо?|о|что|где) (.+)")
-_FORGET_ALL = re.compile(rf"{_POLITE}забудь (?:пожалуйста )?все (?:заметки|что {_KEPT})")
+_FORGET_ALL = re.compile(rf"{_POLITE}забудь (?:пожалуйста )?все что {_KEPT}")
+# «Какие у меня заметки», «прочитай заметку про гараж», «удали заметку про ключи».
+_NOTE = re.compile(
+    rf"{_POLITE}(?:(?P<gone>удали|сотри|убери|забудь|выброси)(?:те)? (?:пожалуйста )?)?"
+    r"(?:(?:прочитай|прочти|покажи|открой|какие|какая|есть|ли|у (?:меня|нас|тебя)|мои|мою|все) )*"
+    r"заметк(?:и|у)"
+    r"(?: (?:есть|у (?:меня|нас|тебя)))*(?: (?:про|обо?|насчет) (?P<it>.+))?")
 _YES = re.compile(r"(?:(?:ну|это|все|пожалуйста) )*(?:да|ага|угу|конечно|точно|давай|можно|забудь)"
                   r"(?: (?:да|конечно|точно|все|это|забудь|пожалуйста))*")
 _NO = re.compile(r"(?:(?:ну|нет|ничего|пока|уже|спасибо|не надо|отмена|стоп|хватит)(?: |$))+")
@@ -96,11 +104,20 @@ class Notes(Kept):
         else, or if no note answers it."""
         if new := _ADD.fullmatch(said):
             words = alarms._words(new["what"])
-            plain = not _SAYING.fullmatch(" ".join(words)) if new["that"] else _states(words)
+            plain = (not _SAYING.fullmatch(" ".join(words)) if new["that"] else
+                     new["note"] or _states(words))
             return partial(self.add, new["what"]) if plain or not words else None
         phrase = " ".join(alarms._words(said))
         if _FORGET_ALL.fullmatch(phrase):
             return self.clear
+        if named := _NOTE.fullmatch(phrase):
+            notes = self.about(named["it"]) if named["it"] else list(reversed(self.kept))
+            if not notes:
+                return lambda _: "Такой заметки нет." if named["it"] and self.kept else NONE
+            if not named["gone"]:
+                return lambda _: _told(notes)
+            return self.clear if not named["it"] and "заметки" in phrase else partial(
+                self.forget, notes, bool(named["it"]) and len(notes) == 1)
         if (about := _FORGET.fullmatch(phrase)) and (found := self.about(about[1])):
             thing = {*map(stem, _telling(found[0])[:1])} | _placed(found[0])[0]
             sure = len(found) == 1 and stem(_telling(about[1])[0]) in thing

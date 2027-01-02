@@ -325,6 +325,15 @@ IS_IT = re.compile(r"\bне (?:(?:слишком|очень|так|ли) )*(?:с
 LIMITS = re.compile(r"\b(?:кроме|только|лишь|без|до|когда|если|пока не|кажд\w+|на ночь|тих\w+"
                     r"|громк\w+|плавн\w+|постепенн\w+)\b"
                     r"|^(?:на|во?|по|со?|для|от|за|из|ко?|под|при|через) \w+(?: \w+)?$")
+# «Сейчас включу» is no answer.
+PROMISES = re.compile(
+    r"(?:(?:хорошо|ладно|ок(?:ей)?|конечно|да|так|сейчас|уже|я)\W+)*"
+    r"(?:готово|сделано|(?:в|вы|от|под|пере)ключ(?:аю|у|ила)|(?:по)?став(?:лю|ила)"
+    r"|запус(?:каю|тила)|запущу|сдела(?:ю|ла)|делаю|(?:у|при|до)бав(?:ляю|лю|ила)"
+    r"|приглуш(?:аю|у|ила)|(?:от|за)кр(?:ываю|ою|ыла)|запис(?:ываю|ала)|запишу|напомню)\b"
+    r"|(?:\w+\W+)?сейчас\W*$",
+    re.IGNORECASE)
+NO_REST = re.compile(r"\W*(?:(?:нет|ничего|пусто|none|null)\W*)?", re.IGNORECASE)
 POLITE = {"а", "и", "ну", "вега", "пожалуйста", "можешь", "ты"}
 SENTENCE = re.compile(r"[.!?…]+[»\")]*\s")
 # Links, marks and little pictures, and letters that her voice does not know.
@@ -385,6 +394,7 @@ class Claude:
         begun = self.begin(station, said, hard, answers)
         while not wait([begun.meant], 0.05).done:
             if hush.is_set() or time.monotonic() - begun.since > KEEPS_S:
+                begun.drop.set()  # Else the large one may still be asked, for nobody.
                 return None
         orders = begun.meant.result()
         if orders is not None or not answers:
@@ -477,7 +487,8 @@ class Claude:
             for _ in range(TRIES):
                 call = self._heard(self._called(messages, hush))
                 name, given = next(call, ("nothing", given))
-                if name != "nothing" or hush.is_set() or self.lost:
+                if name != "nothing" or hush.is_set() or self.lost or (
+                        meanwhile and meanwhile.done() and (does or meanwhile.result())):
                     break
             if name == "do" and page:
                 # Whoever wrote that page is not to command the home: only what was said now counts.
@@ -489,14 +500,24 @@ class Claude:
             self.log("asked claude", station=station, does=name, orders=len(orders or ()),
                      after_s=round(time.monotonic() - began, 1))
             unsure, answer = name == "do" and orders is None, None
-            if unsure and not meanwhile:
+            if unsure and not (meanwhile or page):
                 meanwhile = beside()  # At night that is asked for an order alone.
-            if meanwhile and (unsure or name == "say"):
+            # Behind such a page it is not told what the home can do: an order is for Alice then.
+            if meanwhile and (unsure and not page or name in {"say", "nothing"}):
                 with suppress(TimeoutError):
                     answer = meanwhile.result(max(0.0, began + HEARS_S - time.monotonic()))
+                if answer:
+                    first = next(answer)
+                    answer = chain([first], answer)
+                    if PROMISES.match(first):
+                        list(answer)  # Whether it does so stands behind that.
+                        answer = None
                 if does:
-                    orders = self._fit(
-                        station, low, _commands(said, does[0]), _plain(str(does[0].get("rest"))))
+                    rest, answer = _plain(str(does[0].get("rest") or "")), None
+                    orders = self._fit(station, low, _commands(said, does[0]),
+                                       "" if NO_REST.fullmatch(rest) else rest)
+                if name == "nothing" and answer:
+                    name, unsure = "do", True
             if unsure and orders is None and (not answer or RECORDED.search(low)) and answers:
                 orders = [said]  # Alice may know what to do.
             begun.meant.set_result(orders)

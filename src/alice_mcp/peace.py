@@ -24,7 +24,8 @@ RETRY_S = 30.0
 # What is in the file, and until when that counts. After an OPEN end, and in the night, what has
 # waited is told to the first who says something there; else as soon as it is over. NEWS is for
 # anybody: once it was told in one room, the others keep it no longer.
-TIMED, OPEN, BEGINS, SKIPS = "timed", "open", "begins", "skips"
+TIMED, OPEN, SKIPS = "timed", "open", "skips"
+PLAN = "plan "  # And when it begins: «завтра с десяти до двенадцати».
 CUT = 1.0  # An OPEN end that is long over, and somebody has already cut off what had waited.
 WAITING = MAIL, NEWS, MISSED = "mail ", "news ", "call "
 
@@ -69,10 +70,12 @@ _OFF = re.compile(
 MAY = re.compile(r"(?:(?:меня|нас|уже|снова|опять|там) )*(?:можно|можешь)"
                  r"(?: (?:меня|нас|уже|снова|опять))* беспокоить(?: (?:меня|нас))?")
 # These only while she is to be quiet.
-_FREE = re.compile(r"(?:(?:можно|можешь) (?:(?:уже|снова|опять) )*(?:шуметь|говорить|разговаривать)"
-                   r"|хватит молчать)|(?:(?:я|мы|уже|снова|опять|все) )*(?:освободил(?:ся|ась|ись)"
-                   r"|свобод(?:ен|на|ны)|проснул(?:ся|ась|ись)|закончил[аи]?|(?:созвон|встреча"
-                   r"|урок|совещание) (?:уже )?(?:за|о)?кончил(?:ся|ась|ось))")
+_FREE = re.compile(
+    r"(?:(?:все|ну|ладно|а) )*(?:(?:можно|можешь) (?:(?:уже|снова|опять) )*(?:шуметь|говорить"
+    r"|разговаривать)|хватит молчать|говори(?: уже)?|не молчи|(?:вы|от)ключи тишину)"
+    r"|(?:(?:я|мы|уже|снова|опять|все) )*(?:освободил(?:ся|ась|ись)|свобод(?:ен|на|ны)"
+    r"|проснул(?:ся|ась|ись)|закончил[аи]?|(?:созвон|встреча|урок|совещание) (?:уже )?"
+    r"(?:за|о)?кончил(?:ся|ась|ось))")
 _IS = r"(?:(?:включен|стоит|работает|действует|будет|еще|у нас|у тебя|там|просили|тебя|ли) )*"
 _ASKS = re.compile(
     rf"(?:а )?(?:у нас |у тебя )?(?:включен|стоит|работает|действует) {_IS}{_MODE}"
@@ -115,8 +118,8 @@ class Peace(alarms.Kept):
     def until(self) -> float:
         """When it is over, 0 if people may be disturbed."""
         now, due = self.now(), self.due
-        end = max(due.get(TIMED, 0) * (due.get(BEGINS, 0) <= now), due.get(OPEN, 0),
-                  self._today(now) * (due.get(SKIPS, 0) <= now))
+        end = max(due.get(TIMED, 0), due.get(OPEN, 0), self._today(now) * (
+            due.get(SKIPS, 0) <= now), *(due[key] for key, at in self._plans.items() if at <= now))
         return end if end > now else 0
 
     def _today(self, now: float) -> float:
@@ -148,7 +151,7 @@ class Peace(alarms.Kept):
         if missed and not self.until:
             return self.change(set(), {key: now, OPEN: 0})
         # It is told at the end of that, also of some hours of every day.
-        end = {} if self._planned() or self.due.get(OPEN, 0) > now else {TIMED: self.until}
+        end = {} if self.due.get(OPEN, 0) > now else {TIMED: self.until}
         if self.change(self._over(OPEN), {key: now} | end):
             return True
         self.change({key})
@@ -172,7 +175,9 @@ class Peace(alarms.Kept):
         if _ASKS.fullmatch(words):
             return self.standing
         for said in (words, _WHY[0].sub("", words)):  # «Я проснулась, можно беспокоить».
-            if _OFF.fullmatch(said) or MAY.fullmatch(said) or self.until and _FREE.fullmatch(said):
+            if _OFF.fullmatch(said):
+                return partial(self.end, True)
+            if MAY.fullmatch(said) or self.until and _FREE.fullmatch(said):
                 return self.end
         if each := _EACH.search(words):
             left = " ".join(f"{words[:each.start()]} {words[each.end():]}".split())
@@ -246,15 +251,21 @@ class Peace(alarms.Kept):
         return partial(self.begin, ends.timestamp(), said, begins.timestamp())
 
     def begin(self, end: float, said: str, begins: float = 0) -> str:
-        """Until then, or if that is 0 until it is ended, at the latest next morning."""
+        """Until then, or if that is 0 until it is ended, at the latest next morning. What is
+        planned for another time stays as it is, and so does what holds now."""
         if not end:
             now = datetime.fromtimestamp(self.now())
             at = now.replace(hour=MORNING, minute=0, second=0, microsecond=0)
             at += timedelta(days=at <= now)
             said, end = f"до {moments.of(at)}", at.timestamp()
-            kept = self.change({TIMED, BEGINS}, {OPEN: end})
+            kept = self.change({TIMED}, {OPEN: end})
+        elif begins > self.now():
+            plans = self._plans
+            kept = self.change({key for key, till in self.due.items() if key.startswith(PLAN) and (
+                key not in plans or plans[key] < end and till > begins)},  # Another time for it.
+                {f"{PLAN}{begins:.0f}": end})
         else:
-            kept = self.change({OPEN, BEGINS}, {TIMED: end} | ({BEGINS: begins} if begins else {}))
+            kept = self.change({OPEN}, {TIMED: end})
         return f"Хорошо, не беспокою {said}." if kept else "Не получилось это сохранить."
 
     def always(self, span: str, days: str) -> str:
@@ -273,11 +284,13 @@ class Peace(alarms.Kept):
             said.append(f"{by} с {since} до {till}")
         return ", ".join(said)
 
-    def end(self) -> str:
-        """What has waited is told a moment later."""
-        was, today = self.until or self._planned(), self._today(self.now())
-        self.change({TIMED, OPEN, BEGINS}, {SKIPS: today} if today else None)
-        return "Хорошо, снова на связи." if was else self.standing()
+    def end(self, planned: bool = False) -> str:
+        """What has waited is told a moment later. What is `planned` ends only if nothing else
+        holds now, and if that is what somebody wants."""
+        was, today = self.until, self._today(self.now())
+        plans = {key for key, at in self._plans.items() if at <= self.now() or planned and not was}
+        self.change({TIMED, OPEN, *plans}, {SKIPS: today} if today else None)
+        return "Хорошо, снова на связи." if was or plans else self.standing()
 
     def forget(self) -> str:
         had = self.daily
@@ -288,18 +301,19 @@ class Peace(alarms.Kept):
         now = datetime.fromtimestamp(self.now())
         if end := self.until:
             return f"{_NAMED} включён до {_of(datetime.fromtimestamp(end), now)}."
-        if begins := self._planned():
-            at = datetime.fromtimestamp(begins)
+        if plans := sorted((begins, self.due[key]) for key, begins in self._plans.items()):
+            at = datetime.fromtimestamp(plans[0][0])
             day = moments.spoken(at, "", now).rpartition(" в ")[0]
             return (f"{_NAMED} пока выключен, он будет {f'{day} ' * (day != 'сегодня')}с "
                     f"{moments.of(at)} до "
-                    f"{moments.of(datetime.fromtimestamp(self.due[TIMED]))}.")
+                    f"{moments.of(datetime.fromtimestamp(plans[0][1]))}.")
         return f"{_NAMED} сейчас выключен" + f", он бывает {self.hours}" * bool(self.daily) + "."
 
-    def _planned(self) -> float:
-        """When it begins, if that is later."""
-        begins = self.due.get(BEGINS, 0)
-        return begins if begins > self.now() else 0
+    @property
+    def _plans(self) -> dict[str, float]:
+        """When each of those begins that is not over."""
+        return {key: float(key.removeprefix(PLAN)) for key, end in self.due.items()
+                if key.startswith(PLAN) and end > self.now()}
 
     @property
     def waits(self) -> bool:

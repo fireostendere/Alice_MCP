@@ -209,6 +209,9 @@ _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...]
         (r"(?<=\d) ?[·×⋅] ?(?=10⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹])", " на "),
         (r"\b10(⁻?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)",
          lambda found: f"10 в {'минус ' * bool(found[1])}{found[2].translate(_POWERS)}-й степени"),
+        # There «г.» would be grams.
+        (rf"(?P<of>{_OF} )?(?P<year>\d+) ?г\. ?(?=до н\. ?э\.)",
+         lambda found: f"{found['of'] or ''}{found['year']} год{'а' if found['of'] else 'у'} "),
         (_NUMBER + r"км/с(?:ек)?\b", r"\1 км в секунду"),
         (_NUMBER + r"л\. ?с\.", _counted("лошадиная сила", "лошадиные силы", "лошадиных сил",
                                          "лошадиной силы")),

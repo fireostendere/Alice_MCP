@@ -190,6 +190,24 @@ def test_one_note_is_forgotten_at_once(full: Home) -> None:
     assert full.asked == [] and len(json.loads(full.path.read_text())) == len(MANY) - 4
 
 
+def test_a_note_may_be_called_one(home: Home) -> None:
+    assert home("какие у меня заметки") == home("удали заметку") == notes.NONE
+    for said in ("Запиши, что соседка вернула дрель.", "Запиши себе, что соседка вернула дрель",
+                 "Сделай заметку: соседка вернула дрель", "заметка соседка вернула дрель"):
+        assert home(said) == "Запомнила."
+        assert home.notes.kept == ["соседка вернула дрель"]
+    assert home("запиши хлеб") is home("запиши соседка вернула дрель") is None
+    home(KEYS)
+    both = "Ключи от гаража в синей коробке. Соседка вернула дрель."
+    for asked in ("какие у меня заметки", "прочитай мои заметки", "заметки", "есть ли заметки"):
+        assert home(asked) == both
+    assert home("покажи заметку про дрель") == "Соседка вернула дрель."
+    assert home("удали заметку про кота") == "Такой заметки нет."
+    assert home("удали заметку про дрель") == "Забыла: соседка вернула дрель."
+    home.replies = ["да"]
+    assert home("удали заметку") == "Забыла." and not home.notes.kept
+
+
 def test_a_note_about_something_else_is_not_forgotten_by_itself(full: Home) -> None:
     full.replies = ["нет", "да"]
     assert full("забудь про телефон") == "Хорошо, всё помню."

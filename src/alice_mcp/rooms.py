@@ -52,6 +52,9 @@ _YOU = {"он": "ты", "она": "ты", "ему": "тебе", "ей": "теб�
         "даст": "дашь"}
 _DOES = re.compile(r"(?!(?:(?:рас|при)?све|биле|сове|приве|омле|паке|каби|туале|интерн|буке|аппет"
                    r"|кред)\w*$)(\w{2,}[еёи])т(ся)?", re.IGNORECASE)
+# «… и когда приедет» is still about him, «… и когда приедет мама» is not.
+_WHEN_IS = re.compile(r"\bи (?:когда|во сколько|где|куда|почему|зачем) _(?: (?:домой|сегодня|завтра"
+                      r"|во?|к|на|с))?$", re.IGNORECASE)
 _SAID = re.compile(
     rf"\W*{_POLITE}(?:(?P<asks>спроси|узнай)|(?P<sends>передай|сообщи|объяви|отправь|пошли)"
     r"|скажи)(?:те)?\b\W*"
@@ -136,7 +139,8 @@ def message(said: str, rooms: Iterable[str]) -> Message | str | None:
         that, words = then[1] if then else None, left[then.end():] if then else left
     else:
         there = there[:1]
-    if not (sends or found["asks"] or that or found["all"]):
+    if not (sends or found["asks"] or that or found["all"]) or re.match(
+            r"кроме\b", words, re.IGNORECASE):  # Whom that leaves out nobody here knows.
         return None
     if named and not all(there):
         return nowhere(rooms) if (sends or named.lower().startswith((*router.ROOMS,))) and (
@@ -176,8 +180,9 @@ def you(words: str) -> str:
         return words
     return " ".join(
         _YOU.get(word.lower()) or (
-            _DOES.sub(r"\1шь\2", word) if _DOES.fullmatch(word) and min(
-                abs(at - each) for each in who) < 3 else word)
+            _DOES.sub(r"\1шь\2", word) if _DOES.fullmatch(word) and (min(
+                abs(at - each) for each in who) < 3 or _WHEN_IS.search(
+                    " ".join([*said[:at], "_", *said[at + 1:at + 2]]))) else word)
         for at, word in enumerate(said))
 
 

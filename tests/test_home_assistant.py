@@ -56,6 +56,7 @@ def vega() -> Any:
     env = Environment(loader=FileSystemLoader(HOME / "custom_templates"))
     env.filters |= {"to_json": lambda value: json.dumps(value, ensure_ascii=False),
                     "from_json": json.loads}
+    env.filters["regex_replace"] = lambda value, find, replace: re.sub(find, replace, value)
     env.tests["search"] = lambda value, pattern, ignorecase=False: bool(
         re.search(pattern, value, re.IGNORECASE if ignorecase else 0))
     return env.get_template("vega_lists.jinja").module
@@ -83,6 +84,8 @@ def test_entries_are_found_by_their_text_or_a_part_of_it(vega: Any) -> None:
         ["Хлеб бородинский", "Два литра кефира", "Хлеб"])]
     assert json.loads(vega.chosen('["хлеб", "Кефир", "Сыр"]', entries)) == {
         "uids": [2, 1], "names": ["Хлеб", "Два литра кефира"], "missing": ["Сыр"]}
+    for place, uids in (("Первое", [0]), ("Второй", [1]), ("Последнее", [2]), ("Четвертое", [])):
+        assert json.loads(vega.chosen(json.dumps([place]), entries))["uids"] == uids
 
 
 FACT = {"values": {"@t": "-3", "@tflt": "-3.2", "@tcflt": "-8.1", "@descr": "Пасмурно",
@@ -167,8 +170,11 @@ def answer(intent: str, known: dict[str, Any], package: str = "services", **slot
 
 def test_the_news_are_five_or_as_many_as_somebody_wants() -> None:
     topics = {"world": [["2026-12-27T10:00:00", f"Новость {each}"] for each in range(8)]}
-    told = [answer("VegaNews", topics, "news", topic="world", **most) for most in ({}, {"most": 3})]
-    assert [text.count("Новость") for text in told] == [5, 3]
+    told = [answer("VegaNews", topics, "news", topic="world", **most)
+            for most in ({}, {"most": 3}, {"begins": 6}, {"begins": 11})]
+    assert [text.count("Новость") for text in told] == [5, 3, 3, 0]
+    assert [text.partition(".")[0] for text in told] == [
+        "Новости мира", "Новости мира", "Новость 5", "Больше новостей на эту тему пока нет"]
 
 
 @pytest.mark.parametrize(("code", "roubles", "told"), [

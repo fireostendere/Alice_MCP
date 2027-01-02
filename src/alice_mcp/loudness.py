@@ -80,9 +80,14 @@ def hum(pcm: bytes | bytearray) -> float:
     return _quiet(pcm) * RISE
 
 
+def faint(model: str) -> float:
+    """Up to there it may be the noise of a microphone, or come from another room."""
+    return 10 ** ((SILENCE - CALLED[model]) / 10)
+
+
 def silence(model: str, pcm: bytes | bytearray) -> float:
     """Up to there a microphone that heard this lately hears nothing."""
-    return min(10 ** ((SILENCE - CALLED[model]) / 10), hum(pcm))
+    return min(faint(model), hum(pcm))
 
 
 def loudest(pcm: bytes | bytearray) -> float:

@@ -73,7 +73,7 @@ _MORE = re.compile(r"(?:(?:а|ну|да) )*(?:и|еще|также)"
                    r"(?: (?:пожалуйста|тоже|также))*")
 # «А по выходным в девять» is another one, too: it has a day of its own.
 _ITS_OWN = re.compile(r"а (?P<it>(?:по \w+|(?:на )?(?:завтра|послезавтра)|(?:во?|на) \w+"
-                      r"(?: утром| вечером)?) .+)")
+                      r"(?: утром| вечером)?|через (?:\w+ ){0,2}\w+(?= \w+(?:ть|ти|чь)\b)) .+)")
 _CHANGED = re.compile(r"перенеси последн|поставь .+ на последний будильник")
 _STANDS = re.compile(r"Хорошо, напомню (?P<when>[^:]+): (?P<what>.+)\.|Разбужу (?P<at>[^.;]+)\.")
 # «И так каждый день», «только по будням», «но не в субботу», «и по выходным тоже», «а завтра не
@@ -356,7 +356,11 @@ _PEOPLE = {"автор", "композитор", "исполнитель", "ре
 _PLACES = {"столица", "родина", "страна"}
 # Without her name: what goes on begins like that. «Не надо» people say to each other all day.
 _LEADS = re.compile(r"(?:а|и|нет|ой|еще|лучше|только|теперь|тогда|плюс|минус|прибавь|отними|умножь"
-                    r"|раздели|(?:вы|от)?ключи(?: (?:его|ее|их))? (?:через|во?)) .+|еще|отмен[аи]")
+                    r"|раздели|(?:вы|от)?ключи(?: (?:его|ее|их))? (?:через|во?)) .+|еще|отмен[аи]"
+                    r"|что (?:там )?еще (?:нового|в новостях|в списке)|что там еще"
+                    r"|на (?:\w+ ){1,3}(?:раньше|позже)|(?:на )?(?:пораньше|попозже)"
+                    r"|(?:удали|отмени|вычеркни) (?:перв|втор|трет|последн)\w+"
+                    r"|(?:перв|втор|трет|последн)\w+ (?:удали|отмени|вычеркни)")
 # And so begins a whole request that people seldom have for each other.
 _LEAD = re.compile(
     r"^(?:(?:а|и|ну|так|ладно|хорошо|окей|отлично|спасибо|теперь|тогда|еще|лучше|вега) )+")
@@ -501,7 +505,8 @@ def alone(before: str, said: str, told: str = "", book: Path | None = None) -> s
             rf"\b(?:{moments.COUNT}|и)\b", "", add[1]).split()) > 2:
         return ""  # «И он тогда ушёл».
     if (more := _MORE.fullmatch(words)) and means.startswith("напом") and means.endswith(
-            f" {more['it']}") and not _TO_DO.fullmatch(more["it"]):
+            f" {more['it']}") and not _TO_DO.fullmatch(
+                moments.understood(more["it"], datetime.now())[0]):
         return ""  # «И мама» after «напомни купить хлеб».
     last, asks = encyclopedia.asked(" ".join(wishes._words(before))), encyclopedia.asked(means)
     # «А мама»: of everybody there is an article.

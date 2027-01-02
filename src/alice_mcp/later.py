@@ -79,7 +79,7 @@ _HOW_MUCH = r"(?:по)?(?:ярче|тусклее|темнее|светлее|т
 _IN = r"(?:во?|на) \w+"
 # «Выключи свет, музыку и чайник», «сделай свет ярче, а музыку тише».
 _ROW = re.compile(
-    rf"(?P<do>{_DO}) (?P<row>{_NOUN}(?:(?:,? {_NOUN})+,? и {_NOUN}|(?:, {_NOUN})+))"
+    rf"(?P<do>{_DO}) (?P<row>{_NOUN}(?:,? {_NOUN})+(?:,? и {_NOUN})?)"
     r"(?P<there>(?: (?:во?|на) \w+)?)"
     rf"|сделай (?:(?P<in>{_IN}) )?(?P<one>\w+ (?:{_IN} )?{_HOW_MUCH}(?: {_IN})?),? (?:а|и)"
     rf" (?P<two>\w+ (?:{_IN} )?{_HOW_MUCH}(?: {_IN})?)", re.IGNORECASE)
@@ -112,7 +112,8 @@ NOTHING = re.compile(
 
 # What is asked for by its name alone, and the question for it.
 TOPICS = [(re.compile(way), asks) for way, asks in (
-    (r"(?:\w+ )?(?:погод(?:\w|ой)|прогноз)(?: погоды)?(?: на (?:сегодня|день|улице))?"
+    (r"(?:(?:\w+(?:ая|ую|ий|ый|ей)|как|как там) )?(?:погод(?:\w|ой)|прогноз)(?: погоды)?"
+     r"(?: на (?:сегодня|день|улице))?"
      r"|какая (?:сегодня |сейчас )?погода(?: сегодня| на улице)?|что (?:там )?на улице",
      "какая погода"),
     (r"(?:погод(?:\w|ой)|прогноз(?: погоды)?)"
@@ -128,7 +129,7 @@ TOPICS = [(re.compile(way), asks) for way, asks in (
      r"календаре|на сегодня)(?: на (?:сегодня|день))?", "что у меня сегодня"),
     ("что у (?:меня|нас) сегодня", "что у меня сегодня"),
     (r"(?:мо[ию] |наши )?((?:план\w*|дела|расписание) (?:на|в) .+)", r"\1"),
-    (r"температур[уы]( .+)?", r"какая температура\1"), (r"влажность( .+)?", r"какая влажность\1"),
+    (r"температур[ауы]( .+)?", r"какая температура\1"), (r"влажность( .+)?", r"какая влажность\1"),
     (rf"({wordings._CASH})", r"курс \1"),
     (r"((?!загадай)(?:\w+ )?(?:анекдот|шутк[уи]|факт|стих\w*|сказку)(?: про \w+| дня)?)",
      r"расскажи \1"), (r"(?:загадай )?((?!загадай)(?:\w+ )?загадку(?: про \w+)?)", r"загадай \1"))]
@@ -140,9 +141,22 @@ _NAMED = re.compile(r"погод|прогноз|новост|врем[яе]|\bч
 _LEADS = re.compile(
     r"^(?:(?:а|ну|пожалуйста|(?:под|рас)?скажи|прочитай|почитай|покажи|назови|сообщи|дай|включи|мне"
     r"|нам|про|обо?|как(?:ая|ой|ие|ое)|что (?:там )?со?|что в|сейчас|еще|заодно|сначала) )+")
-_NEXT = re.compile(r" (?=(?:погод|новост|курс |температур|влажност|время\b))")
+_NEXT = re.compile(r"(?<!\bмои)(?<!\bнаши) (?=(?:погод|новост|курс |температур|влажност|время\b"
+                   r"|(?:мои |наши )?(?:планы|расписание)\b|как(?:ая|ой|ое|ие)\b|который час"
+                   r"|во сколько|сколько (?:времени|стоит|градусов)|что (?:со?|в|у (?:меня|нас)) "
+                   r"|(?:нужен|будет) ли\b))")
+# What the home knows, too, though one does not ask for it by its name alone.
+_WHOLE = re.compile(
+    r"(?:во сколько|когда) (?:(?:сегодня|завтра) )?(?:закат|рассвет|восход)(?: солнца)?"
+    r"(?: сегодня| завтра)?|какой (?:сегодня )?(?:день недели|праздник)(?: сегодня)?"
+    r"|какие (?:у (?:меня|нас) )?(?:будильники|напоминания|таймеры|дела|планы)"
+    r"(?: на (?:сегодня|завтра))?|нужен ли (?:(?:сегодня|завтра) )?зонт(?: сегодня| завтра)?"
+    r"|как одеться(?: сегодня| завтра)?"
+    r"|сколько (?:(?:сейчас|сегодня) )?градусов(?: на улице| дома| в \w+)?")
 
-_AIR = re.compile(r"температур[аыу] и (?:какая )?влажность(?: воздуха)?(?P<there> .+)?")
+_RATE = rf"(?:{wordings._CASH}|биткоин\w*)"
+_AIR = re.compile(r"(?P<one>температур|влажност)[аыуь] и (?:какая )?(?:влажность(?: воздуха)?"
+                  r"|температура)(?P<there> .+)?")
 
 
 def topic(words: str) -> str:
@@ -151,10 +165,14 @@ def topic(words: str) -> str:
 
 
 def also(asks: str, other: str) -> str:
-    """«Погоду в Москве и Белграде», «курс евро и доллара»: that question of the other, too."""
+    """«Погоду в Москве и Белграде», «курс евро и доллара», «новости спорта и политики»: that
+    question of the other, too."""
     day = r"(?:на )?(?:сегодня|завтра|послезавтра)"
     if ASKED.match(other) or topic(other):
         return ""
+    if "новости " in asks and topic(
+            news := f"новости {re.sub('^(?:во?|об?|про) ', '', other)}"):
+        return wordings.known(news)
     if asks.startswith("курс ") and " " not in other:
         return f"курс {other}"
     there = re.search(rf" (?:(?P<on>во?|на) \w+|дома|здесь|тут|{day})$", asks)
@@ -164,6 +182,16 @@ def also(asks: str, other: str) -> str:
         rf"{day}|(?:во?|на) \w+", other) else ""
 
 
+def _asked(words: str) -> str:
+    """That one question as the home knows it, "" if it knows none that is so."""
+    way = wordings.known(words)
+    for each in (way, words):
+        bare = _LEADS.sub("", each)
+        if asks := topic(bare) or topic(each) or bare * bare.startswith("курс "):
+            return words if ASKED.match(words) else asks
+    return way if _WHOLE.fullmatch(way) or ASKED.match(way) and router.known(way) else ""
+
+
 def questions(phrase: str) -> list[str]:
     """«Погода и новости», «скажи время, погоду и курс доллара»: each of them as a question,
     nothing if one is something else, or if they are one for the hub."""
@@ -171,28 +199,27 @@ def questions(phrase: str) -> list[str]:
     if not _NAMED.search(words) and "курс " not in words:
         return []
     if air := _AIR.fullmatch(_LEADS.sub("", words)):
-        return [f"какая {each}{air['there'] or ''}" for each in ("температура", "влажность")]
+        return [f"какая {each}{air['there'] or ''}" for each in sorted(
+            ("температура", "влажность"), key=lambda each: not each.startswith(air["one"]))]
     for piece in AND.split(words):
-        pieces = list[str]()
+        part, found = "", list[str]()
         for each in _NEXT.split(piece):  # «Время погода» has no comma.
-            if pieces and _LEADS.fullmatch(f"{pieces[-1]} "):
-                each = f"{pieces.pop()} {each}"
-            pieces.append(each)
-        for each in pieces:
-            bare = _LEADS.sub("", each)
-            asks = topic(bare) or topic(each)
-            named = named or bool(asks) or bare.startswith("курс ")
-            if ASKED.match(each):
-                asks = each  # As it was said.
-            elif not asks and ASKED.match(bare):
-                asks = bare
-            elif not asks and asked and (re.fullmatch(wordings._CASH, each) if asked[-1].startswith(
-                    "курс ") else re.fullmatch(r"(?:в|на) (?!сегодня|завтра)\w+", each)):
-                asks, named = also(asked[-1], each), True
-            if not asks or len(pieces) > 1 and not (
-                    topic(bare) or topic(each) or bare.startswith("курс ")):
+            part = f"{part} {each}".lstrip()
+            if asks := _asked(part):  # «Курс доллара евро» has none, either.
+                found += [f"курс {cash}" for cash in re.findall(_RATE, asks)] if re.fullmatch(
+                    rf"курс(?: {_RATE}){{2,}}", asks) else [asks]
+                part, named = "", True
+        if part:
+            bare = _LEADS.sub("", part)
+            if ASKED.match(bare) or ASKED.match(part):
+                found.append(part if ASKED.match(part) else bare)
+            elif asked and (re.fullmatch(_RATE, part) if asked[-1].startswith("курс ")
+                            else "новости " in asked[-1] and also(asked[-1], part)
+                            or re.fullmatch(r"(?:в|на) (?!сегодня|завтра)\w+", part)):
+                found, named = [also(asked[-1], part)], True
+            if part != piece or not all(found) or not found:
                 return []  # «… голова ноет к перемене погоды».
-            asked.append(asks)
+        asked += found
     if {"сколько времени", "какое сегодня число"} <= set(asked):
         asked = [_BOTH, *(each for each in asked if each not in {
             "сколько времени", "какое сегодня число"})]

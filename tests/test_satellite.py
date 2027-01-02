@@ -2681,6 +2681,37 @@ def test_her_own_words_do_not_end_her_speech(
     room.falls_silent(1)
 
 
+def test_the_end_of_her_own_word_does_not_end_her_speech(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    """«Звонок из кабинета» was «стоп из кабинета» where a look began within it."""
+    room.lasts, room.sounds = 5, {600: "стоп из кабинета", 700: "стоп"}
+    heard, _ = listening(room, hub)
+    hub.send("synthesize", {"text": "Звонок из кабинета. Ответить?", "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    aloud(heard, (300, 10), (110, 600))
+    room.sounds[600] = "из кабинета"  # The next look begins a little later.
+    aloud(heard, (300, 10))
+    assert room.silenced == []
+    aloud(heard, (200, 700))
+    room.falls_silent(1)
+
+
+def test_a_word_in_the_noise_of_a_microphone_changes_nothing_while_she_speaks(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    room.lasts, room.sounds = 5, {5: "громче", 700: "громче"}
+    heard, _ = listening(room, hub)
+    hub.send("synthesize", {"text": "Осадков не ожидается", "voice": None})
+    reply(hub, tone(400, 8000, 22050))
+    room.speaks(1)
+    aloud(heard, (1500, 5))
+    assert room.looks and room.orders == []
+    aloud(heard, (300, 700))
+    room.obeys(("kitchen", "louder"))
+
+
 @pytest.mark.parametrize("pause", [0, 1000])  # In one breath with the name, or later.
 def test_a_stop_word_after_her_name_waits_for_no_other_recognizer(
     room: Room, device: sat.Satellite, hub: Hub, pause: int,
@@ -3103,6 +3134,27 @@ def test_nothing_is_asked_after_what_somebody_has_cut_off_or_in_a_call(
     else:
         monkeypatch.setattr(device, "announce", lambda text: device.silence())
     assert device.bring("Кто будет чай?", asks) == "" and not asked
+
+
+def test_her_own_voice_from_another_room_answers_no_message(
+    device: sat.Satellite, bedroom: tuple[Any, Room], monkeypatch: Any,
+) -> None:
+    other, sent = bedroom[0], list[str]()
+
+    def ask(text: str, **_: Any) -> tuple[str, bytes]:
+        device.waits = time.monotonic() - 1  # Then «да» began, which is what sounds like that.
+        return "Да.", b""
+
+    monkeypatch.setattr(device, "ask", ask)
+    monkeypatch.setattr(device, "announce", lambda text: True)
+    monkeypatch.setattr(device, "tell", lambda text: True)
+    for heard in (lambda: other.talking.set(), lambda: other.fall_silent()):
+        heard()
+        assert device.bring("Саша едет домой.", lambda said: sent.append(said) or "Есть.") == ""
+        assert sent == []
+    other.ceased -= 5
+    assert device.bring("Саша едет домой.", lambda said: sent.append(said) or "Есть.") == "Да."
+    assert sent == ["Да."]
 
 
 def test_a_talk_begun_right_after_a_message_holds_nothing_up(
@@ -4045,6 +4097,14 @@ def test_only_what_stands_out_of_the_room_is_a_reply_and_all_of_it(
         hub.send("error", {"text": "synthetic", "code": "stt-no-text-recognized"})
     asks.join(5)
     assert (told[0] or [""])[0] == written and got in {"", sat.ANSWERED}
+
+
+def test_what_is_passed_on_has_been_said_in_this_room(device: sat.Satellite) -> None:
+    for level, either, passed in ((1, False, False), (3, True, False), (30, True, True)):
+        device.recent = bytearray(tone(3000, 1) + tone(300, level))
+        device.fed = len(device.recent)
+        for device.dictates, heard in ((False, either), (True, passed)):
+            assert device.stands_out(device.fed - sat.SECOND // 4, device.fed) is heard, level
 
 
 @pytest.mark.parametrize("reply, then", [
@@ -5053,6 +5113,36 @@ def test_a_conversation_needs_her_name_only_once_and_the_home_helps(
     assert claude.asked == [*claude.talks]
     log = capfd.readouterr().err
     assert "Traceback" not in log and not any(word in log for word in ("Марс", "еклам", "холодно"))
+
+
+def test_a_message_comes_between_two_phrases_of_a_conversation(
+    room: Room, device: sat.Satellite, hub: Hub,
+) -> None:
+    device.claude = claude = Claude({})  # type: ignore[assignment]
+    claude.talks = {"Давай поговорим о космосе.": ["Куда хотите?"], "На Марс.": ["Там холодно."]}
+    said, synthesized = list[str](), device.synthesized
+    device.synthesized = lambda text: (said.append(text), synthesized(text))[1]
+    heard, _ = listening(room, hub)
+    with sounding(heard):
+        hub.send("transcript", {"text": "Давай поговорим о космосе."})
+        assert hub.read()[1] == sat.NOTHING and soon(lambda: device.asking)
+        began = time.monotonic()
+        assert device.bring("Саша едет домой.", lambda said: "Ответила.") == ""
+        assert time.monotonic() - began < 5  # Nobody has said anything there just then.
+        while hub.read()[1] != sat.NOTHING:
+            pass
+        hub.send("error", {"code": "validation-error", "text": "synthetic"})
+        replies(hub, "На Марс.")
+        assert soon(lambda: len(said) == 3) and soon(lambda: device.asking)
+        device.spoken = True  # Somebody is in the middle of a phrase: that is heard first.
+        brought = threading.Thread(target=device.bring, args=("Чай готов.", False))
+        brought.start()
+        time.sleep(0.6)
+        assert len(said) == 3
+        device.spoken = False
+        brought.join(5)
+        assert not brought.is_alive()
+    assert said == ["Куда хотите?", "Саша едет домой.", "Там холодно.", "Чай готов."]
 
 
 @pytest.mark.parametrize("reply, left, told", [

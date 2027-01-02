@@ -397,6 +397,9 @@ def _news(said: str) -> str | None:
         words = re.sub(r" (?:но |только )?без политики$", "", re.sub("^только ", "", words))
         is_ = _read(words, _NEWS)
         brief = "коротко" * ("brief" in is_)
+        if " и " in words and len({topic for stem, topic in _TOPICS.items() if re.search(
+                rf"\b{stem}", words)}) + ("world" in is_) > 1:
+            return None  # «Новости спорта и политики» are two, one after the other.
         if "topic" in is_:
             return _join("новости", next(topic for stem, topic in _TOPICS.items()
                                          if re.search(rf"\b{stem}", is_["topic"])), brief)

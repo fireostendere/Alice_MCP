@@ -89,6 +89,12 @@ def test_a_call_is_ended_by_her_name_and_these(words: str) -> None:
     assert intercom.ENDS.fullmatch(words)
 
 
+def test_a_call_is_taken_by_her_name_and_these() -> None:
+    for words, takes in (("возьми труп", True), ("да ответь на звонок", True), ("алло", True),
+                         ("не бери трубку", False), ("который час", None)):
+        assert intercom.taken(words) is takes, words
+
+
 def test_what_is_left_for_a_room_where_nobody_answers_is_only_the_message() -> None:
     assert intercom.PASSES.sub("", "Да, передай, что ужин готов.") == "ужин готов."
     assert intercom.PASSES.sub("", "Да.") == ""

@@ -48,7 +48,7 @@ LOCK = "Замки и двери я сама не открываю."
 BOTH = "Ждать и времени, и чего-то ещё сразу я не умею. Скажите, пожалуйста, что-то одно."
 OTHER_SUN = "Заката и рассвета я жду только ближайшего. Скажите, пожалуйста, время."
 TELL = "скажи"
-_TELLING = {TELL, "расскажи", "прочитай"}
+_TELLING = {TELL, "расскажи", "прочитай", "загадай"}
 _PASSING = {"позови", "передай"}  # To other rooms; to somebody by name only who speaks can.
 
 # An order, how she says that she does it, or will, and the same verb as it is said of what comes
@@ -81,6 +81,7 @@ _VERBS = {
            "|да(?:й|йте|ть)(?: мне| нам)? знать"),
     "расскажи": ("рассказываю", "расскажу", rf"рассказыва{_A}", "расска(?:жи(?:те)?|зать)"),
     "прочитай": ("читаю", "прочитаю", rf"чита{_A}", rf"прочита{_A}|прочти"),
+    "загадай": ("загадываю", "загадаю", rf"загадыва{_A}", rf"загада{_A}"),
     "позови": ("зову", "позову", "зов(?:и(?:те)?|ешь)|звать", rf"позов{_I}|позвать"),
     "передай": ("передаю", "передам", rf"передава{_A}", "переда(?:й(?:те)?|ть)")}
 _ANY_VERB = "|".join(f"{often}|{once}" for _, _, often, once in _VERBS.values())
@@ -304,6 +305,16 @@ def _act(verb: str, rest: str) -> str | None:
     return f"{verb} {rest}"
 
 
+def _topics(rest: str) -> list[str]:
+    """«Погоду, новости» as questions, and «доброе утро, погоду»: nobody hears commas."""
+    rest = _TO.sub("", rest).strip()
+    if not re.match(r"(?:добр\w+ (?:утро|день|вечер)|привет)\b", rest):
+        return later.questions(rest)
+    hello, *more = later._NEXT.split(rest, 1)
+    asks = later.questions("".join(more)) or [later._asked("".join(more))]
+    return [f"{TELL} {hello}", *asks] if all(asks) else []
+
+
 def _loud(text: str) -> str:
     """«Убавь громкость» and «громкость три» as orders of one kind, any other text as it is."""
     order = wordings._loudness(text) or ""
@@ -322,8 +333,8 @@ def _acts(text: str) -> list[str] | None:
         if begun is None:
             if not acts:
                 return None
-            if acts[-1].startswith(f"{TELL} ") and later.topic(piece):
-                acts.append(_act(TELL, piece) or "")  # «Говори доброе утро и погоду».
+            if verb in _TELLING and (asks := later.topic(piece)):
+                acts.append(asks)  # «Говори доброе утро и погоду».
                 continue
             if acts[-1].startswith(f"{TELL} ") or not (
                     verb == TELL or later.THING.search(piece) or later.OTHER.search(piece)):
@@ -340,8 +351,11 @@ def _acts(text: str) -> list[str] | None:
             verb, rest = _ordered(begun[0]), piece[begun.end():].strip()
             more = None if verb == TELL and not any(
                 way.match(_TO.sub("", rest)) for way, _ in later.TOPICS) else _VERB.search(rest)
-            piece = rest[more.start():] if more else ""
-            if (act := _act(verb, rest[:more.start()].strip() if more else rest)) is None:
+            piece, rest = (rest[more.start():], rest[:more.start()].strip()) if more else ("", rest)
+            if verb in _TELLING and (topics := _topics(rest)):
+                acts += topics
+                continue
+            if (act := _act(verb, rest)) is None:
                 return None
             acts.append(_whose(act, acts[-1].partition(" ")[2] if acts and not _speaks(
                 acts[-1]) else ""))
@@ -709,8 +723,19 @@ def _says(act: str, once: bool) -> str:
         return f"{_VERBS[verb][once]} {rest}"
     named = {"какая погода": " погоду", "сколько времени": " время",
              "какое сегодня число": ", какое сегодня число",
-             "что у меня сегодня": ", что стоит в календаре"}.get(act, f", {act}")
+             "что у меня сегодня": ", что стоит в календаре"}.get(act, "," * bool(
+                 later.ASKED.match(act) and not act.startswith("курс ")) + f" {act}")
     return f"{'скажу' if once else 'говорю'}{named}"
+
+
+def _all(acts: list[str], once: bool) -> str:
+    """«Скажу погоду и курс доллара»: no verb twice."""
+    said, last = list[str](), ""
+    for each in (_says(act, once) for act in acts):
+        verb, _, rest = each.partition(" ")
+        said.append(rest if verb == last else each)
+        last = verb
+    return moments._listed(said)
 
 
 def _of(number: int) -> str:
@@ -928,8 +953,7 @@ class Scenes(alarms.Kept):
         """«По будням в семь утра включаю свет и говорю погоду», or `only` that act of it."""
         when, _, acts = key.split("\t")
         once = when.startswith("once ") or when.endswith(" once")
-        does = moments._listed([_says(act, once or not _timed(key))
-                                for act in (only or acts).split("|")])
+        does = _all((only or acts).split("|"), once or not _timed(key))
         if not _timed(key):
             return f"{does} {'один раз' if once else 'каждый раз'}, когда {_if(when[5:])}"
         at, every = when.split(" ")

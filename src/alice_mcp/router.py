@@ -50,19 +50,58 @@ COMMANDS = {
     "radio_other": "другое радио", "sleep": "выключи музыку через {length}"}
 # «Жарко» wants it to cool, whatever it did when it was last on.
 COOLS, _AIR = "включи кондиционер на охлаждение {room}", re.compile(r"\b(?:кондиц|конде|сплит)")
-# And what is asked for only by those who know more.
-MORE_COMMANDS = ("включи свет {room}", "включи режим {mode}", COOLS,
-                 "включи кондиционер на обогрев {room}",
-                 "сделай свет теплее {room}", "сделай свет холоднее {room}",
-                 "включи {what} {room}", "выключи {what} {room}", "включи подсветку",
-                 "осушитель на {number} процентов", "выключи подсветку", "открой шторы {room}",
-                 "закрой шторы {room}", "установи {what} на {number} градусов {room}",
-                 "погода на неделю", "громкость {number}", "через {length} {command}",
-                 "будет ли снег {day}", "когда рассвет {day}", "когда закат {day}",
-                 "который час в {what}", "поставь таймер на {length} на {what}")
-NAMES = {"room": "[в КОМНАТА]", "length": "СКОЛЬКО ВРЕМЕНИ", "moment": "КОГДА", "day": "КОГДА",
-         "coin": "ВАЛЮТА", "money": "СКОЛЬКО ДЕНЕГ в ДРУГОЙ ВАЛЮТЕ", "what": "ЧТО",
-         "number": "ЧИСЛО", "command": "КОМАНДА", "colour": "[КАКОЙ]", "mode": "КАКОЙ"}
+# What those may name who know more, by subject: one of the above, or in full. Not «выключи всё»:
+# that was made of «спокойной ночи», with the printer still at work; and not today's date, which
+# was made of a question about tomorrow's.
+OFFERS = {subject: [COMMANDS.get(each, each) for each in re.split(r";\s+", forms)]
+          for subject, forms in {
+    "Свет": """light_on; включи свет на {number} процентов {room}; light_off;
+        выключи свет везде кроме {but}; brighter; dimmer;
+        сделай свет теплее {room}; сделай свет холоднее {room}; включи режим {mode} {room};
+        night_on; включи подсветку; выключи подсветку""",
+    "Приборы": f"""vacuum_on; vacuum_off; vacuum_home; слишком сухо; слишком сыро; dry_on; dry_off;
+        осушитель на {{number}} процентов; heat_on; heat_off; cool_on; {COOLS};
+        включи кондиционер на обогрев {{room}}; cool_off;
+        установи {{what}} на {{number}} градусов {{room}}; сделай на {{number}} градуса теплее;
+        сделай на {{number}} градуса холоднее; pc_on; pc_off; включи {{what}} {{room}};
+        выключи {{what}} {{room}}; открой шторы {{room}}; закрой шторы {{room}}""",
+    "Что в доме": """is_on; what_on; temp_in; hum_in; что было дома {day}; кто звонил в дверь;
+        как там печать""",
+    "Время": """time; который час в {city}; timer; поставь таймер на {length} на {what};
+        timer_left; добавь к таймеру {length}; timer_off; alarm;
+        поставь будильник {moment} под радио {what}; перенеси будильник на {moment};
+        отложи будильник на {length}; alarm_off; alarm_ask; remind; remind_ask;
+        через {length} {command}; в {hour} {command}; каждый день в {hour} {command};
+        на закате {command}; если {happens} {command}; скажи когда {what} закончит""",
+    "Списки и память": """buy_add; buy_read; buy_done; buy_clear; todo_add; todo_read;
+        запомни что {what}; что у меня в календаре {day}; добавь в календарь {what} {moment}""",
+    "Погода и новости": """weather; weather_day; weather_city; погода на неделю; rain;
+        будет ли снег {day}; wind; temp_out; clothes; когда рассвет {day}; когда закат {day}; news;
+        новости {topic}; rate; convert; где рядом {what}""",
+    "Звук": """louder; quieter; громкость {number}; pause; resume; radio; radio_other;
+        включи {kind} музыку {room}; включи звуки {sound}; включи сказку;
+        включи другую сказку; включи подкаст;
+        продолжи книгу; продолжи подкаст; выключи музыку {room}; sleep;
+        перенеси музыку {source} в {where}; что сейчас играет; включи блютуз""",
+    "Люди": """передай {whom} что {what}; передай {whom} чтобы {what}; спроси {at} {what};
+        позови {who} {what}; позвони в {where}; есть ли сообщения; не беспокой меня {length};
+        не беспокой меня до {moment}; можно беспокоить; повтори""",
+    "Досуг": """рецепт {dish}; расскажи анекдот; загадай загадку; расскажи стих;
+        давай поиграем в {game}; подбрось монетку; брось кубик"""}.items()}
+NAMES = {"room": "[в КОМНАТА]", "at": "в КОМНАТА", "but": "КОМНАТЫ", "source": "[из КОМНАТЫ]",
+         "where": "КОМНАТУ", "city": "ГОРОДЕ", "length": "СКОЛЬКО ВРЕМЕНИ", "moment": "КОГДА",
+         "day": "КОГДА", "hour": "СКОЛЬКО ЧАСОВ", "coin": "ВАЛЮТА",
+         "money": "СКОЛЬКО ДЕНЕГ в ДРУГОЙ ВАЛЮТЕ", "what": "ЧТО", "number": "ЧИСЛО",
+         "happens": "СТАЛО ТАК (видны температура, влажность и что прибор включён или закончил)",
+         "topic": "ЧЕГО (мира, технологий, войны, политики, города, сербии, россии, экономики, "
+                  "науки, спорта)",
+         "game": "ИГРУ (города, загадки, викторину, угадай число, правду или ложь, таблицу "
+                 "умножения)",
+         "command": "КОМАНДА", "colour": "[КАКОЙ]", "dish": "ЧЕГО", "whom": "КОМУ", "who": "КОГО",
+         "mode": "КАКОЙ (рассвет, закат, вечерний, романтика, свеча, вечеринка, игра, чтение, "
+                 "рождество, северное сияние, сказочные огни)",
+         "kind": "КАКУЮ (весёлую, спокойную, танцевальную, грустную, детскую, джазовую)",
+         "sound": "ЧЕГО (леса, моря, дождя, птиц, ручья, костра, ветра, грозы, вентилятора)"}
 # Whoever is misunderstood here oversleeps, loses a list or warms an empty room.
 GRAVE = {"heat_on", "pc_off", "timer_off", "alarm_off", "buy_clear"}
 _WARMS = re.compile(r"(?:включи|вруби|запусти) \w+")  # Whatever may be meant with that.
@@ -189,19 +228,30 @@ def cut(said: str, pieces: dict[str, int]) -> list[int]:
     return [*found, pieces["[SEP]"]]
 
 
-# Not «выключи всё»: that was made of «спокойной ночи», with the printer still at work; and not
-# today's date, which was made of a question about tomorrow's.
-OFFERS = *(form for name, form in COMMANDS.items() if name not in {"all_off", "date"}
-           ), *MORE_COMMANDS
-_KNOWN = re.compile(re.sub(r"\{\w+\}", ".+", "|".join(OFFERS).replace(
-    " {room}", "(?: .+)?").replace("{money}", rf".+ {sums._MONEY} в \w+").replace("ё", "е").replace(
-    "градусов", "градус(?:а|ов)?").replace("процентов", "процент(?:а|ов)?")))
+_FORMS = "|".join(form for forms in OFFERS.values() for form in forms
+                  if "{command}" not in form).replace("ё", "е")
+for blank, means in ((" {room}", "(?: (?:(?:в|на) .+|везде|дома))?"), (" {source}", "(?: из .+)?"),
+                     ("{colour} ", "(?:.+ )?"), ("{money}", rf".+ {sums._MONEY} в \w+"),
+                     ("{topic}", "(?:мира|технологий|войны|политики|(?:города|белграда|сербии)"
+                                 "|россии|экономики|науки|спорта)"),
+                     ("{game}", "(?:города|загадки|викторину|угадай число|правду или ложь"
+                                "|таблицу умножения)"),
+                     (r"градус\w+", "градус(?:а|ов)?"), ("процентов", "процент(?:а|ов)?"),
+                     (r"\{\w+\}", ".+")):
+    _FORMS = means.join(re.split(blank, _FORMS))
+_KNOWN = re.compile(_FORMS)
+_WAITS = re.compile(r"(?:если|через|кажд\w+|по|на|во?|сегодня|завтра|послезавтра) ")
+_SUN = re.compile(r"\bна (?:закате|рассвете)\b")
+_ASKS = re.compile(r"(?!скажи)(?:как|котор|сколько|когда|будет|что |новост|курс|есть|включен|где )")
+_ONLY_ALL = re.compile(r"\bпылесос (?:на|в) (?!базу)")  # It goes everywhere.
 _BLANK = re.compile(rf"\b(?:{'|'.join(re.findall(r'[А-Я]{2,}', ' '.join(NAMES.values())))})\b")
 
 
-def offers() -> list[str]:
+def offers() -> str:
     """The commands as somebody can read them who is to choose one."""
-    return [" ".join(form.format(**NAMES).split()) for form in OFFERS]
+    return "\n".join(f"- {subject}: " + "; ".join(
+        " ".join(form.format(**NAMES).split()) for form in forms)
+        for subject, forms in OFFERS.items())
 
 
 def known(command: str) -> str:
@@ -209,12 +259,22 @@ def known(command: str) -> str:
     said = re.sub(r" в(?: комнате| везде)?$", "", " ".join(_words(command)))
     said = re.sub(r"^включен[аоы]? (?!ли )", "включен ли ", said)
     said = re.sub(r"^(какие у меня \w+) .+", r"\1", said)  # All of them are told, whenever due.
+    said = re.sub(r"(какая погода) на улице$", r"\1", said)
     said = _IN_ROOM.sub(lambda room: f"{room[1]} {ROOMS[room[2]]}", said)
-    if said.startswith("через "):  # «Через сколько полночь» is none.
-        later = moments.duration(said)
-        return said if later and known(later[1]) else ""
+    if _WAITS.match(said):  # What is to be done then is one of them, too.
+        words, now = said.split(), datetime.now()
+        for at in range(2, len(words)):
+            when, does = " ".join(words[:at]), re.sub("^расс?кажи", "скажи", " ".join(words[at:]))
+            tells = known(does.removeprefix("скажи "))
+            left, due, _ = moments.understood(_SUN.sub("в полдень", when), now)
+            if words[0] == "если" and at > 2 or due and not left:
+                if tells and _ASKS.match(tells):
+                    return f"{when} скажи {tells}"
+                if does == tells or does == "скажи":
+                    return f"{when} {does}"
+        return ""
     return said if _KNOWN.fullmatch(said) and "выключи все" not in said and (
-        not _BLANK.search(command)) else ""
+        not _BLANK.search(command) and not _ONLY_ALL.search(said)) else ""
 
 
 def phrase(name: str, said: str, now: datetime,
@@ -278,25 +338,37 @@ _NOT = re.compile(r"\bне (?:надо |нужно )?(включ|выключ|о
 _EMPTIES = re.compile(r"\b(?:по)?(?:чист|очист|удал|убер|убра|стер|сотр|сброс|вычерк|обнул|опусто)")
 
 
-def garbles(said: str, orders: list[str]) -> bool:
-    """Whether whoever has understood this as these commands has lost a detail or made one up."""
+def garbles(said: str, orders: list[str], told: bool = False) -> bool:
+    """Whether whoever has understood this as these commands has lost a detail, unless that is
+    `told`, or made one up."""
     said, does = " ".join(_words(said)), " ".join(orders)
-    kept = _NOT.search(said)
+    kept, rooms, named = _NOT.search(said), {*_ROOM.findall(does)}, {*_ROOM.findall(said)}
     if any(each.startswith("очисти") for each in orders) and not _EMPTIES.search(said) or (
-            _SETS.search(said) and not _LEVEL.search(does)) or (
-            {*_ROOM.findall(does)} != {*_ROOM.findall(said)}) or kept is not None and (
+            not told and _SETS.search(said) and not _LEVEL.search(does)) or (
+            rooms - named or named - rooms and not told) or kept is not None and (
             any(each.startswith(kept[1]) for each in orders)):
         return True
-    timed = [each for each in orders if each.startswith(("напомни", "поставь будильник"))]
+    timed = [each for each in orders if re.match(
+        rf"напомни|поставь будильник|(?!если){_WAITS.pattern}", each)]
     if len(timed) == 1:  # «В девять вечера» has become «на девять ноль ноль».
         now, alarm = datetime.now(), "будильник" in timed[0]
-        if moments.understood(said, now, alarm=alarm)[1:] != moments.understood(
-                timed[0], now, alarm=alarm)[1:]:
+        if moments.understood(timed[0], now, alarm=alarm)[1:] not in _times(said, now, alarm):
             return True
-    asked, told = (bool(_ALL.search(each)) for each in (said, does))
-    return "свет" in does and (
+    asked, all_of_it = (bool(_ALL.search(each)) for each in (said, does))
+    return "свет" in does and (all_of_it > bool(asked or _MANY.search(said)) or not told and (
         {*_COLOUR.findall(said)} > {*_COLOUR.findall(does)} and "ее" not in does  # «Теплее».
-        or asked > told or told > bool(asked or _MANY.search(said)))
+        or asked > all_of_it))
+
+
+def _times(said: str, now: datetime, alarm: bool) -> list[tuple[datetime | None, str]]:
+    """Each time that somebody names: «в семь придут гости, напомни в шесть …»."""
+    left, at, every = moments.understood(said, now, alarm=alarm)
+    found = [(at, every)]
+    if at is not None:  # «Завтра встреча в десять, напомни в девять …»: that is tomorrow, too.
+        day = moments.spoken(at, "", now).rpartition(" в ")[0]
+        for other in (left, f"{day} {left}"):
+            found.append(moments.understood(other, now, alarm=alarm)[1:])
+    return found[:1] + [each for each in found[1:] if each[0] is not None]
 
 
 def _only(pattern: re.Pattern[str], names: dict[str, str], said: str) -> str | None:

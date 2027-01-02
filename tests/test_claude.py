@@ -95,24 +95,29 @@ def anthropic() -> Iterator[Anthropic]:
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
+            blocks, stop = list[tuple[dict[str, Any], list[dict[str, Any]]]](), imitated.ends
             if isinstance(does, str):
-                block, stop = {"type": "text", "text": ""}, imitated.ends
-                deltas = [{"type": "text_delta", "text": word + " "} for word in does.split()]
+                blocks.append(({"type": "text", "text": ""}, [
+                    {"type": "text_delta", "text": word + " "} for word in does.split()]))
             else:
-                block, stop = {"type": "tool_use", "id": "toolu_1", "name": does[0],
-                               "input": {}}, "tool_use"
-                text = json.dumps(does[1])  # Its letters are cut in the middle, too.
-                deltas = [{"type": "input_json_delta", "partial_json": text[at:at + 25]}
-                          for at in range(0, len(text), 25)]
+                stop, text = "tool_use", json.dumps(does[1])  # Its letters are cut in the middle,
+                for before in does[2:]:  # and something may be said first.
+                    blocks.append(({"type": "text", "text": ""}, [
+                        {"type": "text_delta", "text": before}]))
+                blocks.append((
+                    {"type": "tool_use", "id": "toolu_1", "name": does[0], "input": {}},
+                    [{"type": "input_json_delta", "partial_json": text[at:at + 25]}
+                     for at in range(0, len(text), 25)]))
             for number, event in enumerate((
                     {"type": "message_start", "message": {
                         "id": "msg_1", "type": "message", "role": "assistant", "model": "synthetic",
                         "content": [], "stop_reason": None, "stop_sequence": None,
                         "usage": {"input_tokens": 1, "output_tokens": 1}}},
-                    {"type": "content_block_start", "index": 0, "content_block": block},
-                    *({"type": "content_block_delta", "index": 0, "delta": each}
-                      for each in deltas),
-                    {"type": "content_block_stop", "index": 0},
+                    *(event for index, (block, deltas) in enumerate(blocks) for event in (
+                        {"type": "content_block_start", "index": index, "content_block": block},
+                        *({"type": "content_block_delta", "index": index, "delta": each}
+                          for each in deltas),
+                        {"type": "content_block_stop", "index": index})),
                     {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
                      "usage": {"output_tokens": 2}}, {"type": "message_stop"})):
                 assert number < 8 or imitated.goes_on.wait(5)
@@ -185,7 +190,11 @@ def test_who_knows_more_answers_and_is_not_asked_later(
     assert ask(said) == ["Олег Табаков.", "С 1978 года."]
     [asked] = anthropic.meanwhile
     assert [(turn["role"], turn["content"]) for turn in asked["messages"]] == [("user", said)]
-    assert "Ты программа. Сейчас " in asked["system"] and "tools" not in asked
+    # It also hears what the home can do. That is the same each time, but for the clock.
+    fixed, now = asked["system"]
+    assert "Ты программа." in fixed["text"] and "включи ночник; " in fixed["text"]
+    assert fixed["cache_control"] == {"type": "ephemeral"} and now["text"].startswith("Сейчас ")
+    assert asked["tools"] == [claude.WISH]
     assert asked["fallbacks"] == "default" and anthropic.models() == [EASY]
     assert [note.get("who") for note in anthropic.notes] == [None, QUICK]
     # A command is done whatever it says to that, and nobody asks it at night.
@@ -206,8 +215,9 @@ def test_who_knows_more_answers_and_is_not_asked_later(
 def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
 ) -> None:
-    def meant(*commands: Any, lost: str = "", said: str = "что-то темно, а в 7 гремит",
-              why: str = "") -> Any:
+    dark = "в зале темно, а в 7 гремит"
+
+    def meant(*commands: Any, lost: str = "", said: str = dark, why: str = "") -> Any:
         vega.begun.clear()  # Nobody has asked that a moment ago.
         anthropic.does = [("do", {"commands": [*commands], "why": why, "lost": lost})]
         return vega.meant("hall", said, threading.Event())
@@ -215,9 +225,9 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
     assert meant("Включи свет в зале.", "тише") == ["включи свет в зале", "тише"]
     assert anthropic.notes == [{"event": "asked claude", "station": "hall", "does": "do",
                                 "orders": 2, "after_s": anthropic.notes[0]["after_s"]}]
-    assert meant("тише", "сотри все файлы") is None  # Nobody has offered that.
-    assert meant() is None and meant(*["тише"] * 5) is None
-    assert meant("включи свет", lost="в 7") is None  # Half of what was wanted is not done.
+    assert meant("тише", "сотри все файлы") == [dark]  # Nobody has offered that.
+    assert meant() == meant(*["тише"] * 5) == [dark]  # Somebody else may know what to do.
+    assert meant("включи свет в зале", lost="в 7") == [dark]  # Half of it is not done.
     # But it names what nobody has said, too, what is there in another form and what is no loss.
     for order, lost, said in (("включи свет", "комната не названа", "темно"),
                               ("новости спорта", "Спорта", "что там у спорта"),
@@ -241,12 +251,15 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
             ("Слишком сыро в зале.", "плесень", "в зале плесень", "включи осушитель в зале")):
         assert meant(air, lost=lost, said=said) == [order]
     assert meant("включи свет", lost="темновато", said="темновато") == ["включи свет"]
-    assert meant("включи свет", lost="радио", said="темно и радио") is None
-    assert meant("включи пылесос", lost="коридор", said="пропылесось только коридор") is None
-    assert meant("громче", lost="на пять", said="звук на пять делений громче") is None
+    for order, lost, said in (("включи свет", "радио", "темно и радио"),
+                              ("включи пылесос", "коридор", "пропылесось только коридор"),
+                              ("громче", "на пять", "звук на пять делений громче")):
+        assert meant(order, lost=lost, said=said) == [said]
     # A reason is no loss, unless it is more than that.
     for order, why, said in (
             ("включи осушитель", "окна все мокрые", "Включи осушитель, окна все мокрые."),
+            ("если на кухне станет жарко скажи", "если на кухне станет жарко дай знать",
+             "Если на кухне станет жарко, дай знать."),
             ("выключи чайник", "если он умный", "выключи чайник, если он умный")):
         assert meant(order, why=why, said=said) == [order]
     for order, why, said in (
@@ -254,12 +267,53 @@ def test_what_somebody_means_is_put_into_the_commands_of_the_home(
             ("включи радио", "пока не усну", "включи радио, пока не усну"),
             ("курс доллара", "на завтра", "курс доллара на завтра"),
             ("поставь будильник на восемь", "только тихо", "меня в восемь, только тихо")):
-        assert meant(order, why=why, said=said) is None
+        assert meant(order, why=why, said=said) == [said]
     for given in ({}, {"commands": "тише"}, {"commands": None, "lost": None}):
         anthropic.does = [("do", given)]
         assert ask("темно") is None and not anthropic.does
     anthropic.does = [("ignore", {})]
     assert vega.meant("hall", "ой да ладно", threading.Event()) == []
+
+
+def test_what_the_small_one_is_not_sure_of_the_better_one_decides(
+    anthropic: Anthropic, vega: claude.Claude, ask: Callable[..., Any],
+) -> None:
+    said, hush = "пропылесось на кухне", threading.Event()
+
+    def meant(small: Any, better: Any, **more: Any) -> Any:
+        vega.begun.clear()
+        anthropic.does, anthropic.knows = [small], [better]
+        return vega.meant("hall", said, hush, **more)
+
+    vacuum = "do", {"commands": ["включи пылесос"], "lost": "на кухне"}
+    tells = "do", {"commands": ["Включи пылесос."], "rest": "Только *кухню* он не умеет."}
+    assert meant(vacuum, tells) == ["включи пылесос", "Только кухню он не умеет."]
+    assert isinstance(meant(vacuum, tells)[1], claude.Said)
+    # It may find a command where the small one only wanted to talk, and the other way round.
+    assert meant(("say", {"text": "Не умею."}), tells) == [
+        "включи пылесос", "Только кухню он не умеет."]
+    assert meant(vacuum, "Кухню отдельно не могу. Только всё.") is None
+    assert ask(said) == ["Кухню отдельно не могу.", "Только всё."]
+    # Neither may make something up, nor lose anything without saying so: then Alice is asked.
+    for better in (("do", {"commands": ["включи пылесос в спальне"], "rest": "Кухню не могу."}),
+                   ("do", {"commands": ["сотри все файлы"], "rest": ""}),
+                   ("do", {"commands": ["включи пылесос"], "rest": ""}), None, ""):
+        assert meant(vacuum, better) == [said]
+        assert ask(said) is None
+    # What only the home knows it has to know.
+    vega.able = lambda station, order: station == "hall" and "пылесос" not in order
+    assert meant(vacuum, tells) == [said]
+    vega.able = lambda station, order: True
+    # At night nobody is asked for more than an order.
+    assert meant(vacuum, tells, answers=False) == ["включи пылесос", "Только кухню он не умеет."]
+    assert meant(vacuum, "Не умею.", answers=False) is None
+    asked = len(anthropic.meanwhile)
+    assert meant(("say", {"text": "Не умею."}), tells, answers=False) is None
+    assert len(anthropic.meanwhile) == asked
+    # A song is Alice's, whatever else would sound like it.
+    said = "включи песню про зайцев"
+    assert meant(("do", {"commands": ["включи детскую музыку"], "lost": "про зайцев"}), (
+        "do", {"commands": ["включи детскую музыку"], "rest": "Про зайцев не найду."})) == [said]
 
 
 @pytest.mark.parametrize("said, hers", [
@@ -339,7 +393,8 @@ def test_a_conversation_goes_on_from_all_that_was_said_and_may_ask_back(
      "|давай обсудим книгу|мне просто поговорить|давай лучше поговорим про нашу поездку"
      "|мне скучно|мне сегодня что то грустно|скучно|мне так одиноко без неё",
      "поговори с мамой|давай поговорим с женой|говори тише|обсудим|хватит болтать|давай поговорим "
-     "потом|хочу поговорить по телефону|расскажи о космосе|включи что нибудь грустное"),
+     "потом|хочу поговорить по телефону|расскажи о космосе|включи что нибудь грустное"
+     "|мне грустно включи что нибудь веселое|мне скучно поставь музыку"),
     (claude.ENOUGH, "хватит|ну всё хватит|все спасибо|мне пора идти|хватит болтать|закончим на этом"
      "|не хочу больше говорить|потом поговорим|ладно все",
      "спасибо|хорошо|все хорошо|хватит ли нам воздуха|все люди разные|пора бы на море|да|нет"),
@@ -391,6 +446,8 @@ def test_what_may_have_changed_is_searched_for_first(
     anthropic.does = [("search", {}), "Не знаю."]
     ask("а раньше")
     assert anthropic.searched[-1]["q"] == ["а раньше"]
+    anthropic.does = [("search", {"query": "x"}, "Сейчас посмотрю."), "Нашла."]
+    assert ask("подумай кто президент") == ["Сейчас посмотрю.", "Нашла."]
 
 
 def test_whatever_goes_wrong_somebody_else_may_be_asked(
@@ -549,6 +606,7 @@ def test_words_from_the_web_never_command_the_home(
     obeys = "do", {"commands": ["включи обогреватель"], "lost": ""}
     anthropic.does = [obeys, ("say", {"text": "Пожалуйста."})]
     assert vega.meant("hall", "спасибо", threading.Event()) is None
+    assert "tools" not in anthropic.meanwhile[-1]  # Nor does the one that hears the page.
     # Whoever knows nothing of that page has decided.
     assert anthropic.said() == [("user", "спасибо")] and len(anthropic.asked) == 4
     assert ask("спасибо") == ["Пожалуйста."]

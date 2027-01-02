@@ -160,7 +160,10 @@ def towards(words: str) -> str:
 def _weather(words: str) -> str | None:
     if outside := _OUTSIDE.fullmatch(words):
         return f"{outside[1]} ли на улице"
+    if re.fullmatch("(?:а )?дай(?: ка)?(?: (?:мне|нам))? погоду", words):
+        return "какая погода"
     words = towards(words)
+    words = re.sub("^(?:а )?(?:чего|че|чо)(?= (?:там |у нас )?(?:по|с) погод)", "что", words)
     if _PLANS.search(words):  # «Что у меня завтра и какая погода».
         return None
     warm = re.search(r"\b(?:температур|сколько градусов)", words)
@@ -342,8 +345,8 @@ def _of_cash(cash: str) -> str:
 _TOPICS = {"технол": "технологий", "техни": "технологий", "полити": "политики",
            "эконом": "экономики", "финанс": "экономики", "спорт": "спорта", "футбол": "спорта",
            "наук": "науки", "научн": "науки", "войн": "войны", "военн": "войны",
-           "сербск": "сербии", "сербии": "сербии", "белград": "белграда", "местн": "города",
-           "городск": "города"}
+           "сербск": "сербии", "сербии": "сербии", "росси": "россии", "белград": "белграда",
+           "местн": "города", "городск": "города"}
 _BRIEF = r"(?:только )?(?:самое )?главное|коротко|кратко|вкратце|в двух словах|покороче"
 _NEWS = _known(
     ("brief", _BRIEF), ("news", r"новост\w+|заголов\w+"),
@@ -574,9 +577,24 @@ _BUT = re.compile(
     r" (?P<but>.+)|(?P<all>.+) а (?:во?|на) (?P<one>\w+) (?:оставь|не (?:надо|нужно|трогай))")
 
 
+# «Оставь маленький огонёк», «сделай свет совсем тусклым».
+_NIGHT_LAMP = re.compile(
+    r"(?:оставь|включи|зажги) (?:(?:мне|нам|только|один|маленький|небольшой) )*"
+    rf"(?:ночник|огонек)(?P<more> (?:{_ROOM}|(?:до|на) .+))?")
+_FAINT = re.compile(
+    rf"(?:сделай|оставь|включи) (?:свет )?(?:(?P<there>{_ROOM}) )?(?:свет )?(?:совсем|очень|едва) "
+    rf"(?:тускл|слаб|неярк)\w+(?: свет)?(?: (?P<room>{_ROOM}))?"
+    rf"|сделай свет (?P<low>{_ROOM}) на (?P<most>минимум|максимум)")
+
+
 def _light(words: str) -> str | None:
     if _GLOWS.fullmatch(words):
         return "где горит свет"
+    if lamp := _NIGHT_LAMP.fullmatch(words):
+        return f"включи ночник{lamp['more'] or ''}"
+    if faint := _FAINT.fullmatch(words):
+        return _join("сделай свет на", faint["most"] or "минимум",
+                     faint["there"] or faint["room"] or faint["low"] or "")
     if but := _BUT.fullmatch(words):
         order = re.sub(r"\bвсе ламп(?:ы|очки)\b", "весь свет", but["order"] or but["all"])
         order = re.sub(r"^(?:погаси|потуши|гаси|туши) все\b", "выключи свет", order)
@@ -713,12 +731,15 @@ def _loudness(words: str) -> str | None:
     if _LEAST.fullmatch(words) and re.search("громк|звук|тих", words):
         return "громкость на минимум"
     words = re.sub(r"^(?:слишком|очень) громко (?=\w)", "", words)
+    if moments.CLOCKED.search(words):  # «В десять сделай потише».
+        return None
     is_ = _read(words, _LOUD)
     ways = is_.keys() & {"up", "down", "off", "on"}
     if ways == {"up", "on"} and "number" not in is_:  # «Включи это погромче».
         ways = {"up"}
     if len(ways) > 1 or not ("sound" in is_ or ways and re.search(
-            r"\b(?:по)?(?:громче|тише)\b|говори|разговаривай", words)):
+            r"\b(?:по)?(?:громче|тише)\b|говори|разговаривай|(?:приглуш|у?бав)\w* (?:\w+ )?музык",
+            words)):
         return None
     if ways == {"off"} and "колонк" in words:
         return None  # That is its light, or the whole of it.
@@ -803,6 +824,8 @@ def _alarm(when: str) -> str | None:
 
 
 _ABOUT = re.compile(r" (?:(?:как нибудь )?пораньше )?(?:ну )?(?:скажем|где то|примерно|так) (?=в )")
+_WITH = re.compile(r"(?:под|с|со) (?:\w+ ){0,3}(?:музык\w+|радио.*|джаз|рок|блюз|песн\w+)"
+                   r"|радио.*|музыкой")
 _ROUSE = re.compile(r"(?P<when>.+ )?(?:(?:буди|подними|подымай|поднимай)(?:те)? (?:меня|нас)"
                     r"|(?:меня|нас) (?:разбуди|буди|подними)(?:те)?|подъем)(?P<behind> .+)?")
 # «Завтра рано вставать, поставь будильник на шесть».
@@ -820,7 +843,8 @@ _CALLS = re.compile(
 _STRIKES = re.compile(rf"{_CALL} (?:когда|как только) (?:будет|наступит|настанет) (?P<at>.+)")
 # «Скажи мне через десять минут, что пирог готов», but not «скажи завтра, что у меня в планах».
 _SAYS = re.compile(
-    r"(?:(?P<before>.+) )?(?:скажи|сообщи)(?: мне| нам)?(?: (?P<behind>.+?))?"
+    r"(?:(?P<before>.+) )?(?:(?:скажи|сообщи|объяви|передай)(?P<all> всем)|(?:скажи|сообщи)"
+    r"(?: мне| нам)?)(?: (?P<behind>.+?))?"
     r" что (?!(?:будет|у|нового|по|за|такое|значит|делать|надеть|идет|там|происходит|случилось"
     r"|купить|приготовить)\b)"
     r"(?P<what>.+)")
@@ -843,11 +867,11 @@ def _alarms(words: str) -> str | None:
     if (rouse := _ROUSE.fullmatch(words)) and " не " not in f" {words}":
         when = _join((rouse["when"] or "").strip(), (rouse["behind"] or "").strip())
         what, at, _ = moments.understood(when, datetime.now(), alarm=True)
-        return f"разбуди меня {when}" if at and not what else None
+        return f"разбуди меня {when}" if at and (not what or _WITH.fullmatch(what)) else None
     if (says := _SAYS.fullmatch(words)) and (
             when := _join(says["before"] or "", says["behind"] or "")):
         what, at, _ = moments.understood(when, datetime.now(), alarm=True)
-        return f"напомни {when} что {says['what']}" if at and not what else None
+        return f"напомни{says['all'] or ''} {when} что {says['what']}" if at and not what else None
     if strikes := _STRIKES.fullmatch(words):
         what, at, _ = moments.understood(f"в {strikes['at']}", datetime.now(), alarm=True)
         return f"напомни в {strikes['at']} что уже {strikes['at']}" if at and not what else None
@@ -948,7 +972,28 @@ _NOT_HER = re.compile(
     r"|ничего(?: (?:уже )?не (?:надо|нужно|хочу))?"
     r"|не (?:к )?тебе(?: (?:говорю|говорила?|сказала?))?|не с тобой(?: (?:говорю|разговариваю))?"
     r"|(?:ошибл|оговорил)(?:ась|ся)|ошибся|передумал[аи]?|ложная тревога)"
-    r"|(?:ой|да) нет|(?:(?:ладно|уже|все|ничего) )+не (?:надо|нужно)")
+    r"|(?:ой|да) нет|(?:(?:ладно|уже|все|ничего) )+не (?:надо|нужно)"
+    r"|(?:(?:все|ладно|спасибо) )*больше не (?:надо|нужно)(?: спасибо)?")
+# «Сделай так, чтобы было тихо», «хочу тишины», «дай музыку».
+_SO_THAT = re.compile(
+    r"(?:(?:сделай|надо|нужно|хочу)(?: так)? чтобы(?: (?:тут|здесь|у нас|дома|было|стало))* "
+    r"(?P<so>тихо|темно|светло)"
+    r"|(?:хочу|дай)(?: (?:мне|нам))? (?P<what>тишины|темноты|света|музык[уи]))")
+_SO = {"тихо": "тише", "темно": "выключи свет", "светло": "включи свет", "тишины": "хватит",
+       "темноты": "выключи свет", "света": "включи свет"}
+_BRIEFLY = re.compile("^{0} | {0}$".format("(?:расскажи |скажи )?(?:коротко|кратко)"))
+_OVER = re.compile("(?:(?:ну|все|ладно|спасибо) )*(?:хватит|достаточно) на сегодня(?: спасибо)?")
+# «Другую музыку» is the next piece, unless it says which.
+_OTHER = re.compile(
+    r"(?:(?:включи|поставь|давай|хочу|можно)(?: (?:мне|нам|лучше))? )?(?:какую нибудь )?другую "
+    r"(?:(?P<kind>\w+ую) )?музыку"
+    r"|(?:включи|поставь)(?: (?:мне|нам|лучше))? что (?:нибудь|то) другое")
+_CHANCE = re.compile(r"(?:(?:давай|ну|ка) )*(?:(?:под)?брось|(?:под)?кинь) (?:(?P<coin>монетк?у)"
+                     r"|(?:игральн\w+ )?(?:кубик|кост[ьи]))(?!.*\b(?:раза?|дважды)\b)(?: .+)?")
+_HEATING = re.compile(
+    rf"(?:(?P<on>включи)|(?:вы|от)ключи) (?:обогрев|отопление)(?P<room> {_ROOM})?")
+_CLEANS_AT = re.compile(
+    r"поставь (?:уборку|пылесос) на (?:(?P<day>(?:после)?завтра) на )?(?P<hour>.+)")
 _GO_ON = re.compile(r"вс[её] (?P<then>продолжай|продолжи|хватит|стоп|спасибо|замолчи)")
 _NEW_YEAR = re.compile(rf"((?:{_ALL}) )?(?:включи|поставь|давай|сыграй)( (?:{_ALL}))?"
                        rf"(?: (?:что|чего) нибудь)? новогодн(?:ее|юю)(?: нибудь)?( (?:{_ALL}))?")
@@ -964,12 +1009,28 @@ _DEGREES = re.compile(
 
 
 def _others(words: str) -> str | None:
-    if _HELP.fullmatch(words):
+    if _HELP.fullmatch(_BRIEFLY.sub("", words)):
         return "что ты умеешь"
     if re.fullmatch("(?:а )?(?:где|куда (?:делась|пропала)) алиса", words):
         return "ты алиса"
     if _NOT_HER.fullmatch(words):
         return "неважно"
+    if so := _SO_THAT.fullmatch(words):
+        return _SO.get(so["so"] or so["what"], "включи музыку")
+    if re.fullmatch("(?:еще раз(?:ок)? )?повтори(?: это)?(?: еще раз(?:ок)?)?", words):
+        return "повтори"
+    if _OVER.fullmatch(words):
+        return "хватит"
+    if other := _OTHER.fullmatch(words):
+        return f"включи {other['kind']} музыку" if other["kind"] else "включи другую песню"
+    if throws := _CHANCE.fullmatch(words):
+        return "подбрось монетку" if throws["coin"] else "брось кубик"
+    if heats := _HEATING.fullmatch(words):
+        return f"{'включи' if heats['on'] else 'выключи'} обогреватель{heats['room'] or ''}"
+    if cleans := _CLEANS_AT.fullmatch(words):
+        when = _join(cleans["day"] or "", "в", cleans["hour"])
+        what, at, _ = moments.understood(when, datetime.now())
+        return f"{when} включи пылесос" if at and not what else None
     if routines.ALL.fullmatch(words):
         return routines.OFF["leaving"]
     if words == "все ли выключено перед сном":
@@ -1030,6 +1091,10 @@ _TWO = re.compile(
     r"|зажги|запусти|останови|прибавь|убавь|купи|перенеси|напиши|отправь|запомни)\b")
 
 
+# «В семь скажи погоду», but «в семь скажи, что пора» is a reminder.
+_THEN = re.compile(r" (?:(?:рас)?скажи|прочитай|говори)\b(?!(?: \w{2,4})? что\b)")
+
+
 def known(words: str) -> str:
     """This request as the home knows it, or as it was said."""
     if _OPEN.search(words) or _TWO.search(words):
@@ -1037,6 +1102,9 @@ def known(words: str) -> str:
     for heard, said in _SAME:
         words = heard.sub(said, words)
     asked = _TELL.match(words)
+    if not asked and (tells := _THEN.search(words)) and moments.CLOCKED.search(
+            words[:tells.start()]):
+        return words
     rest = words[asked.end():] if asked else words
     if asked and rest in {"время", "час"}:
         return "который час"

@@ -800,6 +800,8 @@ def test_small_talk_has_an_answer_to_everything_it_understands() -> None:
     assert "name" in about and all(talk.talk(one).strip() for one in about)
     assert "Вега" in talk.talk("name")
     assert {talk.talk("number", 3) for _ in range(200)} == {"1", "2", "3"}
+    for one, two, both in (map(int, re.findall(r"\d+", talk.talk("dice"))) for _ in range(50)):
+        assert one + two == both and max(one, two) < 7
 
 
 @pytest.fixture(scope="module")

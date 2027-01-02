@@ -419,6 +419,7 @@ def test_the_same_dish_for_so_many(
 
 def test_another_recipe_of_it(book: Recipes, kitchen: Station, writer: Writer) -> None:
     says(book, kitchen, "рецепт борща")
+    written(book)
     writer.writes.append({**BORSCH, "title": "Борщ с фасолью"})
     assert says(book, kitchen, "другой рецепт борща")[0].startswith("Борщ с фасолью, на шесть")
     assert writer.asked[1] == "Блюдо: борща, только не «Борщ», а другой рецепт."

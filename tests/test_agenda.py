@@ -24,7 +24,8 @@ SAID = {
 что сегодня по плану; что по планам на завтра; какой план на сегодня; какое у меня расписание на
 завтра; мое расписание на сегодня; что нас ждет завтра; что меня ждет на этой неделе; что мы
 делаем в субботу; что я делаю завтра вечером; какие у нас планы на февраль; что у меня завтра
-утром; что намечается на выходные; напомни что у меня завтра; у меня завтра что нибудь есть;
+утром; какие дела на пятницу; какие завтра дела; есть ли дела на выходные;
+что намечается на выходные; напомни что у меня завтра; у меня завтра что нибудь есть;
 завтра у меня что; на завтра что запланировано; какие мероприятия в субботу; какие у нас планы;
 посмотри в календаре что у меня в четверг; загляни в календарь на завтра; проверь календарь на
 субботу; какие планы у маши на завтра; что у маши в субботу; что у меня через неделю; что у меня в
@@ -146,7 +147,7 @@ class Home:
         self.asked: list[str] = []
         self.sent: list[tuple[str, bool]] = []
         self.agenda = agenda.Agenda(self.hub, self.ask, SimpleNamespace(  # type: ignore[arg-type]
-            told=lambda since, until: reminds,
+            told=lambda since, until: reminds, meant="перенеси врача на пять".__eq__,
             once=lambda what, at: f"Напомню {at:%d.%m. %H:%M}: {what}."), lambda: now)
 
     def hub(self, words: str, quiet: bool = False) -> str | None:
@@ -181,6 +182,11 @@ def test_what_is_about_something_else_is_left_to_others(said: str) -> None:
     "какие встречи у меня сегодня между восемью и десятью"])
 def test_what_names_plans_and_is_not_understood_stays_at_home(said: str) -> None:
     assert Home().says(said) == herself.CALENDAR
+
+
+def test_a_reminder_is_no_entry_of_the_calendar() -> None:
+    assert Home().agenda.wish("перенеси врача на пять") is None
+    assert (can := Home().agenda.wish("перенеси врача на шесть")) and can() == agenda.CANNOT
 
 
 @pytest.mark.parametrize("said", [
@@ -289,6 +295,7 @@ def test_whoever_asks_for_all_of_a_day_gets_all_of_it(said: str) -> None:
 @pytest.mark.parametrize(("said", "days"), [
     ("предстоящие события", 7), ("ближайшие встречи", 7), ("расскажи о моих планах", 7),
     ("скажи мне о моих мероприятиях", 7), ("события на завтра", 1), ("встречи в марте", 31),
+    ("какие дела на сегодня", 0), ("много ли дел завтра", 1),
     ("события в мире", 0), ("события дня", 0), ("встречи", 0), ("расскажи о событиях в сербии", 0),
     ("расскажи о планах правительства", 0), ("планы правительства на завтра", 0)])
 def test_a_question_may_be_as_short_as_a_headline(said: str, days: int) -> None:

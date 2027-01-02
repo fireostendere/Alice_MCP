@@ -22,7 +22,7 @@ RETRY_S = 30.0  # Before a reminder that the station could not speak is tried ag
 TRIES = 3  # Of one that has sounded, but whose end the station did not confirm.
 MOST = 100
 WHEN, WHAT = "Когда напомнить?", "О чём напомнить?"
-PASSED = "Это время уже прошло."
+PASSED = alarms.PASSED
 NONE = "На этой станции напоминаний нет."
 MAKE = {"поставь", "создай", "добавь", "сделай", "установи", "запиши"}
 ASKS = {"напомни", "напомните", "напоминай"}
@@ -39,8 +39,6 @@ ONCE = re.compile(
 
 # What she has just reminded of is meant by «напомни ещё раз через час», «отложи на десять минут».
 AGAIN_S, SOON_S = 600.0, 600
-AWAKE = timedelta(hours=4)  # So late somebody may still be up who says «в два» in the evening.
-SURE = re.compile(r"\b(?:утр|ноч|полноч|через)")
 PART = re.compile(r"\b(?:утр|дн[яе]|вечер|ноч)")
 # «Напомни в девять, что пора спать», said at night, is for the evening after that.
 LATE = re.compile(r"\b(?:(?<!нельзя )(?<!не )спать|спатки|баиньки|(?:по)?ужинать|(?<!на )ужин)$")
@@ -174,10 +172,14 @@ class Reminders(alarms.Kept):
         asked = next((i for i, word in enumerate(words) if word in ASKS), None)
         if asked is not None:  # «Завтра в девять напомни …»: only words about the time before it.
             before = [word for word in words[:asked] if word not in POLITE]
+            whom, rest = self.addressed(words[asked + 1:])
+            if (left := FOR_ALL.sub(r"\1", phrase := " ".join(rest))) != phrase:
+                whom, rest = ALL, [left]
+            now = datetime.fromtimestamp(self.now())
+            if soon := moments.ahead(" ".join([*words[:asked + 1], *rest]), now):
+                return PASSED if soon.due <= now else self.once(
+                    soon.what, soon.due, soon.every, whom)
             if not before or not moments.understood(_after(" ".join(before)), datetime.now())[0]:
-                whom, rest = self.addressed(words[asked + 1:])
-                if (left := FOR_ALL.sub(r"\1", phrase := " ".join(rest))) != phrase:
-                    whom, rest = ALL, [left]
                 return self.add(" ".join([*before, *rest]), words[asked] == "напоминай", whom)
         if named is not None and words[0] in MAKE:
             return self.add(" ".join(words[named + 1:]))
@@ -187,6 +189,9 @@ class Reminders(alarms.Kept):
             return self.move(which)
         if named is not None and not alarms.CANCEL.isdisjoint(words):
             return self.cancel(which, "все" in words)
+        if named is None and self.meant(" ".join(words)):
+            about = " ".join(words[1:])
+            return self.move(about) if words[0] in alarms.MOVE else self.cancel(about, False)
         if named is None and not ASKED.search(" ".join(words)):
             return None
         if words[0] == "напоминание" and alarms.ASK.isdisjoint(words) and moments.understood(
@@ -208,10 +213,9 @@ class Reminders(alarms.Kept):
             if not re.search(r"\bне\b", said) and not moments.understood(said, now, alarm=True)[1]:
                 said = _after(said)
             what, at, every = moments.understood(said, now)
-            if at and 0 < at.hour < 6 and at - now > AWAKE and not (every or SURE.search(said)):
-                at += timedelta(hours=12)  # Nobody means five in the morning.
+            at = moments.awake(at, said, now) if at and not every else at
             if at and 6 < at.hour < 12 and LATE.search(what) and not (
-                    PART.search(said) or SURE.search(said)):
+                    PART.search(said) or moments.SURE.search(said)):
                 at = (moments.following(at - timedelta(hours=12), every, now) if every else
                       at + timedelta(hours=12))
             what = re.sub(r" ?\b(?:и )?повторя(?:й|ть)\b", "", what) if every else what
@@ -228,7 +232,7 @@ class Reminders(alarms.Kept):
             for number, (what, at, every) in enumerate(rows):
                 last = rows[number - 1][1] if number else None
                 if (at and last and every == rows[number - 1][2] == "day"
-                        and at.hour < 12 <= last.hour and not SURE.search(part)):
+                        and at.hour < 12 <= last.hour and not moments.SURE.search(part)):
                     at = moments.following(at - timedelta(hours=12), every, now)  # «В два и в 8».
                 if at is None or not IT.sub("", what):
                     return WHAT if at else PASSED if moments.passed(part, now) else WHEN
@@ -238,12 +242,13 @@ class Reminders(alarms.Kept):
             told.append(f"{moments.together(times)}: {self.text(key)}")
         return self._add(due, told, f"{ALL} " * (whom == ALL))
 
-    def once(self, what: str, at: datetime) -> str:
+    def once(self, what: str, at: datetime, every: str = "", whom: str = "") -> str:
         """That at this time, which is understood already."""
-        whom, now = self.who(), datetime.fromtimestamp(self.now())
-        key = f"{at.isoformat()} once {what}" + (f"\t{whom}" if whom else "")
+        whom, now = whom or self.who(), datetime.fromtimestamp(self.now())
+        key = f"{at.isoformat()} {every or 'once'} {what}" + (f"\t{whom}" if whom else "")
         return self._add({key: at.timestamp()},
-                         [f"{moments.spoken(at, '', now)}: {self.text(key)}"])
+                         [f"{moments.spoken(at, every, now)}: {self.text(key)}"],
+                         f"{ALL} " * (whom == ALL))
 
     def _add(self, due: dict[str, float], told: list[str], whom: str = "") -> str:
         if len(self.due) + len(due) > MOST:
@@ -319,6 +324,18 @@ class Reminders(alarms.Kept):
         whom = key.partition("\t")[2]
         return (f"{whom}, {self.what(key)}" if whom not in {"", ALL, self.who()} else
                 self.what(key))
+
+    def meant(self, words: str) -> bool:
+        """Whether «перенеси звонок в банк на два» is about one of these by what it says."""
+        verb, _, about = words.partition(" ")
+        if verb not in {"отмени", *alarms.MOVE} or re.search(
+                r"\b(?:напоминан|будильник|таймер|сценари|календар)", about):
+            return False
+        now, shift = datetime.fromtimestamp(self.now()), alarms._shift(about)
+        about = re.sub(r" ?\b(?:на|с|со)$", "", moments.understood(
+            shift[1] if shift else about, now)[0])
+        return bool(moments.stems(about) and moments.those(about, {
+            key: " ".join(alarms._words(self.what(key))) for key in self.due}))
 
     def chosen(self, about: str) -> set[str]:
         """Those that this is about, and of these whose they are who asks, if there are any."""

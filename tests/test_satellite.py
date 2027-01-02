@@ -2491,7 +2491,7 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
         made.append(args[-15:-7]) or about.append(args[-7]) or where.append(args[-6:-4])
         or own.append(args[-4:-1]) or alone.append(args[-1]) or devices.append(SimpleNamespace(
             start=lambda: None, stop=lambda: None, join=lambda: None, tidings=print, knows=[],
-            phone=None, asleep=False, late=False))
+            phone=None, asleep=False, late=False, station_id=args[2], able=args[2].__eq__))
         or devices[-1]))
     monkeypatch.setattr(sat.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sat.signal, "pause", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
@@ -2523,7 +2523,7 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     assert sat.main(["--shows", "/s", *common]) == 0
     library = made[-1][-4]
     assert library.shows.folder == Path("/s") and library.stations is library.files is None
-    monkeypatch.setattr(sat.claude, "Claude", lambda *given: given)
+    monkeypatch.setattr(sat.claude, "Claude", lambda *given: type("Given", (tuple,), {})(given))
     monkeypatch.setattr(sat.router, "Router", lambda folder: SimpleNamespace(
         folder=folder, meant=lambda said: None))
     asks = ["--claude", "http://x/search", *common]
@@ -2540,6 +2540,7 @@ def test_only_a_station_with_a_display_gets_its_lights_and_all_get_the_judge(
     key, search, _, told = made[-1][-3]
     assert (key, search) == ("synthetic", "http://x/search") and made[-1][-3] is made[-2][-3]
     assert "ANTHROPIC_API_KEY" not in sat.os.environ and about[-1]["works"] in told
+    assert [made[-1][-3].able("study", each) for each in ("study", "kitchen")] == [True, False]
     assert "Клод" not in about[0]["works"] and "Клод" in about[-1]["works"]
     assert made[-1][-2].folder == Path("/r") and made[-1][-1] == (23, 9)
     assert own[0] == own[1] and own[0][0].path == Path("/x/notes.json")
@@ -5175,7 +5176,8 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
                                          "сделай синеньким": "Синий так синий."}
     device.claude = claude = Claude({"почему темно": ["Ночь."]}, {  # type: ignore[assignment]
         "темно": ["включи свет", "тише"], "ой да ладно": [], "включи торшер": ["включи торшер"],
-        "сделай синеньким": ["включи свет"], "темно в шкафу": ["включи торшер"]})
+        "сделай синеньким": ["сделай синеньким"], "темно в шкафу": ["включи торшер"],
+        "приберись на кухне": ["включи пылесос", sat.claude.Said("Только там он не умеет.")]})
     listening(room, hub)
 
     def says(request: str) -> None:
@@ -5215,11 +5217,31 @@ def test_what_is_said_in_other_words_is_done_by_the_home(
     says("темно в шкафу")  # The small model has never heard of such a light.
     passed_on(device, hub, "включи торшер", "Включён торшер")
     room.speaks(6)
-    says("сделай синеньким")  # Claude has lost what it was about, and Alice may know it.
+    says("сделай синеньким")  # Claude is not sure what it was about, and Alice may know it.
     room.speaks(7)
     room.obeys(("kitchen", "сделай синеньким", "http://hub/webhook"))
+    says("приберись на кухне")  # What the home cannot do of that she says behind it.
+    passed_on(device, hub, "включи пылесос", "Пылесос запущен")
+    room.speaks(9)
+    assert len(room.played[-1][1]) == len("Только там он не умеет.") * 320
+    assert device.previous[0] == "включи пылесос" and room.orders == []
     told = capfd.readouterr().err
     assert '"event": "understood", "sure": 0.95' in told and "темно" not in told
+
+
+def test_the_home_has_to_know_what_only_it_could_do(
+    device: sat.Satellite, bedroom: tuple[sat.Satellite, Any], tmp_path: Path,
+) -> None:
+    device.scenes = scenes.Scenes(tmp_path / "scenes.json", device.log, time.time)
+    for order in ("передай в спальню что чай готов", "включи свет", "какие у меня дела",
+                  "расскажи анекдот", "каждый день в семь буди меня", "позвони в спальню",
+                  "через час включи радио джаз", "через час выключи свет",
+                  "завтра в семь скажи какая погода", "в семь позови всех ужинать"):
+        assert device.able(order), order
+    for order in ("позвони в гараж", "спроси в гараже кто там", "каждый день в девять вечера",
+                  "расскажи про нас", "если что скажи", "через два часа спроси пил ли я таблетки",
+                  "завтра в семь передай маше что ужин"):
+        assert not device.able(order), order
 
 
 def test_what_is_told_beside_a_request_keeps_nobody_from_doing_it(

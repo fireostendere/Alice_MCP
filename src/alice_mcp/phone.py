@@ -80,6 +80,7 @@ _AND = re.compile(r"(.*\b(?:что|чтобы|пусть)\b.*?),? и (?:(?:по�
                   r"((?:включи|выключи|погаси|зажги|поставь|заведи|засеки|напомни|разбуди|добавь"
                   r"|открой|закрой|запусти|останови|убавь|прибавь)\b.*)", re.IGNORECASE)
 _MORE = re.compile(r"((?:[\w-]+,? )*?)и ([\w-]+)\b(\W*)", re.IGNORECASE)  # «Саше, Маше и Оле».
+_GROUP = re.compile(r"\bв (?:(?:наш|семейн|общ|домашн)\w* )*(?:чат|групп)\w*", re.IGNORECASE)
 _TOO = re.compile(r"(?:(?:а|и|ну|еще|ещё|также|тоже|напиши|отправь|это) )*(?P<who>\w+)(?: \w+)?"
                   r"(?: (?:тоже|также|это|то же(?: самое)?))*")
 _THAT = re.compile(r"(что|чтобы|пусть)\b(?!\W(?:нибудь|то|либо)\b)\W*", re.IGNORECASE)
@@ -394,6 +395,7 @@ class Phone:
             return Told([just], said.strip(" .,!"))
         if not just and (asked := _ASKED.fullmatch(said)) is not None:
             return self._question(asked["who"].lower(), asked["words"])
+        said = _GROUP.sub("всем в телеграм", said)  # «Напиши в семейный чат, что …».
         if (found := _ORDER.match(said)) is None:
             return None
         do = (found["do"] or found["be"]).lower()

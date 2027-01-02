@@ -95,11 +95,11 @@ intents:
         slots: {do: "brightness", percent: 10}
       - sentences:
           - "[<vega_on>|<vega_make>] [<vega_in>] [<vega_light>] [<vega_in>] [<vega_bit>] [на <vega_percent>] <vega_brighter> [на <vega_percent>] [<vega_in>]"
-          - "(прибавь|добавь|увеличь|подними) [<vega_bit>] (яркость [света]|свет|света) [<vega_in>] [на <vega_percent>] [<vega_in>]"
+          - "(прибавь|добавь|увеличь|подними) [<vega_bit>] (яркость [света]|<vega_light>) [<vega_in>] [на <vega_percent>] [<vega_in>]"
         slots: {do: "brighter"}
       - sentences:
           - "[<vega_on>|<vega_make>] [<vega_in>] [<vega_light>] [<vega_in>] [<vega_bit>] [на <vega_percent>] <vega_dimmer> [на <vega_percent>] [<vega_in>]"
-          - "(убавь|уменьши|снизь|приглуши|притуши) [<vega_bit>] (яркость [света]|свет|света|освещение) [<vega_in>] [на <vega_percent>] [<vega_in>]"
+          - "(убавь|уменьши|снизь|приглуши|притуши) [<vega_bit>] (яркость [света]|<vega_light>) [<vega_in>] [на <vega_percent>] [<vega_in>]"
         slots: {do: "dimmer"}
       - sentences:
           - "[<vega_on>|<vega_make>] [<vega_in>] режим {vega_mode:colour} [<vega_in>]"
@@ -120,7 +120,7 @@ intents:
       - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_brighter> [на <vega_percent>]"]
         requires_context: {domain: "light"}
         slots: {do: "brighter"}
-      - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_dimmer> [на <vega_percent>]", "(приглуши|притуши) {name}"]
+      - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_dimmer> [на <vega_percent>]", "(приглуши|притуши|убавь) {name}"]
         requires_context: {domain: "light"}
         slots: {do: "dimmer"}
       - sentences: ["(<vega_on>|<vega_make>) {name} [в|на|как] [режим|режиме] {vega_mode:colour}", "[<vega_on>|<vega_make>] режим {vega_mode:colour} на {name}"]

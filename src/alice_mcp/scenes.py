@@ -20,7 +20,17 @@ from os.path import commonprefix
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from alice_mcp import agenda, alarms, later, moments, past, printer, router, station_commands
+from alice_mcp import (
+    agenda,
+    alarms,
+    later,
+    moments,
+    past,
+    printer,
+    router,
+    station_commands,
+    wordings,
+)
 from alice_mcp.encyclopedia import words as _plain
 
 LOOK, MEASURE = "вега сценарии ", "вега датчик "
@@ -38,6 +48,7 @@ BOTH = "Ждать и времени, и чего-то ещё сразу я не
 OTHER_SUN = "Заката и рассвета я жду только ближайшего. Скажите, пожалуйста, время."
 TELL = "скажи"
 _TELLING = {TELL, "расскажи", "прочитай"}
+_PASSING = {"позови", "передай"}  # To other rooms; to somebody by name only who speaks can.
 
 # An order, how she says that she does it, or will, and the same verb as it is said of what comes
 # again and of once.
@@ -68,14 +79,16 @@ _VERBS = {
            rf"(?:под)?ска(?:жи(?:те)?|зать)|(?:сообщ|предупред|оповест|уведом|объяв){_I}"
            "|да(?:й|йте|ть)(?: мне| нам)? знать"),
     "расскажи": ("рассказываю", "расскажу", rf"рассказыва{_A}", "расска(?:жи(?:те)?|зать)"),
-    "прочитай": ("читаю", "прочитаю", rf"чита{_A}", rf"прочита{_A}|прочти")}
+    "прочитай": ("читаю", "прочитаю", rf"чита{_A}", rf"прочита{_A}|прочти"),
+    "позови": ("зову", "позову", "зов(?:и(?:те)?|ешь)|звать", rf"позов{_I}|позвать"),
+    "передай": ("передаю", "передам", rf"передава{_A}", "переда(?:й(?:те)?|ть)")}
 _ANY_VERB = "|".join(f"{often}|{once}" for _, _, often, once in _VERBS.values())
 _VERB = re.compile(rf"\b(?:{_ANY_VERB})(?!\w)")
 _OFTEN = re.compile(rf"\b(?:{'|'.join(often for _, _, often, _ in _VERBS.values())})(?!\w)")
 # «Пусть свет включается», «чтобы включался свет».
 _SELF = "а(?:ется|ются|лся|лась|лось|лись)"
 _ITSELF = [(order, re.compile(rf"\b(?:{way})(?!\w)")) for order, way in (
-    ("включай", f"включ{_SELF}|игра(?:ет|л[аио]?)|гор(?:ит|ел[аио]?)"),
+    ("включай", f"включ{_SELF}|(?:за)?игра(?:ет|л[аио]?)|гор(?:ит|ел[аио]?)"),
     ("выключай", f"(?:вы|от)ключ{_SELF}|гас(?:нет|нут|л[аио])?"), ("открывай", f"открыв{_SELF}"),
     ("закрывай", f"закрыв{_SELF}"), ("запускай", f"запуск{_SELF}"))]
 
@@ -91,10 +104,10 @@ _ALONE = re.compile(r"\b(?:автоматически|сам[аи]?|пожалу
 _JOINT = re.compile(r" (?:(?:и|а) )?(?:(?:потом|затем|после этого) (?:еще )?|(?:еще|также|заодно) )"
                     r"| (?:и|плюс) | а (?=(?:в|на|за|через) )")
 _TO = re.compile(r"^(?:(?:мне|нам|всем|вслух|пожалуйста|детям|ребенку|нас|меня|об этом|про это|это"
-                 r"|что(?! у (?:меня|нас)\b)|чтобы|о том|про|обо?) ?)+(?!\w)")
+                 r"|что(?! (?:у (?:меня|нас)|(?:там )?на улице)\b)|чтобы|о том|про|обо?) ?)+(?!\w)")
 # «Каждое утро делать зарядку» is nothing for her, and «что будет, если …» a question.
 _SETS = re.compile(rf"{later.THING.pattern}|{later.OTHER.pattern}"
-                   r"|\b(?:светл|темн|ярк|громк|потише|тише|тепл|холодн|уютн|режим)")
+                   r"|\b(?:светл|темн|ярк|громк|(?:по)?(?:громче|тише)|тепл|холодн|уютн|режим)")
 _WONDERS = re.compile(r"\b(?:что (?:будет|делать|если|лучше)|как\w*|почему|зачем|сколько|чем"
                       r"|куда|кто(?! (?:то|нибудь|либо))|где|когда|стоит ли|можно ли|или"
                       r"|котор\w+)\b")
@@ -103,6 +116,11 @@ _TELLS = re.compile(r"(?:анекдот|шутк|сказк|факт|стих|и
 _OTHERS = re.compile(r"\b(?:таймер|будильник|напомин|напомни|разбуди|беспокоить|сценари|календар"
                      r"|печат|(?:закажи|купи|позвони)\b)")
 _PLAYS = re.compile(rf"{later.OTHER.pattern}|\b(?:джаз|рок|колыбельн|плейлист|волн)")
+# The delayed orders only switch things: what is once to be heard, or how loud, is a scene, too.
+_ONCE = re.compile(
+    r"(?:включи|поставь|запусти) (?:(?:мне|нам|какую нибудь|\w+(?:ую|юю|ое|ый|ий)) )*(?:музыку"
+    r"|радио\b.*|джаз|рок|блюз|сказку|подкаст|колыбельную|шум|звуки .+|новости)"
+    r"|сделай (?:(?:\w+ )?(?:по)?(?:громче|тише)(?: на \w+)?|громкость .+)")
 _LOCKS = re.compile(r"^(?:открой|включи|выключи|подними|сделай) (?:.* )?(?:замок|замк|двер|ворот"
                     r"|калитк|домофон|гараж|засов|сейф|щеколд)")
 # What heats by itself while nobody looks. An air conditioner goes on as it was last: maybe so.
@@ -275,10 +293,18 @@ def _act(verb: str, rest: str) -> str | None:
         if verb == TELL:
             return f"{TELL} {topic}"
         return f"расскажи {topic}" if _TELLS.search(topic) else None
+    if verb in _PASSING:
+        return f"{verb} {rest}" if re.match(r"(?:всем|всех|во?) \w", rest) else None
     rest = re.sub(r"^(?:мне|нам) ", "", rest)
     if not rest or _OTHERS.search(rest) or verb in {"сделай", "поставь"} and not _SETS.search(rest):
         return None
     return f"{verb} {rest}"
+
+
+def _loud(text: str) -> str:
+    """«Убавь громкость» and «громкость три» as orders of one kind, any other text as it is."""
+    order = wordings._loudness(text) or ""
+    return f"сделай {order}" if order.startswith(("тише", "громче", "громкость")) else text
 
 
 def _acts(text: str) -> list[str] | None:
@@ -421,8 +447,9 @@ def asked(words: str, now: datetime) -> list[Scene] | str | None:
                 then = then.replace(verb[0], f"{verb[0]} {thing}")
             elif _VERB.match(_bare(then, now)):
                 then = _whose(then, thing)
-            days = moments._by(every) if every.isdigit() else "каждый день"
-            second = _timely(then if re.search(r"\bпо |\bкажд", then) else f"{days} {then}", now)
+            days = moments._by(every) if every.isdigit() else "каждый день" * (every != "once")
+            second = _timely(then if re.search(r"\bпо |\bкажд", then) else f"{days} {then}", now,
+                             once=every == "once")
             if second and not re.search(r"\b(?:утр|дн[яе]|вечер|ноч)", then):
                 second = [_behind(first[0].when, each) for each in second]
             if second:
@@ -449,9 +476,10 @@ def _moment(words: str, now: datetime) -> tuple[str, datetime | None, str]:
     return (text.replace("_", ""), at, every) if every else later._moment(words, now)
 
 
-def _timely(words: str, now: datetime) -> list[Scene] | None:
+def _timely(words: str, now: datetime, once: bool = False) -> list[Scene] | None:
+    """`once`: whatever it is may be done for once, as what was said before it is."""
     sun = _SUN.search(words)
-    found = _with_sun(words, sun, now) if sun else _at_times(words, now)
+    found = _with_sun(words, sun, now) if sun else _at_times(words.strip(), now, once)
     if found and any(not _speaks(act) and later._moment(act, now)[1]
                      for scene in found for act in scene.acts):
         return None  # Two times, and which is for what?
@@ -468,6 +496,10 @@ def _behind(when: str, scene: Scene) -> Scene:
     due = datetime.fromisoformat(at)
     due = min((due, due.replace(hour=(due.hour + 12) % 24)),
               key=lambda each: (each.hour - hour) % 24)
+    if every == "once" and "T" in when:
+        first = datetime.fromisoformat(when.split(" ")[0])
+        due = datetime.combine(first, due.time())
+        due += timedelta(days=due <= first)
     return scene._replace(when=f"{due.isoformat()} {every}")
 
 
@@ -531,7 +563,16 @@ _SINCE = re.compile(rf"\b(?:начиная )?со? (?:завтрашнего д�
                     rf"(?! (?:по|до) (?:{_WEEKDAY}|{_OF_DAY})) ?")
 
 
-def _at_times(words: str, now: datetime) -> list[Scene] | None:
+def _for_once(words: str, acts: list[str]) -> bool:
+    """Whether only a scene does that at the one time which these words name. «Скажи погоду в семь»
+    asks for the weather at seven, «в семь скажи погоду» does not."""
+    speaks = [act for act in acts if _speaks(act)]
+    return any(act in speaks or _ONCE.fullmatch(act) for act in acts) and not (speaks and (
+        _VERB.match(words) or not moments.CLOCKED.search(words)
+        or any(act.startswith(TELL) for act in speaks)))  # That is a reminder, or a message.
+
+
+def _at_times(words: str, now: datetime, once: bool = False) -> list[Scene] | None:
     words = _daily(words)
     if _OFTEN.search(words):
         words = re.sub(r"\bчерез день\b", "каждые два дня", words)
@@ -549,10 +590,22 @@ def _at_times(words: str, now: datetime) -> list[Scene] | None:
                 day in each for day in moments.DAYS):  # «Включай свет в семь».
             text, at, every = later._moment(f"каждый день {each}", now)
         text = _fronted(text)
-        if at is None or not every or not _VERB.match(text) or (acts := _acts(text)) is None or any(
-                act.startswith(f"{TELL} ") and _WONDERS.search(act) for act in acts):
+        if every and not _VERB.match(text) and moments.CLOCKED.search(each) and (
+                later.topic(text) or later.ASKED.match(text) or later.questions(text)):
+            text = f"{TELL} {text}"  # «Каждый день в семь погода и новости».
+        if not every or not _VERB.match(text):
+            text = _loud(text)
+        if at is None or not _VERB.match(text) or (acts := _acts(text)) is None or any(
+                act.startswith(f"{TELL} ") and _WONDERS.search(act) or (
+                    act.split()[0] in _PASSING and act.split(" ", 1)[1] not in each)
+                for act in acts):  # «Передай в спальню, что каждый день в семь ужин».
             return None
-        if not (_OFTEN.search(text) or re.search(r"\bво?\b", each)) and any(
+        if not every:
+            acts = [*map(_loud, acts)]
+            if since or not (once or _for_once(each, acts)):
+                return None
+            every = "once"
+        elif not (_OFTEN.search(text) or re.search(r"\bво?\b", each)) and any(
                 _PLAYS.search(act) and not act.startswith("включи радио") for act in acts):
             return None  # «Включи песню каждый день я просыпаюсь».
         if re.fullmatch(r"\d+m", every) and not int(every[:-1]) % 60:
@@ -606,7 +659,7 @@ def _with_sun(words: str, sun: re.Match[str], now: datetime) -> list[Scene] | No
 
 
 def _speaks(act: str) -> bool:
-    return act.split()[0] not in _VERBS or act.split()[0] in _TELLING
+    return act.split()[0] not in _VERBS or act.split()[0] in _TELLING | _PASSING
 
 
 def _says(act: str, once: bool) -> str:
@@ -845,7 +898,7 @@ class Scenes(alarms.Kept):
             days = "" if once else "каждый день " if every == "day" else f"{moments._by(every)} "
             return f"{days}{_sun(at)} {does}"
         now = datetime.fromtimestamp(self.now())
-        comes = moments.spoken(datetime.fromtimestamp(self.due[key]), every, now)
+        comes = moments.spoken(datetime.fromtimestamp(self.due[key]), "" if once else every, now)
         return f"{comes.replace('кроме ночи', 'кроме ночи,')} {does}"
 
     def standing(self, about: str = "") -> str:
@@ -1061,7 +1114,7 @@ class Scenes(alarms.Kept):
             return None
         due, (head, acts) = datetime.fromtimestamp(self.due[key]), _parted(key)
         old, every = head.split("\t")[0].split(" ")
-        days, _, hour = moments.spoken(due, every, now).rpartition(" в ")
+        days, _, hour = moments.spoken(due, "" if every == "once" else every, now).rpartition(" в ")
         if old.startswith("sun"):
             days, hour = "" if every == "once" else "каждый день" if every == "day" else (
                 moments._by(every)), _sun(old)
@@ -1078,7 +1131,7 @@ class Scenes(alarms.Kept):
             when = f"{when} {hour}"
         if not re.search(r"\bпо \w+м\b|\bкажд|\bежедневно", when):
             when = f"{days} {when}"
-        found = _timely(f"{when} включай свет", now)
+        found = _timely(f"{when} {'включи' if every == 'once' else 'включай'} свет", now, True)
         return [found[0]._replace(acts=acts)] if found and len(found) == 1 and (
             found[0].acts == ["включи свет"]) else None
 

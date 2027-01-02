@@ -87,6 +87,21 @@ _STEPS = re.compile(r"громче|тише|ярче|темнее|тусклее
 _LIGHTER = re.compile(rf"{_AND}(?:(?:сделай|чуть|немного) )*(?:по)?(?P<way>ярче|темнее|тусклее"
                       r"|теплее|холоднее)")
 _COLOURED = re.compile(rf"{_AND}(?:сделай )?(?P<it>{wordings._COLOUR})")
+# «А в коридоре на минимум».
+_LIT = re.compile(
+    rf"(?:(?:а|и|ну|только) )+(?P<room>{wordings._ROOM}) (?P<how>(?:на )?(?:минимум|максимум)"
+    rf"|(?:совсем |очень )?(?:тускл|слаб)\w+|(?:по)?(?:ярче|темнее|тусклее)|{wordings._COLOUR})")
+# «Другую», «не эту», «что нибудь повеселее», after something that was to be played or told.
+_PLAYS = re.compile(r"(?:включи|поставь|запусти) (?:.+ )?(?:музык|песн|радио|джаз|рок\b|блюз|сказк"
+                    r"|колыбельн)")
+_TELLS = re.compile(r"(?:расскажи|загадай|прочитай) (?:\w+ )?"
+                    r"(?:анекдот|шутк|загадк|стих|факт|скороговорк|сказк)")
+_LIKES = r"(?:(?:а|ну|нет|да|ой|лучше|давай|включи|поставь|расскажи|сделай|хочу|можно|эт\w+) )*"
+_OTHER_ONE = re.compile(
+    rf"{_LIKES}(?:не (?:смешно|интересно|нравится|эт\w+)(?: |$))?{_LIKES}(?:друг(?:ую|ое|ой))?")
+_MOOD = re.compile(rf"{_LIKES}(?:(?:что|чего) (?:нибудь|то) |музыку |немного |чуть )*"
+                   r"(?P<how>по(?:весел|спокойн|груст|бодр|быстр|медленн|ритмичн|энергичн|нежн)\w*"
+                   r"(?:ее|ей))(?: музыку)?")
 _LIGHT = re.compile(r"\b(?:свет|ламп|яркост|люстр)")
 # What this station keeps for later, and how it is told that the last of that shall be otherwise.
 _KEPT = [(re.compile(way), change, last) for way, change, last in (
@@ -200,8 +215,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
             return next(filter(None, (
                 known(wishes.plain(each), said, told, book, now) for each in reversed(asked))), "")
         before = known(*two, book=book, now=now) or two[1]  # «Кто такой Пушкин и когда он умер».
-    for rule in (_calmed, _kept, agenda.another, past.another, _listed, _delayed, _undone,
-                 _stepped, _reckoned, _swapped, _placed, _other):
+    for rule in (_calmed, _kept, agenda.another, past.another, _another, _listed, _delayed,
+                 _undone, _stepped, _reckoned, _swapped, _placed, _other):
         if means := rule(before, said, now):
             return means
     with contextlib.suppress(sqlite3.Error):
@@ -437,6 +452,16 @@ def _undone(before: str, said: str, _now: datetime) -> str:
     return "" if verb not in {"включи", "запусти"} or "верни" in said else "выключи музыку"
 
 
+def _another(before: str, said: str, _now: datetime) -> str:
+    """Something else of what was to be played or told."""
+    plays = _PLAYS.match(before)
+    if plays and (mood := _MOOD.fullmatch(said)):
+        return f"включи музыку {mood['how']}"
+    if re.search(r"\b(?:друг|не эт)", said) and _OTHER_ONE.fullmatch(said):
+        return "включи другую песню" if plays else before if _TELLS.match(before) else ""
+    return ""
+
+
 def _stepped(before: str, said: str, _now: datetime) -> str:
     if _NEXT.fullmatch(said) and places.asked(before):
         return f"{before}{places.MORE}"
@@ -444,6 +469,8 @@ def _stepped(before: str, said: str, _now: datetime) -> str:
         return before if _STEPS.search(before) else ""
     if not _LIGHT.search(before):
         return ""
+    if lit := _LIT.fullmatch(said):
+        return wishes.plain(f"сделай свет {lit['room']} {lit['how']}")
     room = re.search(rf" (?:{_ANYWHERE})(?!\w)", before)
     if lighter := _LIGHTER.fullmatch(said):
         return f"сделай свет {lighter['way']}{room[0] if room else ''}"

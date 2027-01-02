@@ -18,7 +18,7 @@ among them. No account, no key.
 | «какой сегодня день», «который час и какое число», «какой сейчас месяц», «когда закат» | Home Assistant itself | the same |
 | «сколько времени в Токио», «который час в Самаре» | Home Assistant itself; for places that it does not know by name, Gismeteo's time zone | the same |
 | «какая температура в гостиной», «какая влажность дома», «жарко ли в спальне» | the thermometers and hygrometers in Home Assistant's areas | the same |
-| «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «экономики», «науки», «спорта»; «новости коротко» for three instead of five | nine RSS feeds, named in the file | `vega_news.yaml` |
+| «новости» (of the world), «новости технологий», «войны», «политики», «Белграда», «Сербии», «России», «экономики», «науки», «спорта»; «новости коротко» for three instead of five | ten RSS feeds, named in the file | `vega_news.yaml` |
 | «добавь в список покупок молоко, хлеб и яйца», «что в списке покупок», «есть ли хлеб в списке покупок», «вычеркни хлеб из списка покупок», «очисти список покупок», «какие у меня списки» | Home Assistant's shopping list | `vega_lists.yaml` |
 | «добавь задачу позвонить в банк», «какие у меня дела», «удали … из списка дел» | a local to-do list | the same |
 | «что у меня завтра», «когда у меня стоматолог», «добавь в календарь ужин в субботу в семь», only from a [station](../../docs/SMART_HOME.md#the-familys-calendar), whose program understands the day | every calendar of Home Assistant | `vega_agenda.yaml` |

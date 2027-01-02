@@ -32,5 +32,10 @@
       'fire': ['Пожарные здесь 193. Звоните с телефона, сама я позвонить не могу.'],
       'help': ['Полиция здесь 192, пожарные 193, скорая 194.'],
     } -%}
-{{- (range(1, (high or 100) | int + 1) | random) if about == 'number' else said[about] | random -}}
+{%- if about == 'dice' -%}
+{%- set one, two = range(1, 7) | random, range(1, 7) | random -%}
+{{ one }} и {{ two }}, вместе {{ one + two }}.
+{%- else -%}
+{{ (range(1, (high or 100) | int + 1) | random) if about == 'number' else said[about] | random }}
+{%- endif -%}
 {%- endmacro -%}

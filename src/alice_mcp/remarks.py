@@ -25,37 +25,52 @@ _WHO = (r"(?:я|мы|он|она|оно|они|мне|нам|ему|ей|им|м
         r"|ко? (?:мне|нам))\b")
 _WHOM = r"(?:мне|нам|ему|ей|им|меня|нас)\b"
 _VERB = r"\w{2,}(?:[юу]|[еи]м|[еиюуая]т|[еиюуая]тся)\b"
+# «Дети спят», but not the song «Мама Мария».
+_KIN = (r"(?:дет(?:и|ки)|ребенок|малыш\w?|муж|жена|мама|папа|бабушка|дедушка|сын\w?|доч(?:ь|ка)"
+        r"|брат|сестра|гости|соседи?|кот|кошка|собака) (?=(?:(?:уже|еще|сейчас|тут|там|очень) )*"
+        r"(?:\w+ )?\w{2,}(?:[еи]т|[ую]т|[ая]т)(?:ся)?\b)")
+# «Ложусь спать», «скучаю по морю»: not any word that ends so, «музыку включи» does.
+_DOES = (r"(?:(?:по|у|вы|за)?(?:йду|хожу|йдем|ходим)|иду|идем|(?:у)?(?:езжаю|езжаем|еду|едем)|бегу"
+         r"|побежал\w?|ложусь|ложимся|лягу|сажусь|садимся|сяду|скучаю|боюсь|боимся|устал\w?|замерз\w*|хочу|хотим"
+         r"|проголодал\w+|опаздываю|опаздываем|собираюсь|собираемся|засыпаю|просыпаюсь|проснул\w+"
+         r"|работаю|работаем|завтракаю|обедаю|ужинаю|завтракаем|обедаем|ужинаем|встаю|встаем) "
+         r"(?!чтобы?\b)\w")
+# An order of one word.
+_ALONE = r"(?:замолчи|помолчи|перестань|хватит|стоп|(?:по)?(?:тише|громче))"
 POLITE = (r"если (?:можно|можешь|умеешь|знаешь|получится|не против|(?:тебе )?не (?:трудно|сложно)"
           r"|(?:(?:он[аои]?|ее|его|их|так\w+|тут|там|у (?:нас|вас|тебя)|вообще) ){0,4}"
           r"(?:умн\w+|лов[ия]т|работа[ею]т|подключен\w?|прода[ею]т\w*|есть))\b")
 _FEELS = r"(?:темно|холодно|жарко|душно|сыро|грязно|скучно|шумно|зябко|прохладно|сухо|влажно)"
 _PLAYS = re.compile(r"\b(?:музы|пес(?:н|ен)|радио|трек|мелоди|сказк|подкаст|книг|звук|колыбел"
                     r"|плейлист|фильм|мульт|кино|стих)")
+_QUIET = re.compile(r"(?:(?:вы|от)ключи|останови|приглуши|убавь|(?:сделай )?(?:по)?тише)\b")
 # What is told for a reason, whatever is asked for,
 _REASON = (rf"а то (?!же\b|есть\b)|(?:потому что|поскольку|так как|ведь|раз (?={_WHO}|уж))\b"
            rf"|пока (?={_WHO}|{_VERB})(?!.*\bне\b)|{POLITE}|(?!т\w+ |эт\w+ |так\w* )\w+ же$")
 # and what may also tell which music is meant, or what for.
 _TELLS = (rf"чтобы? (?={_WHO}|не |было )|(?!(?:мне|нам|у \w+) (?:во?|на|с|из|для|про) ){_WHO}"
-          rf"|(?:там|тут|здесь) (?=(?:\w+ )?{_FEELS})")
+          rf"|(?:там|тут|здесь) (?=(?:\w+ )?{_FEELS})|{_KIN}")
 _BEHIND = re.compile(rf" (?=(?:{_REASON}|{_TELLS}))")
+_TIME = rf"{moments.COUNT}|час(?!ы)\w*|минут\w*|секунд\w*|полчаса"
+_CLOCK = rf"(?:{_TIME}|половин\w*|{'|'.join(moments.OF)})"
 _BEFORE = re.compile(
     rf"(?P<told>(?:(?:что|как) то |кажется |сейчас |очень |там |тут |здесь |уже )*"
-    rf"(?:{_WHO}|{_FEELS}|\w+ (?:хочу|хочется)\b|{_REASON}|чтобы? (?={_WHO}|не )).*?) "
-    rf"(?P<rest>(?:{_ORDER}) .+)")
+    rf"(?:{_WHO}|{_FEELS}|{_KIN}|{_DOES}|\w+ (?:хочу|хочется)\b|{_REASON}|чтобы? (?={_WHO}|не )"
+    rf"|(?:во?|к|после) {_CLOCK} (?!(?:{_CLOCK}|утр\w+|дн\w+|вечер\w*|ноч\w+|{_ORDER})\b)\w{{3,}})"
+    r".*?) "
+    rf"(?P<rest>(?:{_ORDER}) .+|{_ALONE})")
 _LEADS = re.compile(r"(?:(?:ой|ну|слушай|так|все|блин|ох|ах|эх|вот|короче|кстати|смотри|а) )+")
 _MOOD = re.compile(r"\b(?:сон|сна|спать|спи|спл|усн|усып|засып|засн|груст|весел|споко|тих|громк"
                    r"|быстр|медлен|танц|романт|нрав|люб|настроен|вечерин|праздн|слуша|слыша)")
 # On a day, at a time or so often, there, on a condition; or what somebody else has said.
 _DAY = (rf"завтра|послезавтра|вчера|утр\w*|днем|вечер\w*|ноч\w*|пол(?:день|ночь)|недел\w*"
         rf"|месяц\w*|год\w*|выходн\w*|{'|'.join((*moments.DAYS, *moments.MONTHS))}")
-_TIME = rf"{moments.COUNT}|час(?!ы)\w*|минут\w*|секунд\w*|полчаса"
 _DETAIL = re.compile(
     rf"\b(?:{_DAY}|{_TIME}|(?:{'|'.join(router.ROOMS)})\w{{0,2}}(?:е|ой|ей)|комнат\w*|везде|дома"
     r"|кроме|только|лишь|если|когда|без|до|нельзя|"
     r"(?:с|по|рас)?(?:каз|проси|говор|спроси|вел)\w+|кричит|думал\w*|называется|зовут|имени)\b")
 _AT = re.compile(rf"(?:{_TIME})$")
 # «… в семь, в девять у меня поезд»: the last one of two times.
-_CLOCK = rf"(?:{_TIME}|половин\w*|{'|'.join(moments.OF)})"
 _LATER = re.compile(
     rf" (?:в|во|к|с|до|после) {_CLOCK}(?: (?:{_CLOCK}|утра|дня|вечера|ночи))*$")
 # A place that is told may be where: «я в гараже, включи свет», «летим в Стамбул, какая погода».
@@ -118,20 +133,23 @@ def _front(said: str) -> str:
 
 def stands(rest: str, told: str) -> bool:
     """Whether that is a request by itself. «Какой день» of «какой день мне выбрать» is none."""
+    if re.fullmatch(_ALONE, rest):
+        return True
     if _TO_DO[2].fullmatch(rest):
         return False  # «Напомни в девять»: of what?
     asks, more = re.match(rf"(?:{_ASKS})\b", rest), len(re.findall(r"\w{3,}", rest))
     whom = re.match(_WHOM, told) and re.search(rf"(?:\b(?:{_ORDER})|ть|ти)$", rest)
     return bool(asks or re.match(rf"(?:{_ORDER})\b", rest)) and not (
         whom or _OPEN.search(rest) or _THAT.search(rest)) and more > (
-            1 + bool(asks and asks["which"] and re.match(_WHO, told)))
+            1 + bool(asks and asks["which"] and re.match(f"{_WHO}|{_KIN}", told)))
 
 
 def _spare(told: str, rest: str, *, before: bool = False) -> bool:
     """Whether the home would do the same without hearing of it."""
     if re.fullmatch(POLITE, told):
         return True
-    if _PLAYS.search(rest) and (_MOOD.search(told) or not before and not re.match(_REASON, told)):
+    if _PLAYS.search(rest) and not _QUIET.match(rest) and (
+            _MOOD.search(told) or not before and not re.match(_REASON, told)):
         return False
     if (_TOLD.search(rest) and _ABOUT.search(told)
             or "кондиц" in rest and _MODE.search(told)

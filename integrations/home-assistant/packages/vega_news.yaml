@@ -38,6 +38,10 @@ sensor:
     feed_url: https://ruserbia.com/feed/
     <<: *feed
   - platform: feedparser
+    name: Vega feed russia
+    feed_url: https://www.kommersant.ru/rss/section-society.xml
+    <<: *feed
+  - platform: feedparser
     name: Vega feed economy
     feed_url: https://frankmedia.ru/feed
     <<: *feed
@@ -62,6 +66,7 @@ template:
           - sensor.vega_feed_politics
           - sensor.vega_feed_belgrade
           - sensor.vega_feed_serbia
+          - sensor.vega_feed_russia
           - sensor.vega_feed_economy
           - sensor.vega_feed_science
           - sensor.vega_feed_sport
@@ -74,7 +79,7 @@ template:
           topics: >-
             {% from 'vega.jinja' import headlines %}
             {% set ns = namespace(topics=this.attributes.get('topics') or {}) %}
-            {% for topic in ['world', 'technology', 'war', 'politics', 'belgrade', 'serbia', 'economy', 'science', 'sport'] %}
+            {% for topic in ['world', 'technology', 'war', 'politics', 'belgrade', 'serbia', 'russia', 'economy', 'science', 'sport'] %}
               {% set fresh = headlines(state_attr('sensor.vega_feed_' ~ topic, 'entries') or []) | from_json %}
               {% set ns.topics = combine(ns.topics, {topic: fresh} if fresh else {}) %}
             {% endfor %}
@@ -86,7 +91,7 @@ intent_script:
       text: >-
         {% set titles = {'world': 'Новости мира', 'technology': 'Новости технологий', 'war': 'Новости войны',
            'politics': 'Новости политики', 'belgrade': 'Новости Белграда', 'serbia': 'Новости Сербии',
-           'economy': 'Новости экономики', 'science': 'Новости науки', 'sport': 'Новости спорта'} %}
+           'russia': 'Новости России', 'economy': 'Новости экономики', 'science': 'Новости науки', 'sport': 'Новости спорта'} %}
         {% set topics = state_attr('sensor.vega_news', 'topics') or {} %}
         {% set since = (now() - timedelta(days=3)).strftime('%Y-%m-%dT%H:%M:%S%z') %}
         {% set fresh = (topics.get(topic) or []) | selectattr(0, 'gt', since) | map(attribute=1) | list %}

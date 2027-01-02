@@ -386,6 +386,8 @@ _BORN = r"(?:день|дни|дней|дня|дням) рождени\w"
 _WHOSE_BORN = re.compile(r"(?:(?:у кого|чей|чьи|чья|кто|как\w+|что|есть|ли|сколько|когда|ближайш\w+"
                          r"|следующ\w+|скоро|буд(?:ет|ут)|у нас|в семье|там|нибудь|то|из|наших|и"
                          r"|празднует|отмечает|именинник\w*)(?: |$))+")
+# «Какие дела на пятницу»; those of today are in the list.
+_DUTIES = re.compile("(?:какие|есть ли|много ли|что (?:там )?за)(?: (?:там|есть|будут))* дела?")
 # What nobody has to call «у меня» to have it in a calendar.
 _THINGS = re.compile(
     r"(?:(?:родительск|рабоч|общ|делов|школьн|классн)\w+ )?(?:встреч|трениров|стоматолог|врач"
@@ -455,6 +457,8 @@ def asked(words: str, now: datetime) -> Look | None:
         rf"завтра|\bна (?:{_DAYS}|выходн|следующ|(?:{_NTH})\b)", words)
     span = when(words, now, past)
     rest, ours = span.rest, bool(diary or re.search(rf"\b(?:{_US})\b", words))
+    if span.named and span.day != "сегодня" and _DUTIES.fullmatch(rest):
+        return Look("дела", span)
     born, left = _cut(_BORN, rest)
     if born:
         return _born(left, span, whose, now)
@@ -896,6 +900,8 @@ class Agenda:
         self.hub, self.ask, self.reminders, self.now = hub, ask, reminders, now
 
     def wish(self, words: str) -> Callable[[], str] | None:
+        if self.reminders.meant(words):  # «Перенеси врача на пять».
+            return None
         if " и " in words and not asked(words, self.now()) and any(
                 map(self.wish, later.parts(words))):
             return None  # «Погода и что у меня завтра в календаре» is no question for it alone.

@@ -238,8 +238,18 @@ def plain(said: str) -> str:
     return said if meant == words else meant
 
 
+# «Поставь детям сказку»: whoever is to hear it, it is played here.
+_LISTENS = re.compile(
+    r"\b((?:включи|поставь|запусти|расскажи|прочитай|почитай|загадай)) (?:всем|детям|детишкам"
+    r"|ребятам|ребятишкам|ребенку|малыш(?:у|ам|ке|не)|сын(?:у|ишке)|доч(?:ке|ери)|внук[уе]?"
+    r"|внуч(?:ке|ку)|внукам|внучатам|гостям|бабушке|дедушке|маме|папе|мужу|жене)"
+    r"(?= (?:\w+ ){0,2}(?:музык|песн|песен|сказ|колыбельн|радио|подкаст|книг|аудиокниг|шум|звук"
+    r"|новост|джаз|рок\b|блюз|стих|анекдот|шутк|загад|скороговор|истори))")
+
+
 def _politely(words: str) -> str:
-    """Without what tells only that somebody is friendly."""
+    """Without what tells only that somebody is friendly, or who else listens."""
+    words = _LISTENS.sub(r"\1", words)
     words = _KA.sub(r"\1", _BESIDE.sub("", _FORGET.sub(r"\2 \1", words, 1), 1)).replace("  ", " ")
     words = _CALLED.sub(r"\1", words)
     if words.count(" ") < 2:

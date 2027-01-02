@@ -66,7 +66,7 @@ BESIDE = re.compile(
     r"|(?<= нас) с (?!музык|песн|мелоди|радио|звук|сигнал)\w+(?:ой|ей|[оеё]м|ью)\b")
 LATE = re.compile(r" чтобы? (?:(?:я|мы|мне|нам) )?не (?:просп|опозд)\w+")
 # No time that she knows.
-VAGUE = re.compile(r" ?\b(?:как можно )?(?:(?:по)?раньше|рано|попозже)\b")
+VAGUE = re.compile(r" ?\b(?:как можно )?(?:(?:по)?раньше|рано|попозже|под утро)\b")
 WEEKEND = re.compile(r"\b(?:на|в) (?:эт\w+ |ближайш\w+ )?выходны[ех]\b(?: дни)?")
 ORDER = "первый", "второй", "третий", "четвертый", "пятый"
 OF = moments.OF | {"выходных": "по выходным", "будней": "по будням"} | dict(  # Behind «кроме».
@@ -107,6 +107,7 @@ ASKS = re.compile(r"\bкак(?:ая|ой|ое) (?:\w+ )?(?:музыка|мело
 WHEN = "На какое время поставить будильник?"
 NONE = "На этой станции будильников нет."
 UNSAVED = "Не могу сохранить будильник, он не поставлен."
+PASSED = "Это время уже прошло."
 
 
 def _words(text: str) -> list[str]:
@@ -259,6 +260,12 @@ class Alarms(Kept):
             return ""
         if not any(word.startswith(("будильник", "разбуд")) for word in words):
             return None
+        if soon := moments.ahead(named, now):
+            sound = self.sound()
+            if soon.due > now and not self.add(soon.due, soon.every, sound=sound):
+                return UNSAVED
+            return PASSED if soon.due <= now else (
+                f"Разбужу {moments.spoken(soon.due, soon.every, now)}{_under(sound)}.")
         lead, order, behind = LATE.sub("", named).partition("разбуди")
         named = WHOM.sub(r"\1", f"{lead}{order}{BESIDE.sub('', behind)}")
         if MOVE.isdisjoint(words) and _shift(named) is None:

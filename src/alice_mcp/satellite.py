@@ -193,6 +193,14 @@ QUESTIONS = 3  # She asks about one phrase no more often,
 # and not at all after such a reply.
 NEVER = re.compile(r"^(?:нет|не надо|никак\w+|ничего|отмена|отмени|забудь|стоп|хватит|неважно)\b")
 # What she said last she says again, if that was not too long ago.
+# Commands that only this program knows, by their beginning. Alarms, reminders and what is to be
+# switched later are not looked at without being set.
+HERE = re.compile(r"(?!.*\b(?:буди|будильник|напом))(?:кажд|если |по |на (?:закат|рассвет)"
+                  r"|(?:через|во?|сегодня|завтра|послезавтра) (?!.*\b(?:(?:в|вы|от)ключи|останови"
+                  r"|запусти|открой|закрой|погаси|потуши|зажги|установи|поставь|верни))"
+                  r"|скажи когда |передай |спроси |позови |позвони |не беспокой |можно беспокоить"
+                  r"|рецепт |запомни |что было дома|что у меня в календаре|добавь в календарь"
+                  r"|кто звонил|как там печать|где рядом |давай поиграем|расскажи |загадай )")
 ENCORE = re.compile(
     r"(?:(?:а|ну|я|тебя|вега|пожалуйста|скажи) )*(?:повтори(?:те)?|(?<=скажи )еще раз"
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
@@ -1469,6 +1477,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.blink()
             self.turn(way)
 
+    def able(self, order: str) -> bool:
+        """Whether this is nothing that only this program would do, or it knows how."""
+        return not HERE.match(order) or self.known_here(order) is not None
+
     def known_here(self, said: str) -> partial[None] | None:
         """The part of `own` that only needs the words: to look at it does nothing yet."""
         words = " ".join(_spoken(said))
@@ -2269,7 +2281,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         hers = []
         for each in two:
             self.mind.put("on")
-            work = self.own(each)
+            work = (partial(self.say, each, hush) if isinstance(each, claude.Said)
+                    else self.own(each))
             if (self.through(each) == "" and self.further if work is None
                     else work.func == self.refer):
                 hers.append(each)
@@ -2541,7 +2554,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         orders = None
         if self.claude is not None and not (night and name in router.QUESTIONS):
             orders = self.claude.meant(self.station_id, request, hush, name == "think", not night)
-            if orders and (orders == [request] or router.garbles(words, orders)):
+            if orders == [request]:
                 return [words]
         if night and orders is None:  # Not a word, unless it is an order for Alice.
             if claude.hers(words):
@@ -2589,7 +2602,8 @@ class Satellite(socketserver.ThreadingTCPServer):
                 return
             self.free.wait(1)  # The sound of its regret has to end first: it would mix with
             if not hush.is_set():  # the answer to these.
-                self.previous = " и ".join(orders), time.monotonic()
+                self.previous = " и ".join(
+                    each for each in orders if not isinstance(each, claude.Said)), time.monotonic()
                 self.both(self.previous[0], orders, hush)
             return
         other = self.claude if unknown and orders is None else None
@@ -4046,6 +4060,9 @@ def main(argv: list[str] | None = None) -> int:
         for device in devices:
             device.knows.append(other)
         threading.Thread(target=other.run, daemon=True).start()
+    if thinker:
+        stations = {each.station_id: each for each in devices}
+        thinker.able = lambda station, order: stations[station].able(order)
     cookbook = recipes.Recipes(args.state / "recipes.json", thinker, _log)
     for device in devices:
         device.recipes = cookbook

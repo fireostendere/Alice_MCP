@@ -22,7 +22,7 @@ from functools import cache, partial
 from importlib.resources import files
 from typing import Any, TypeVar
 
-from alice_mcp import alarms, later, poems, sums
+from alice_mcp import alarms, claude, later, poems, sums
 from alice_mcp.encyclopedia import stem
 
 T = TypeVar("T")
@@ -62,6 +62,9 @@ REPEATS = re.compile(
 HELP = re.compile(r"\b(?:подска\w+|помо(?:ги|гите|щь)|намекн\w+|не (?:знаю|знаем|помню)|понятия)\b")
 NEXT = re.compile(r"\b(?:друг(?:ую|ой|ое)|следующ\w+|дальше|пропус\w+)\b")
 GIVES_IN = re.compile(r"\b(?:сда(?:юсь|емся|ться)|ответ|отгадк[ау])\b")
+WHAT = re.compile(r"(?:(?:а|ну|и|так) )*(?:кто|что) (?:же )?это(?: так(?:ой|ое|ая|ие))?")
+# A question about the game is none for the home.
+OWN = re.compile(r"\b(?:эт[аои]|счет|очк|балл|попыт|букв|вопрос|загад|игр|город|числ)")
 YES = re.compile(r"\b(?:да|ага|угу|давай\w*|конечно|можно|еще|хочу|хотим|загад\w+|задав\w+|сыгра\w+"
                  r"|играем|поехали|хорошо|ладно|ок|окей|продолж\w+|следующ\w+|друг\w+)\b")
 NO = re.compile(r"\b(?:нет|неа|потом)\b")
@@ -83,6 +86,16 @@ def _data(name: str) -> dict[str, Any]:
     data: dict[str, Any] = json.loads(
         files("alice_mcp").joinpath(f"data/{name}.json").read_text(encoding="utf-8"))
     return data
+
+
+def asks_her(words: str, called: bool) -> bool:
+    """Whether that is a question and no reply: by her name any that is not about the game, else
+    only what the home alone knows, like the weather."""
+    asks = re.sub(r"^(?:(?:а|ну|и) )+", "", words)
+    return " " in asks and bool(
+        re.match("котор", asks) or claude.ASKS.match(asks) or later.ASKS.match(asks)) and (
+            bool(later._asked(asks)) or called and not any(
+                each.search(asks) for each in (HELP, NEXT, GIVES_IN, OWN)))
 
 
 def subject(wish: str) -> str:
@@ -123,9 +136,10 @@ class Game:
         self.silent, self.replies = False, 0
         self.rules = play(self)
 
-    def turn(self, said: str = "") -> tuple[str, bool] | None:
+    def turn(self, said: str = "", called: bool = False) -> tuple[str, bool] | None:
         """What she says to this reply, or to silence, and whether the game goes on. None if it was
-        no reply but an order for the home, or the wish for something else to play."""
+        no reply but an order for the home, a question for it or, if she was `called` by her name,
+        for her, or the wish for something else to play."""
         words = " ".join(alarms._words(said))
         if self.question and not words:
             if self.silent:
@@ -144,6 +158,8 @@ class Game:
                 return "", True
             if REPEATS.fullmatch(words):
                 return self.question, True
+            if asks_her(words, called):
+                return None
         try:
             remark, self.question = self.rules.send(words) if self.question else next(self.rules)
         except StopIteration as end:
@@ -376,7 +392,8 @@ def riddles(game: Game) -> Rules:
             if _stems(said) & _stems(" ".join(answers)):
                 remark, solved = "Правильно!", solved + 1
                 break
-            if GIVES_IN.search(said) or NEXT.search(said) or helps and tries:
+            if (GIVES_IN.search(said) or NEXT.search(said) or WHAT.fullmatch(said)
+                    or helps and tries):
                 remark = answer
                 break
             if not tries:

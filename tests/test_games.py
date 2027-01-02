@@ -557,6 +557,40 @@ def test_an_order_for_the_home_is_no_reply(said: str) -> None:
         assert game.turn(said) is None, wish
 
 
+@pytest.mark.parametrize("said", [
+    "какая погода завтра в москве", "а который час", "сколько времени", "какие новости",
+    "курс доллара", "какой сегодня день"])
+def test_what_only_the_home_knows_is_no_reply(said: str) -> None:
+    for wish in GAMES:
+        say(game := begin(wish))
+        assert game.turn(said) is None, wish
+
+
+@pytest.mark.parametrize("said", [
+    "почему небо голубое", "кто такой пушкин", "сколько лет москве", "что в списке покупок"])
+def test_by_her_name_she_is_asked_something_else(said: str) -> None:
+    for wish in GAMES:
+        say(game := begin(wish))
+        assert game.turn(said, True) is None, wish
+        say(game := begin(wish))  # Two of those who play talk about that.
+        assert game.turn(said) is not None, wish
+
+
+@pytest.mark.parametrize("said", [
+    "это слон", "какой у меня счёт", "сколько было попыток", "какая буква", "что ты сказала",
+    "скажи ответ", "какие ещё загадки", "не знаю", "сдаюсь", "другую", "что это"])
+def test_by_her_name_she_is_answered_too(said: str) -> None:
+    for wish in GAMES:
+        say(game := begin(wish))
+        assert game.turn(said, True) is not None, wish
+
+
+@pytest.mark.parametrize("said", ["что это", "и кто это такой", "ну что же это такое"])
+def test_who_asks_what_it_is_gives_in(said: str) -> None:
+    say(game := begin("загадай загадку"))
+    assert say(game, said).startswith("Отгадка: ")
+
+
 def test_the_wish_for_another_game_is_no_reply() -> None:
     say(game := begin("загадай загадку"))
     assert game.turn("давай лучше в города") is None
@@ -707,7 +741,8 @@ def test_the_cities_she_knows() -> None:
         said = plain(name)
         assert not any(each.search(said) for each in (
             games.ENDS, games.HELP, games.NEXT, games.GIVES_IN)), name
-        assert not (games.ORDER.match(said) or games.WAITS.fullmatch(said)
+        assert not (games.ORDER.match(said) or games.asks_her(said, False)
+                    or games.WAITS.fullmatch(said)
                     or games.REPEATS.fullmatch(said) or games.wanted(said)), name
         assert games._last(key) in games.LETTERS or games._last(key) in "аеёиоуэюя", name
     assert all(city in data["known"] or city in data["others"] for city in data["also"].values())

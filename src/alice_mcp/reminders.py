@@ -48,7 +48,8 @@ SOON = re.compile(r"\b(?:потом|(?:(?:чуть|немного|немножк
 VERB = re.compile(r"\w+(?:ть|ти|чь|ться|тись|чься)")
 LAST = "последн"  # «Отмени последнее напоминание».
 # «Второе», as they are told.
-PLACE = re.compile(r"(?:(перв)|(втор)|(трет)|(четверт)|(пят))(?:ое|ого|ье|ьего)(?!\w) ?")
+PLACE = re.compile(
+    r"(?:(перв)|(втор)|(трет)|(четверт)|(пят))(?:ое|ого|ую|ье|ьего|ью)(?!\w) ?")
 # «После семи», if no other time is named.
 AFTER = re.compile(rf"\b(?:после ({moments._GEN}(?: {moments._GEN})*)|на ночь)(?!\w)")
 # «Чтобы он позвонил маме»: what is to be done. But «чтобы стол был накрыт» has somebody else's.
@@ -202,7 +203,7 @@ class Reminders(alarms.Kept):
             return self.move(which)
         if named is not None and not alarms.CANCEL.isdisjoint(words):
             both = "оба" in words and len({self.text(key) for key in self.due}) == 2
-            return self.cancel(which, both or "все" in words)
+            return self.cancel("" if which in {"все", "оба"} else which, both or "все" in words)
         if named is None and self.meant(" ".join(words)):
             about = ITS_DAY.sub(r"\1", " ".join(words[1:]))
             return self.move(about) if words[0] in alarms.MOVE else self.cancel(about, False)
@@ -387,7 +388,8 @@ class Reminders(alarms.Kept):
             names = [*dict.fromkeys(map(self.text, sorted(self.due, key=self.due.__getitem__)))]
             return {key for key in self.due
                     if self.text(key) in names[place.lastindex - 1:place.lastindex]}
-        about = re.sub(r"^(?:о|об|обо|про|что|чтобы|для) ", "", about)
+        about = moments.onto(
+            re.sub(r"^(?:о|об|обо|про|(?:то )?(?:что|которое)|чтобы|для) ", "", about))
         # «Напоминание Маше» is one by what it is about, too.
         texts = {key: " ".join(alarms._words(key.partition(" ")[2])) for key in self.due}
         found, now = moments.those(about, texts), datetime.fromtimestamp(self.now())
@@ -398,8 +400,8 @@ class Reminders(alarms.Kept):
         if found or at is None and day is None:
             return found
         there = moments.those(re.sub(r"^(?:о|об|обо|про|что|чтобы|для) ", "", what), texts)
-        exact = {key for key in there if at and moments.CLOCKED.search(about)
-                 and self.due[key] == at.timestamp()}
+        exact = {key for key in there if at and self.due[key] == at.timestamp()
+                 and moments.understood(about, now, alarm=True)[1]}  # «На семь», and no day alone.
         return exact or {key for key in there if (
             self.spared(key, *day[1:]) is not None
             or day[1].timestamp() <= self.due[key] < day[2].timestamp()

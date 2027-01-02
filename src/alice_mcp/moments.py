@@ -1036,6 +1036,21 @@ _OOPS = re.compile(
     r"(?: (?:нет|точнее|вернее|то есть|лучше|давай|уж|все таки))* ")
 _TIMED = rf"(?:во?|на|через|к|до|сегодня|завтра|послезавтра|{_any(PARTS)})"
 _RATHER = re.compile(rf"\bне (?P<not>{_TIMED}\b[\w ]*?) а (?:лучше )?(?={_TIMED}\b)")
+# An alarm, a reminder and an order, however that is heard: «отмени первая».
+ORDINALS = {"перв": "первый первое первую", "втор": "второй второе вторую",
+            "трет": "третий третье третью", "четверт": "четвертый четвертое четвертую",
+            "пят": "пятый пятое пятую", "последн": "последний последнее последнюю"}
+ENDS = r"(?:[оыи]й|[оуюеяыи]е|[ую]ю|[ая]я|(?:ь?е|о)го|ь[еюя])(?!\w)"
+# «Первое, ой нет, второе напоминание», «не про хлеб, а про маму», «в спальне, нет, на кухне». But
+# whoever dictates may say so.
+_ONE_OF = rf"(?:{'|'.join(ORDINALS)}){ENDS}"
+_NOT_THAT = re.compile(
+    rf"^(?!запомни|запиши|передай|скажи|напиши|отправь|сообщи)(?P<before>(?:.* )?)(?:"
+    rf"(?P<no>не )?{_ONE_OF}(?P<what>(?: (?!а\b|ой|нет|хотя|точнее|вернее|лучше|то)\w+)?)"
+    rf"(?:(?(no) а )|{_OOPS.pattern})(?P<one>{_ONE_OF})(?:(?P=what)(?!\w))?"
+    rf"|(?:не (?P<by>про|на|для) \w+ а |(?P<of>про|на|для) \w+{_OOPS.pattern})"
+    rf"(?=(?(by)(?P=by)|(?P=of)) (?!ч[её]?м|что))"
+    rf"|(?:во?|на) \w+{_OOPS.pattern}(?=(?:во?|на) (?!ч[её]?м|что)\w+$))")
 # What she does every day has both hours: «включай радио не в восемь, а в девять» changes it.
 _EVERY_DAY = re.compile(r"\b(?:(?:в|вы)ключай|говори|рассказывай|(?:от|за)крывай|зажигай|гаси)\b")
 
@@ -1179,7 +1194,8 @@ def rather(phrase: str) -> str:
                         if _is_time(after[:end])), 0):
             return rather(" ".join([*before[:old], _instead(
                 " ".join(before[old:]), " ".join(after[:new])), *after[new:]]))
-    return phrase
+    return _NOT_THAT.sub(
+        lambda told: f"{told['before']}{told['one'] or ''}{told['what'] or ''}", phrase)
 
 
 def _instead(old: str, new: str) -> str:

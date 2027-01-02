@@ -289,8 +289,12 @@ def _device(rest: str, at: Span, room: str, home: bool, now: datetime) -> Ask | 
 def another(before: str, said: str, now: datetime) -> str:
     """«А вчера», «а в спальне», «а кондиционер», «а в дверь» after a question of these."""
     words = re.sub(r"^(?:(?:а|и|ну|тогда|теперь) )+", "", said)
-    if words == said or not (last := asked(before, now)) or last.how == "люди":
+    when = re.fullmatch(r"(?:когда|во сколько)(?: (?:это|именно|было))*", words)
+    if words == said and not when or not (last := asked(before, now)) or last.how == "люди":
         return ""
+    if when:
+        name = last.span.name if last.span.named == "yes" else ""
+        return f"когда звонили в дверь {name}".strip() if last.how == "дверь" else ""
     before = agenda._bare(before)
     if re.fullmatch(r"(?:в дверь|дверь)(?: звонили)?", words):
         return f"звонили ли в дверь {'' if last.span.named == 'away' else last.span.name}".strip()

@@ -107,6 +107,63 @@ _EMPTY = re.compile(rf"(?:{_WHO}|сейчас|теперь|сегодня|воо
                     r"(?: |$)")
 
 
+# «Ой нет, не надо» in place of what she has asked for.
+_WELL = (r"\W*(?:(?:а|ай|ой|ну|да|все|уже|ладно|хорошо|спасибо|извини|прости|лучше|тогда|вообще|я)"
+         r"\b\W*)*")
+_NOTHING = (r"(?:нет|никому|никак\w*|ничего|не (?:надо|нужно|хочу|важно|передавай|пиши|говори)"
+            r"|неважно|отмена|отбой|забудь|стоп|хватит|передумал\w?)\b")
+_CANCELS = r"отмени\b(?=\W*(?:(?:это|вс[её]|пожалуйста)\b\W*)*$)"
+_DECLINES = re.compile(rf"{_WELL}(?:{_NOTHING}|{_CANCELS})", re.IGNORECASE)
+_NO_TEXT = re.compile(rf"(?!\W*нет\W*$){_WELL}(?:(?:{_NOTHING}|{_CANCELS})\W*(?:(?:это|уже"
+                      r"|больше|спасибо|пожалуйста|я|вс[её])\b\W*)*)+", re.IGNORECASE)
+# No answer to «Когда?» yet, and nothing to remind of.
+UNSURE = re.compile(
+    r"(?:(?:я|ну|а|э+м*|хм+|ой|еще|пока|да|вот|надо|дай|сейчас|скажу|подожди|погоди|секунд\w*"
+    r"|минут\w*|момент|не (?:знаю|помню|решила?|уверена?|важно)|без разницы|все равно|потом"
+    r"|(?:по)?позже|когда нибудь|как нибудь|подумаю|подумать)(?: |$))+")
+_PASS_ON = re.compile(r"^\W*(?:(?:ну|а|да)\b\W*)?"
+                      r"(?:передай|скажи|сообщи|напиши|отправь|ответь)(?:те)?\b\W*"
+                      r"(?:(?:ему|ей|им|там|туда|пожалуйста)\b\W*)*(?:(?:о том\W+)?что\b\W*)?"
+                      r"|^\W*что\b\W*", re.IGNORECASE)
+
+
+def declines(said: str) -> bool:
+    """Whether that is no answer to a question of hers, but the end of it. «Отмени первое» is an
+    answer to «Какое удалить?»."""
+    return _DECLINES.match(said) is not None
+
+
+# What an answer to that names: «то, что в восемь», «первое».
+_WHICH_ONE = re.compile(r"Как(ой|ое|ую) (?:удалить|отменить|перенести|изменить|(из них))\?")
+_NTH = re.compile(rf"(?<!на )\b({'|'.join(moments.ORDINALS)}){moments.ENDS}$")
+
+
+def replied(asks: str, said: str) -> str:
+    """The words of a reply to this question as somebody means them in the end: «через час, а лучше
+    через два» or, if she asks which one, «первое, ой, второе»."""
+    words = re.sub(r"^(?:(?:ну|э+м*|а|так|значит) )+(?=\w)", "", " ".join(
+        re.findall(r"\w+", said.lower().replace("ё", "е"))))
+    if re.search("Когда|время", asks) and len(times := moments._OOPS.split(words)) > 1:
+        words = " нет ".join(map(moments.replied, times))  # «Всем, нет, в половине восьмого».
+    words = moments.rather(words)
+    if "Как" in asks:
+        words = re.sub(r"^(?:.+ (?:ой|нет|точнее|вернее|лучше)|не .+ а) (?=\w)", "", words)
+    if which := _WHICH_ONE.search(asks):
+        words = re.sub(r"^(?:(?:то|тот|та|ту) )?(?:что|котор\w+) (?=\w)", "", words)
+        if not which[2]:  # Timers have a length and no hour.
+            words = re.sub(rf"^(?=(?:{moments.COUNT})$)", "в ", re.sub("^всем$", "семь", words))
+        words = _NTH.sub(lambda one: moments.ORDINALS[one[1]].split()[
+            ("ой", "ое", "ую").index(which[1])], words)
+    return words
+
+
+def dictated(said: str) -> str:
+    """The text that she has asked for, without «передай, что»; "" if there is none after all. But
+    «нет» alone is one, and so is «не надо готовить ужин»."""
+    return "" if _NO_TEXT.fullmatch(said) else re.sub(
+        "^[Чч]тобы? ", "чтобы ", _PASS_ON.sub("", said, count=1).strip(" .,!"))
+
+
 def without(words: str) -> str:
     """This request in plain words without what is told beside it, "" if there is none of that."""
     said = _LEADS.sub("", words, count=1) if _LEADS.match(words) else words

@@ -43,8 +43,13 @@ _DAY = (rf"(?:на )?(?:сегодня|завтра|послезавтра)|се
         rf"(?:{'|'.join(moments.DAYS)})|на (?:(?:эт|следующ|будущ)(?:ей|ой|у|ую) )?недел[юе]"
         rf"|(?:на|в) (?:(?:эти|следующи)[ех]? )?выходны[ех]"
         rf"|(?:на )?(?:{wishes._NTH}|новый год)")
-_CITY = (rf"(?!(?:{_DAY}|во? (?:сколько|как\w+|котор\w+))(?!\w))во? [^ ]+"
-         rf"(?: (?!(?:{_DAY}|на|во?|через)(?!\w))[^ ]+)?")
+# Mountains, islands and lands that somebody is «на», and not «в».
+_ON_TOP = (r"на (?:златибор|копаоник|тар[ауе]\b|златар|дивчибар|авал|фрушк\w+ гор|стар\w+ планин"
+           r"|дурмитор|яхорин|власин|кипр|крит|корфу|родос|мальт|майорк|ибиц|сицили|тенериф|мадейр"
+           r"|санторин|бали\b|пхукет|самуи|шри ланк|мальдив|куб[ауе]\b|гоа\b|камчатк|сахалин|урал"
+           r"|алта|кавказ|байкал|эльбрус|украин)\w*")
+_CITY = (rf"(?:(?!(?:{_DAY}|во? (?:сколько|как\w+|котор\w+))(?!\w))во? [^ ]+"
+         rf"(?: (?!(?:{_DAY}|на|во?|через)(?!\w))[^ ]+)?|{_ON_TOP})")
 _AND = r"(?:(?:(?:а|и|ну)(?: (?:что|как))?|лучше|тогда|теперь|тоже|также|еще) )*"
 _ALSO = r"(?: (?:тоже|также|пожалуйста|лучше))*"
 _GOES_ON = re.compile(rf"(?P<no>(?:нет|ой|не (?:там|здесь|тут|в \w+)) )?{_AND}(?P<it>.+?){_ALSO}")
@@ -108,17 +113,16 @@ _TO_DO = re.compile(r"(?!пусть\b)(?:не )?(?:\w+(?:ть|ти|чь|ться
 _SHIFTS = re.compile(
     r"(?:(?:а|и|ну|нет|да|лучше|давай|сделай|поставь|перенеси|переставь|передвинь|сдвинь|измени"
     r"|переведи|можно|его|ее|это) )*(?P<it>на .+ (?:позже|раньше))"
-    r"|(?:(?:нет|лучше|давай) )*отложи(?: (?:его|ее|это|еще))* (?P<off>на .+)")
+    r"|(?:(?:нет|лучше|давай) )*отложи(?: (?:его|ее|это|еще))* (?P<off>на .+)"
+    r"|(?:(?:а|и|ну|нет|лучше|давай|можно) )*(?:перенеси|переставь|передвинь|сдвинь|подвинь)"
+    r"(?: (?:его|ее|это|еще))* (?P<by>на .+)")
 # «Удали второе», «отмени про маму», «перенеси первое на десять»: of those that were told.
 _NTH = re.compile(
     rf"{_AND}(?:(?P<off>удали|отмени|убери|сотри|сбрось)|(?:перенеси|переставь|передвинь|сдвинь"
     r"|измени))(?: (?:его|ее|их|это|то|тот|та|который|которое|что))*"
-    r"(?: (?:(?P<nth>перв|втор|трет|четверт|пят|последн)(?:ы[йе]|о[йе]|и[йе]|ье|ее)"
+    rf"(?: (?:(?P<nth>{'|'.join(moments.ORDINALS)}){moments.ENDS}"
     r"|(?P<all>все|оба)|(?P<of>(?:про|насчет) .+?)|(?P<day>(?:после)?завтрашн\w+|сегодняшн\w+"
     r"|(?:утрен|днев|вечер|ноч)н\w+|ближайш\w+|следующ\w+)))?(?: (?P<to>(?:на|в) .+))?")
-_ORDINALS = {"перв": "первый первое", "втор": "второй второе", "трет": "третий третье",
-             "четверт": "четвертый четвертое", "пят": "пятый пятое",
-             "последн": "последний последнее"}
 _THESE = {"будильник": (r"\b(?:будильник|разбуд)", "будильники"),
           "таймер": (r"\b(?:таймер|засек|отсчит)", "таймеры"),
           "напоминание": (r"\b(?:напомин|напомн)", "напоминания")}
@@ -134,6 +138,8 @@ _ANEW = (r"(?P<no>(?:(?:а|ну|ой|нет|лучше|отмени|это|ег�
          r"(?:разбуди|буди|напомни|напоминай|поставь|заведи|добавь|сделай)"
          r"(?: (?:меня|нас|мне|нам|его|{0}))*(?P<more>(?: (?:и|еще|раз|один|одну|одно|разок|{0}))*)"
          r" (?P<it>.+)")
+_ONE_MORE = {"таймер": "поставь таймер", "будильник": "поставь будильник",
+             "напоминание": "напомни"}
 # While a timer runs: «добавь ещё пять минут», «на пять минут больше», «минус две», «давай
 # двадцать».
 _LONGER = re.compile(
@@ -168,7 +174,8 @@ _TELLS_WHEN = {"таймер": "сколько осталось", "будиль�
 # «Переставь на девять».
 _MOVES = re.compile(r"(?:(?:а|и|ну|нет|лучше) )*(?:перенеси|переставь|передвинь|сдвинь|отложи"
                     r"|измени|поменяй|переведи)(?: (?:его|ее|это))* (?P<it>(?:на|в) .+)")
-_BACK = re.compile(rf"(?:(?:а|и|ну|теперь|потом|все|пожалуйста) )*(?P<verb>{'|'.join(later.DO)})"
+_BACK = re.compile(rf"(?:(?:а|и|ну|нет|ой|лучше|стой|подожди|ладно|теперь|потом|все|пожалуйста) )*"
+                   rf"(?P<verb>{'|'.join(later.DO)})"
                    r"(?: (?:обратно|назад|его|ее|их|уже|пожалуйста))*")
 # «Выключи его через час», «и в семь утра включи», right after something was switched.
 _IN_TIME = re.compile(
@@ -221,7 +228,10 @@ _TELLS = re.compile(r"(?:расскажи|загадай|прочитай) (?:\w
                     r"(?:анекдот|шутк|загадк|стих|факт|скороговорк|сказк)")
 _LIKES = r"(?:(?:а|ну|нет|да|ой|лучше|давай|включи|поставь|расскажи|сделай|хочу|можно|эт\w+) )*"
 _OTHER_ONE = re.compile(
-    rf"{_LIKES}(?:не (?:смешно|интересно|нравится|эт\w+)(?: |$))?{_LIKES}(?:друг(?:ую|ое|ой))?")
+    rf"{_LIKES}(?:не (?:смешно|интересно|нравится|эт\w+)(?: |$))?{_LIKES}"
+    r"(?:друг(?:ую|ое|ой)|еще (?:один|одну|одно))?")
+_OTHERS = {"сказк": "включи другую сказку", "подкаст": "включи другой подкаст",
+           "книг": "включи другую книгу"}
 _MOOD = re.compile(rf"{_LIKES}(?:(?:что|чего) (?:нибудь|то) |музыку |немного |чуть )*"
                    r"(?P<how>по(?:весел|спокойн|груст|бодр|быстр|медленн|ритмичн|энергичн|нежн)\w*"
                    r"(?:ее|ей))(?: музыку)?")
@@ -381,6 +391,16 @@ _USUAL = [f"а {each}" for each in (
     " португалии голландии бельгии кореи израиля завтра послезавтра утром днем вечером ночью"
     " ветер дождь снег влажность").split()] + [
     "а в зале", "а в спальне", "а в кабинете", "а на улице", "а на выходных", "а в москве"]
+# «Анна златеборе», «авнише», «а вине»: after the weather or the time of some place.
+_TOWNS = [f"а в {each}" for each in (
+    "питере петербурге сочи казани екатеринбурге новосибирске краснодаре ростове самаре уфе"
+    " калининграде минске киеве одессе тбилиси батуми ереване баку астане ташкенте белграде нише"
+    " суботице крагуевце будве которе баре тивате подгорице риме вене праге берлине мюнхене"
+    " париже лондоне мадриде барселоне милане венеции афинах салониках стамбуле анталье"
+    " будапеште бухаресте софии варне варшаве риге хельсинки стокгольме осло амстердаме брюсселе"
+    " женеве цюрихе лиссабоне дубае токио пекине бангкоке").split()] + [
+    "а в новом саде", "а в нови саде", "а на златиборе", "а на копаонике", "а на таре"]
+_OF_TOWN = re.compile(rf"(?=.*(?:погод|градус|температур|который час|времени)).*{_CITY}")
 _WHOLE = {"кто он": "кто такой", "кто она": "кто такая", "где он": "где находится",
           "где она": "где находится", "где оно": "где находится"}
 # «Нет, я сказала в спальне», «я имела в виду джаз», «то есть в половине седьмого».
@@ -418,6 +438,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
     for span in re.findall(r"\b(?:неделе|выходных)\b", before):  # «А на следующей».
         said = re.sub(rf"\b((?:на|в) (?:эт|следующ)(?:{'их' if span[0] == 'в' else 'ей|ой'}))$",
                       rf"\1 {span}", said)
+    if re.match("а (?:в|на) ", said) and _BY_CITY.search(before):  # «А в вине», «а в субботице».
+        said = _BY_SOUND.get(_town(_sounds(said)), said)
     now = now or datetime.now()
     if late := _WHEN_FIRST.fullmatch(before):
         other, at, _ = moments.understood(late["when"], now)
@@ -452,7 +474,8 @@ def known(before: str, said: str, told: str = "", book: Path | None = None,
     with contextlib.suppress(sqlite3.Error):
         if book and (means := _about(book, before, said, told, now)):
             return means
-    return next(filter(None, (known(before, other, told, book, now) for other in _slips(said))), "")
+    return next(filter(None, (
+        known(before, other, told, book, now) for other in _slips(said, before))), "")
 
 
 def beside(before: str, said: str, told: str = "", book: Path | None = None,
@@ -460,6 +483,11 @@ def beside(before: str, said: str, told: str = "", book: Path | None = None,
     """«Нет, в десять, завтра же воскресенье»: what that means after the last phrase without what
     is only told behind it, "" if that may be more than a remark."""
     words = wishes._words(said)
+    for size in range(2, len(words)):  # «Завтра же выходной, отмени».
+        means = known(before, " ".join(words[size:]), told, book, now)
+        if means and remarks.only(
+                re.sub(r"^(?:(?:а|ой|ну|нет|да) )+", "", " ".join(words[:size])), means):
+            return means
     if re.match(rf"(?:во?|ко?|у|с|до|после|{_DAY})\b", " ".join(words)):
         return ""  # «В десять у меня встреча» tells something of its own.
     for size in range(len(words) - 1, 0, -1):
@@ -473,15 +501,26 @@ def _sounds(said: str) -> str:
     return radio.key(said).replace(" ", "").replace("e", "i")
 
 
-def _slips(said: str) -> Iterator[str]:
+def _town(sounds: str) -> str:
+    """Without the end, where the recognizer writes any vowel."""
+    return re.sub("[aiou]$", "", re.sub(r"(.)\1+", r"\1", sounds))
+
+
+_BY_SOUND = {_town(_sounds(each)): each for each in _TOWNS}
+
+
+def _slips(said: str, before: str) -> Iterator[str]:
     """What was «а Китая» or «а доллара» if the recognizer writes «о Китае» or «adolara»."""
     if re.match("[аоиaoi]", said) and len(said.split()) < 4:
-        heard, usual = _sounds(re.sub("^[оo]", "а", said)), {_sounds(each): each for each in _USUAL}
-        sure = {each: SequenceMatcher(None, each, heard).ratio() for each in usual}
-        near = max(usual, key=sure.__getitem__)
-        if usual[near] != said and sure[near] > (0.85 if len(near) > 5 else 0.9):
-            yield usual[near]
-    if re.fullmatch(r"о \w+", said):
+        heard = _sounds(re.sub("^[оo]", "а", said))
+        ways = [(_sounds(each), heard, each) for each in _USUAL]
+        if _OF_TOWN.match(before) or said != "а время" and wishes._WEATHER.search(before):
+            ways += [(town, _town(heard), each) for town, each in _BY_SOUND.items()]
+        sure, near, means = max((SequenceMatcher(None, each, mine).ratio(), each, means)
+                                for each, mine, means in ways)
+        if means != said and sure > (0.85 if len(near) > 5 else 0.9):
+            yield means
+    if re.fullmatch(r"о (?:(?:в|на) )?\w+", said):
         yield f"а{said[1:]}"
 
 
@@ -489,7 +528,7 @@ def alone(before: str, said: str, told: str = "", book: Path | None = None) -> s
     """The same for what is said soon after her answer without her name: "" also if somebody else
     may be meant. Whoever carries it out must know all of it."""
     words = wishes._corrected(" ".join(wishes._words(said)), wishes._MISHEARD)
-    words = words if _LEADS.fullmatch(words) else next(_slips(words), "")
+    words = words if _LEADS.fullmatch(words) else next(_slips(words, before), "")
     if not _LEADS.fullmatch(words) or len(words.split()) > 6 or _AT_WHAT.fullmatch(words):
         return ""
     means = known(before, words, told, book)
@@ -521,6 +560,31 @@ def whole(said: str, before: str = "") -> str:
     # «Что такое счастье» is one for her only after another question of that kind.
     return "" if " " not in words or not _BEGINS.match(means) or (
         encyclopedia.asked(means) and not encyclopedia.asked(before)) else means
+
+
+# Whoever does no more than repeat what she asks about answers her: «напомни завтра утром».
+_ALIKE = ("напом", "(?:раз)?буди|постав|завед", "отмен|удал|убер|убра|сотр|забуд",
+          "перенес|передвин|сдвин", "запомн|запиш|добав", "перед|скаж")
+
+
+def no_reply(before: str, said: str) -> bool:
+    """Whether that is no answer to a question of hers about the request `before`, but another
+    request: «Который час?» is none to «Когда напомнить?»."""
+    words = " ".join(wishes._words(said))
+    asked, does = (next((each for each in _ALIKE if re.match(each, one)), one[:5])
+                   for one in (before, words))
+    return bool(asked != does and not re.match(r"\w+(?:ть|ти|чь)(?:ся)?\b", words)
+                and whole(said, "что такое счастье") and not known(before, said))
+
+
+def repeats(before: str, said: str) -> str:
+    """What a reply names that repeats the verb of the request she asks about: «первое» of «отмени
+    первое». "" if it does not."""
+    words = " ".join(wishes._words(said))
+    verb = "|".join(each for each in _ALIKE if re.search(rf"\b(?:{each})", before))
+    verb = rf"(?:{verb})\w*(?: (?:мне|нам|меня|нас|пожалуйста)(?!\w))*"
+    left = re.sub(rf"^(?:(?:а|да|ну|ой|давай|тогда) )*{verb} | {verb}$", "", words)
+    return left if left != words else ""
 
 
 def _named(thing: str, most: int = 5) -> bool:
@@ -612,9 +676,11 @@ def _by_herself(before: str, said: str, told: str, now: datetime) -> str:
 
 
 def _shift(said: str) -> str:
-    """«На час раньше», «отложи на час»."""
-    way = _SHIFTS.fullmatch(said)
-    return way["it"] or f"{way['off']} позже" * bool(_length(way["off"], "")) if way else ""
+    """«На час раньше», «отложи на час», «перенеси на полчаса»."""
+    if not (way := _SHIFTS.fullmatch(said)):
+        return ""
+    later_by = _length(way["off"], "") if way["off"] else alarms._shift(way["by"] or "")
+    return way["it"] or f"{way['off'] or way['by']} позже" * bool(later_by)
 
 
 def _rhythm(said: str, every: str) -> str:
@@ -659,7 +725,8 @@ def _of_these(before: str, said: str) -> str:
         named = ["все", _THESE[kind][1]]
     else:
         verb = "измени" if kind == "таймер" and not way["off"] else verb
-        nth = way["day"] or way["nth"] and _ORDINALS[way["nth"]].split()[kind == "напоминание"]
+        nth = way["day"] or way["nth"] and moments.ORDINALS[way["nth"]].split()[
+            kind == "напоминание"]
         named = [nth, kind, way["of"]]
     return wordings._join(verb, *named, way["to"])
 
@@ -711,6 +778,8 @@ def _kept(before: str, said: str, now: datetime) -> str:
     kind = last.split()[1]
     if _AT_WHAT.fullmatch(said):
         return _TELLS_WHEN[kind]
+    if re.fullmatch(rf"{_AND}(?:поставь |сделай |добавь )?еще (?:один|одно)(?: {kind})?", said):
+        return _ONE_MORE[kind]  # She asks for when that is.
     if kind == "таймер" and (means := _ticks(before, said, last)):
         return means
     if anew := re.fullmatch(_ANEW.format(kind), said):
@@ -835,7 +904,7 @@ def _listed(before: str, said: str, _now: datetime) -> str:
     if (gone := _NOT_NEEDED.fullmatch(said)) and _named(gone["it"], 3):
         return f"удали {gone['it']} из списка {name}"
     if put := re.match(rf"{_PUTS} ", before):
-        thing = " ".join(_LIST.sub("", before[put.end():]).split()).removesuffix(" в")
+        thing = re.sub("^в | в$", "", " ".join(_LIST.sub("", before[put.end():]).split()))
         if _UNDO.fullmatch(said):
             return f"удали {thing} из списка {name}"
         if (new := _RATHER.fullmatch(said)) and _named(new["it"], 3) and (
@@ -979,8 +1048,11 @@ def _another(before: str, said: str, _now: datetime) -> str:
     plays = _PLAYS.match(before)
     if plays and (mood := _MOOD.fullmatch(said)):
         return f"включи музыку {mood['how']}"
-    if re.search(r"\b(?:друг|не эт)", said) and _OTHER_ONE.fullmatch(said):
-        return "включи другую песню" if plays else before if _TELLS.match(before) else ""
+    if re.search(r"\b(?:друг|не эт|еще од)", said) and _OTHER_ONE.fullmatch(said):
+        if _TELLS.match(before):
+            return before
+        other = next((way for kind, way in _OTHERS.items() if f" {kind}" in before), "")
+        return other * bool(_SOUNDS.match(before)) or "включи другую песню" * bool(plays)
     if _TELLS.match(before):
         if _NOT_FUNNY.fullmatch(said):
             return before
@@ -1021,9 +1093,16 @@ def _reckoned(before: str, said: str, now: datetime) -> str:
     """Another number in the last phrase, or what is done with the result."""
     for way, sign in _SUM:
         if then := way.fullmatch(said):
-            result = re.fullmatch(r"(?:минус )?\d+", (sums.answer(before, now) or "").lower())
-            whole = f"сколько будет {result[0]} {sign} {then['it']}" if result else ""
-            return whole if whole and sums.answer(whole, now) else ""
+            told = (sums.answer(before, now) or "").lower()
+            if result := re.fullmatch(r"((?:минус )?\d+)(?:,(\d+))?", told):  # «80,5».
+                before = f"сколько будет {result[1]}" + (
+                    f" целых {result[2]} {'десятых' if len(result[2]) == 1 else 'сотых'}"
+                    if result[2] else "")
+            elif not told.startswith("примерно ") or sign[-2:] == "на" and re.search(
+                    "плюс|минус", before):
+                return ""
+            whole = f"{before} {sign} {then['it']}"  # Of «примерно 3,33» it goes on exactly.
+            return whole if sums.answer(whole, now) else ""
     if not (new := _NUMBER.fullmatch(said)) or _WAITS.search(before):
         return ""
     number = rf"(?:{moments.COUNT})(?: (?:{moments.COUNT}))?(?!\w)"  # «На семь тридцать».
@@ -1038,7 +1117,29 @@ def _reckoned(before: str, said: str, now: datetime) -> str:
     return f"{before[:old.start()]}{on}{new['it']}{before[old.end():]}"
 
 
+# «А по-немецки», «а доброе утро», after «как будет по-английски спасибо».
+_TONGUE = re.compile(r"(?P<asks>как(?=.* (?:по \w+[сц]ки|на \w+[сц]ком)\b)|переведи)\b.*?\b"
+                     r"(?P<into>(?P<by>по|на) \w+[сц]к(?P<end>и|ий|ом))\b.*")
+_INTO_ONE = re.compile(r"(?:как (?:будет )?)?(?:по|на) (?P<one>\w+[сц]к)(?:и|ий|ом)(?: язык\w*)?")
+# «И скажи мыть руки», after «позови всех ужинать».
+_TO_THEM = re.compile(r"(?:передай|сообщи|объяви|позови|зови|скажи(?=.* (?:что|чтобы?) ))"
+                      rf" (?P<whom>всем|всех|(?!на улице|дома){_ANYWHERE}) .+")
+_TELL_THEM = re.compile(
+    r"(?:(?:а|и|ну|да|еще) )*(?:(?:скажи|передай|сообщи|добавь)(?: (?:им|всем|туда|там|еще))*"
+    r" (?P<a>(?:что|чтобы?|пусть) .+|(?:не )?(?!\w+ост[ьи]\b)\w+(?:ть|ти|чь)(?:ся)?\b.*)"
+    r"|(?<=и )(?P<b>(?:что|чтобы?) .+))")
+
+
 def _swapped(before: str, said: str, now: datetime) -> str:
+    if (old := _TONGUE.fullmatch(before)) and (new := _GOES_ON.fullmatch(said)):
+        if into := _INTO_ONE.fullmatch(new["it"]):
+            return (f"{before[:old.start('into')]}{old['by']} {into['one']}{old['end']}"
+                    f"{before[old.end('into'):]}")
+        if said.startswith("а ") and len(new["it"].split()) < 5 and not whole(new["it"]):
+            return f"{old['asks']} {'будет ' * (old['asks'] == 'как')}{old['into']} {new['it']}"
+    if (sent := _TO_THEM.fullmatch(before)) and (more := _TELL_THEM.fullmatch(said)) and not (
+            whole(text := more["a"] or more["b"]) or re.match(r"что (?:там|со?|по)\b", text)):
+        return f"передай {sent['whom'].replace('всех', 'всем')} {text}"
     if before.startswith("когда ") and (feast := _GOES_ON.fullmatch(said)) and sums.answer(
             means := f"когда {feast['it']}", now):  # «Когда рождество», «а старый новый год».
         return means

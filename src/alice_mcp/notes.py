@@ -8,6 +8,7 @@ this program. «Где ключи» is answered from here only if a note tells w
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 import re
 import threading
@@ -117,7 +118,8 @@ class Notes(Kept):
             if not named["gone"]:
                 return lambda _: _told(notes)
             return self.clear if not named["it"] and "заметки" in phrase else partial(
-                self.forget, notes, bool(named["it"]) and len(notes) == 1)
+                self.forget, notes, bool(named["it"]) and len(notes) == 1 and {
+                    *map(stem, _telling(named["it"]))} <= {*map(stem, alarms._words(notes[0]))})
         if (about := _FORGET.fullmatch(phrase)) and (found := self.about(about[1])):
             thing = {*map(stem, _telling(found[0])[:1])} | _placed(found[0])[0]
             sure = len(found) == 1 and stem(_telling(about[1])[0]) in thing
@@ -131,9 +133,16 @@ class Notes(Kept):
             return (lambda _: _told(found)) if (found := self.about(about["what"])) else None
         return None
 
+    def asked(self, what: str) -> list[str]:
+        """What is asked for, as the notes have it: the recognizer may write «дриэль» once."""
+        known = {stem(word) for note in self.kept for word in alarms._words(note)}
+        return [next(iter(difflib.get_close_matches(
+            each, [other for other in known if other[:1] == each[:1]], 1, 0.75)), each)
+                for each in map(stem, _telling(what))]
+
     def about(self, what: str) -> list[str]:
         """The notes that have all of these words, the last one first."""
-        asked = {stem(word) for word in _telling(what)}
+        asked = set(self.asked(what))
         return [note for note in reversed(self.kept)
                 if asked and asked <= set(map(stem, alarms._words(note)))]
 
@@ -143,7 +152,7 @@ class Notes(Kept):
         places: dict[frozenset[str], str] = {}
         for note in self.about(what):
             thing, whole = _placed(note)
-            if stem(_telling(what)[0]) in thing:
+            if self.asked(what)[0] in thing:
                 places.setdefault(whole, note)
         return list(places.values())
 

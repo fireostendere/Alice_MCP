@@ -342,6 +342,18 @@ def test_what_waits_is_listed_and_cancelled(kept: Any) -> None:
     assert not kept().due
 
 
+@pytest.mark.parametrize("which, left", [
+    ("первую", "открой шторы"), ("вторую", "выключи свет"), ("про свет", "открой шторы"),
+    ("на завтра", "выключи свет"), ("на десять вечера", "открой шторы")])
+def test_one_of_those_that_wait_is_named_by_its_place_or_time(
+        kept: Any, which: str, left: str) -> None:
+    waiting = kept()
+    for said in ("выключи свет в десять", "открой шторы завтра в восемь утра"):
+        waiting.said(said)
+    assert waiting.said(f"отмени отложенную команду {which}") == "Отложенная команда отменена."
+    assert [waiting.what(key) for key in waiting.due] == [left]
+
+
 def test_the_last_one_is_the_one_that_was_asked_for_last(kept: Any) -> None:
     waiting = kept()
     for said in ("выключи свет в десять", "выключи осушитель через час"):

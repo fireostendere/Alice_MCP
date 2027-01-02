@@ -189,9 +189,7 @@ NOTHING = {"start_stage": "tts", "end_stage": "tts"}  # A run without input only
 # station, it does not want it: after a start it took 18 s.
 GOES_S, BACK_S = 2.0, 120
 SOUND = {"rate": wl.RATE, "width": 2, "channels": 1}
-QUESTIONS = 3  # She asks about one phrase no more often,
-# and not at all after such a reply.
-NEVER = re.compile(r"^(?:нет|не надо|никак\w+|ничего|отмена|отмени|забудь|стоп|хватит|неважно)\b")
+QUESTIONS = 3  # She asks about one phrase no more often.
 # What she said last she says again, if that was not too long ago.
 # Commands that only this program knows, by their beginning. Alarms, reminders and what is to be
 # switched later are not looked at without being set.
@@ -435,6 +433,10 @@ def recognized(url: str, pcm: bytes) -> str:
 # GigaAM-v4 writes these as their makers do, with a Russian ending behind: «в Telegram'е».
 _RUSSIAN = {"telegram": "телеграм", "whatsapp": "вотсап", "printer": "принтер", "jazz": "джаз"}
 _LATIN = re.compile(rf"\b({'|'.join(_RUSSIAN)})(?:['’ ](?=(?:а|у|ы|е|ом|ов)\b))?", re.IGNORECASE)
+# Nor are these words.
+_NO_WORDS = [(re.compile(heard, re.IGNORECASE), means) for heard, means in (
+    (r"\bп[оа]лв?осьмова\b", "полвосьмого"),
+    (r"\bвключи (?=(?:лежат|висят|остались|находятся)\b)", "ключи "))]
 
 
 def written(recognized: Callable[[bytes], str], pcm: bytes) -> str:
@@ -443,7 +445,10 @@ def written(recognized: Callable[[bytes], str], pcm: bytes) -> str:
     said = recognized(pcm)
     if not said and loudness.loudest(pcm) > loudness.hum(pcm):
         said = recognized(loudness.clear(pcm))
-    return _LATIN.sub(lambda word: _RUSSIAN[word[1].lower()], said)
+    said = _LATIN.sub(lambda word: _RUSSIAN[word[1].lower()], said)
+    for heard, means in _NO_WORDS:
+        said = heard.sub(means, said)
+    return said
 
 
 def heard_by(recognized: Callable[[bytes], str], quick: Callable[..., tuple[str, float]],
@@ -757,6 +762,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         self.floor = threading.RLock()
         self.replying = self.called = False  # What this phrase is, and whether by her name.
         self.hailed = False  # Whether a reply began with that.
+        # Asked of her by name in place of a reply, and done once that question is done with.
+        self.rather: tuple[str, bytes] | None = None
         self.leisure = 1  # So many times as long as usual there is to begin a reply.
         self.dictates = False  # Whether it is passed on, and may have pauses in it.
         self.games = games.Games()
@@ -1776,7 +1783,12 @@ class Satellite(socketserver.ThreadingTCPServer):
             if (reply := self.ask(rooms.WHAT, dictates=True)) is None or not reply[0]:
                 self.mind.put("off")
                 return
-            what, hush = what._replace(words=reply[0]), self.hush
+            words, hush = remarks.dictated(reply[0]), self.hush
+            if not words:
+                self.say(rooms.NIGHT, hush)
+                return
+            what = what._replace(words=words.removeprefix("чтобы "),
+                                 wish=words.startswith("чтобы "))
         there = {room: each for room, each in self.home.items()
                  if (room in what.rooms if what.rooms else each is not self)}
         urgent = what.calls and what.words == rooms.HELP
@@ -1840,7 +1852,10 @@ class Satellite(socketserver.ThreadingTCPServer):
             if (reply := self.ask(rooms.WHAT, dictates=True)) is None or not reply[0]:
                 self.mind.put("off")
                 return
-            words, hush = reply[0], self.hush
+            words, hush = remarks.dictated(reply[0]), self.hush
+            if not words:
+                self.say(rooms.NIGHT, hush)
+                return
         left = [letters.letter(each, sender, datetime.now(), words) for each in (
             whom, *whom.split(" и "))]  # For all of them at once, and for each.
         there = {room: each for room, each in self.home.items()
@@ -1883,8 +1898,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Somebody wants to talk to another room. It rings there until somebody answers; then
         both hear each other until one of them has had enough of it."""
         if told == intercom.WHERE and (reply := self.ask(told)) is not None and reply[0]:
-            room, told = intercom.asked(f"позвони {' '.join(_spoken(reply[0]))}", self.home,
-                                        self.room) or ("", "")
+            where = re.sub("^(?:(?:ну|а|давай|позвони|звони) )+", "", " ".join(_spoken(reply[0])))
+            room, told = (intercom.asked(f"позвони {where}", self.home, self.room) or
+                          intercom.asked(f"позвони в {where}", self.home, self.room) or ("", ""))
             hush = self.hush
         elif told:
             self.say(told if told != intercom.WHERE else "", hush)
@@ -1926,7 +1942,8 @@ class Satellite(socketserver.ThreadingTCPServer):
             if how == "taken" and not gone:
                 for each in (self, other):
                     each.link(line)
-                line.connect(other, other.memory(other.name - LEAD, other.fed),
+                # «Вега, возьми трубку» was for her, and here it would call her in the next room.
+                line.connect(other, other.memory(other.name - LEAD * (not line.taken), other.fed),
                              intercom.doors(heard, self.model))
                 how = line.lasts()
             elif not gone:
@@ -1971,7 +1988,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             return
         reply = self.ask(f"{rooms.silent(room)} {intercom.LEAVES}")
         said = reply[0] if reply is not None else ""
-        if NEVER.search(" ".join(_spoken(said))):
+        if remarks.declines(said):
             self.say("Хорошо.", self.hush)
             return
         if said and not (words := intercom.PASSES.sub("", said)):
@@ -2085,6 +2102,9 @@ class Satellite(socketserver.ThreadingTCPServer):
             return None
         finally:
             self.brought.remove(text)
+        if (rather := self.rather) is not None:  # Another station waits for this one's reply.
+            self.rather = None
+            self.instead_of(*rather)
         return "" if reply is None else reply[0]
 
     def instead_of(self, said: str, pcm: bytes) -> None:
@@ -2092,7 +2112,7 @@ class Satellite(socketserver.ThreadingTCPServer):
         «Вега, который час?» is a request, and «дальше» is for whoever cooks."""
         if self.hailed:
             self.listen_to(said, pcm)
-            work = partial(self.both, said, self.split(said) or [said], self.hush)
+            work = partial(self.turn_to, said, self.hush, True)
         else:
             self.part = self.fed
             work = partial(self.unnamed, self.part, pcm, said, True)
@@ -2183,11 +2203,13 @@ class Satellite(socketserver.ThreadingTCPServer):
                     self.mind.put("off")
                     return
                 said, hush = " ".join(_spoken(reply[0])), self.hush
-                if NEVER.search(said):
+                if remarks.declines(said):
                     words = "Хорошо."
                 elif words == music.HOW_LONG and isinstance(work, partial):
                     words = str(work.func(f"таймер сна {said}", *work.args[1:]))
                 else:
+                    said = re.sub(r"^(?:(?:ну|а|давай|включи|поставь|почитай|прочитай|послушаем"
+                                  r"|(?:аудио)?книгу|подкаст) )+", "", said)
                     said = f"включи {'книгу' if words.endswith(WHICH_BOOK) else 'подкаст'} {said}"
                     if isinstance(work, partial):  # Whatever else was wanted.
                         said += f" на {moments.length(work.args[1])}" if work.args[1] else ""
@@ -2242,7 +2264,7 @@ class Satellite(socketserver.ThreadingTCPServer):
             self.talked = -math.inf  # No conversation goes on after that.
         self.listen_to(said, self.clip)
         if (self.peace.waits or self.letters is not None and self.letters.kept) and not (
-                self.asleep or NEVER.search(words) or alarms.STOP.search(words)):
+                self.asleep or remarks.declines(words) or alarms.STOP.search(words)):
             threading.Thread(target=self.guarded, args=(partial(self.hand_out, self.hush),),
                              daemon=True).start()
         try:
@@ -2309,6 +2331,10 @@ class Satellite(socketserver.ThreadingTCPServer):
         """Whatever fails in it, the light goes out."""
         try:
             work()
+            while (rather := self.rather) is not None:
+                self.rather = None
+                self.listen_to(*rather)
+                self.turn_to(rather[0], self.hush, True)
         except Exception as error:
             self.log("fault", error=type(error).__name__)
             self.mind.put("off")
@@ -2463,13 +2489,21 @@ class Satellite(socketserver.ThreadingTCPServer):
             if hush.is_set() or not (reply := self.ask(answer or "")) or not reply[0]:
                 self.mind.put("off")
                 return
-            if NEVER.search(" ".join(_spoken(reply[0]))):
+            words, hush = remarks.replied(answer or "", reply[0]), self.hush
+            if not (again := follows.repeats(said, words)) and remarks.declines(words):
                 answer = "Хорошо."
                 break
             asks = re.search("Когда|время", answer or "")
-            said = f"{said} {moments.replied(reply[0]) if asks else reply[0]}"
-            hush, answer = self.hush, (other or self).kept(said, self)
-        else:
+            if again and re.search("напом|буди|таймер", words):  # It may say all of it anew.
+                answer = (other or self).kept(words, self)
+                if answer and not answer.endswith("?"):
+                    break
+            words = again or words
+            more, before = f"{said} {moments.replied(words) if asks else words}", answer
+            answer = (other or self).kept(more, self)
+            if answer != before or not remarks.UNSURE.fullmatch(" ".join(_spoken(words))):
+                said = more
+        if (answer or "").endswith("?"):
             answer = "Не поняла, всё осталось как было."
         self.say("Не поняла." if answer is None else answer, hush)
 
@@ -2479,7 +2513,8 @@ class Satellite(socketserver.ThreadingTCPServer):
         said, pcm = "", b""
         if game.play is None:  # After «дальше» in a recipe «ещё раз» is no other step.
             self.previous = "", time.monotonic()
-        while (told := game.turn(said)) is not None:
+        while (told := game.turn(said, self.hailed) if isinstance(game, games.Game)
+               else game.turn(said)) is not None:
             text, goes_on = told
             if isinstance(game, recipes.Cooking) and not isinstance(text, str):
                 # The rest may be written for longer than an answer may pause.
@@ -2498,7 +2533,13 @@ class Satellite(socketserver.ThreadingTCPServer):
             (said, pcm), hush = reply, self.hush
         self.listen_to(said, pcm)  # It need not be who has begun it.
         # Said without her name: of that Claude hears what it has promised a cook to know.
-        self.both(said, self.split(said) or [said], hush, bool(self.cooked(said)))
+        self.turn_to(said, hush, self.hailed or bool(self.cooked(said)))
+
+    def turn_to(self, said: str, hush: threading.Event, unknown: bool) -> None:
+        """A request in place of a reply. `unknown` as in `refer`."""
+        said = wishes.plain(LEADS.sub("", said))
+        self.remember(said)
+        self.both(said, self.split(said) or [said], hush, unknown)
 
     def chat(self, other: claude.Claude, said: str, hush: threading.Event) -> None:
         """A conversation with Claude, without her name, until somebody has had enough of it or
@@ -3193,7 +3234,9 @@ class Satellite(socketserver.ThreadingTCPServer):
     def ask(self, text: str | Iterator[str], leisure: int = 1, *,
             dictates: bool = False) -> tuple[str, bytes] | None:
         """Says this and listens, without her name: the words of the reply and their sound. None
-        if somebody called or silenced her meanwhile, or no microphone is open here."""
+        if somebody called or silenced her meanwhile, or wants something else of her («Вега,
+        который час?»), or no microphone is open here. In a talk or a game (`leisure`) that is for
+        whoever has asked."""
         hush = self.hush
         with self.floor:
             self.awaits = True
@@ -3218,6 +3261,10 @@ class Satellite(socketserver.ThreadingTCPServer):
                         reply = replies.get(timeout=0.2)
                         if not (self.alarms.ringing
                                 and alarms.STOP.search(" ".join(_spoken(reply[0])))):
+                            if self.hailed and leisure == 1 and follows.no_reply(
+                                    "" if dictates else self.previous[0], reply[0]):
+                                self.rather = reply
+                                return None
                             return reply
                         self.alarms.hush("stopped by a phrase")  # It was for what rings.
                         hush, self.prompted = self.hush, "asr"

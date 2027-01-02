@@ -508,9 +508,11 @@ Home Assistant's.
   by a person yet.
 - **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
   напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing. «Восемь» is
-  enough for an hour. What is told before the request counts: of «мне надо завтра в десять
-  позвонить в банк, напомни» the hour is known, of «у меня завтра в десять врач, напомни» she asks
-  when, and «за час», «в девять» or «вечером» is before the doctor.
+  enough for an hour, and the reply may repeat the verb, «отмени первое», «напомни завтра утром».
+  With her name a whole request is none: «Вега, который час?» is answered in place of it, and what
+  she has asked about stays undone. What is told before the request counts: of «мне надо завтра в
+  десять позвонить в банк, напомни» the hour is known, of «у меня завтра в десять врач, напомни»
+  she asks when, and «за час», «в девять» or «вечером» is before the doctor.
 - An alarm may play [radio, music or a sound](#radio-and-the-homes-own-music) instead of its ring.
   Without `--radio`, `--music` and `--shows` that is the station's own Alice's, and so is, unless
   this program's own music plays, the timer that ends it, «выключи музыку через час»: with
@@ -984,9 +986,10 @@ libraries of ffmpeg.
   door, she notices it within a few seconds: that room is not heard until it is silent, and softer
   from then on.
 - Music pauses in both rooms. «Вега, …» works in the middle of a call, and the other room hears no
-  more of that than the begin of her name. Over the ring «Вега, ответь» takes the call, and anything
-  else is carried out instead. Timers, alarms, reminders and the doorbell sound as ever, and
-  «хватит» is for what rings. A message is told, but nobody is asked for an answer.
+  more of that than the begin of her name. Over the ring «Вега, ответь» takes the call, which is not
+  heard there at all, and anything else is carried out instead. Timers, alarms, reminders and the
+  doorbell sound as ever, and «хватит» is for what rings. A message is told, but nobody is asked for
+  an answer.
 - It ends by itself after 90 s without a word, after an hour, and if the microphone of one of them
   is switched off.
 - Stock Alice's calls go over Yandex's servers and have to be allowed in her app. Hers to other
@@ -1400,7 +1403,8 @@ Something that runs for hours on another computer can write into a file how it i
   has answered twice in a row, when all she hears for a while is no reply, like a television, and
   after 100 replies in any case. Her name ends it, too.
 - **An order for the home ends it without a word and is carried out**, like «включи свет», «поставь
-  таймер» or «громче», and so is the wish for another game.
+  таймер» or «громче», and so is the wish for another game. So does a question that the home alone
+  can answer, «какая погода завтра», and with her name any other that is not about the game.
 - **Cities**: she accepts some 11,500 names: towns of more than 50,000 people, all those of Russia,
   and smaller ones that many know. The 646 that she names herself were picked by hand; one of these
   counts even if the recognizer has written it a little wrong, and she says which she took it for.
@@ -1574,7 +1578,8 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   74 typical requests 1,995 requests of strangers from MASSIVE stay what they are, but for three
   that could go on there. The recognizer writes some of these short words as «о Китае» or «adolara»:
   they are compared by their sound with about seventy usual ones. Of 400 in eight synthetic voices
-  362 then mean exactly what they mean in writing.
+  362 then mean exactly what they mean in writing. After the weather or the time of a place some
+  seventy towns are, too: «анна златеборе» is «а на Златиборе».
 - **For twenty seconds after she has spoken her name may be left out.** Then the station that spoke
   takes what goes on, «а завтра?», «нет, на десять», «и хлеб», «ещё один», «повтори», and any
   request that the home itself can answer, «а какие новости?», «выключи свет в зале». In the last

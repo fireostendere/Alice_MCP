@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from alice_mcp import alarms, letters, moments, owners, rooms
+from alice_mcp import alarms, letters, moments, owners, remarks, rooms
 
 Tell = Callable[[str, Callable[[str], str]], list[str] | None]
 FAILS = (OSError, ValueError, http.client.HTTPException)
@@ -551,9 +551,11 @@ class Phone:
             if not chats:
                 return self.allowed()
         if not (text := told.text):
-            text = asked("Что написать?")
-            if not text or owners.STOP.search(" ".join(alarms._words(text))):
-                return "Хорошо." if text else ""
+            if not (reply := asked("Что написать?")):
+                return ""
+            if not (text := remarks.dictated(reply)):
+                return "Хорошо."
+            text = f"Просят, {text}" if text.startswith("чтобы ") else text
         return self._sent(chats, text, f"Написала {self._names(chats)}")
 
     def read(self, chat: str, at: Station) -> str:

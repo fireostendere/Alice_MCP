@@ -208,6 +208,15 @@ def test_a_note_may_be_called_one(home: Home) -> None:
     assert home("удали заметку") == "Забыла." and not home.notes.kept
 
 
+def test_a_word_may_be_written_otherwise_once(home: Home) -> None:
+    home("запомни, что дрель у соседки")
+    assert home("где дриэль") == "Дрель у соседки."
+    assert home("где драка") is None
+    home.replies = ["да"]  # No note is forgotten for a word that it does not have.
+    assert home("удали заметку про дриэль") == "Забыла."
+    assert home.asked == ["Дрель у соседки. Забыть это?"] and home.notes.kept == []
+
+
 def test_a_note_about_something_else_is_not_forgotten_by_itself(full: Home) -> None:
     full.replies = ["нет", "да"]
     assert full("забудь про телефон") == "Хорошо, всё помню."

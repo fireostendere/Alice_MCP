@@ -124,15 +124,19 @@ def test_of_what_was_heard_before_only_the_silence_counts() -> None:
     def room(milliseconds: int, level: int) -> bytes:
         return array("h", [level, -level] * (8 * milliseconds)).tobytes()
 
-    def soon(before: bytes, noise: int = 5) -> bool:
+    def soon(before: bytes, noise: int = 5, first: bytes = b"") -> bool:
         apart = loudness.Apart(before)
-        pcm = room(50, noise) + room(400, 1000) + room(600, noise)
-        return any([apart.heard(pcm[at:at + 320]) for at in range(0, len(pcm), 320)])
+        pcm = first + room(50, noise) + room(400, 1000) + room(600, noise)
+        return [bool(apart.heard(pcm[at:at + 320])) for at in range(0, len(pcm), 320)][-31:].count(
+            True) == 1
 
     assert soon(room(1000, 5)) and not soon(b"")
     assert soon(room(1000, 2)) and soon(bytes(32000), 1)  # So a Mini 3 Pro does while she speaks.
     assert soon(room(500, 200) + room(400, 5))  # Her own voice, as far as the microphone hears it.
-    assert not soon(room(700, 5) + room(300, 200))  # Nor does she answer that.
+    assert soon(room(700, 5) + room(300, 200))  # And if somebody replies at once.
+    # The noise of a Mini 3 Pro rises then for a second.
+    assert soon(room(600, 200) + room(400, 2), 2, room(200, 2) + room(300, 5))
+    assert not soon(room(1000, 5), 5, room(400, 1000) + room(380, 5))  # But that is talk.
 
 
 def test_what_goes_on_rises_like_an_alarm_that_rings_again_and_again() -> None:

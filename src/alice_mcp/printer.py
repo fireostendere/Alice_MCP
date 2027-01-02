@@ -10,7 +10,9 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import queue
 import re
+import socket
 import threading
 import urllib.error
 import urllib.parse
@@ -26,7 +28,7 @@ from typing import Any, NamedTuple
 from alice_mcp import alarms, moments, sums
 
 OBJECTS = ("webhooks", "print_stats", "virtual_sdcard", "display_status", "extruder", "heater_bed")
-ASK_S, MORE_S = 1.2, 0.6  # Together less than the two seconds that somebody waits.
+FIND_S, ASK_S, MORE_S = 0.5, 1.2, 0.6  # Mostly all of it takes a quarter of a second.
 MOST = 2**20  # Bytes of an answer.
 WORKS_S, RESTS_S = 15, 60  # How often it is asked while it prints, and else.
 STANDS = timedelta(minutes=2)  # Whoever has paused it by hand goes on sooner, or knows.
@@ -51,7 +53,7 @@ _IDLE = re.compile(
     r"\b(?:а|и|ну|вот|вега|слушай|скажи|подскажи|покажи|расскажи|посмотри|погляди|глянь|проверь"
     r"|узнай|доложи|знаешь|пожалуйста|мне|нам|нас|интересно|там|здесь|тут|уже|еще|сейчас|теперь|ли"
     r"|то|же|все еще|наш\w*|этот|эта|это|эту|вообще|примерно|где то|3d|3д|тридэ|3 [dд]"
-    r"|три (?:д|дэ|де)|или нет)\b")
+    r"|три (?:[dд]|дэ|де)|или нет)\b")
 _PRINT = r"принтер\w{0,2}|печат(?:ь|и|ью)"
 _PART = (r"детал(?:ь|и|ей|ька|ью)|модел(?:ь|и|ью|ька)|фигурк\w|издели[ея]|штук\w|заготовк\w")
 _FILE = r"файл\w?|задани[ея]"
@@ -68,13 +70,13 @@ _ASKED = {kind: (re.compile(rf"(?=.*\b(?:{has})\b)(?=.*\b(?:{about})\b).*"),
     ("heat", r"температур\w|градус\w*|(?:на|разо)?грел(?:ся|ось|ась)?|греется|остыл[ао]?"
              r"|остывает|горяч\w+|холодн\w+",
      r"стол\w{0,2}|сопл\w{1,2}|экструдер\w?|хот[эе]нд\w?|принтер\w?",
-     rf"какая|какой|у|на|до|скольки|сколько|при|печатает|можно|снимать|снять|{_PART}"),
+     rf"какая|какой|у|в|на|до|скольки|сколько|при|печатает|можно|снимать|снять|{_PART}"),
     ("share", r"процент\w*|прогресс|сколько (?:\w+ )?напечат\w+|(?:на)?сколько готов\w?|много"
               r"|половин\w",
      rf"{_PRINT}|{_MADE}|(?<=готова )(?:{_PART})", rf"на|каком|какой|сколько|готов[ао]?|{_PART}"),
     ("what", r"что|какой|какую|какая|как называется", r"печатает|печатается|печатаем|на печати",
      rf"за|мы|на|принтер\w?|он|который|{_PART}|{_FILE}"),
-    ("left", r"сколько|скольки|долго|надолго|много|когда|скоро|какому|время|успеет",
+    ("left", r"сколько|скольки|долго|надолго|много|когда|скоро|какому|время|успе(?:ет|ют)",
      rf"{_PRINT}|(?:на)?печататься|печатать|(?:до|на)печатает(?:ся)?|допечатать(?:ся)?",
      r"осталось|времени|часов|минут|во?|до|к|на|через|с|что|конца|окончания|будет|ждать|ему|ей|он"
      r"|(?:за)?кончи(?:т|тся)|готов\w?|утра|обеда|вечера|ночи|работать|освободится|все|можно"
@@ -139,6 +141,7 @@ class Printer:
                  log: Callable[..., None], closing: threading.Event,
                  now: Callable[[], datetime] = datetime.now) -> None:
         self.url, self.path, self.tell, self.log = url.rstrip("/"), path, tell, log
+        self.host = urllib.parse.urlsplit(url).hostname or ""
         self.closing, self.now = closing, now
         # The last print: its state, since when if she has seen that begin, and if she has told
         # that it pauses.
@@ -224,19 +227,33 @@ class Printer:
             told = self.get(f"printer/objects/query?{'&'.join(OBJECTS)}", ASK_S)["status"]
             klipper, print_, card, shown, nozzle, bed = (told.get(each) or {} for each in OBJECTS)
             state, why = print_.get("state") or "standby", print_.get("message")
-            if klipper.get("state") != "ready":  # Then the other still says that it prints.
+            if klipper.get("state") != "ready":  # Then the other still says that it prints,
+                if self.cut():
+                    return Job("off")
                 state, why = "error" if state in RUNS else "down", klipper.get("state_message")
+                nozzle = bed = {}  # and that it is as cold as ice.
             share = float(shown.get("progress") or card.get("progress") or 0)
             return Job(state, print_.get("filename") or "", min(max(share, 0.0), 1.0),
                        float(print_.get("print_duration") or 0), why or "", tuple(
                            (name, float(part["temperature"]), float(part.get("target") or 0))
                            for name, part in (("Сопло", nozzle), ("Стол", bed)) if part))
         except urllib.error.HTTPError as error:
-            return Job("barred" if error.code in {401, 403} else "down")
+            return Job("barred" if error.code in {401, 403} else
+                       "off" if self.cut() else "down")
         except FAULTS:
             return Job("off")
 
+    def cut(self) -> bool:
+        """Whether the printer has no power, though the computer beside it runs on."""
+        with contextlib.suppress(*FAULTS):
+            switches = self.get("machine/device_power/devices", MORE_S)["devices"]
+            its = [each for each in switches if "print" in each["device"].lower()] or switches
+            return bool(its) and all(each["status"] == "off" for each in its)
+        return False
+
     def get(self, path: str, seconds: float) -> dict[str, Any]:
+        if not _there(self.host):
+            raise OSError("nobody answers for its name")
         with urllib.request.urlopen(f"{self.url}/{path}", timeout=seconds) as reply:
             return dict(json.loads(reply.read(MOST))["result"])
 
@@ -289,6 +306,24 @@ class Printer:
             return any(each.get("enabled") and not each.get("filament_detected", True)
                        for each in told.values())
         return False
+
+
+def _there(host: str) -> bool:
+    """Whether somebody has this name, which finds a printer at another address each time. If it
+    is off, the system waits five seconds for that, a person does not."""
+    found = queue.SimpleQueue[bool]()
+
+    def ask() -> None:
+        try:
+            socket.getaddrinfo(host, None)
+            found.put(True)
+        except OSError:
+            found.put(False)
+
+    threading.Thread(target=ask, daemon=True).start()
+    with contextlib.suppress(queue.Empty):
+        return found.get(timeout=FIND_S)
+    return False
 
 
 def named(file: str) -> str:

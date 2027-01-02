@@ -125,6 +125,10 @@ def test_another_joke_is_wanted_only_after_a_joke(
     clock += games.TOLD_S
     assert mine.begun("ещё один") is None
     assert mine.begun("расскажи анекдот") is not None
+    mine.heard("расскажи анекдот")  # And so that is remembered after it, without her name.
+    assert mine.begun("ещё раз") is not None
+    mine.heard("какая погода")
+    assert mine.begun("ещё раз") is None
 
 
 @pytest.mark.parametrize(("said", "about"), [

@@ -93,7 +93,8 @@ _OFF = rf"{_POLITE}(?:выключи|останови|выруби|отключ�
 OFF = re.compile(rf"{_OFF}(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
 ITS_NAME = re.compile(rf"{_OFF}(?P<it>.+)")  # «Выключи джаз».
 _TITLE = rf"(?:{_RADIO}|музыку|песню|песенку|трек|мелодию)"
-OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
+OTHER = re.compile(rf"(?:{_PLAY.pattern}|верни )?"
+                   rf"(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
                    rf"|(?:переключи|смени|поменяй) {_TITLE})"
                    rf"|{_BARE.pattern}(?:что|чего) нибудь друго(?:е|го)")
 FIRST = re.compile(
@@ -564,6 +565,8 @@ class Music:
                 return (partial(self.begin, show, seconds, who=who) if isinstance(show, tuple)
                         else partial(self.fetch, show, seconds, who=who))
         what, name = ("", "") if KEPT.search(said) else asked(plain)
+        if what == "next" and not self.items and re.search(rf"\b{_RADIO}\b", plain):
+            what = "radio"  # «Другую станцию», and nothing plays: any.
         if what in {"radio", "music", "any"}:
             choice = (self.library.tuned(name) if what == "radio" else self.library.found(name)
                       if what == "music" else self.library.any(name))

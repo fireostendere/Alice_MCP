@@ -114,13 +114,32 @@ intents:
       - sentences: ["<vega_off> [<vega_in>] {name} [<vega_in>]"]
         requires_context: {domain: "light"}
         slots: {do: "off"}
-      - sentences: ["(<vega_on>|<vega_make>|хочу) {vega_colour:colour} {name}", "(<vega_on>|<vega_make>) [цвет] {name} [на] {vega_colour:colour} [цвет|цвета|цветом]"]
+      - sentences: ["(<vega_on>|<vega_make>|хочу) {vega_colour:colour} {name}", "(<vega_on>|<vega_make>) [цвет] {name} [<vega_in>] [на] {vega_colour:colour} [цвет|цвета|цветом] [<vega_in>]"]
         requires_context: {domain: "light"}
         slots: {do: "colour"}
-      - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_brighter> [на <vega_percent>]"]
+      - sentences: ["[<vega_on>|<vega_make>] {name} [<vega_in>] на <vega_percent>"]
+        requires_context: {domain: "light"}
+        slots: {do: "brightness"}
+      - sentences: ["[<vega_on>|<vega_make>] {name} [<vega_in>] на <vega_full>"]
+        requires_context: {domain: "light"}
+        slots: {do: "brightness", percent: 100}
+      - sentences: ["[<vega_on>|<vega_make>] {name} [<vega_in>] (на половину|наполовину)"]
+        requires_context: {domain: "light"}
+        slots: {do: "brightness", percent: 50}
+      - sentences: ["[<vega_on>|<vega_make>] {name} [<vega_in>] на (минимум|минимальную [яркость])"]
+        requires_context: {domain: "light"}
+        slots: {do: "brightness", percent: 10}
+      - sentences: ["[<vega_make>] {name} [<vega_in>] [<vega_bit>] (теплее|потеплее) [<vega_in>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "warmer"}
+      - sentences: ["[<vega_make>] {name} [<vega_in>] [<vega_bit>] (холоднее|похолоднее) [<vega_in>]"]
+        requires_context: {domain: "light"}
+        slots: {do: "cooler"}
+      - sentences: ["[<vega_make>] {name} [<vega_in>] [<vega_bit>] <vega_brighter> [на <vega_percent>] [<vega_in>]"]
         requires_context: {domain: "light"}
         slots: {do: "brighter"}
-      - sentences: ["[<vega_make>] {name} [<vega_bit>] <vega_dimmer> [на <vega_percent>]", "(приглуши|притуши|убавь) {name}"]
+      - sentences: ["[<vega_make>] {name} [<vega_in>] [<vega_bit>] <vega_dimmer> [на <vega_percent>] [<vega_in>]",
+                    "(приглуши|притуши|убавь) {name} [<vega_in>]"]
         requires_context: {domain: "light"}
         slots: {do: "dimmer"}
       - sentences: ["(<vega_on>|<vega_make>) {name} [в|на|как] [режим|режиме] {vega_mode:colour}", "[<vega_on>|<vega_make>] режим {vega_mode:colour} на {name}"]

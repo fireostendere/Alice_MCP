@@ -583,8 +583,8 @@ Home Assistant's.
   раньше» and «на полчаса» go from its own time. «В конце месяца» is its last day, «в начале недели»
   a Monday, and she says the date. Days, an end and «на час позже» are for all that was set by one
   phrase, «напоминай в девять утра и в девять вечера …» – «только неделю». A day of one that comes
-  again, «перенеси завтрашний будильник на девять», changes only that day. If several may be meant
-  she lists them and asks which one.
+  again, «перенеси завтрашний будильник на девять» or «субботний», changes only that day. If several
+  may be meant she lists them and asks which one.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
@@ -1319,14 +1319,14 @@ shops, parks, playgrounds, and the stops of buses and trams.
 | «останови печать», «поставь печать на паузу» | «Печатью я не управляю.» |
 
 - **`--printer URL`** is [Moonraker](https://moonraker.readthedocs.io), the server beside
-  [Klipper](https://www.klipper3d.org) on the printer, such as `http://localhost:7125`. Put the
-  address there as a number: a name that nobody answers for may take longer than the two seconds
-  within which she answers otherwise. If Moonraker asks for a login, she says «Принтер не пускает меня к
-  себе.», and the address of her computer belongs into its `trusted_clients`.
+  [Klipper](https://www.klipper3d.org) on the printer, such as `http://printer.local:7125`. Its name
+  is better than a number: the router may give it another address one day. If nobody answers for the
+  name within half a second, it is off. If Moonraker asks for a login, she says «Принтер не пускает
+  меня к себе.», and the address of her computer belongs into its `trusted_clients`.
 - **It is only asked**, by this program itself and nobody else: for the state of the print and the
-  temperatures, for the slicer's estimate, which is in the file, and, when a print pauses, for the
-  sensors of the filament. Nothing she can be told starts, stops or changes a print. «Включи
-  принтер» is about its socket and remains Home Assistant's.
+  temperatures, for the slicer's estimate, which is in the file, for its power if Klipper is not
+  ready, and, when a print pauses, for the sensors of the filament. Nothing she can be told starts,
+  stops or changes a print. «Включи принтер» is about its socket and remains Home Assistant's.
 - **How long it takes** is the slicer's estimate for what is left of the file. If the file has none,
   it is told by how fast it went so far, and not before 3 % are ready. Times are rounded.
 - **By herself she says «Печать закончена.»** in every room, once. At night, and where nobody [wants
@@ -1337,13 +1337,17 @@ shops, parks, playgrounds, and the stops of buses and trams.
   few minutes after the end. What she has told is in `printer.json` of the `--state` folder, and
   nothing is told twice after a restart. If this program was not there at the end, and the printer is
   off by then, she says so when asked: «Конца печати я не видела.»
-- A printer that does not answer is «выключен» for her, whatever the reason. A print that began and
+- A printer that does not answer is «выключен» for her, whatever the reason. So is one without power
+  whose computer runs on: Moonraker knows that if the socket is its [power
+  device](https://moonraker.readthedocs.io/en/latest/configuration/#power). A print that began and
   ended while this program was not running is not told.
 - The name of a file is never logged. Claude and Alice get neither the questions nor the answers.
 - Of 182 phrases about it that were written down before the patterns, 176 were understood at first
   and 180 now; of the 9,274 in `scripts/router.txt` only «посмотри принтер работает» is taken. Tried
-  with an imitated Moonraker that printed, paused, failed, hung and was gone. Of a real printer only
-  tried while it was switched off.
+  with an imitated Moonraker that printed, paused, failed, hung and was gone. Said by four synthetic
+  voices, 317 of 322 questions mean what was meant; «печатать» was heard as «почитать» by all four
+  before that was put right. A real printer was asked on two stations while it did nothing and while
+  it had no power. Nobody has watched a real print with her yet.
 
 ### How far something long is
 
@@ -1585,14 +1589,15 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   request that the home itself can answer, «а какие новости?», «выключи свет в зале». In the last
   ten of them that must be the first that is said in the room: among 101 answers put into a podcast
   and two readings none was followed by anything that was still looked at then. It must have silence
-  around it, 0.4 s before and half a second after it; a pause inside it, «нет… на десять», is part
-  of it. So while music plays she has to be called by her name. No light comes on for that. What
-  nobody at home knows is met with silence, for **neither Claude nor Alice is told what was said
-  without the name**, but in a conversation that somebody has asked for. It is not taken at all
-  between the hours of `--night`, or if she was called or has just spoken in another room, too. All
-  448 short phrases in synthetic voices were noticed. Of 1,000 lines from films that are talk
-  between people 0.3 would go on from a typical last request, 4 from one about a list, and one would
-  be taken for a request of its own, most often for the time, the weather or a light.
+  around it, 0.4 s before, but not if it is the first after her voice, and half a second after it; a
+  pause inside it, «нет… на десять», is part of it. So while music plays she has to be called by her
+  name. No light comes on for that. What nobody at home knows is met with silence, for **neither
+  Claude nor Alice is told what was said without the name**, but in a conversation that somebody has
+  asked for. It is not taken at all between the hours of `--night`, or if she was called or has just
+  spoken in another room, too. All 448 short phrases in synthetic voices were noticed. Of 1,000
+  lines from films that are talk between people 0.3 would go on from a typical last request, 4 from
+  one about a list, and one would be taken for a request of its own, most often for the time, the
+  weather or a light.
 
 What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.

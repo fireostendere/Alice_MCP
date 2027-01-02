@@ -179,6 +179,11 @@ class Games:
         self.decks: dict[str, list[Any]] = {}
         self.recited: set[str] = set()
 
+    def heard(self, words: str) -> None:
+        """After any other request «ещё раз» means no joke any more."""
+        if words != self.told[2] and not MORE.fullmatch(words):
+            self.told = -math.inf, joke, ""
+
     def begun(self, said: str) -> Game | None:
         """What somebody wants to play with these words, if anything."""
         words = " ".join(alarms._words(said))

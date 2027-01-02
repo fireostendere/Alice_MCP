@@ -51,7 +51,11 @@ PLAIN = {"вега", "vega", "поставь", "заведи", "включи", "
          "мой", "мои", "пожалуйста", "время", "который", "тот", "переведи", "перенеси",
          "передвинь", "измени", "сдвинь", "подвинь", "отложи"}
 DAY = re.compile(rf"\b(?:завтра|послезавтра|числа|{'|'.join(moments.DAYS + moments.MONTHS)})\b")
-ITS_DAY = re.compile(r"\b((?:после)?завтра|сегодня)шн\w+")  # «Отмени завтрашнее напоминание».
+# «Отмени завтрашнее напоминание», «субботний будильник».
+_DAYS = {"понедельничн": "в понедельник", "вторничн": "во вторник", "четвергов": "в четверг",
+         "пятничн": "в пятницу", "субботн": "в субботу", "воскресн": "в воскресенье"}
+ITS_DAY = re.compile(rf"\b(?:((?:после)?завтра|сегодня)шн|({'|'.join(_DAYS)}))\w+")
+_FROM_DAY = re.compile(rf"\bсо? ({moments._any(moments._OF_DAY)}) (?=на )")
 _PARTS = {"утренн": range(4, 12), "дневн": range(12, 18), "вечерн": range(18, 24),
           "ночн": (22, 23, *range(4))}
 ITS_PART = re.compile(rf" ?\b({'|'.join(_PARTS)}|ближайш|следующ)(?:[иыо]й|[ео]го|[ие]е|ые)\b")
@@ -126,6 +130,22 @@ def _words(text: str) -> list[str]:
 def _often(key: str) -> str:
     """How often this alarm comes: «» is once."""
     return key[len(ALARM):].partition(" ")[2]
+
+
+def on_its_day(said: str) -> str:
+    """«Субботний» as «в субботу»."""
+    return ITS_DAY.sub(lambda found: found[1] or _DAYS[found[2]], said)
+
+
+def of_day(said: str) -> tuple[str, str] | None:
+    """The day of what is to be moved, «субботний» or «с субботы на …», and the rest."""
+    if found := ITS_DAY.search(said):
+        day = on_its_day(found[0])
+    elif found := _FROM_DAY.search(said):
+        day = f"в {moments.DAYS[moments._OF_DAY[found[1]]]}"
+    else:
+        return None
+    return day, " ".join((said[:found.start()] + said[found.end():]).split())
 
 
 def _shift(said: str) -> tuple[int, str] | None:
@@ -320,9 +340,9 @@ class Alarms(Kept):
                 usual += f" в {hours.pop()}"
             named = usual.strip()
         words, old = named.split(), ""
-        if not MOVE.isdisjoint(words) and (cut := moments.behind("с", named)):
+        if not MOVE.isdisjoint(words) and (cut := moments.behind("с", named) or of_day(named)):
             old, named = cut  # «С семи на восемь».
-        rest = ITS_DAY.sub(r"\1", " ".join(
+        rest = on_its_day(" ".join(
             word for word in named.replace(" тот что ", " ").split() if word not in PLAIN | CANCEL
             and not word.startswith("будильник")))
         if re.search(r"громкост\w* (?:(?:у|для|звука) )*будильник|будильник (?:по)?(?:громче|тише)"
@@ -447,6 +467,10 @@ class Alarms(Kept):
         elif shift:
             old = old or shift[1]
         chosen, once = self.which(old, now) if shift or old else self.which(said, now, clock=False)
+        if not chosen and old and (day := moments.within(old, now)):
+            once, chosen = day[2], {  # «Субботний», if it rings every day.
+                key: datetime.combine(day[1], due.time()) for key, due in stand.items()
+                if self.spared(key, *day[1:]) is not None}
         if not (chosen or old):  # Another day than its own is a new one.
             chosen, once = self.which(LAST, now)[0] if LAST in said.split() else stand, None
         if not (LEFT | {*ORDER}).issuperset(" ".join(
@@ -467,11 +491,11 @@ class Alarms(Kept):
         if shift:
             at = due + timedelta(seconds=shift[0])
         elif at is None:
-            _, day, every = moments.understood(new, now)
-            if day is None or once or not (dated or every):
+            _, then, every = moments.understood(new, now)
+            if then is None or once and often or not (dated or every):
                 return "На какое время перенести будильник?"
             at = due if str(due.weekday()) in moments.by_day(every) else datetime.combine(
-                day, due.time())  # «И так каждый день».
+                then, due.time())  # «И так каждый день».
         elif not (every or dated) and (often or due - now > timedelta(days=1)):
             at = datetime.combine(due, at.time())
         # «По будням», but only that one: the others stay.
@@ -486,8 +510,8 @@ class Alarms(Kept):
         if not self.add(at, every, () if single else {key}, sound):
             return UNSAVED
         if single:  # «Завтрашний на девять», «на послезавтра на девять».
-            day = (due if once else at).replace(hour=0, minute=0, second=0, microsecond=0)
-            self.change({key}, self.spared(key, day, day + timedelta(days=1)) or {
+            that = (due if once else at).replace(hour=0, minute=0, second=0, microsecond=0)
+            self.change({key}, self.spared(key, that, that + timedelta(days=1)) or {
                 key: moments.following(due, often, due).timestamp()})
         return f"Разбужу {moments.spoken(at, every, now)}{_under(sound)}."
 

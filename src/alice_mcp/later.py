@@ -246,7 +246,8 @@ def parts(phrase: str, now: datetime | None = None) -> list[str]:
 def _known(each: str) -> str:
     """One of them as the home knows it: the whole phrase was none of its own."""
     words = _plain(each)
-    return each if (means := wordings.known(words)) == words else means
+    return each if wishes.ABOUT.fullmatch(words) or (
+        means := wordings.known(words)) == words else means
 
 
 def _timed(words: str, now: datetime) -> tuple[str, str]:
@@ -294,6 +295,7 @@ def _two(phrase: str, now: datetime) -> list[str]:
             second = wishes._order(_plain(second))  # «Включи свет и поставить чайник».
         tells = TELLS.match(second)
         if (not ASKS.match(f"{first} ") and not ASKS.match(f"{_known(first)} ")
+                and not wishes.ABOUT.fullmatch(_plain(first))
                 or _OF_ONE.match(f"{first} ") and _OF_IT.match(second)
                 or re.search(r"\bкроме\b", first) and not START.match(second)):
             continue
@@ -313,7 +315,7 @@ def _two(phrase: str, now: datetime) -> list[str]:
             thing = re.sub(r" (?:во?|на) .*", "", said.partition(" ")[2])
             return [first, f"{turned['do'] or turned['does']} {thing} "
                            f"{turned['at'] or turned['there']}"]
-        if tells or START.match(second):
+        if tells or START.match(second) or wishes.ABOUT.fullmatch(more):
             if (WAKES.match(said) and more.partition(" ")[0] in WAITS and not OTHER.search(more)
                     and _moment(more, now)[1] is None and moments.duration(more) is None):
                 at, every = moments.understood(said, now, alarm=True)[1:]

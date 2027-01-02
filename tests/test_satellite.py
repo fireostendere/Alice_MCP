@@ -4823,7 +4823,7 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
     listening(room, hub)
     for request, answer in [("включи джаз", UNKNOWN),
                             ("включи торшер", "Отсутствует объект торшер"),
-                            ("сколько градусов в духовке", "Не знаю такого места"),
+                            ("какая температура в духовке", "Не знаю такого места"),
                             ("какие окна открыты", "Открытые окна отсутствуют.")]:
         hub.send("transcript", {"text": request})
         hub.send("synthesize", {"text": answer, "voice": None})
@@ -4831,7 +4831,7 @@ def test_what_the_hub_does_not_understand_is_asked_of_alice(
         assert hub.read()[0] == "played"  # The hub waits for that in any case.
     room.obeys(("kitchen", "включи джаз", "http://hub/webhook"),
                ("kitchen", "включи торшер", "http://hub/webhook"),
-               ("kitchen", "сколько градусов в духовке", "http://hub/webhook"))
+               ("kitchen", "какая температура в духовке", "http://hub/webhook"))
     room.speaks(1)  # Only the last one is an answer.
     assert all(asked.acquire(timeout=5) for _ in range(3))
     assert "джаз" not in capfd.readouterr().err
@@ -4917,13 +4917,14 @@ def test_what_she_said_last_she_says_again(
     reply(hub, tone(400, 8000, 22050))
     while hub.read()[0] != "played":
         pass
-    for words in ("Повтори.", "что ты сказала", "Я не расслышал."):
+    for words in ("Повтори.", "что ты сказала", "Ещё раз."):
         hub.send("transcript", {"text": words})
         while hub.read()[1] != sat.NOTHING:
             pass
         hub.send("error", {"code": "validation-error", "text": "synthetic"})
     room.speaks(4)
     assert said == ["Облачно, плюс три."] * 3
+    assert device.known_here("я не расслышал") is not None
     device.uttered = device.uttered[0], -math.inf  # Nobody means that any more.
     assert device.known_here("повтори") is None
     assert "Облачно" not in capfd.readouterr().err
@@ -6662,6 +6663,29 @@ def test_what_goes_on_is_done_here_if_the_hub_need_not_know_it(
     assert 590 < left - time.time() < 601 and hub.quiet()
 
 
+@pytest.mark.parametrize("words, rings", [
+    ("Нет, на восемь.", "08:00"), ("Перенеси на полчаса.", "07:30")])
+def test_an_alarm_that_was_just_set_is_moved_without_her_name(
+    room: Room, device: sat.Satellite, hub: Hub, words: str, rings: str,
+) -> None:
+    heard, _ = listening(room, hub)
+    assert device.alarms.said("разбуди меня в семь утра")
+    just_answered(device, "разбуди меня в семь утра")
+    room.words = words
+    spoken(heard, (1500, 100), (1200, 800), PAUSE)
+    room.speaks(1)
+    (due,) = device.alarms.due.values()
+    assert time.strftime("%H:%M", time.localtime(due)) == rings and hub.quiet()
+
+
+def test_a_question_about_a_word_or_a_thing_is_no_order(device: sat.Satellite) -> None:
+    for said in ("как по-английски будильник", "что такое таймер", "кто придумал будильник",
+                 "сколько стоит хороший будильник", "как пишется слово напоминание"):
+        assert device.kept(said) is None, said
+    for said in "какие у меня будильники", "сколько стоит будильников":
+        assert device.kept(said) == alarms.NONE, said
+
+
 @pytest.mark.parametrize("sounds, ago, passes", [
     ((), 12, True), (((90, 800), (1900, 100)), 12, True),  # Steps are no talk.
     (((900, 800), (1100, 100)), 12, False), (((900, 800), (1100, 100)), 8, True),
@@ -7122,7 +7146,7 @@ def test_only_what_is_not_known_at_home_is_sent_away_in_advance(
 
 
 @pytest.fixture
-def opened(room: Room, device: sat.Satellite, monkeypatch: Any) -> list[Source]:
+def opened(room: Room, device: sat.Satellite, monkeypatch: Any) -> Iterator[list[Source]]:
     """This station has radio of its own, and what was opened for that."""
     sources = list[Source]()
 
@@ -7134,7 +7158,10 @@ def opened(room: Room, device: sat.Satellite, monkeypatch: Any) -> list[Source]:
     monkeypatch.setattr(music, "RESERVE_S", 0.05)
     monkeypatch.setattr(alarms, "PAUSE_S", 0.1)
     tunes(device)
-    return sources
+    yield sources
+    for each in device, *device.home.values():
+        if isinstance(playing := getattr(each, "music", None), music.Music):
+            playing.forget()  # Else it opens its next source within a later test.
 
 
 def tunes(device: sat.Satellite) -> None:

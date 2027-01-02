@@ -195,17 +195,19 @@ class Reminders(alarms.Kept):
                     soon.what, soon.due, soon.every, whom)
             if not before or not moments.understood(_after(" ".join(before)), datetime.now())[0]:
                 return self.add(" ".join([*before, *rest]), words[asked] == "напоминай", whom)
-        which = ITS_DAY.sub(r"\1", " ".join([
+        which = " ".join([
             *(word for word in words[:named] if word.startswith(LAST) or ITS_DAY.match(word)
               or PLACE.fullmatch(word)),
-            *words[(named or 0) + 1:]]))
+            *words[(named or 0) + 1:]])
         if named is not None and not alarms.MOVE.isdisjoint(words):
-            return self.move(which)
+            its, which = alarms.of_day(which) or ("", which)
+            return self.move(which, its=its)
+        which = alarms.on_its_day(which)
         if named is not None and not alarms.CANCEL.isdisjoint(words):
             both = "оба" in words and len({self.text(key) for key in self.due}) == 2
             return self.cancel("" if which in {"все", "оба"} else which, both or "все" in words)
         if named is None and self.meant(" ".join(words)):
-            about = ITS_DAY.sub(r"\1", " ".join(words[1:]))
+            about = alarms.on_its_day(" ".join(words[1:]))
             return self.move(about) if words[0] in alarms.MOVE else self.cancel(about, False)
         if named is None and not ASKED.search(" ".join(words)):
             return None
@@ -368,7 +370,7 @@ class Reminders(alarms.Kept):
                 r"\b(?:напоминан|будильник|таймер|сценари|календар)", about):
             return False
         now, shift = datetime.fromtimestamp(self.now()), alarms._shift(
-            about := ITS_DAY.sub(r"\1", moments.onto(about)))
+            about := alarms.on_its_day(moments.onto(about)))
         about = re.sub(r" ?\b(?:на|с|со)$", "", moments.understood(
             shift[1] if shift else moments.ending(about, now)[0], now)[0])
         return bool(moments.stems(about) and moments.those(about, {
@@ -407,20 +409,24 @@ class Reminders(alarms.Kept):
             or day[1].timestamp() <= self.due[key] < day[2].timestamp()
             if day else at and datetime.fromtimestamp(self.due[key]).date() == at.date())}
 
-    def move(self, phrase: str, begin: datetime | None = None) -> str:
+    def move(self, phrase: str, begin: datetime | None = None, its: str = "") -> str:
         """To another time, by so much, or from a time to another one. An hour alone is one of its
         own day, a day alone keeps its hour. «Две недели» are counted from when it begins, or from
-        that time."""
+        that time. It may be named by `its` day."""
         now = datetime.fromtimestamp(self.now())
         phrase = moments.around(moments.onto(phrase), now)
         place = PLACE.match(phrase)  # «Второе» alone is a day of the month.
         phrase = phrase[place.end():] if place else phrase
+        those = self.chosen(its)
+        if its and not alarms.DAY.search(phrase) and any(map(self.often, those)):
+            phrase = f"{its} {phrase}"  # Of what comes again only that one.
         shift = alarms._shift(phrase)
         since = None if shift else moments.behind("с", phrase)
         rest = (shift or since or ("", phrase))[1]
         rest, end = moments.ending(rest, now)
         what, at, every = moments.understood(rest, now)
         chosen = self.chosen(place[0] if place else re.sub(r" ?\b(?:на|с|со)$", "", what))
+        chosen = chosen & those if its else chosen
         if since:
             hour, minute = moments.clock(since[0].split()) or (0, 0)
             round_ = 24 if since[0].split()[-1] in moments.HOUR else 12

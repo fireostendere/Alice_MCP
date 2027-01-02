@@ -95,14 +95,16 @@ def _join(*words: str | None) -> str:
 
 # --- The weather ---
 # «Будет ли завтра теплее» is another question: see `wishes`.
-_SKY = (r"(?!(?:по)?(?:тепле|холодне|холода))(?:(?:по)?(?:тепл|холод)|жар[кч]|прохладн|мороз|солн"
+_SKY = (r"(?!(?:по)?(?:тепле|холодне|холода)|холоди?ль|холодец|теплиц|теплох|мороже)"
+        r"(?:(?:по)?(?:тепл|холод)|жар[кч]|прохладн|мороз|солн"
         r"|ясн|пасмурн|облачн|дождлив|снежн|ветрен)\w*")
 _TIMES = (("when", _WHEN), ("part", _PART), ("now", _NOW), ("here", _HERE))
 _AROUND = _ways(
     "какая какой какое какова каков какую какие каковы что как прогноз* погод+ погодн+ услови+"
     " температур+ сколько градусов обновлени+ обстановк+ ситуаци+ тип будет будут бывает ожида+"
     " обеща+ переда+ предсказыва+ ждет ждать стоит происходит дела по с со о об про на_улице"
-    " за_окном текущ+ нынешн+ сегодняшн+ актуальн+ подробн+ максимальн+ минимальн+ средн+")
+    " за_окном текущ+ нынешн+ сегодняшн+ актуальн+ подробн+ максимальн+ минимальн+ средн+"
+    " воздуха")
 _NOWHERE = _ways("недел+ выходн+ улице сегодня* завтра* послезавтра доме? квартире комнате"
                  " помещении столе принтер* календар* расписани* план+ списк* утрам вечерам будням"
                  " говори сообщай рассказывай докладывай")
@@ -169,10 +171,13 @@ def _weather(words: str) -> str | None:
     words = re.sub("^(?:а )?(?:чего|че|чо)(?= (?:там |у нас )?(?:по|с) погод)", "что", words)
     if _PLANS.search(words):  # «Что у меня завтра и какая погода».
         return None
-    warm = re.search(r"\b(?:температур|сколько градусов)", words)
+    warm = re.search(r"\b(?:температур|сколько (?:\w+ )?градусов)", words)
     if (warm or re.search(r"\b(?:погод|прогноз)", words)) and (is_ := _read(words, _WEATHER)):
-        if warm and not is_.keys() & {"when", "part", "place", "week"}:
+        if warm and not (asks := is_.keys() & {"when", "part", "place", "week"}):
             return None  # That is what the thermometer says.
+        if warm and asks == {"place"}:  # A right angle has degrees, too, and no weather.
+            asked = "сколько градусов" if "градус" in warm[0] else "какая температура"
+            return f"{asked} {_in(is_)}"
         return _forecast(is_) + " на неделю" * ("week" in is_ and "when" not in is_)
     if re.search(rf"\b(?:{_WET})\b", words) and "wet" in (is_ := _read(words, _RAIN)):
         if is_.keys() & {"now", "soon"} == {"now"} and not is_.keys() & {"when", "part"}:
@@ -1213,8 +1218,8 @@ def _others(words: str) -> str | None:
         return "повтори"
     if _OVER.fullmatch(words):
         return "хватит"
-    if re.fullmatch("(?:(?:ну|все) )*(?:хватит|достаточно|довольно) (?:музыки|песен|играть|петь)",
-                    words):
+    if re.fullmatch("(?:(?:ну|все) )*(?:хватит|достаточно|довольно) (?:музыки|песен|играть|петь"
+                    "|радио|сказ(?:ок|ки)|книг[иу]?)", words):
         return "выключи музыку"
     if other := _OTHER.fullmatch(words):
         return f"включи {other['kind']} музыку" if other["kind"] else "включи другую песню"
@@ -1247,7 +1252,8 @@ def _others(words: str) -> str | None:
                      (degrees["here"] or degrees["room"] or degrees["there"] or "").strip())
     if _CLEANS.fullmatch(words):
         return "включи пылесос"
-    if tune := _TUNE.fullmatch(words):
+    if (tune := _TUNE.fullmatch(words)) and (  # «Переключи станцию» is another one.
+            tune["name"] or not re.match(r"пере\w+ (?!на )", words)):
         often = words.startswith("включай") and (  # Every morning, every day at seven.
             moments.understood(tune["name"], datetime.now())[1])
         return f"включ{'ай' if often else 'и'} радио{tune['name']}"

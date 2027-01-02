@@ -108,7 +108,7 @@ def clear(pcm: bytes) -> bytes:
 class Apart:
     """Notices a word of its own in what a microphone hears: a short sound with silence before it
     and after it. Or a phrase, which may have such silences in it: then it is told again with each
-    part that follows. Of what was heard before only the silence counts."""
+    part that follows. Of what was heard `before`, her own voice, only the silence counts."""
 
     BEFORE, AFTER = 25, 19  # So many windows of 16 ms are these silences at least,
     LEAST, MOST = 14, 94  # and so many such a word itself,
@@ -143,7 +143,10 @@ class Apart:
             self.whole += bool(self.whole)
             if loud:
                 if self.since == 1:
-                    self.after = self.silent >= self.BEFORE or self.whole > 0
+                    # The first one after her own voice is heard without that silence: some reply at
+                    # once, and then the noise of a Mini 3 Pro rises by 7 dB for a second.
+                    self.after = (self.silent >= self.BEFORE or self.whole > 0
+                                  or self.old > 0 and not self.word)
                     if not self.whole:
                         self.others = self.word
                 self.silent = 0

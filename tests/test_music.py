@@ -55,7 +55,8 @@ KNOWN = radio.stations(ROWS)
     ("включи джазовое радио", ("radio", "джазовое")),
     ("включи другое радио", ("next", "")),
     ("следующая станция", ("next", "")),
-    ("включи предыдущую станцию", ("previous", "")),
+    ("включи предыдущую станцию", ("previous", "")), ("верни прошлую песню", ("previous", "")),
+    ("переключи станцию", ("next", "")), ("переключись на другую станцию", ("next", "")),
     ("что сейчас играет", ("now", "")), ("что это игра", ("now", "")),  # Its end is often lost.
     ("что это за песня", ("now", "")),
     ("кто это поет", ("now", "")),
@@ -727,6 +728,12 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     until(lambda: not station.player.turn.locked())
     assert not station.failed and station.says("включи радио неизвестное") is None
     assert station.signs == ["pause", "resume", "next", "previous", "pause"]
+
+
+@pytest.mark.parametrize("said", ["другую станцию", "переключи станцию", "следующее радио"])
+def test_another_station_is_any_while_nothing_plays(station: Station, said: str) -> None:
+    assert (station.says(said) or "").startswith("Включаю ")
+    assert station.says("следующая станция") is not None and station.signs == ["next"]
 
 
 @pytest.mark.parametrize(("plays", "ends"), [

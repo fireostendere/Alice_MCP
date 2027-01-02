@@ -200,8 +200,8 @@ HERE = re.compile(r"(?!.*\b(?:буди|будильник|напом))(?:каж�
                   r"|рецепт |запомни |что было дома|что у меня в календаре|добавь в календарь"
                   r"|кто звонил|как там печать|где рядом |давай поиграем|расскажи |загадай )")
 ENCORE = re.compile(
-    r"(?:(?:а|ну|я|тебя|вега|пожалуйста|скажи) )*(?:повтори(?:те)?|(?<=скажи )еще раз"
-    r"|(?:прочитай|прочти|зачитай|перечитай) еще раз"
+    r"(?:(?:а|ну|я|тебя|вега|пожалуйста|скажи) )*(?:повтори(?:те)?"
+    r"|(?:(?:прочитай|прочти|зачитай|перечитай) )?еще раз(?:ок)?"
     r"|не (?:расслыша|услыша|поня)(?:л[аи]?)?|(?:что|как) ты (?:сейчас |там )?(?:сказала|говорила))"
     r"(?: (?:пожалуйста|еще раз|ответ|последнее|тебя|что (?:ты )?(?:сказала|говорила)))*")
 TOLD_S = 600.0
@@ -431,7 +431,8 @@ def recognized(url: str, pcm: bytes) -> str:
 
 
 # GigaAM-v4 writes these as their makers do, with a Russian ending behind: «в Telegram'е».
-_RUSSIAN = {"telegram": "телеграм", "whatsapp": "вотсап", "printer": "принтер", "jazz": "джаз"}
+_RUSSIAN = {"telegram": "телеграм", "whatsapp": "вотсап", "printer": "принтер", "printr": "принтер",
+            "jazz": "джаз"}
 _LATIN = re.compile(rf"\b({'|'.join(_RUSSIAN)})(?:['’ ](?=(?:а|у|ы|е|ом|ов)\b))?", re.IGNORECASE)
 # Nor are these words.
 _NO_WORDS = [(re.compile(heard, re.IGNORECASE), means) for heard, means in (
@@ -985,9 +986,9 @@ class Satellite(socketserver.ThreadingTCPServer):
                 self.dropped = True
                 # A place that is on no map here Claude can only name again: that is Alice's. But
                 # vodka and the sun, too, have degrees.
-                other = "градус" in request.lower() or not (
+                other = re.search("градус|температур|на марсе|на луне", request.lower()) or not (
                     self.refers and answer.startswith("Не знаю такого места"))
-                threading.Thread(target=self.refer, args=(request, answer, self.hush, other),
+                threading.Thread(target=self.refer, args=(request, answer, self.hush, bool(other)),
                                  daemon=True).start()
             if sign and not self.dropped:
                 self.dropped = True
@@ -1446,7 +1447,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         if cooks or ENCORE.fullmatch(words) or MORE.fullmatch(words):
             work = self.known_here(words)
         else:
-            means = self.goes_on(said, follows.alone) or follows.whole(said, self.previous[0])
+            means = self.goes_on(said, follows.alone)
+            if not means and (means := follows.whole(said, self.previous[0])):
+                means = self.goes_on(said) or means  # «Перенеси на полчаса».
             work = partial(self.proceed, means, hush) if means else None
         late = time.monotonic() + 1
         while work and (self.apart.since or self.fed < ended + SECOND // 5):
@@ -2253,8 +2256,9 @@ class Satellite(socketserver.ThreadingTCPServer):
         now, asked = time.monotonic(), max(self.previous[1], self.nudged[1])
         if self.previous[0] and now - asked < FOLLOWS_S and station_commands.understood(said):
             self.nudged = said, now
-        else:
-            self.previous = said, now
+            return
+        self.previous = said, now
+        self.games.heard(" ".join(_spoken(said)))
 
     def do(self, hub: Hub, said: str) -> bool:
         """Whether it is done here; else it is the hub's."""
@@ -2468,6 +2472,8 @@ class Satellite(socketserver.ThreadingTCPServer):
     def kept(self, said: str, heard: Satellite | None = None) -> str | None:
         """The answer to a phrase about reminders, alarms, timers or what is to be done later. It
         is of whoever has said that where it was `heard`."""
+        if wishes.ABOUT.fullmatch(" ".join(_spoken(said))):
+            return None
         heard, theirs = heard or self, self.whose
         self.whose = whose = heard.whose
         try:

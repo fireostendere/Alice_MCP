@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -34,6 +35,7 @@ PHRASES = {
     еще печатать осталось, подскажи сколько осталось печатать принтеру, скажи пожалуйста когда
     закончится печать, до скольки будет печатать принтер, сколько ему еще печатать, сколько
     осталось на принтере, что там с печатью сколько осталось, сколько осталось три д принтеру,
+    сколько осталось три d принтеру, успеют ли допечатать до вечера,
     сколько осталось печатать три дэ принтеру, когда закончит печатать 3d принтер, к какому
     времени допечатает принтер, успеет ли допечатать до вечера, на сколько еще печати, время до
     конца печати, сколько еще ждать печать, сколько еще ждать принтер, когда он уже допечатает,
@@ -145,6 +147,7 @@ class Moonraker:
         self.code, self.hangs, self.asked = 200, 0.0, list[str]()
         self.metadata: dict[str, Any] = {}
         self.spools: dict[str, Any] = {}
+        self.switches: dict[str, str] | None = None  # Most have none that it knows of.
         self.klipper = {"state": "ready", "state_message": "Printer is ready"}
         self.stats = {"filename": "", "total_duration": 0.0, "print_duration": 0.0,
                       "filament_used": 0.0, "state": "standby", "message": "",
@@ -177,7 +180,12 @@ class Moonraker:
         time.sleep(self.hangs)
         code = self.code
         body: dict[str, Any] = {"error": {"code": code, "message": "Klippy Host not connected"}}
-        if code == 200:
+        if url.path == "/machine/device_power/devices":
+            code = 404 if self.switches is None else 200
+            body = {"result": {"devices": [
+                {"device": name, "status": status, "locked_while_printing": True,
+                 "type": "homeassistant"} for name, status in (self.switches or {}).items()]}}
+        elif code == 200:
             if url.path == "/printer/objects/list":
                 body = {"result": {"objects": ["gcode", "webhooks", *self.spools]}}
             elif url.path == "/server/files/metadata":
@@ -348,6 +356,25 @@ def test_what_it_does_else_she_says_too(home: Home) -> None:
     assert home.says(asks) == "Принтер не пускает меня к себе."
 
 
+def test_a_printer_without_power_is_off_though_its_computer_runs_on(home: Home) -> None:
+    there, asks = home.there, ("как там принтер", "какая температура сопла")
+    there.klipper = {"state": "startup", "state_message": "Printer is not ready"}
+    there.nozzle = there.bed = (0.0, 0.0)
+    for switches, off in ((None, False), ({}, False), ({"printer": "on"}, False),
+                          ({"printer": "off"}, True), ({"Power": "off"}, True),
+                          ({"printer": "off", "lamp": "on"}, True),
+                          ({"printer": "on", "lamp": "off"}, False)):
+        there.switches = switches
+        for there.code in 200, 503:
+            assert [home.says(each) for each in asks] == 2 * [
+                "Принтер выключен." if off else
+                "Принтер включён, но его программа не готова."], switches
+    there.code, there.switches = 200, {"printer": "off"}
+    there.klipper = {"state": "ready"}  # What prints has power, whatever a switch says.
+    there.prints(0.5, 3600)
+    assert home.says("сколько процентов напечатано") == "Готово 50 процентов."
+
+
 def test_a_printer_that_is_off_or_hangs_keeps_nobody_waiting(home: Home) -> None:
     home.there.prints(0.5, 3600)
     home.there.hangs = 3
@@ -359,6 +386,24 @@ def test_a_printer_that_is_off_or_hangs_keeps_nobody_waiting(home: Home) -> None
     home.there.server.server_close()
     for words in "сколько осталось печатать", "какая температура сопла", "что печатает принтер":
         assert home.says(words) == "Принтер выключен."
+
+
+def test_a_printer_that_is_off_has_a_name_that_nobody_answers_for(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert home.says("как там принтер") == "Принтер включён, но ничего не печатает."
+    over = threading.Event()
+
+    def nobody(*_: Any, **__: Any) -> Any:
+        over.wait(10)  # So the system looks for it, and then gives up.
+        raise OSError
+
+    monkeypatch.setattr(socket, "getaddrinfo", nobody)
+    began = time.monotonic()
+    assert home.says("как там принтер") == "Принтер выключен."
+    assert time.monotonic() - began < 2
+    over.set()
+    assert home.says("как там принтер") == "Принтер выключен."
 
 
 @pytest.mark.parametrize("answer", [

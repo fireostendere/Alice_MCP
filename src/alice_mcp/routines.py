@@ -5,15 +5,19 @@ from __future__ import annotations
 
 import re
 
+from alice_mcp import remarks
+
 _POLITE = r"(?:(?:а|ну|и|вега|всем|дорогая|милая) )*"
 WAYS = {
     "morning": re.compile(
         rf"{_POLITE}(?:с )?(?:добр(?:ое|ым) (?:утро|утречко|утром)|утречко|доброго (?:утра|утречка)"
         r"|(?:я|мы) (?:уже )?(?:проснул\w+|встал\w?))(?: вега)?"
+        r"(?: (?:ну )?что (?:там |у (?:нас|меня) )?(?:на )?(?:сегодня|нового))?"
         r"|(?:включи |давай )?(?:утренн(?:ее шоу|юю сводку|ий выпуск)|сводку дня)"),
     "night": re.compile(
         rf"{_POLITE}(?:(?:спокойной|доброй) (?:ночи|ночки)|сладких снов|споки ноки"
-        r"|(?:я|мы) (?:уже )?(?:ложусь|ложимся|пошел|пошла|пошли|иду|идем)? ?спать)(?: вега)?"),
+        r"|(?:я|мы) (?:уже )?(?:(?:ложусь|ложимся|пошел|пошла|пошли|иду|идем)? ?спать"
+        r"|ложусь|ложимся))(?: вега)?"),
     "leaving": re.compile(
         rf"{_POLITE}(?:я|мы) (?:уже )?(?:ухожу|уходим|ушел|ушла|ушли|пошел|пошла|пошли|поехал\w?"
         r"|уезжа\w+|выхожу|выходим)(?: (?:из дома|на работу|в магазин|гулять|по делам|отсюда))?"
@@ -23,7 +27,13 @@ WAYS = {
 DATE, WEATHER, NEWS = "какое сегодня число", "какая сегодня погода", "какие новости"
 LEFT = {"night": "что выключить перед сном", "leaving": "что выключить перед уходом"}
 OFF = {"night": "выключи все перед сном", "leaving": "выключи все перед уходом"}
+# «Спокойной ночи, выключи всё»: that room has to be dark as well, and «перед сном» leaves it out.
+ALL_OFF = OFF | {"night": "выключи свет везде"}
 ON = re.compile(r"\bвключ[её]н", re.IGNORECASE)  # In what it answers if anything is.
+_SWITCH = r"(?:(?:вы|от)ключ|выруб|(?:по)?гас|(?:по)?туш)(?:и(?:те)?|ай(?:те)?|ить|ать)"
+ALL = re.compile(  # «Выключи всё».
+    rf"(?:{_SWITCH} (?:везде )?(?:(?:весь )?свет (?:везде )?и )?(?:вообще )?вс[её](?: остальное)?"
+    rf"|вс[её] {_SWITCH})(?: (?:и )?(?:везде|дома|пожалуйста))*")
 MORE, SWITCH = "Рассказать новости?", "Выключить?"
 _YES = re.compile(r"(?:(?:да|ага|угу|ну|и|давай|конечно|расскажи|рассказывай|выключи|выключай|можно"
                   r"|хочу|хотим|хорошо|пожалуйста|все|их|его|ее) ?)+")
@@ -33,6 +43,19 @@ _NO = re.compile(r"\b(?:не|нет|потом|позже|пусть)\b")
 def meant(words: str) -> str | None:
     """Which of them these plain words are."""
     return next((which for which, way in WAYS.items() if way.fullmatch(words)), None)
+
+
+def also(words: str) -> tuple[str, str] | None:
+    """Which of them somebody says together with a request, and that request: «спокойной ночи,
+    выключи свет». It is empty for «выключи всё, я ухожу»: see `ALL_OFF`."""
+    for which, way in WAYS.items():
+        greets = (re.fullmatch(rf"(?:{way.pattern}) (?:и )?(?P<asks>.+)", words)
+                  or re.fullmatch(rf"(?P<asks>{_SWITCH} .*?)(?: и)? (?:{way.pattern})", words))
+        if greets and ALL.fullmatch(greets["asks"]):
+            return (which, "") if which in ALL_OFF else None
+        if greets and remarks.stands(greets["asks"], ""):
+            return which, greets["asks"]
+    return None
 
 
 def hello(which: str, hour: int) -> str:

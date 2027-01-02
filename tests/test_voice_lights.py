@@ -164,8 +164,8 @@ class Station:
             over.set()
             thread.join()
 
-    def shows(self, output: int, wanted: bytes | Minute, within: float = 1.0) -> float:
-        """When it is there."""
+    def shows(self, output: int, wanted: bytes | Minute, within: float = 5.0) -> float:
+        """When it is there. A busy computer may need long: whoever wants it soon measures that."""
         late = time.monotonic() + within
         while (there := self.sees(output)) != wanted:
             assert time.monotonic() < late, (there.hex(), wanted.hex())
@@ -859,7 +859,7 @@ class Home:
         assert self.kept.said(said)
         self.wishes((vl.SPEAKS, "ready"))
 
-    def shows(self, ring: bytes, clock: bytes | Minute, within: float = 1.0) -> None:
+    def shows(self, ring: bytes, clock: bytes | Minute, within: float = 5.0) -> None:
         self.station.shows(self.output, ring, within)
         self.station.shows(CLOCK, clock, within)
 

@@ -12,6 +12,7 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+from difflib import get_close_matches
 from fractions import Fraction
 from math import asin, cos, radians, sin, sqrt
 from os.path import commonprefix
@@ -174,6 +175,8 @@ VERBS = tuple((re.compile(rf"{_POLITE}(?:{pattern})"), fact) for pattern, fact i
     (r"при какой температуре (?:плавится|плавятся) ", "плавление"),
     (r"при какой температуре (?:кипит|закипает) ", "кипение"),
     (r"сколько (?:сейчас |полных |было )*(?:лет|годиков) ", AGE)))
+# «С 1 сентября 1939 по 2 сентября 1945 года»: whoever asks when it began wants one of them.
+SPAN = re.compile(r"с (?:(\d+ [а-я]+) ?)?(\d{3,4})? ?по (?:(\d+ [а-я]+) )?(\d{3,4}) год\w?")
 WAY = re.compile(
     rf"{_POLITE}(?:(?:какое|сколько|далеко ли|как далеко|километров|км|расстояние|будет) )+"
     "(?:от (?P<a>.+) до|между (?P<b>.+) и) (?P<to>.+)")
@@ -318,14 +321,15 @@ def _way(file: sqlite3.Connection, start: list[str], end: list[str], between: bo
             f" {sums.amount(Fraction(int(way)), 'километр|километра|километров')} по прямой")
 
 
-def answer(path: Path, said: str, now: datetime) -> str | None:
-    """What a phrase without punctuation asks for; None if it is not to be found there."""
+def answer(path: Path, said: str, now: datetime, *, sure: bool = False) -> str | None:
+    """What a phrase without punctuation asks for; None if it is not to be found there, or is only
+    part of a wider article and somebody else knows more of it (`sure`)."""
     phrase = said.lower().replace("ё", "е").strip()
     if told := today.holidays(phrase, now):
         return told
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as file:
         file.row_factory = sqlite3.Row
-        if (found := _answer(file, phrase, now)) is None:
+        if (found := _answer(file, phrase, now, sure)) is None:
             return None
         told, fact = found
         return f"{told[0].upper()}{told[1:]}" if fact else told  # «iPhone» stays so.
@@ -347,7 +351,8 @@ def asked(phrase: str) -> tuple[str, str, str] | None:
     return None
 
 
-def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, str] | None:
+def _answer(file: sqlite3.Connection, phrase: str, now: datetime, sure: bool
+            ) -> tuple[str, str] | None:
     """The words and the fact that they tell, "" for an article."""
     if way := WAY.fullmatch(phrase):
         told = _way(file, (way["a"] or way["b"]).split(), way["to"].split(), bool(way["b"]))
@@ -395,11 +400,19 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
     # «А какое там население»: a name that stands as it is in the book fits into no answer.
     alone = name == words(called)
     if not fact:
-        return str(row["text"] if story and not asks else row["text"][:row["short"]]), ""
+        # «Синус» leads to all the trigonometric functions, and «максимум» to a radio station.
+        text = str(row["text"] if story and not asks else row["text"][:row["short"]])
+        there = words(f"{row['title']} {text}")
+        return None if sure and not any(
+            get_close_matches(word, there, 1, .75) for word in words(called)) else (text, "")
     facts, since = json.loads(row["facts"]), ""
     value = _age(facts, now) if fact == AGE else facts[fact]
     if value is None:
         return None
+    if fact == "дата" and (span := SPAN.fullmatch(value)) and (
+            edge := re.search(r" (?:(начал)|закончил|кончил)", phrase)):
+        day, year = (span[1], span[2] or span[4]) if edge[1] else (span[3], span[4])
+        value = f"{day} {year} года" if day else f"{year} год"
     if fact in today.OFFICES:  # Somebody else may be that by now.
         if who := today.holder(row["title"], fact):
             value = who
@@ -411,7 +424,7 @@ def _answer(file: sqlite3.Connection, phrase: str, now: datetime) -> tuple[str, 
         value, names = (value, "") if value.isdecimal() else (
             str(value.count(", ") + 1), f": {value}")
         value = sums.amount(Fraction(value), "ребёнок|ребёнка|детей") + names
-    named = f"{at} {_echo(name, called)}".strip()
+    named = f"{at if at != 'у' else ''} {_echo(name, called)}".strip()  # «Столица Австралии».
     if noun and not alone:
         value = f"{noun} {named} — {value}"
     elif fact in {AGE, "население"} and not alone:

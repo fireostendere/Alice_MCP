@@ -189,7 +189,8 @@ def test_a_sound_goes_on_until_somebody_ends_it(station: Station) -> None:
 
 
 def test_it_ends_by_itself_as_the_radio_does(station: Station) -> None:
-    device: Any = SimpleNamespace(music=station.music, modes=None)
+    device: Any = SimpleNamespace(music=station.music, modes=None,
+                                  peace=SimpleNamespace(wish=lambda words: None))
     hour = "Хорошо, выключу через час."
     wishes = {"через час выключи": hour, "выключи шум дождя через час": hour,
               "выключи белый шум через час": hour, "выключи звуки природы через час": hour,
@@ -427,6 +428,67 @@ def test_what_goes_on_is_what_was_named_and_not_the_last_thing_that_was_played(
     station.sounds(7)
     assert station.says("продолжи книгу") == "Продолжаю: Дубровский, главы 1–2."
     station.sounds(8)
+
+
+def test_every_owner_has_a_place_of_their_own(
+    station: Station, known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    speaks = [""]
+    monkeypatch.setattr(station.music, "who", lambda: speaks[0])
+    station.says("включи книгу дубровский")
+    station.sounds(1)
+    for count, (who, said, since, kept) in enumerate((
+            ("Маша", "третья глава", 100.0, 1), ("Маша", "включи книгу дубровский", 100.0, 2),
+            ("Саша", "включи книгу дубровский с начала", 200.0, 3),
+            ("Саша", "включи книгу белые ночи", 300.0, 5),
+            ("", "включи сказку дюймовочка", 30.0, 6)), 2):
+        speaks[0] = who
+        station.says(said)
+        station.sounds(count)
+        station.music.since = since
+        station.says("выключи сказку" if "сказку" in said else "останови книгу")
+        until(lambda kept=kept: len(known.left) == kept)
+    with known.lock:  # The last of them is on the disk, too.
+        pass
+    after, night = shows.Shows(known.folder, known.log, known.places), "Белые ночи, ночь первая"
+    for who, said, name, begins in (
+            ("Маша", "продолжи мою книгу", "Дубровский, главы 3–5", 90),
+            ("Саша", "продолжи книгу", night, 290),
+            ("Саша", "включи книгу дубровский", "Дубровский, главы 1–2", 190),
+            ("Маша", "включи книгу белые ночи", night, 290),  # As anybody has left it.
+            ("", "продолжи книгу", night, 290), ("Ира", "продолжи книгу", night, 290),
+            ("", "включи книгу дубровский", "Дубровский, главы 1–2", 190),
+            ("Маша", "продолжи сказку", "Дюймовочка", 20)):
+        choice: Any = after.wish(said, lambda who=who: who)
+        assert choice[0] == f"Продолжаю: {name}.", (who, said)
+        assert choice[1][choice[2]].since == begins, (who, said)
+    named: Any = after.titled("дубровского", lambda: "Маша")
+    assert named[1][named[2]].since == 90
+    over = music.Item("", ("",), kind="chapter", of="Белые ночи", whose="Саша")
+    after.leaves(over, -1)
+    again: Any = after.wish("продолжи книгу", lambda: "Саша")
+    assert again[0] == "Продолжаю: Дубровский, главы 1–2." and "Белые ночи" not in after.left
+
+
+def test_their_own_book_takes_the_place_of_somebody_elses(
+    station: Station, known: shows.Shows, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    speaks = ["Саша"]
+    monkeypatch.setattr(station.music, "who", lambda: speaks[0])
+    station.says("включи книгу белые ночи")
+    station.sounds(1)
+    station.music.since = 300.0
+    until(lambda: known.left.get("Белые ночи", {}).get("at", 0) >= 300)
+    speaks[0] = "Маша"
+    station.says("включи книгу дубровский")
+    station.sounds(2)
+    for who, said in (("Маша", "продолжи мою книгу"), ("Саша", "продолжи книгу"),
+                      ("Саша", "продолжи эту книгу"), ("", "продолжи мою книгу")):
+        speaks[0] = who
+        assert station.says(said) == "" and station.music.item.of == "Дубровский", (who, said)
+    speaks[0] = "Саша"
+    assert station.says("продолжи мою книгу") == "Продолжаю: Белые ночи, ночь первая."
+    station.sounds(3)
 
 
 def test_nobody_hears_at_every_chapter_who_reads_it_for_whom(

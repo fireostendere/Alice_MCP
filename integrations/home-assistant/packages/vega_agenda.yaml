@@ -1,0 +1,43 @@
+# What stands in the calendars, and a new entry there: every calendar of Home Assistant is looked up
+# (Google Calendar, CalDAV, a local one). Sentences: custom_sentences/ru/vega_agenda.yaml, wording:
+# custom_templates/vega_agenda.jinja. Nothing of it is kept here or told anybody else.
+intent_script:
+  VegaAgenda:
+    action:
+      - variables: {found: {}}
+      - repeat:
+          for_each: "{{ states.calendar | map(attribute='entity_id') | list }}"
+          sequence:
+            - variables: {one: {}}
+            # One by one: together they fail together.
+            - action: calendar.get_events
+              continue_on_error: true
+              target: {entity_id: "{{ repeat.item }}"}
+              data:
+                start_date_time: "{{ strptime(ask.split('|')[1], '%Y%m%d%H%M') }}"
+                end_date_time: "{{ strptime(ask.split('|')[2], '%Y%m%d%H%M') }}"
+              response_variable: one
+            - variables: {found: "{{ combine(found, one or {}) }}"}
+      - stop: ""
+        response_variable: found
+    speech:
+      text: "{% from 'vega_agenda.jinja' import agenda %}{{ agenda(action_response, ask) }}"
+
+  # put: what, from when, until when, «дни» if that is whole days, and the word for the calendar.
+  VegaAgendaPut:
+    action:
+      - variables:
+          new: "{{ put.split('|') }}"
+          into: "{% from 'vega_agenda.jinja' import place %}{{ place(put.split('|')[4]) | from_json }}"
+      - if: "{{ into.id != '' }}"
+        then:
+          - action: calendar.create_event
+            target: {entity_id: "{{ into.id }}"}
+            data: >-
+              {% set since, until = strptime(new[1], '%Y%m%d%H%M'), strptime(new[2], '%Y%m%d%H%M') %}
+              {{ {'summary': new[0], 'start_date': since.date() | string, 'end_date': until.date() | string} if new[3]
+                 else {'summary': new[0], 'start_date_time': since | string, 'end_date_time': until | string} }}
+      - stop: ""
+        response_variable: into
+    speech:
+      text: "{{ action_response.told or 'Записано ' ~ action_response.name ~ '.' }}"

@@ -110,6 +110,11 @@ def _from(found: re.Match[str]) -> str:
     return f"{found['since']} {nth(since, 'ого')} {found['to']} {until}"
 
 
+def _mines(found: re.Match[str]) -> str:
+    return re.sub(r"(\b(?:за|через|спустя|на|до|после) )?(\d+) мин\b", lambda each:
+                  each[0] if each[1] else f"{each[2]} ми\u0301н", found[0])
+
+
 def _romans(found: re.Match[str]) -> str:
     word = found["word"].lower()
     end = next((end for pattern, end in _CASES if pattern.fullmatch(word)), "")
@@ -154,6 +159,9 @@ _NUMBER = r"(\d+(?:[.,/]\d+)?) ?"
 _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = tuple(
     (re.compile(pattern), said) for pattern, said in (
         (r"(?<=[^\W\d_])\n(?=\S)", ",\n"),  # A line of a poem ends with a breath.
+        # «Обнаружила 26 мин в Красном море».
+        (r"(?<![^.!?])[^.!?]*\b(?i:обнаруж|обезвре|разминир|подорв|подрыв|сап[её]р)[^.!?]*",
+         _mines),
         # «Сезон 2025/26», «зимой 1941/42 года».
         (r"\b(\d\d)(\d\d)/(\d\d) года?\b", r"\1\2 — \1\3 годов"),
         (r"\b((?:1\d|20)\d\d)/(\d\d)(?!\d)", r"\1 — \2"),
@@ -201,6 +209,9 @@ _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...]
         (r"(?<=\d) ?[·×⋅] ?(?=10⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹])", " на "),
         (r"\b10(⁻?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)",
          lambda found: f"10 в {'минус ' * bool(found[1])}{found[2].translate(_POWERS)}-й степени"),
+        # There «г.» would be grams.
+        (rf"(?P<of>{_OF} )?(?P<year>\d+) ?г\. ?(?=до н\. ?э\.)",
+         lambda found: f"{found['of'] or ''}{found['year']} год{'а' if found['of'] else 'у'} "),
         (_NUMBER + r"км/с(?:ек)?\b", r"\1 км в секунду"),
         (_NUMBER + r"л\. ?с\.", _counted("лошадиная сила", "лошадиные силы", "лошадиных сил",
                                          "лошадиной силы")),

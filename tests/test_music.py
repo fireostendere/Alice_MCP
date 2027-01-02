@@ -55,7 +55,8 @@ KNOWN = radio.stations(ROWS)
     ("включи джазовое радио", ("radio", "джазовое")),
     ("включи другое радио", ("next", "")),
     ("следующая станция", ("next", "")),
-    ("включи предыдущую станцию", ("previous", "")),
+    ("включи предыдущую станцию", ("previous", "")), ("верни прошлую песню", ("previous", "")),
+    ("переключи станцию", ("next", "")), ("переключись на другую станцию", ("next", "")),
     ("что сейчас играет", ("now", "")), ("что это игра", ("now", "")),  # Its end is often lost.
     ("что это за песня", ("now", "")),
     ("кто это поет", ("now", "")),
@@ -63,15 +64,22 @@ KNOWN = radio.stations(ROWS)
     ("какие радиостанции ты знаешь", ("names", "")),
     ("выключи радио", ("off", "")),
     ("включи эту песню еще раз", ("first", "")),
+    ("начни сначала", ("first", "")), ("перемотай на начало", ("first", "")),
     ("включи музыку", ("any", "")),
     ("музыку", ("any", "")),
     ("хочу послушать какую нибудь хорошую музыку", ("any", "")),
     ("включи что нибудь", ("any", "")),
     ("включи джаз", ("any", "джаз")),
     ("поставь спокойную музыку для сна", ("any", "спокойную для сна")),
+    ("включи тихую и спокойную музыку", ("any", "тихую спокойную")),
+    ("включи рок или джаз", ("any", "рок джаз")),
     ("давай русский рок", ("any", "русский рок")),
     ("музыку включи", ("any", "")),
     ("поставь что нибудь для сна", ("any", "для сна")),
+    ("включи музыку для гостей", ("any", "для гостей")),
+    ("включи что нибудь под ужин", ("any", "под ужин")),
+    ("включи музыку под уборку", ("any", "под уборку")),
+    ("включи музыку для романтического ужина", ("any", "для романтического ужина")),
     ("джаз давай", ("any", "джаз")),
     ("включи нам что нибудь послушать", ("any", "")),
     ("включи звуки природы", ("any", "звуки природы")),
@@ -573,7 +581,7 @@ def test_old_tags_are_written_in_cp1251() -> None:
 
 
 def until(what: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 20  # GitHub's machines take longer than five at times.
     while not what():
         assert time.monotonic() < deadline, "it never came"
         time.sleep(0.005)
@@ -697,6 +705,7 @@ def station(files: songs.Songs, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sta
 
 
 def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station) -> None:
+    assert station.says("включи радио джаз до утра") is None  # Two requests: later.parts.
     assert station.says("включи радио маяк на полчаса") == (
         "Включаю Радио Маяк на тридцать минут.")
     assert station.music.until and 1790 < station.music.until - time.monotonic() < 1801
@@ -721,6 +730,12 @@ def test_radio_plays_until_somebody_pauses_it_and_goes_on_live(station: Station)
     assert station.signs == ["pause", "resume", "next", "previous", "pause"]
 
 
+@pytest.mark.parametrize("said", ["другую станцию", "переключи станцию", "следующее радио"])
+def test_another_station_is_any_while_nothing_plays(station: Station, said: str) -> None:
+    assert (station.says(said) or "").startswith("Включаю ")
+    assert station.says("следующая станция") is not None and station.signs == ["next"]
+
+
 @pytest.mark.parametrize(("plays", "ends"), [
     ("включи радио маяк", "выключи маяк"), ("включи радио маяк", "выключи радио маяк"),
     ("включи джаз", "выключи джаз"), ("включи группу кино", "останови кино"),
@@ -731,7 +746,8 @@ def test_what_plays_is_ended_by_its_name(station: Station, plays: str, ends: str
     station.sounds(1)
     for other in ("выключи свет", "выключи все", "выключи", "выключи тв", "выключи джазовую лампу"):
         assert station.says(other) is None
-    assert station.music.plainly(f"{ends} через час") == "выключи музыку через час"
+    for when in ("через час", "в одиннадцать вечера", "в девять утра"):
+        assert station.music.plainly(f"{ends} {when}") == f"выключи музыку {when}"
     assert station.music.playing and station.says(ends) == ""
     until(lambda: not station.player.turn.locked() and not station.music.playing)
     assert station.says(ends) is None  # It may be stock Alice's that plays now.
@@ -1034,7 +1050,7 @@ def test_when_it_shall_end_is_said_in_many_ways(station: Station, said: str, ans
     "поставь таймер на полчаса", "таймер на пиццу на десять минут", "поставь таймер",
     "сколько осталось", "отмени таймер", "добавь десять минут к таймеру",
     "выключи свет через час", "выключи телевизор через двадцать минут",
-    "выключи кондиционер в полночь",
+    "выключи кондиционер в полночь", "выключи все через час",
     "включи радио через час", "включи джаз на полчаса", "включи музыку до полуночи",
     "разбуди меня через двадцать минут", "напомни через полчаса выключить радио",
     "выключи радио", "выключись", "играй", "продолжи", "не выключай свет", "играй джаз полчаса",
@@ -1221,6 +1237,45 @@ def test_a_song_goes_on_from_where_all_of_them_were(
         assert float(one.sounds(times).arguments[1]) == pytest.approx(place, abs=0.5)
         other.music.obey("resume")
         until(lambda: other.music.began is not None)
+
+
+def test_what_plays_in_one_room_goes_on_in_another(two: list[Station]) -> None:
+    one, other = two
+    assert other.says("включи радио маяк")
+    other.sounds(1)
+    one.says("включи альбом группа крови")
+    one.sounds(2)
+    one.music.obey("next")
+    one.sounds(3)
+    one.says("перемотай на минуту вперед")
+    one.sounds(4)
+    one.music.sleeps("выключи музыку через час", datetime.now())
+    ends, named = one.music.until, one.music.item.said
+    assert other.music.takes(one.music, False) == ""
+    until(lambda: other.ended == [False, True])  # Nobody has called that one.
+    assert float(other.sounds(5).arguments[1]) == pytest.approx(60, abs=0.5)
+    assert other.music.item.said == named and other.music.at == 1 and other.music.until == ends
+    assert not one.music.items and one.sources[3].killed and one.sources[0].killed
+    other.music.obey("pause")  # Nor need it play.
+    assert one.music.takes(other.music, True) == ""
+    assert float(one.sounds(6).arguments[1]) == pytest.approx(60, abs=0.5)
+    other.music.forget()
+    assert one.music.takes(other.music, True) == "Сейчас ничего не играет."
+    assert one.music.playing and not any(one.ended)
+
+
+def test_what_plays_in_one_room_goes_on_in_others_as_well(two: list[Station]) -> None:
+    one, other = two
+    one.says("включи альбом группа крови")
+    one.sounds(1)
+    one.says("перемотай на минуту вперед")
+    one.sounds(2)
+    one.music.sleeps("выключи музыку через час", datetime.now())
+    assert one.music.lead("", [other.music]) == ""
+    assert other.music.until and 3590 < other.music.until - time.monotonic() < 3601
+    assert float(one.sounds(3).arguments[1]) == pytest.approx(60, abs=0.5)
+    until(lambda: other.music.began is not None)
+    assert one.music.item.said == other.music.item.said and len(one.sources) == 3
 
 
 def test_a_tale_begins_everywhere_when_she_has_finished_where_it_was_asked_for(

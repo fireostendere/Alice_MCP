@@ -1,0 +1,13 @@
+# What a station has to know for «если в спальне станет холодно, скажи» and «на закате включай
+# ночник». Sentences: custom_sentences/ru/vega_scenes.yaml, wording: custom_templates/vega_scenes.jinja.
+intent_script:
+  VegaWatch:
+    speech:
+      text: >-
+        {% from 'vega_scenes.jinja' import watch %}
+        {{ watch(ask | default(''), (targets | default({})).get('entities', [])) }}
+  VegaMeasure:
+    speech:
+      text: >-
+        {% from 'vega_scenes.jinja' import measure %}
+        {{ measure(ask, (targets | default({})).get('entities', [])) }}

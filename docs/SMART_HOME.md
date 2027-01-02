@@ -285,6 +285,11 @@ them without asking for them again. What another device sends there, like a phon
   worse meanwhile, and it is most likely the one to be silenced. None of the recorded calls of the
   last point was answered by two stations; if one were, Home Assistant refuses a second name
   within 2 s.
+- **One that listens to somebody takes part in that**, though it looks for no name meanwhile. A word
+  of the request like «Ольге» was her name for the station in the next room, which now leaves it to
+  the one that hears the request louder. While somebody replies to her without her name or talks to
+  her, that may go on for long, so there the judge looks at the same moment: only if it finds the
+  name do the two agree which is nearer, and what the farther one hears after it is no reply.
 - **Called but asked for nothing, it goes back to sleep after 5.2 s, as stock Alice does.** If
   nothing since the name was a fifth as loud as the name and nobody has noticed speech, the run
   is cancelled and the ring goes dark: no answer, one `nothing said` in the log. If something did
@@ -305,6 +310,14 @@ them without asking for them again. What another device sends there, like a phon
   were cut too early, two of those at half a second of silence inside, and in 5 only Home
   Assistant's own detector found the end. In a rehearsal with the real Home Assistant and recognizer
   on a busy six-core mini PC seven requests were over 0.74–0.94 s after their last sound.
+  If something still sounded when the recognizer was asked, or if its words end like an unfinished
+  phrase, it is asked again before the phrase is over, for 0.2–0.35 s: «включи шум дождя до
+  одиннадцати» had lost its last word.
+- **One short word behind the name is a request, too**, without a pause between them: «Вега, ещё»,
+  «Вега, время». `--ear` gets the name with it, for alone it knows fewer such words: 98 % instead of
+  90 % of them in one look. As it looks again and again, 119 of 120 such requests in ten synthetic
+  voices and measured rooms are noticed now instead of 117. Behind 261 names that nothing followed
+  it heard nothing.
 - **A command to the station itself is carried out in the first pause**: half of those with nothing
   behind them 0.34 s after their last sound. It waits while something more is said, as in «сделай
   тише везде» or «выключи музыку через час». Without that 6 of 11 such phrases, recorded beside a
@@ -374,11 +387,13 @@ them without asking for them again. What another device sends there, like a phon
   pauses four times in nine seconds, 59, 60, 60 and 59, when that was 10, 5, 0 and −5 dB below.
   The home's recognizer, which listened for them before, took 1.2–1.8 s. The words of her own
   answer do not count, and one that begins or ends like them, as «хватит» does like «хватка», must
-  be heard for 0.2 s. So of 34 minutes of her voice, full of such words, one answer ended itself
-  («сто подарков»), and 13 minutes of the alarm never did; in 44 minutes of other people's speech it
-  heard 14 such words, and 12 of them had been said. A Mini 1's microphone still hears nothing of
-  her voice, but the ring of a timer, at −48 dBFS. Beside such a ring «хватит» ended it each time it
-  was said aloud, and «стоп» 3 of 8 times at the first try.
+  be heard for 0.2 s. So must one before her own words: with its beginning cut off «Звонок из
+  кабинета» had been «стоп из кабинета», which refused the call. None counts that is no louder than
+  the noise of the microphone. So of 34 minutes of her voice, full of such words, one answer ended
+  itself («сто подарков»), and 13 minutes of the alarm never did; in 44 minutes of other people's
+  speech it heard 14 such words, and 12 of them had been said. A Mini 1's microphone still hears
+  nothing of her voice, but the ring of a timer, at −48 dBFS. Beside such a ring «хватит» ended it
+  each time it was said aloud, and «стоп» 3 of 8 times at the first try.
 - **While something rings the home's recognizer listens, too**, about once a second to the last two.
   Said aloud in ten synthetic voices and three degrees of loudness while a Mini 1 rang, «хватит» was
   heard 30 times of 30 by the small one, but «стоп» only 18 times; the two together heard 58 of the
@@ -434,14 +449,14 @@ Home Assistant's.
 | «громче», «тише» (while she speaks without the name), «громче на два», «тише на 30 %», «громкость пять», «громкость 50 %», «на максимум», «выключи звук», «включи звук» | typed to Quasar by the private [`quasar_client`](CONTROLS.md#quasar-client-build) | Alice's own orders for the volume through the webhook below; without Home Assistant presses of the touch keys, half a level each |
 | «какая громкость», «на какой ты громкости» | the satellite says the station's level, of ten | the same |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «включи блютуз», «выключи блютуз», «лайк», «дизлайк» | typed to Quasar | the webhook below |
-| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «сколько осталось», «когда будет готова пицца», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер» | the satellite's own | the same |
-| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
-| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «больше не напоминай про воду», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
-| «выключи свет через пятнадцать минут», «включи ночник на полчаса», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
+| «поставь таймер на пиццу на десять минут», «поставь таймеры на пять и на десять минут», «два таймера на пять минут», «таймер до восьми вечера», «засеки три минуты», «поставь таймер на час и предупреди за пять минут до конца» (that is two of them), «сколько осталось», «когда будет готова пицца», «какие таймеры установлены», «поставь первый таймер на паузу», «продолжи таймер», «добавь к таймеру пять минут», «выключи второй таймер», «отмени пиццу» | the satellite's own | the same |
+| «поставь будильник на семь утра», «разбуди меня по будням в восемь», «… каждый день в семь, а по выходным в девять», «… до пятницы в семь», «три будильника с семи каждые десять минут», «у меня самолёт в девять, разбуди за три часа», «… на 25 октября 19:00», «… через двадцать минут», «сколько осталось до будильника», «громкость будильника на пять», «перенеси будильник с семи на восемь», «… по будням на полчаса раньше», «… на воскресенье», «отмени будильники на семь и на восемь», «отмени вечерний будильник», «разбуди меня завтра как обычно» (as the last one was), «не буди меня до понедельника», «отмени все будильники, кроме первого»; while it rings «ещё пять минуточек», «дай поспать», «переведи будильник на десять» | the satellite's own | the same |
+| «напомни завтра в девять утра позвонить маме», «напоминай каждый понедельник вечером вынести мусор», «напоминай каждые два часа пить воду», «напоминай неделю в девять утра пить антибиотик», «надо купить хлеб, напомни вечером», «напомни за час до поезда в девять», «у меня врач в пять, напомни за полчаса», «больше не напоминай про воду», «не напоминай завтра про таблетки», «какие у меня напоминания», «перенеси напоминание про маму на пятницу», «… на час позже», «удали напоминание позвонить маме», «перенеси звонок в банк на три», «отмени напоминание на завтра»; when she has just reminded «отложи на десять минут», «напомни ещё раз через час» | the satellite's own | the same |
+| «выключи свет через пятнадцать минут», «выключи всё через два часа» (this program's own music, too), «включи ночник на полчаса», «включи свет до одиннадцати», «включи ночник до утра», «открой шторы завтра в восемь утра», «какие отложенные команды», «отмени отложенную команду» | the satellite waits, Home Assistant switches | the same |
 | «включи лава-лампу», «сделай свечу темнее», «режим ночник», «выключи лава-лампу» | the satellite's own light [on the ring](#lava-lamp-candle-and-night-light), if it has a player for music | the same with `--lights`, and there «погаси экран», «включи экран» |
-| two of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «разбуди меня в семь и включи свет» (that is at seven, too) | one after the other | the same |
+| several of all these in one phrase: «запусти пылесос и включи музыку», «выключи свет и телевизор», «погода, новости и курс доллара», «который час, какая погода и какие новости», «поставь таймер на пять минут и скажи погоду и новости», «разбуди меня в семь и включи свет» or «… и включи радио» (that is at seven, too) | one after the other | the same |
 | «повтори», «что ты сказала», «я не расслышала» | the satellite says its last answer again, for ten minutes | the same |
-| «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «какой день недели будет 8 марта» | the satellite reckons | the same |
+| «сколько будет семью восемь», «двадцать процентов от трёх тысяч», «корень из ста сорока четырёх»; «сколько сантиметров в пяти дюймах», «сто градусов по Фаренгейту это сколько по Цельсию»; «сколько дней до Нового года», «сколько осталось до восьми», «какой день недели будет 8 марта» | the satellite reckons | the same |
 | «когда крещение», «когда начинается масленица», «сколько дней до троицы» and some 30 more feasts; «год какого животного наступает», «этот год високосный», «во сколько бой курантов» (at Moscow's midnight, by the clock here) | the satellite knows, with the eastern years until 2037 | the same |
 | «какая сейчас луна», «луна растёт или убывает», «какая луна на Новый год», «когда полнолуние», «сколько дней до новолуния» | the satellite reckons, to six minutes (compared with [NASA's table](https://eclipse.gsfc.nasa.gov/phase/phase2001gmt.html) of the 1,237 phases from 2001 to 2025) | the same |
 | «запомни, что ключи от гаража в синей коробке», «где ключи от гаража», «забудь про ключи» | the satellite's own [notes](#what-she-is-to-remember) | the same |
@@ -466,6 +481,10 @@ Home Assistant's.
   «включи» and «выключи», so commands with these, and those that it has not understood, wait for
   `--recognizer`, which is asked 0.25 s after the last word: 0.5 s after the last sound in a
   rehearsal. Anything else waits for the end of the phrase.
+- **If `--recognizer` runs on the ONNX Runtime beside other programs, forbid its threads to spin**
+  while they wait (session option `session.intra_op.allow_spinning` = `0`). On a six-core mini PC a
+  phrase of 1.2–2.3 s then took 0.16 s instead of 0.21 s, and the slowest tenth 0.22 s instead of
+  0.37 s, with the same words.
 - **An order reaches a station over a connection that stays open** for 15 minutes after the last
   one: 0.04–0.08 s instead of the 0.3 s that a new one takes, on all three. Her name opens it.
 - **«Вега, стоп», «хватит», «замолчи» and «пауза» do not wait for `--recognizer`**, not even to
@@ -488,7 +507,12 @@ Home Assistant's.
   comes once, every day or on chosen days of the week. «Дай поспать» is ten more minutes. Not heard
   by a person yet.
 - **She asks for what is missing**, «На сколько поставить таймер?», «Какой из них?», «Когда
-  напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing.
+  напомнить?», and the reply ends the phrase; no reply or «не надо» changes nothing. «Восемь» is
+  enough for an hour, and the reply may repeat the verb, «отмени первое», «напомни завтра утром».
+  With her name a whole request is none: «Вега, который час?» is answered in place of it, and what
+  she has asked about stays undone. What is told before the request counts: of «мне надо завтра в
+  десять позвонить в банк, напомни» the hour is known, of «у меня завтра в десять врач, напомни»
+  she asks when, and «за час», «в девять» or «вечером» is before the doctor.
 - An alarm may play [radio, music or a sound](#radio-and-the-homes-own-music) instead of its ring.
   Without `--radio`, `--music` and `--shows` that is the station's own Alice's, and so is, unless
   this program's own music plays, the timer that ends it, «выключи музыку через час»: with
@@ -508,34 +532,59 @@ Home Assistant's.
 - **A whisper is answered in a whisper**, some 8 dB softer, as by stock Alice. She whispers if no
   pitch is found even in the loud moments of a phrase: so with 120 of 120 whispers in a quiet
   room, made from synthetic voices, and with 2 of 9842 recordings of ordinary speech. Beside a
-  humming fan she mostly answers aloud. The recognizer read her whisper without a mistake; no
-  person has heard it yet. Reminders, rings and announcements are never whispered.
-- **Two requests in one phrase** are cut at «и», «потом» or «затем» if both halves begin like
-  requests, or if one verb is for two things or places. They are done in turn, but what only Alice
-  can do comes last, for that takes longest; if that is both, she gets the phrase as it was said.
-  Rehearsed with the real Home Assistant, recognizer and voice, not said by a person.
-- **A reminder is spoken on the station where it was asked for.** The words about the time may
-  stand anywhere: «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый
-  месяц пятого числа». Without a part of the day it is the next such hour, on another day one
-  between seven in the morning and six in the evening, and only a day means nine o'clock; the
-  answer says which time was understood. A station that is off at that moment is tried again
-  until it has spoken, so a reminder comes late rather than never; one that sounds without a
-  confirmed end is repeated twice. It is spoken at level 7 or at the station's own if that is
-  higher, as stock Alice's settings have it. In a rehearsal with the real recognizer and voice one
-  was set, listed and spoken in its minute, and on a Mini 1 some were heard aloud.
-  «Каждый час», «раз в два часа» and all that comes more often than every three hours rests from
-  23 to 9, and she says so; «каждые шесть часов» comes at night, too. It may have hours and days:
-  «каждый час по будням с девяти до шести», «в рабочее время». «Каждую вторую пятницу» and «каждые
-  две недели по пятницам» begin on the next one. «Напоминай в девять» without a day is every day.
-  «Раз в полгода» begins after that time and not tomorrow. Several times or days in a row are as
-  many reminders: «в девять утра и в девять вечера», «через час и через два», «утром и вечером»,
-  «в субботу и воскресенье»; the same holds for alarms, «по будням в семь, а по выходным в десять».
-  So are two things with a time each: «завтра в девять позвонить маме и в десять папе». Only «три
-  раза в день» makes her ask when.
+  humming fan she mostly answers aloud, and while her own music plays always: in it 5 of 96 phrases
+  were taken for a whisper though they were none. The recognizer read her whisper without a mistake;
+  no person has heard it yet. Reminders, rings and announcements are never whispered.
+- **Two or more requests in one phrase** are cut at «и», «потом» or «затем» if each part begins like
+  a request, or if one verb is for two things or places. Short questions need no verb, «погода и
+  новости», and a plain order no «и» before the next one, «выключи свет выключи музыку». «Включи
+  свет на кухне и выключи его через час» is two, too, as are «сделай свет ярче, а музыку потише» and
+  «включи на кухне радио, а в зале джаз»; «выключи свет, музыку и чайник» are three. Each has its
+  own time: «выключи свет и в семь утра включи радио» puts the light out at once. What belongs
+  together stays so: «напиши Саше, что я занята и ужин готов», «найди список и удали его». The parts
+  are done in turn, but what only Alice can do comes last, for that takes longest; if that is all,
+  she gets the phrase as it was said. Two were rehearsed with the real Home Assistant, recognizer
+  and voice; none of this was said by a person.
+- «Включи ночник до утра» is two requests, too: now, and the other way round at that time. «До
+  утра» is nine o'clock, «до обеда» one, «до вечера» seven, «до ночи» eleven.
+- **A reminder is spoken on the station where it was asked for**, one «в спальне» there, and what
+  everybody is to hear, «напомни всем в семь, что ужин» or «напомни везде …», on all of them, where
+  it is moved and deleted together, too. In a room that is [not to be
+  disturbed](#not-to-be-disturbed) that one waits. The words about the time may stand anywhere:
+  «через полчаса», «в пятницу в десять», «тридцать первого декабря», «каждый месяц пятого числа».
+  Without a part of the day it is the next such hour, on another day one between seven in the
+  morning and six in the evening, and only a day means nine o'clock; going to bed and supper are in
+  the evening, «в девять, что пора спать». «За час до …» needs the hour of that event, «за день до
+  …» only its day, and who has to be somewhere by then may say so: «мне завтра к восьми, разбуди за
+  час». The answer says which time was understood. Who corrects themselves in the middle means the
+  last one, «в семь, нет, в восемь». A station that is off at that moment is tried again until it
+  has spoken, so a reminder comes late rather than never; one that sounds without a confirmed end is
+  repeated twice. It is spoken at level 7 or at the station's own if that is higher, as stock
+  Alice's settings have it. In a rehearsal with the real recognizer and voice one was set, listed
+  and spoken in its minute, and on a Mini 1 some were heard aloud. «Каждый час», «раз в два часа»
+  and all that comes more often than every three hours rests from 23 to 9, and she says so; «каждые
+  шесть часов» comes at night, too. It may have hours and days: «каждый час по будням с девяти до
+  шести», «в рабочее время». «Каждую вторую пятницу» and «каждые две недели по пятницам» begin on
+  the next one. «Напоминай в девять» without a day is every day.
+- **What comes again, a reminder or an alarm, may begin later and come to an end:** «каждый день в
+  девять пить таблетки со следующей недели», «… до десятого января», «неделю», «пять дней подряд».
+  The last day counts, and she says it: «каждый день до десятого января включительно». It may leave
+  days out, «кроме воскресенья», «но не по выходным», or have another hour on them, «каждый день в
+  семь, а по выходным в девять». «Не буди меня до понедельника», «не напоминай про таблетки на
+  выходных» and «перенеси завтрашний будильник на девять» are for these days only; it goes on behind
+  them. «Не буди меня до десяти» cancels the alarms before that hour. «Раз в полгода» begins after
+  that time and not tomorrow. Several times or days in a row are as many reminders: «в девять утра и
+  в девять вечера», «через час и через два», «утром и вечером», «в субботу и воскресенье»; the same
+  holds for alarms, «по будням в семь, а по выходным в десять». A day behind them is that of each,
+  «в семь и в восемь по будням». So are two things with a time each: «завтра в девять позвонить маме
+  и в десять папе». Only «три раза в день» makes her ask when.
 - **An alarm or a reminder that is moved keeps what was not said**: «на воскресенье» its hour, «на
-  восемь» its day, and that hour of the two that is nearer to the old one. «На час раньше» and «на
-  полчаса» go from its own time. A day of one that comes again, «перенеси завтрашний будильник на
-  девять», changes only that day. If several may be meant she lists them and asks which one.
+  восемь» and «на вечер» its day, and that hour of the two that is nearer to the old one. «На час
+  раньше» and «на полчаса» go from its own time. «В конце месяца» is its last day, «в начале недели»
+  a Monday, and she says the date. Days, an end and «на час позже» are for all that was set by one
+  phrase, «напоминай в девять утра и в девять вечера …» – «только неделю». A day of one that comes
+  again, «перенеси завтрашний будильник на девять» or «субботний», changes only that day. If several
+  may be meant she lists them and asks which one.
 - **«Начни обратный отсчёт до Нового года»**, there or «во всех комнатах», is kept like a reminder:
   she counts the last ten seconds of the year by the clock of the computer, one number in each, and
   at midnight she wishes well in the light of the doorbell. Without «до Нового года» she counts at
@@ -716,17 +765,17 @@ libraries of ffmpeg.
 | Say | What happens |
 |---|---|
 | «включи радио», «включи радио Маяк», «поставь Ретро ФМ» | the last station, at first «Европа плюс», or the one of that name |
-| «включи музыку», «включи джаз», «поставь что-нибудь спокойное», «музыку для тренировки» | with `--audius` streamed songs of that kind, or of the usual ones, in any order. What it does not have, as «классику» or «детскую музыку», is played from the home's files or by the most heard station of that kind |
+| «включи музыку», «включи джаз», «поставь что-нибудь спокойное», «музыку для тренировки», «… для гостей», «… под ужин» | with `--audius` streamed songs of that kind, or of the usual ones, in any order. What it does not have, as «классику» or «детскую музыку», is played from the home's files or by the most heard station of that kind |
 | «включи джазовое радио», «русский рок», «новогодние песни» | the most heard station of that kind; «дальше» leads to the next of them |
 | «другое радио», «следующая станция», «какие радиостанции ты знаешь» | she says the new one's name, or some of the most heard |
 | «включи мою музыку», «включи группу Кино», «включи песню Группа крови», «включи альбом …» | the home's own files: all of them, somebody's, a song and then others of the same people, an album from its beginning. Of all of them, or of a kind, every kind and artist comes in turn, however many pieces one has. Without files a name is Alice's |
 | «пауза», «стоп», «продолжи», «дальше», «назад», «сначала», «что сейчас играет» | meant for what was played last, be it this or Alice's |
-| «выключи джаз», «останови Маяк», «выключи джаз через час» | that ends, if it is what plays here now |
+| «выключи», «выключи джаз», «останови Маяк», «выключи джаз через час» | that ends, if it is what plays here now |
 | «перемотай на пять минут вперёд», «назад на минуту», «отмотай немного» | in a file, a tale or a podcast; without a length it is half a minute |
-| «выключи радио через час», «включи радио на полчаса», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
+| «выключи радио через час», «включи радио на полчаса», «включи джаз до одиннадцати», «поставь таймер сна», «играй ещё полчаса», «выключись в одиннадцать», «продли таймер сна на десять минут», «когда ты выключишься», «отмени таймер сна» | it ends by itself, softer and softer over the last minute |
 | «включи радио везде», «музыку везде», «включи джаз на всех колонках», «дальше везде» | all stations play the same at the same moment |
 | «разбуди меня в семь под радио Маяк», «поставь будильник на семь тридцать по будням с джазом», «… с шумом моря», «… под музыку» | that alarm plays this instead of its ring |
-| «поставь на будильник радио Маяк», «какая музыка на будильнике», «верни обычный будильник» | the alarms that stand, or if none does the next ones |
+| «поставь на будильник радио Маяк», «какая музыка на будильнике», «верни обычный будильник» | the alarms that stand, or if none does the next ones; right after one was set «под радио Маяк» is for that one only |
 | «оставь радио», «пусть играет», while an alarm plays it | it goes on after the alarm, as loud as it was |
 
 - **The stations are those of [radio-browser.info](https://www.radio-browser.info)**, a list that
@@ -848,7 +897,7 @@ libraries of ffmpeg.
 - **The books are 23 of LibriVox's in Russian**: Pushkin, Turgenev, Leskov,
   Dostoevsky and Teffi among them, read by volunteers. How far the last 50 books, tales and podcasts
   were heard is written every half a minute and at every pause into `shows.json` of the `--state`
-  folder, for all stations together.
+  folder, for all stations together, and for each [owner](#whose-voice-it-is) whom she hears.
 - **Nobody hears at every chapter who reads it for whom.** Each file of LibriVox begins with 7 to 37
   seconds about the project and the reader. `shows.json` says for each of them where the chapter or
   the tale itself begins.
@@ -863,12 +912,16 @@ libraries of ffmpeg.
 
 | Say | What she says |
 |---|---|
-| «доброе утро», «я проснулась», «утренняя сводка» | the date, the weather of the day and what is to be done today, then «Рассказать новости?» |
+| «доброе утро», «я проснулась», «утренняя сводка» | the date, the weather of the day, what stands in the [calendar](#the-familys-calendar) and what she is to remind of today, then «Рассказать новости?» |
 | «спокойной ночи», «я ложусь спать» | when the alarm rings, if it does within fourteen hours; the light that is still on in other rooms, then «Выключить?» |
 | «я ухожу», «мы пошли гулять» | which lights and whatever heats or cools are still on, then «Выключить?» |
 
 - «Да», «только свет» or whatever else somebody wants instead is a reply; «нет» or none ends it, and
   nothing is switched without one.
+- Said together with a request, each is only a greeting: «спокойной ночи, выключи свет», «я ухожу,
+  запусти пылесос» are done before she says «Спокойной ночи.», and «доброе утро, какая погода» is
+  answered behind «Доброе утро!». «Выключи всё» ends her own music as well. Behind «спокойной ночи»
+  it means the light in all rooms, else also whatever heats or cools.
 - What is on Home Assistant tells and switches
   ([`vega_state.yaml`](../integrations/home-assistant/custom_sentences/ru/vega_state.yaml)), and only
   what is exposed to the voice.
@@ -878,30 +931,169 @@ libraries of ffmpeg.
 
 | Say | What happens |
 |---|---|
-| «передай в спальню, что чай готов», «скажи всем, что я ушёл», «передай детям, чтобы шли ужинать» | a sound there, then «Сообщение с кухни: чай готов.» or «С кухни просят, чтобы шли ужинать.»; here «Передала.», once it was said |
+| «передай в спальню, что чай готов», «передай в спальню и в зал, что …», «скажи всем, что я ушёл», «передай детям, чтобы шли ужинать» | a sound there, then «Сообщение с кухни: чай готов.» or «С кухни просят, чтобы шли ужинать.»; here «Передала.», once it was said |
 | «отправь сообщение в спальню» | she asks «Что передать?» |
-| «спроси в спальне, кто будет чай» | she asks there, listens without her name, and says here «Из спальни ответили: …» or «В спальне никто не ответил.» |
-| «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь» | the station there does it |
+| «спроси в спальне, кто будет чай», «спроси у Маши, где пульт» | she asks there, or everywhere «Вопрос с кухни для Маши: …», listens without her name, and says here «Из спальни ответили: …» or «В спальне никто не ответил.» |
+| «позови всех ужинать», «позови Машу и Сашу», «позови на помощь» | «С кухни зовут всех ужинать.» in every other room; a call for help also where nobody [wants to be disturbed](#not-to-be-disturbed) |
+| «включи джаз в спальне», «выключи музыку на кухне», «сделай тише в спальне», «поставь будильник в спальне на семь», «напомни в спальне через час выключить духовку» | the station there does it |
 | «сделай потише везде», «выключи музыку на всех колонках», «стоп везде» | all stations do it, and one answers. [Music](#radio-and-the-homes-own-music) is the same on all of them |
+| «перенеси музыку в спальню», «продолжи в спальне»; there «продолжи здесь», «забери музыку из зала» | what plays goes on in the other room from the same place, and here no more |
+| «включи в спальне то же самое», «включи здесь то, что играет в зале», «пусть музыка играет и в спальне», «включи эту музыку везде» | it goes on in both rooms, or in all, at the same moment |
 
 - The words that stock Alice knows for it are understood, too. Whom «передай жене» means nobody
-  knows: it is said on all the other stations.
+  knows: it is said on all the other stations. Somebody [whom she has met](#whose-voice-it-is) has
+  a name: «передай Маше, что ужин готов».
 - While somebody talks to her there it waits, at most 20 s. A message is never softer than an
   answer after silence. A station that is off is named: «Не получилось передать в спальню.»
+- What is answered to one goes back only if it was said in that room. Her own voice from the next
+  one was written down as «да» and sent.
 - In the hours of `--night` she asks first whether to pass it on, for whoever sleeps there would be
   frightened by a mistake.
-- Messages are neither kept nor logged. A lamp «в спальне» or «везде» stays Home Assistant's, and
-  what is said about a room without a station, too.
-- Tried aloud from one room to two others.
+- Radio, songs, tales, books and podcasts of hers can go to another room, and the sleep timer goes
+  with them. With «перенеси» and «продолжи здесь» it need not play: what was paused goes on as well.
+  «Продолжи в спальне» means what was paused there, unless something plays here. What stock Alice
+  plays is left to her.
+- Messages are not logged, and kept only where nobody [wants to be
+  disturbed](#not-to-be-disturbed). A lamp «в спальне» or «везде» stays Home Assistant's, and what
+  is said about a room without a station, too.
+- Tried aloud: messages from one room to two others, and a book and streamed music from one room to
+  the next and back. A file goes on there 0.3 s after the phrase, a stream after a second.
+
+### A call between two rooms
+
+| Say | What happens |
+|---|---|
+| «позвони в спальню», «набери кабинет», «соедини меня со спальней» | «Звоню в спальню.» and the tone of a telephone; there «Звонок из кабинета. Ответить?», or the name of [whom she knows](#whose-voice-it-is) |
+| there «да», «алло», «ответь»; or «нет», «я занята», «потом» | both rooms hear each other; or here «В спальне сейчас не могут говорить.» |
+| «ну всё, пока», «до свидания», «пока, мам»; by her name also «положи трубку», «закончи звонок», «хватит» | it is over, with three short tones in both rooms |
+| «позвони в спальню и скажи, что ужин готов» | that is a message, and nobody has to answer |
+
+- **Nobody is heard who has not agreed to it.** She asks there three times at most; a long sentence
+  of the television is no answer. Then she offers to pass something on, and tells it to whoever
+  talks to her there first. At night, and where nobody [wants to be
+  disturbed](#not-to-be-disturbed), she first asks here whether it is sure.
+- Both rings are lit as long as the other room can hear this one. What is said never leaves the
+  home and is not kept. The home's recognizer looks for «пока» in what has lasted less than four
+  seconds, and the journal only tells how the call ended.
+- Each station plays what is said at the other one as loud as her own voice, be it said near or
+  far, and no silence in between. It sounds there 0.4 to 0.5 s later. Both may speak at once, but a
+  microphone hears the loudspeaker beside it as well, and only what is louder than that is passed on
+  (measured for each model, `ECHO` in `intercom.py`). Whoever wants to interrupt a loud Mini 3 has
+  to come near.
+- A loud station is heard through the doors, too, and a sentence could go round between two rooms
+  for ever. So while it rings there, she listens here how much of it comes through, and makes
+  nobody louder than that allows. Should it go round all the same, because somebody has opened a
+  door, she notices it within a few seconds: that room is not heard until it is silent, and softer
+  from then on.
+- Music pauses in both rooms. «Вега, …» works in the middle of a call, and the other room hears no
+  more of that than the begin of her name. Over the ring «Вега, ответь» takes the call, which is not
+  heard there at all, and anything else is carried out instead. Timers, alarms, reminders and the
+  doorbell sound as ever, and «хватит» is for what rings. A message is told, but nobody is asked for
+  an answer.
+- It ends by itself after 90 s without a word, after an hour, and if the microphone of one of them
+  is switched off.
+- Stock Alice's calls go over Yandex's servers and have to be allowed in her app. Hers to other
+  people stay hers: «позвони маме» is nothing for this.
+- Tried between three stations in three rooms, one of them at full volume. The microphones,
+  loudspeakers and doors were real, and the voices synthetic: they were added to what the
+  microphones heard. No people have talked to each other in this way yet.
+
+### Messages from and to Telegram
+
+Somebody on their way writes «буду через час» to a bot of the home, and she says in every room:
+«Сообщение из Телеграма от Саши: буду через час.» What is answered there goes back.
+
+| Say | What happens |
+|---|---|
+| in the seconds after a message, without her name: «ответь, что ужин в восемь», «скажи ему, что ждём», «передай, чтобы купил хлеб», or only «хорошо», «да», «нет», «спасибо», «ждём» and the like | it is sent to whoever has written, and she says so: «Ответила: ужин в восемь.» |
+| «Вега, ответь, что купим», «ответь Саше: да» | the same later. Without a name it goes to whose message was last heard at home, for twelve hours; else she asks «Кому?» |
+| «напиши Саше, что мы вышли», «можешь написать Маше, что …», «отправь Маше в телеграм, что …», «напиши Саше» | «Написала Саше: мы вышли.»; without any words she asks for them |
+| «напиши Саше и Маше, что …», «напиши всем, что …», «напиши в семейный чат, что …»; or «и Маше» within a minute after a message | to all of them; who did not get it is named |
+| «напиши Саше, что я задержусь, и поставь чайник» | the message, and the order is carried out here |
+| «спроси у Саши в Телеграме, когда он будет», «отпишись Маше, что доехали» | that is sent, a question with its question mark |
+| «что там писали», «что он написал», «есть ли сообщения в телеграме», «повтори сообщение от Саши» | the last message again, or those that still wait, which are not told a second time then |
+| «кому ты можешь написать» | the names |
+| «пришли мне на телефон список покупок», «отправь Саше список дел» | the list as a message; «мне» is known by voice if several people may write |
+
+To set it up:
+
+1. Make a bot with [@BotFather](https://t.me/botfather), `/newbot`. Its key belongs into the private
+   file with the other variables, as `TELEGRAM_BOT_KEY`, and beside it a random word as
+   `TELEGRAM_START`. Without a key there is none of this.
+2. Write `/start` and that word to the bot. It asks what you are called at home; write that in
+   Russian, for she has to say it and to understand it in any case: «Саша», «тётя Оля».
+3. Whoever did this first lets others in with `/invite`: the bot answers with a link for one person
+   that works for a day. `/remove Маша` takes that back, `/name` changes one's own name.
+
+- **Only who was invited can write or gets anything.** To everybody else, and in groups, the bot is
+  silent. It takes one program to ask a bot for what is new, so it must be used for nothing else.
+- This program asks Telegram itself. Nothing at home has to be open to the internet, and nothing
+  passes Home Assistant, whose history would keep the words.
+- **What is said at home is not sent by accident.** Without her name only the forms in the first row
+  count, and nothing behind a name other than the sender's. To anything else, like «опять он
+  опаздывает», «скажи папе, чтобы шёл есть», «спасибо, что помыл посуду» or «ответь на звонок», she
+  says nothing. Yet a «хорошо» that was meant for somebody in the room does go out, and she says so.
+  Whoever calls her then asks for something else: «Вега, который час?»
+- A 👍 under a message tells that it was said at home. At night and while nobody [wants to be
+  disturbed](#not-to-be-disturbed) it waits, and its sender is told: «Сейчас ночь, скажу утром.» or
+  «Просили не беспокоить, скажу позже.» When she tells it then, she does not listen for an answer:
+  that needs her name. An answer that two rooms hear goes out once. If this program is not running,
+  Telegram keeps the message for a day.
+- «Передай Саше, что …» remains a message [at home](#from-one-room-to-another) and is never sent on.
+  For Telegram the phrase has to say so: «передай Саше в телеграм, что …».
+- Only text, and the words under a picture; of a long one the first 600 letters. A message is no
+  order: «Вега, выключи свет» is told as «выключи свет». A link is read as «ссылка», emoji are left
+  out. What is edited afterwards is not told again.
+- **Who gets what.** Whatever goes to or from the bot passes through Telegram's servers, and a bot's
+  chat is not encrypted end to end: Telegram can read it. At home the [voice](#every-station-as-a-home-assistant-device)
+  gets the words: if that is a service on the internet, it does, too. Neither Claude nor Alice does,
+  and the journal holds no name and no word. Only the last message is kept, in memory; one that
+  waits lies in the private file of its station until it has been told.
+- Of 130 phrases with her name that were written down before the patterns, 129 were understood at
+  first, and of 92 things said at home after a message 90 were sent or not as they should be. None
+  of 98 that only sound alike was taken, nor any of the 9,274 in `scripts/router.txt`. Tried with an
+  imitated Telegram that refused, hung and was gone, and with one that got its messages said by a
+  Mini 1, a Mini 3 and a Mini 3 Pro at once, where synthetic voices were mixed into the microphones:
+  eight messages, and six things to send, one of them with a misheard word. They went out within a
+  second and a half of the last word. Not tried with Telegram itself yet.
+
+### Not to be disturbed
+
+Stock Alice has this only in her app, for the same hours of every day.
+
+| Say | What happens |
+|---|---|
+| «не беспокой меня два часа», «помолчи час», «режим «не беспокоить» до шести», «… до пятницы», «у меня созвон, не отвлекай меня час» | «Хорошо, не беспокою два часа.» |
+| «тихий час», «тихий час в спальне до четырёх», «не беспокоить везде» | for two hours unless one says how long; in another room, or in all of them |
+| «не беспокоить», «не беспокой меня до утра», «… пока я сплю» | until somebody ends it, at the latest at nine in the morning |
+| «не беспокоить сегодня с пяти до семи», «… завтра с десяти до двенадцати», «не беспокоить по будням с девяти до шести», «… каждую ночь с одиннадцати до восьми» | then, or in those hours of every day, until «отмени режим «не беспокоить» каждый день»; a time of peace that begins now leaves the one for tomorrow standing |
+| «ещё час», «нет, до семи», «и в спальне» | the last one is changed |
+| «до скольки не беспокоить», «в спальне можно беспокоить?» | «Режим «не беспокоить» включён до шести вечера.» |
+| «можно беспокоить», «выключи режим «не беспокоить»», «я освободилась», «я проснулась, можно беспокоить» | «Хорошо, снова на связи.», and then whatever has waited. «Доброе утро» ends it, too |
+
+- Until then that station is [as at night](#in-other-words): its light is dim, it
+  takes nothing without her name, and what is neither an order nor a question is met with silence.
+  Whoever asks her something is answered as ever.
+- **A message from another room waits.** If nobody else would hear it, she asks the sender first:
+  «В спальне просили не беспокоить. Всё равно передать?» Without a yes it is kept there, in a
+  private file, and told as soon as the time is over. If that was not named, or is at night, it is
+  told behind her answer to whoever speaks to her there first. Who cuts it off hears it once more,
+  behind the next answer. What was kept in several rooms is told in one. A question for that room is
+  not kept.
+- What is wanted «везде», such as music or a countdown, leaves that room out; «стоп везде» and
+  «тише везде» do not. What is wanted «в спальне» is done there.
+- **Alarms, timers, reminders and the doorbell sound as ever**: somebody has set them on purpose.
+  The same holds for what Home Assistant announces.
 
 ### What she is to remember
 
 | Say | What happens |
 |---|---|
-| «запомни, что ключи от гаража в синей коробке», «запомни код от двери сорок пять» | «Запомнила.» |
+| «запомни, что ключи от гаража в синей коробке», «запомни код от двери сорок пять», «запиши, что соседка вернула дрель» | «Запомнила.» |
 | «где ключи от гаража», «куда я положил паспорт», «напомни, где ключи» | «Ключи от гаража в синей коробке.» or «Вы просили запомнить: я положил паспорт в сейф.» |
-| «что ты помнишь про гараж», «что я просил запомнить» | the notes that have these words, or all of them, the last one first |
-| «забудь про ключи» | «Забыла: ключи от гаража в синей коробке.» If there are several, or if the note is rather about something else, she tells them and asks first |
+| «что ты помнишь про гараж», «что я просил запомнить», «какие у меня заметки» | the notes that have these words, or all of them, the last one first |
+| «какой код от двери», «напомни пароль от вайфая», «телефон сантехника» | the note that has all of these words |
+| «забудь про ключи», «удали заметку про ключи» | «Забыла: ключи от гаража в синей коробке.» If there are several, or if the note is rather about something else, she tells them and asks first |
 | «забудь всё, что я просил запомнить» | «Точно забыть всё, что вы просили запомнить?», and only then |
 
 - **The notes belong to the home**, not to a station, and outlive a restart: they are in
@@ -919,6 +1111,149 @@ libraries of ffmpeg.
 - With twenty notes made up for this she took 7 of the 9,334 phrases in `scripts/router.txt`, all
   of which ask where one of those things is.
 - Tried aloud on one station.
+
+### The family's calendar
+
+| Say | What she says |
+|---|---|
+| «что у меня завтра», «какие планы на выходные», «что в календаре двадцать первого», «свободна ли я в пятницу вечером», «что у меня было вчера» | «Завтра три дела: в половине одиннадцатого стоматолог, …»; over several days by days, at most six things and then «и ещё четыре»; «В субботу ничего нет.» |
+| «когда у меня стоматолог», «во сколько встреча с Петром», «где завтра тренировка» | «Стоматолог: завтра в половине одиннадцатого.», and the place if that was asked for |
+| «когда следующая встреча», «что у меня дальше» | the next thing with an hour |
+| «у кого на этой неделе день рождения», «когда у Маши день рождения», «что у Маши в субботу» | what has these words in its name, its place or the name of its calendar |
+| «добавь в календарь ужин с родителями в субботу в семь», «поставь встречу с Петром завтра с трёх до пяти», «запланируй отпуск с первого по десятое февраля», «запиши в семейный календарь …» | «Записала: ужин с родителями, в субботу, …, в семь вечера.» What is missing she asks for: «На какое время?» |
+| «а послезавтра?», «а в воскресенье?», «а у Маши?» | the same of then, or of Maša |
+
+- **It is whatever calendar Home Assistant has**: its own (*Local calendar*), Google's, CalDAV and
+  others; nothing is set up here. Without one she says how to add it, and offers to remind of a new
+  entry instead. All of them are looked up, the
+  same thing in two is told once, and one that does not answer is named.
+- «… и напомни за час», in the same phrase or right after it, makes a reminder of her own an hour
+  before that entry begins.
+- The days and hours are understood in the station's program (`moments.py`, like those of alarms),
+  and [`vega_agenda.yaml`](../integrations/home-assistant/packages/vega_agenda.yaml) of Home
+  Assistant gets them as digits. What she reminds of on those days is told behind it.
+- An entry lasts an hour unless one says how long. A birthday, a holiday or a journey without an
+  hour takes the whole day, and «ужин в семь» is in the evening. If several calendars can be written
+  to she asks which one.
+- **She cannot change, delete or repeat an entry**: Home Assistant has no action for that. She says
+  so in one sentence, also to «перенеси на восемь» or «удали её» right after it.
+- «Доброе утро» has what is still to come today, and not a word about an empty day.
+- **Who gets to know it**: what stands in a calendar and what is asked about it stays between the
+  station's program and Home Assistant, which passes a new entry to that calendar's own service, for
+  example Google. Claude and Alice get neither, not even if she has not understood: whatever names the
+  calendar or somebody's plans is then answered with what one can say. Nothing of it is logged.
+  She tells it to whoever asks.
+- «Какие у меня дела» is still the [to-do list](../integrations/home-assistant/README.md), «напомни …»
+  a reminder, and «какой завтра праздник» a question for the encyclopedia.
+- Of 140 phrases made up before the program and 45 after it 184 are understood, and of the 9,274 in
+  `scripts/router.txt` she takes 30, nearly all of which ask about plans.
+- Tried in a throw-away Home Assistant and with imitated stations: whole days, several days,
+  repeated things, a day with a hundred of them, midnight, the change of the clocks, a calendar that
+  can only be read and one that fails. The answers came within half a second. Aloud only while there
+  was no calendar yet: then she says so, and offers to remind one instead. Not tried with Google's.
+
+### What has been at home
+
+| Say | What she says |
+|---|---|
+| «что было, пока меня не было», «что было дома сегодня», «… ночью», «… вчера вечером», «… за последние два часа» | «С девяти десяти утра в дверь звонили в три. Обогреватель в спальне включился в одиннадцать и ещё включён. …»: first the door, then at most four devices, the latest first, and «И ещё два прибора.» If there was nothing: «Сегодня ничего: в дверь не звонили, ничего не включалось.» |
+| «звонил ли кто-нибудь в дверь», «когда звонили в дверь», «сколько раз сегодня звонили», «кто приходил» | «Сегодня в дверь звонили два раза: в десять сорок и в три.» Who that was she does not know, and says so |
+| «что включали сегодня», «что работало ночью», «что выключали на кухне» | the same about devices alone |
+| «когда включили свет в спальне», «давно горит свет на кухне», «включали ли сегодня обогреватель» | «Свет в спальне включился сегодня в семь утра, выключился в девять утра.» |
+| «сколько сегодня работал обогреватель», «сколько раз включали чайник» | «Сегодня обогреватель в спальне работал два часа сорок минут и ещё включён.» |
+| «а вчера?», «а ночью?», «а на кухне?», «а кондиционер?» | the same of then, of there or of that |
+
+- **Only the door and devices, never people.** Who was at home, when somebody came or went, and what
+  anybody asked or said is not told, not even to whoever asks for it: «Кто был дома и что говорил, я
+  не рассказываю: …». It does tell when the light in a room was on. Whoever does not want a device to
+  be told of hides it from the voice in Home Assistant; only air conditioners are always among them.
+- **Nothing is written down for this.** Home Assistant's recorder keeps the last ten days anyway;
+  [`vega_past.py`](../integrations/home-assistant/packages/vega_past.py) reads from it, and only of
+  the things that are asked about. Neither Claude nor Alice gets the question or the answer, and
+  nothing of it is logged.
+- «Пока меня не было» is since somebody has last said [«я ухожу»](#good-morning-good-night-and-leaving)
+  on any of the stations. That time is only in the memory of this program, so after a restart, or if
+  nobody has said it, it is since nine in the morning or for twelve hours. Since when is always told.
+- The doorbell is every automation with the id `doorbell`, each time that it has run, and every
+  `event` entity of the class `doorbell`. Two rings within a minute are one.
+- A device is a lamp, a switch, an air conditioner, a humidifier, a fan or a vacuum; the lamps of a
+  room are one. What a switch only sets, a station's own switches, helpers and scripts are none.
+- **Not to answer is not to be switched off**: what comes through a cloud is often away and back. Of
+  what has gone for good she says «перестал отвечать», only a lamp like that is off.
+- Of 228 phrases made up for this, 177 before the program and 51 after it, 168 and 48 were
+  understood at first, and 225 are now.
+- Tried in a throw-away Home Assistant with invented devices and with imitated stations: the answers
+  came within 0.1 s, the first after loading within 0.6 s. Aloud, at a real home, she answered 0.9 to
+  1.3 s after the question; the whole of a day took 15 s to tell. Not tried with another database than
+  SQLite, where she says «Не получилось заглянуть в историю приборов».
+
+### What she does by herself
+
+| Say | What she says |
+|---|---|
+| «по будням в семь включай свет и говори погоду», «каждый вечер в десять выключай свет в зале», «каждый день в семь включай радио, а по выходным в девять», «включай радио в семь всю неделю», «каждый день в девять говори погоду, новости и курс евро», «каждый час говори время» | «Хорошо, по будням в семь утра включаю свет и говорю погоду.» |
+| «через час включи радио», «завтра в семь скажи погоду», «в десять вечера сделай потише», «через десять минут позови всех ужинать» | once: «Хорошо, сегодня в девять двадцать вечера включу радио.» |
+| «на закате включай ночник», «за полчаса до заката закрывай шторы», «когда рассветет, выключи свет», «включай свет на закате и выключай в одиннадцать» | «Хорошо, каждый день на закате включаю ночник. Сегодня это в четыре тридцать дня.» |
+| «если в спальне станет холодно, скажи», «скажи, когда в зале станет теплее двадцати пяти», «если влажность в ванной поднимется выше шестидесяти, включи вытяжку», «если на улице будет ниже нуля, скажи» | «Хорошо, скажу каждый раз, когда в спальне станет ниже девятнадцати градусов. Сейчас в спальне двадцать один градус.» |
+| «скажи, когда пылесос закончит», «если включится обогреватель, скажи», «когда выключат телевизор, выключи свет в зале» | «Хорошо, скажу один раз, когда пылесос закончит уборку.» |
+| «какие у меня сценарии», «что ты делаешь в семь утра», «что ты делаешь по утрам», «что ты делаешь в пятницу» | all of them, or those |
+| «удали сценарий про свет», «удали последний сценарий», «больше не включай радио по утрам», «отмени все сценарии» | «Хорошо, удалила сценарий: …»; if several fit she asks which one, and before all of them «Точно удалить все сценарии?» |
+| «больше не говори погоду», where the light comes on with it | «Хорошо, больше не буду. Осталось: по будням в семь утра включаю свет.» |
+| «завтра не включай свет утром», «сегодня не надо», «завтра без сценариев», «в субботу не включай радио», «на следующей неделе без радио» | «Хорошо, завтра пропущу.», or «Хорошо, завтра не включу свет, остальное сделаю.», and the day after it is done again |
+| «измени сценарий про радио на девять», «перенеси последний сценарий на выходные» | «Хорошо, каждый день в девять утра включаю радио.» |
+| right after it «отмени», «нет, в восемь», «нет, в спальне», «только по будням», «и говори погоду» | that one is deleted, changed or has one thing more |
+
+- **One to four things in a row**, each as if somebody said it at that station then: what Home
+  Assistant switches, the light of the ring, the volume, radio and music, the weather, the news, the
+  time, a rate, the calendar, or a sentence: «говори, что пора спать». Nothing is said about what was
+  switched, only about what did not work. What was said is never given to Claude or to Alice; what
+  the home does not have is refused when it is set.
+- **Once at a time** is here only what is to be heard or how loud it is: what is only switched later,
+  «через час выключи свет», [waits like a reminder](#what-вега-does-without-the-internet). «В семь
+  скажи погоду» tells that of the moment, «скажи погоду в семь» asks for the weather at seven. A song,
+  «включи семь сорок», is not taken for a time.
+- **«Если» is every time, «когда» is once**, and she says which it is. «Говори», «включай» are every
+  time, too, and without a day that is every day: «включай свет в семь». An hour without «утра» or
+  «вечера» is the next one that fits, as for reminders, but «говори, что пора спать» and «выключай
+  свет в десять» are for the evening; she says it, so listen to that. «Говори погоду на завтра» tells
+  each time that of the next day.
+- **«Холодно» and the like are numbers**: inside below 19 °C, «прохладно» below 20, «тепло» above 23,
+  «жарко» above 27; outside below 0, below 10, above 15 and above 28; «сыро» above 60 %, «сухо» below
+  30 %. The room of the station is meant if none is named. What is told once is not told again
+  before it was a degree, or 3 %, back on the other side, and not within three hours. A thing that
+  is switched is told each time it changes. Where it is that warm or damp already when this is set,
+  what is to be switched is switched at once.
+- She knows of temperature, humidity and of what is on or off. Another condition, «если придёт
+  курьер, …», she refuses and says so.
+- **News of a condition is told in every room** and waits where it is night or
+  [nobody is to be disturbed](#not-to-be-disturbed). What was ordered for a time sounds only at that
+  station, and if somebody has named the hour also in the night hours (`--night`), as an alarm does.
+  What comes every so many minutes or with the sun only switches then, and neither speaks nor plays;
+  she says so when it is set, and refuses what would be nothing else. In a calm room nothing of this
+  speaks or plays.
+- **What heats is confirmed**: a heater, kettle, iron, stove or the like, a socket, and an air
+  conditioner unless it is told to cool, dry or blow, are switched on by themselves only after «Включу
+  обогреватель без присмотра. Точно?» and a yes. Switching off needs none. **Locks, doors and gates she
+  never opens by herself.**
+- It survives a restart of the program; what was missed by more than five minutes, or by half an
+  hour if it was ordered for once, is left out. They are the whole home's, in `scenes.json` of the
+  `--state` folder, which only the user of this program can read. There are at most fifty.
+- **Who gets to know it**: the conditions go to Home Assistant, all in one question a minute and only
+  while there are any ([`vega_scenes.yaml`](../integrations/home-assistant/packages/vega_scenes.yaml)).
+  It answers with a letter for each, so that its voice makes that sound only once. If a thermometer is
+  away, or Home Assistant, nothing happens until it is back. Outside that is a thermometer in the area
+  «Улица», or the forecast. Only how many things did not work is logged.
+- «Каждый вечер в десять выключи свет» stands here now, too, and not [among the
+  reminders](#what-вега-does-without-the-internet); what had been set there before goes on there.
+  Alarms, timers and reminders stay what they are.
+- Of 313 phrases made up for this, 150 before the program and 163 after it, 133 and 136 were
+  understood at first and 312 are now: «в шесть сорок» is in the evening for her. Of 166 that only
+  sound like it none is taken, and of the 9,213 in `scripts/router.txt` one, which is an order with a
+  condition and is refused.
+- Tried in a throw-away Home Assistant with invented thermometers, lamps, heaters and a vacuum, and
+  with imitated stations: thirty conditions were answered within 0.02 s. Said aloud to a Mini 1, 12 of
+  13 phrases were understood at first, and one that was set for 19:08 told the time and the weather
+  at 19:08. Not tried over a whole day, nor has one waited for the sun or a thermometer yet.
 
 ### What is near
 
@@ -970,6 +1305,81 @@ shops, parks, playgrounds, and the stops of buses and trams.
 - Tried aloud on one station: she answers within a second. How well the voice says these names
   nobody has judged yet.
 
+### The 3D printer
+
+| Say | What she says |
+|---|---|
+| «сколько осталось печатать», «когда допечатает принтер», «долго ещё печатать» | «Ещё примерно час двадцать минут, закончит около шести вечера.» |
+| «сколько процентов напечатано» | «Готово 43 процента.» |
+| «как там принтер», «что с печатью», «почему принтер остановился» | that it prints, pauses or has stopped, and why, with the two above |
+| «что печатает принтер» | the name of the file, if it reads like words, and how much of it is ready |
+| «скажи, когда принтер закончит», «предупреди, если печать остановится» | «Хорошо, скажу. Ещё примерно …», and then she does, as after every print |
+| «печать закончилась?», «допечатал ли принтер» | «Пока нет. Ещё примерно …» or «Печать закончилась в пять тридцать вечера.» |
+| «какая температура стола», «сопло нагрелось?», «принтер остыл?» | «Стол 41 градус, греется до 60.» |
+| «останови печать», «поставь печать на паузу» | «Печатью я не управляю.» |
+
+- **`--printer URL`** is [Moonraker](https://moonraker.readthedocs.io), the server beside
+  [Klipper](https://www.klipper3d.org) on the printer, such as `http://printer.local:7125`. Its name
+  is better than a number: the router may give it another address one day. If nobody answers for the
+  name within half a second, it is off. If Moonraker asks for a login, she says «Принтер не пускает
+  меня к себе.», and the address of her computer belongs into its `trusted_clients`.
+- **It is only asked**, by this program itself and nobody else: for the state of the print and the
+  temperatures, for the slicer's estimate, which is in the file, for its power if Klipper is not
+  ready, and, when a print pauses, for the sensors of the filament. Nothing she can be told starts,
+  stops or changes a print. «Включи принтер» is about its socket and remains Home Assistant's.
+- **How long it takes** is the slicer's estimate for what is left of the file. If the file has none,
+  it is told by how fast it went so far, and not before 3 % are ready. Times are rounded.
+- **By herself she says «Печать закончена.»** in every room, once. At night, and where nobody [wants
+  to be disturbed](#not-to-be-disturbed), it waits. The same for «Печать остановилась: закончился
+  пластик.», an error, an emergency stop, or a Klipper that is gone in the middle; a pause without a
+  reason that she knows is told after two minutes. What somebody has cancelled is not told.
+- She looks every 15 s while it prints, and else every minute. So a printer may switch itself off a
+  few minutes after the end. What she has told is in `printer.json` of the `--state` folder, and
+  nothing is told twice after a restart. If this program was not there at the end, and the printer is
+  off by then, she says so when asked: «Конца печати я не видела.»
+- A printer that does not answer is «выключен» for her, whatever the reason. So is one without power
+  whose computer runs on: Moonraker knows that if the socket is its [power
+  device](https://moonraker.readthedocs.io/en/latest/configuration/#power). A print that began and
+  ended while this program was not running is not told.
+- The name of a file is never logged. Claude and Alice get neither the questions nor the answers.
+- Of 182 phrases about it that were written down before the patterns, 176 were understood at first
+  and 180 now; of the 9,274 in `scripts/router.txt` only «посмотри принтер работает» is taken. Tried
+  with an imitated Moonraker that printed, paused, failed, hung and was gone. Said by four synthetic
+  voices, 317 of 322 questions mean what was meant; «печатать» was heard as «почитать» by all four
+  before that was put right. A real printer was asked on two stations while it did nothing and while
+  it had no power. Nobody has watched a real print with her yet.
+
+### How far something long is
+
+Something that runs for hours on another computer can write into a file how it is getting on:
+
+| Say | What she says |
+|---|---|
+| «как там обучение», «что с обучением», «когда закончится обучение», «обучение уже закончилось?» | what is written there about it |
+| «что делают агенты», «чем заняты агенты», «статус агентов» | the same: everything in the file has its own name |
+| «доложи обстановку», «какой статус» | all of it |
+
+- **`--progress FILE`** is that file, in UTF-8. Whoever writes it writes another one beside it and
+  renames that, so that nobody reads half of it:
+
+  ```json
+  {"at": "2027-01-01T14:50:00+01:00",
+   "subjects": [
+    {"name": "обучение", "also": ["тренировка модели"],
+     "text": "Готово семьдесят процентов, закончится около девяти вечера.", "done": false},
+    {"name": "агенты", "text": "Работают двое: один проверяет плату, другой разбирает архив."}]}
+  ```
+
+  `name` and `also` are the words by which one asks, in any case. `text` is what she says, one to
+  three sentences for the ear, and at most 400 letters. If `at` is more than an hour ago, she says
+  from when it is: «В два пятьдесят дня было так. …»
+- **By herself she says a `text` with `"done": true`**, in every room and once. At night, and where
+  nobody [wants to be disturbed](#not-to-be-disturbed), it waits.
+- It is only read: nobody can be told to do anything this way. Neither the questions nor the texts
+  are logged, and Claude and Alice get nothing of them.
+- Of 60 questions that were written down before the patterns, 52 were understood at first and all
+  but one now; of 40 others about training, agents or how something is, one was taken, now none.
+
 ### Games, riddles, jokes and poems
 
 | Say | What happens |
@@ -982,6 +1392,7 @@ shops, parks, playgrounds, and the stops of buses and trams.
 | «проверь меня на умножение», «таблица умножения на семь» | ten examples and the score |
 | «загадай число, а я угадаю», «я загадал число», «угадай число» | she tells whether hers is greater or less, or guesses yours; after the last she asks who is to think of one |
 | «расскажи анекдот», «новогодний анекдот», «анекдот про Вовочку», «пошути про погоду», and up to five minutes later «ещё один» | a joke, and another one about the same |
+| «расскажи что-нибудь интересное», «удиви меня», «интересный факт про космос», and then «ещё» | one of 62 facts |
 | «расскажи стих», «прочитай стихи Есенина», «стих про зиму», «новогодний стих», «стишок для детей», «короткий стих», «басню про обезьяну» | one of 97 poems |
 | «прочитай Бородино», «стихотворение Парус», «прочитай мороз и солнце» | that very one, by its name or its first words |
 | «какие стихи ты знаешь» | whose she knows |
@@ -996,17 +1407,19 @@ shops, parks, playgrounds, and the stops of buses and trams.
   has answered twice in a row, when all she hears for a while is no reply, like a television, and
   after 100 replies in any case. Her name ends it, too.
 - **An order for the home ends it without a word and is carried out**, like «включи свет», «поставь
-  таймер» or «громче», and so is the wish for another game.
+  таймер» or «громче», and so is the wish for another game. So does a question that the home alone
+  can answer, «какая погода завтра», and with her name any other that is not about the game.
 - **Cities**: she accepts some 11,500 names: towns of more than 50,000 people, all those of Russia,
   and smaller ones that many know. The 646 that she names herself were picked by hand; one of these
   counts even if the recognizer has written it a little wrong, and she says which she took it for.
   «Ь», «ъ», «ы» and «й» at the end of a name do not count.
 - The names are from [Wikidata](https://www.wikidata.org) (CC0), in `data/cities.json`. The 212
   riddles are folk riddles or were written in their manner, and so are the 106 jokes; the 87
-  questions and 47 statements were made up for this. All of them are in `data/games.json`, and there,
-  too, which answers belong to «про животных» and some forty other subjects. A subject that is not
-  there is looked for among the answers and the words of the jokes. None comes again before all the others have, unless the program was
-  started anew.
+  questions, 47 statements and 62 facts were written for this. All of them are in
+  `data/games.json`, and there, too, which answers belong to «про животных» and some forty other
+  subjects. A subject that is not there is looked for among the answers and the words of the jokes;
+  a fact about it is left to Claude. None comes again before all the others have, unless the
+  program was started anew.
 - **The poems** are by 19 Russian poets from Krylov to Mayakovsky, all in the public domain, with the
   texts of [Wikisource](https://ru.wikisource.org), in `data/poems.json`. None comes again before
   all the others that were meant. Each has the themes that it can be asked for by; more than 36
@@ -1018,6 +1431,66 @@ shops, parks, playgrounds, and the stops of buses and trams.
 - The words of players are not logged. Tried aloud on one station: a riddle, a joke, the quiz,
   cities and the multiplication table, with replies that need no name.
 
+### A recipe, step by step
+
+With `--claude` she leads through a dish while somebody's hands are full (`recipes.py`).
+
+| Say | What happens |
+|---|---|
+| «рецепт борща», «как приготовить плов», «научи меня варить рис», «давай готовить блины на четверых», «хочу испечь шарлотку» | «Борщ, на шесть порций. Займёт два часа, понадобится двенадцать продуктов. Назвать или начинаем?» |
+| «рецепт», «хочу что-нибудь приготовить» | «Какого блюда?», or on with the open recipe |
+| «что приготовить из курицы и риса», «у меня есть творог и яйца, что приготовить» | one dish, and why that one; what it takes that was not named is said, too |
+| «дальше», «готово», «порезала», «следующий шаг», «что потом» | the next step, one or two sentences |
+| «назад», «повтори», «сначала», «на каком мы шаге», «сколько осталось шагов» | as it says |
+| «какие продукты», «сколько там муки», «сколько класть соли» | from the recipe itself, at once |
+| «нужен ли лук», «сколько варить», «на каком огне», «на сколько порций», «сколько всего времени» | from the recipe, or «В рецепте это не указано.» |
+| «шаг три», «прочитай все шаги», «что мы готовим», «подожди» | as it says |
+| «чем заменить сметану», «можно ли без лука», «почему не густеет» | Claude's answer for this dish |
+| «а на двоих», «другой рецепт борща» | the dish is written anew |
+| «да» to «Варите бульон 40 минут. Поставить таймер?» | one of her own timers, named «на бульон» |
+| «добавь продукты в список покупок», «чего нет, добавь: сметану и укроп» | Home Assistant's shopping list, all but the water |
+| «стоп, рецепт», «хватит готовить», «приготовили» | the recipe is closed |
+| «продолжи рецепт» | the step where it was, hours later, after a restart and at any station |
+
+- **Claude writes a recipe once**, as data and not as a text (a
+  [JSON schema](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)): the
+  products with their amounts, the steps with the seconds that one has to wait. She says «Сейчас
+  запишу рецепт.» at once and goes on as soon as the products are there, while the steps are still
+  being written. It is the large model, `claude-opus-5-6`: amounts, times and what makes ill matter
+  more here than the price, which was 2.5 to 4.5 US cents for each of four real ones, and is paid
+  once. What does not hold together is thrown away and written once more.
+- **The newest fifty are kept** in the private `recipes.json` of the `--state` folder, with the place
+  in the open one of each room: two may cook two dishes. A room without one goes on with the last of
+  the others. Such a recipe is the same the next time, at once and without the internet.
+  Without it she says for a new one which she knows: «Без интернета я знаю только рецепты, которые
+  уже рассказывала: борщ и плов.» For another number of people a dish is written anew.
+- **Other requests in between are answered as ever**, and the recipe stays where it was. «Дальше»,
+  «готово», «назад» and the like, which are said of other things, too, belong to the recipe only
+  at the station that has said the last step, for three hours, and while music or a book of her own
+  plays only if it did so at that step already, and for five minutes. What the station's own Alice
+  plays this program cannot see: then «Вега, дальше» is the recipe's. A bare «стоп» or «хватит» is
+  never the recipe's. Without her name all this counts for twenty seconds after she has spoken,
+  whatever else sounds there.
+- **Safe to cook.** Claude is told to name temperatures and times in the step where they matter: for
+  poultry, pork, mince, raw eggs, wild mushrooms, dry beans and preserves. This program does not
+  rely on that for the meat: if there is poultry, pork or mince and no step says how one sees that
+  it is done, she adds «Внутри мясо должно прогреться до 75 градусов …». What is no food or is
+  dangerous is refused in a sentence. It is a model's recipe all the same.
+- **Who gets what.** Only the words of the dish, of what there is to cook of and the number of people
+  go to Anthropic, which keeps them for 30 days, as it does with [all that Opus is
+  asked](#what-nobody-at-home-can-answer), and a cook's question that the recipe does not answer, with
+  the name of the dish before it: «Готовлю борщ: чем заменить сметану». Nothing else that is said
+  while somebody cooks goes there. In the night hours of `--night`, and without her name, nothing new is written. The log
+  holds counts, seconds and tokens, no words.
+
+Of 157 phrases that were written down before the patterns 153 were understood at first, and now 155;
+of 108 more that were written later without looking at them 65, and now 100. None of 115 that only
+sound alike is taken, nor of 37 others while a recipe is open, nor any of some 14,000 phrases of other
+lists but for real recipes. Four recipes were written by Claude itself: borscht, chicken with rice,
+curd fritters and salted mushrooms, which came for the refrigerator, because jars of them are not
+safe. What she says first was there after 2 to 4 s, for the mushrooms after 9, and all of it after 6
+to 16. Nobody has cooked one of them yet.
+
 ### In other words
 
 This program and Home Assistant know fixed sentences, and «в зале темновато» is none of them.
@@ -1025,19 +1498,42 @@ This program and Home Assistant know fixed sentences, and «в зале темн
 - **What people say around an order is taken off** before anybody else gets the phrase: «не могла бы
   ты включить свет», «мне нужно выключить свет», «хочу послушать джаз», «включишь свет?» and «хочу,
   чтобы ты разбудила меня в семь» are orders, «мне нужно сделать уроки» is none, and «напомни, какая
-  завтра погода» is a question.
+  завтра погода» is a question. «Поставь детям сказку» is «поставь сказку». A greeting or
+  thanks beside an order is left out, too: «привет, какая погода», «я дома, включи свет»,
+  «спасибо, а который час». But «хорошо, что ты есть» stays what it is.
 - **One request has many wordings** (`wordings.py`): «расскажи, что там с погодой сейчас» is «какая
   сейчас погода», «здесь темно» «включи свет», «почем сейчас евро» «курс евро», «мне надо завтра
   встать в семь» «разбуди меня завтра в семь», «ты слишком громко говоришь» «тише»,
-  «купи молоко» «добавь молоко в список покупок», «спой песню» «включи музыку». A phrase is put
+  «купи молоко» «добавь молоко в список покупок», «закончился хлеб» and «надо купить хлеб, запиши»
+  the same for it, «мне надо помыть окна, запиши» is for the list «Дела», «что купить» «что в списке
+  покупок», «спой песню» «включи музыку», «оставь ночник» «включи ночник», «хочу
+  тишины» «хватит», «сделай темно» «выключи свет». After her name a word is often
+  enough: «будильники», «покупки», «сказку», «джаз», «свет в зале». A phrase is put
   into words that the home knows only if every word of it is accounted for; if one is left over, it
   goes on as it was said. The yardstick is [MASSIVE](https://github.com/alexa/massive) 1.1 (CC BY
   4.0): 16,521 requests to a voice assistant in Russian, many of them for what is not here, such as
   e-mail, taxis or recipes. Of the 2,910 different ones that are kept there for a test, and that
-  nobody has looked at here, 915 are now understood at home instead of 682.
+  nobody has looked at here, 1,030 are now understood at home instead of 682.
+- **What is told beside a request is no part of it** (`remarks.py`): «включи радио, пока завтракаем»,
+  «поставь пять минут, я в душ», «у нас гости в семь, напомни в шесть поставить утку», «выключи
+  музыку, дети спят», «ложусь спать, выключи музыку». What the hub
+  does not know with such a remark it is asked without. That is not tried if the remark holds a day,
+  a time, a room, a condition or a second order that the rest lacks, nor for music if it may tell
+  which: «включи музыку, мне грустно». Whoever goes on from it, «а в спальне», goes on from what was
+  done. Of 420 requests that were written as a couple, a child, a teenager and a grandmother might
+  say them, by somebody who did not know this program, its own rules and the hub now answer 150 and
+  about 18 more without the remark; most of the others are questions for Claude.
+- **What its author did not think of** a second language model has looked for, one that had not
+  written the program. Of 2,011 requests of its own, from alarms to recipes, 1,762 did at first what
+  was meant, by its own count: of those about alarms, timers and reminders three in four, about
+  weather, light and lists nearly all. What went wrong is repaired and has a test now; of 210 more
+  from the same hand 147 were right at first, and 204 after that.
 - **What the recognizer writes for something else is put right**, as far as it is known
   (`wishes.py`): «ретрофэн» is «Ретро ФМ», «радио майя» «радио Маяк», «погаси кран» «погаси экран».
-  Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant.
+  Of 1,940 phrases said by seven synthetic voices 1,893 did what was meant. «В семь» sounds like
+  «всем»: each of five voices that said «напомни в семь позвонить маме» was written down as
+  «напомни всем …». That is seven o'clock unless another hour stands there, and «восемь включи
+  радио» is «в восемь …». Of 180 phrases with fifteen times of the day all are understood now.
 - **More about the weather than one day:** «погода сегодня, завтра и послезавтра», «погода на
   пятницу и субботу», «погода с понедельника по пятницу», «погода завтра утром и вечером»; «на
   следующей неделе», «на десять дней» and «на две недели» are told by weeks, with the lowest and
@@ -1056,34 +1552,52 @@ This program and Home Assistant know fixed sentences, and «в зале темн
   закончится дождь». A place that the hub does not know is asked of Alice at once, for Claude
   could only name it again.
 - **For a minute and a half a phrase may go on from the last one** (`follows.py`): «включи свет» –
-  «а в спальне?», or «нет, в спальне», which switches the first off again; «какая погода» – «а завтра
-  утром?» – «а в Белграде?» – «а ветер?»; «курс евро» – «а доллара?»; «включи синий свет» – «а теперь
-  красный»; «где ближайшая аптека» – «а ещё?». A correction, an addition or a second thought is known,
-  too: «поставь таймер на пять минут» – «нет, на десять», «разбуди меня в семь» – «и в семь тридцать»,
-  «добавь молоко в список покупок» – «и хлеб», «включи кондиционер» – «отмени», «выключи свет через
-  час» – «нет, через два»; «громче» – «ещё чуть-чуть»; «сколько будет 5 умножить на 7» – «прибавь
-  10». «Последний» is what was asked for last: «перенеси последний будильник на восемь», «отмени
-  последнее напоминание», and «измени таймер на десять минут» gives a timer another length, counted
-  from now. After a question that the encyclopedia
-  has answered a pronoun, another question or another name is enough: «кто такой Гагарин» – «а когда
-  он умер?» – «а где родился?»; «столица Франции» – «а Италии?» – «а какое там население?». The
-  phrase becomes a whole request before anybody gets it, so whoever answers need not remember the
-  last one, and Claude is told no more than the name that was left out. Of 75 such pairs that were
-  written down beforehand 22 went on before, and now all do; behind 74 typical requests 1,995
-  requests of strangers from MASSIVE stay what they are, but for three that could go on there.
-  The recognizer writes some of these short words as «о Китае» or «adolara»: they are compared by
-  their sound with about seventy usual ones. Of 400 in eight synthetic voices 362 then mean exactly
-  what they mean in writing.
-- **For ten seconds after she has spoken her name may be left out.** Then the station that spoke
+  «а в спальне?», or «нет, в спальне», which switches the first off again; «какая погода» – «а
+  завтра утром?» – «а в Белграде?» – «а ветер?»; «курс евро» – «а доллара?»; «включи синий свет» –
+  «а теперь красный»; «какая температура в спальне» – «а влажность?»; «где ближайшая аптека» – «а
+  ещё?». A correction, an addition or a second thought is known, too: «поставь таймер на пять минут»
+  – «нет, на десять», «а на картошку на сорок», «добавь ещё две», «долго ещё?» or «начни сначала»;
+  «разбуди меня в семь» – «и в семь тридцать», «добавь ещё один на восемь», «нет, разбуди в восемь»,
+  «а во сколько?», «на час раньше», «и так каждый день», «только по будням», «под радио Маяк» or «не
+  надо, я сама»; «напоминай каждый день в девять пить таблетки» – «и ещё в двенадцать», «а по
+  выходным в десять», «только неделю» or «а завтра не надо»; «напомни завтра позвонить маме» –
+  «лучше вечером», «и купить хлеб» (for the same time), «нет, папе», «а послезавтра папе»; «напомни
+  за час до поезда в девять» – «нет, за два»; «какие у меня напоминания» – «удали второе», «перенеси
+  первое на десять»; «добавь молоко в список покупок» – «и хлеб», «нет, кефир», «а сыр там есть?»;
+  «что в списке покупок» – «вычеркни первое», «хлеб уже купила» or «всё купили», which empties it;
+  «включи свет» – «на половину», «выключи через час», «и в семь утра включи» or «нет, оставь»;
+  «приглуши свет» – «верни как было»; «включи кондиционер» – «на двадцать два», «посильнее» or
+  «отмени»; «выключи свет через час» – «нет, через два»; «громче» – «ещё чуть-чуть»; «включи музыку»
+  – «не эту, другую», «что-нибудь повеселее», «на полчаса» or «везде»; «новости» – «ещё», which are
+  the next five; «курс доллара» – «к динару» or «а сто евро»; «сколько будет 5 умножить на 7» –
+  «прибавь 10»; «включи свет в зале» – «а в коридоре на минимум». A remark may stand behind it,
+  «нет, в десять, завтра же воскресенье», and «погромче» in between changes nothing. «Последний» is
+  what was asked for last: «перенеси последний будильник на восемь», «отмени последнее напоминание»,
+  and «измени таймер на десять минут» gives a timer another length, counted from now. After a
+  question that the encyclopedia has answered a pronoun, another question or another name is enough:
+  «кто такой Гагарин» – «а когда он умер?» – «а где родился?»; «столица Франции» – «а Италии?» – «а
+  какое там население?». The phrase becomes a whole request before anybody gets it, so whoever
+  answers need not remember the last one, and Claude is told no more than the name that was left
+  out. Of 75 such pairs that were written down beforehand 22 went on before, and now all do; behind
+  74 typical requests 1,995 requests of strangers from MASSIVE stay what they are, but for three
+  that could go on there. The recognizer writes some of these short words as «о Китае» or «adolara»:
+  they are compared by their sound with about seventy usual ones. Of 400 in eight synthetic voices
+  362 then mean exactly what they mean in writing. After the weather or the time of a place some
+  seventy towns are, too: «анна златеборе» is «а на Златиборе».
+- **For twenty seconds after she has spoken her name may be left out.** Then the station that spoke
   takes what goes on, «а завтра?», «нет, на десять», «и хлеб», «ещё один», «повтори», and any
-  request that the home itself can answer, «а какие новости?», «выключи свет в зале». It must have
-  silence around it, 0.4 s before and half a second after it; a pause inside it, «нет… на десять»,
-  is part of it. No light comes on for that. What nobody at home knows is met with silence, for
-  **neither Claude nor Alice is told what was said without the name**. It is not taken at all
-  between the hours of `--night`, or if she was called or has just spoken in another room, too. All
-  448 short phrases in synthetic voices were noticed. Of 1,000 lines from films that are talk
-  between people 0.3 would go on from a typical last request, 4 from one about a list, and one
-  would be taken for a request of its own, most often for the time, the weather or a light.
+  request that the home itself can answer, «а какие новости?», «выключи свет в зале». In the last
+  ten of them that must be the first that is said in the room: among 101 answers put into a podcast
+  and two readings none was followed by anything that was still looked at then. It must have silence
+  around it, 0.4 s before, but not if it is the first after her voice, and half a second after it; a
+  pause inside it, «нет… на десять», is part of it. So while music plays she has to be called by her
+  name. No light comes on for that. What nobody at home knows is met with silence, for **neither
+  Claude nor Alice is told what was said without the name**, but in a conversation that somebody has
+  asked for. It is not taken at all between the hours of `--night`, or if she was called or has just
+  spoken in another room, too. All 448 short phrases in synthetic voices were noticed. Of 1,000
+  lines from films that are talk between people 0.3 would go on from a typical last request, 4 from
+  one about a list, and one would be taken for a request of its own, most often for the time, the
+  weather or a light.
 
 What neither has understood may still be one of their commands. The first that knows says so in the
 home's own words, «включи свет в зале», and the home does it as if somebody had said that.
@@ -1113,15 +1627,23 @@ home's own words, «включи свет в зале», and the home does it as
     the same way when it was asked again was left out. Add your own there.
   - A larger one, [Laya](https://huggingface.co/convaiinnovations/laya-multilingual), taught with the
     same phrases, was right as often, in 41–44 ms and with 650 MB, or less often in 15 ms with 8 bits.
-- **`--claude`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. Its small model
-  gets the words and the list of commands, such as «включи свет [в КОМНАТА]», but no names of rooms
-  or devices, and decides everything in one call: it names commands, keeps silent, answers, or leaves
-  the phrase to somebody else. What was meant was known after 0.82 s for half of 231 phrases made up
-  for this, and after 0.96 s for nine in ten.
+- **`--claude`**, [below](#what-nobody-at-home-can-answer), is asked for the rest. It gets the words
+  and a list of 124 commands by subject, such as «включи [КАКОЙ] свет [в КОМНАТА]», «в СКОЛЬКО ЧАСОВ
+  КОМАНДА» or «передай КОМУ что ЧТО», but no names of rooms or devices. Its small model decides
+  everything in one call: it names commands, keeps silent, answers, or leaves the phrase to somebody
+  else. What was meant was known after 0.85 s for half of 166 phrases that nobody at home had
+  understood, and after 1.03 s for nine in ten.
   - Only commands of that list are carried out, up to four. The model has to name the words that got
-    into none of them, too: «по москве», «в сбербанке», «только коридор». If there are any, or if a
-    number, a colour or «везде» is lost, or a room was made up, or an alarm or a reminder has another
-    time than was said, the station's own Alice gets the words that were said.
+    into none of them, too: «по москве», «в сбербанке», «только коридор». What only tells why, «я в
+    душ» or «окна все мокрые», it names in a place of its own: before it had one, 57 of 92 understood
+    requests of a family were thrown away for such words.
+  - **Where it is not sure a better one decides**, which has been asked at the same moment and knows
+    the same commands: if words got into none, if a number, a colour or «везде» is lost, a room was
+    made up, or an alarm, a reminder or a schedule has another time than was said, and if only this
+    program could do it and does not know how. **What the home cannot do of a request she then says**:
+    «пропылесось на кухне» starts the vacuum, and «Отправить пылесос именно на кухню не получится.» If
+    it has no answer either, the station's own Alice gets the words that were said. Of those 166
+    phrases 63 are done at home with it and 45 were without it; 24 instead of 33 go to Alice.
   - Which way a dehumidifier helps it mixed up: of 70 answers about air that was too dry 15 switched
     it on. So it only tells what the air is like, «слишком сухо» or «слишком сыро», and this program
     knows what to do. Then all of 148 answers were right.
@@ -1140,6 +1662,37 @@ home's own words, «включи свет в зале», and the home does it as
 - Phrases and numbers are of a list made up for this, not of anybody's home. On a station only some
   of them were tried.
 
+### A conversation
+
+With `--claude`, described below, «Вега, давай поговорим», «поболтай со мной», «давай поговорим о
+космосе», «давай обсудим книгу» or «мне скучно» begins one.
+
+- **In it nobody has to call her.** She answers in a few sentences, with a view of her own, now and
+  then asks something back, and listens again. It ends with «хватит», «мне пора» or «потом
+  поговорим», with «пока» or «спокойной ночи», after ten seconds of silence, and after forty
+  exchanges at the latest. Her light is on all the time.
+- **All that is said there meanwhile goes to Anthropic as text**, whoever says it, for somebody has
+  asked for that; with each phrase go the last twelve exchanges of this conversation. Nothing else
+  that is said without her name ever does.
+- **What only the home knows or does stays there**, and the conversation goes on: «а какая завтра
+  погода», «свет выключи», «через час напомни позвонить маме», «расскажи анекдот». It is over when
+  something begins to play.
+- **Nothing breaks into a phrase.** A message from another room or from Telegram is told while nobody
+  says anything, and she goes on listening. A reminder that falls due meanwhile is said after the
+  reply. Alarms and timers do not wait, and «стоп» ends only their ring.
+- What is said to somebody else, or by a television, she is told to pass over, and three such
+  phrases in a row end it. In 56 exchanges made up for this she passed over the three that were not
+  for her and answered the others.
+- **Whoever talks thinks meanwhile.** A phrase is over 1.2 s after the beginning of its last word,
+  not after 0.6 s as a request is, and after 1.8 s if that is one like «потому что». The answer is
+  begun in the first pause and is dropped if somebody goes on. `claude-sonnet-5-6` gives it: its
+  first sentence was there after 0.8 s in half of those cases and after 1.1 s in all. An exchange
+  costs between a fifth and half of a US cent. Aloud on a Mini 1, in two conversations of eleven
+  turns, she began to speak 1.0 to 1.4 s after the end of a phrase.
+- Called in the middle of it, or within a minute after a silence, she goes on with it. After a
+  silence the home is asked first: what it or its encyclopedia knows is no part of the talk. In the
+  night hours of `--night` she begins none.
+
 ### What nobody at home can answer
 
 This program is asked first, then Home Assistant, then an encyclopedia at home, if there is one.
@@ -1153,12 +1706,20 @@ The voice is always that of «Вега».
   Anthropic and Yandex only as far as this program was started with them. The models are told the
   same: left to itself one had invented «a language model of its own, made for our stations», and
   told what is in the text, it still got the part about Yandex wrong in a third of its answers.
+- **Asked how**, «как поставить таймер», «ты умеешь читать сказки», «как сделать, чтобы ты меня
+  узнавала», she says at once what to say for it, and «помощь» is «что ты умеешь». The examples hold
+  no word that a station obeys by itself from any voice, like «стоп» or «включи свет». To «выключи
+  микрофон» she says that this takes the switch on the station itself. Claude is
+  told in one line what else she can do here; before that it said that she could not pass on a
+  message or know a voice.
 
 - **`--encyclopedia FILE`** answers «кто такой Гагарин», «что такое фотосинтез», «где находится
   Мальта», «расскажи про Байкал», «какая высота Эвереста», «столица Австралии», «сколько лет
   Пугачёвой», «кто написал Войну и мир», «сколько километров от Белграда до Москвы» without the
   internet: with the beginning of an article, or with a line of its fact card. What is not there
-  for sure is left to Alice, and without her «Вега» says that she did not understand.
+  for sure is left to Alice, and without her «Вега» says that she did not understand. «Что такое
+  синус» is only a part of the article about all such functions: that is left to Claude, too, while
+  he can be asked.
 - The file is made of an offline copy of the Russian Wikipedia by `scripts/encyclopedia.py`, whose
   first lines say how. It is not in this repository: the text is licensed CC BY-SA 4.0.
 - It knows what was true when the copy was made; Kiwix makes a new one every few months. Who is
@@ -1186,8 +1747,9 @@ The voice is always that of «Вега».
     quarter of its calls. It takes 0.7 s, and `claude-sonnet-5-6` begins to answer meanwhile: that is
     dropped if this was no question. The text is spoken sentence by sentence while it is being
     written: the first was there after 0.9 s in half of 35 answers, after 1.1 s in nine of ten. Such
-    a phrase costs a quarter of a US cent. In the night hours of `--night` only the small one is
-    asked.
+    a phrase costs 0.7 US cents, most of it for the list of commands, which both of them get, and a
+    seventh of that if another one came in the last five minutes. In the night hours of `--night` only
+    the small one is asked, and the other if that was not sure of a command.
   - The small one had answered by itself, for a twentieth of a cent and not sooner. But of 38
     questions about details, like who lent the cat Matroskin his voice or how high the tower in
     Ostankino is, it got 13 wrong and the middle one none. It still speaks if the other has nothing.
@@ -1199,6 +1761,7 @@ The voice is always that of «Вега».
   - **A tale, a poem, a toast, a congratulation or a menu that is to be made up** comes from the
     large one, too, for 1.5 to 2 cents: the small one does not rhyme. So does a joke about something
     that none of hers is about.
+  - [Recipes](#a-recipe-step-by-step) are written by the large one, too, and only once.
   - **What may have changed** since they were trained is searched for: the first sentence is there
     after 2.1–2.6 s. The middle one gets twenty results at once. With eight the small one did not find
     out who had won the last Eurovision and the last Oscar, with twenty it did. Of 22 fresh questions made up
@@ -1214,7 +1777,8 @@ The voice is always that of «Вега».
   - **An answer is begun in the pause that may end the question**, if the small model of `--router`
     knows it for one, and is dropped if somebody goes on.
   - What she asks after an answer, like «чем могу помочь?», is left out: nobody would listen to the
-    reply. A question that goes on from the answer needs her name, or only the home hears of it.
+    reply, but in a conversation. A question that goes on from the answer needs her name, or only
+    the home hears of it.
   - If there is no sign of an answer for 2.5 s, it is asked once more, but not without the
     internet: then «Вега» says that there is none. After that, and without means, Alice is asked,
     or «Вега» says that she did not understand. In some 2,700 calls made for these numbers, on the
@@ -1286,17 +1850,25 @@ The voice is always that of «Вега».
 
 ### Whose voice it is
 
-«Вега, давай познакомимся»: she asks for the name, has four phrases repeated, and from then on
-tells this person from the others, on every station of the home. It takes about a minute. The
-replies need no name; the ring shows when she listens. «Нет» corrects a name that she misheard,
-«хватит» ends the conversation.
+«Вега, давай познакомимся», or at once «Вега, меня зовут Маша»: she has three phrases repeated, and
+from then on tells this person from the others, on every station of the home. It takes half a
+minute. The replies need no name; the ring shows when she listens. «Нет» corrects a name that she
+misheard, «хватит» ends the conversation.
 
 | Say | She |
 |---|---|
-| «давай познакомимся», «запомни мой голос» | meets a new owner, or learns a known one anew |
+| «давай познакомимся», «меня зовут Маша», «запомни мой голос» | meets a new owner, or learns a known one anew |
 | «кто я», «как меня зовут», «ты меня узнаёшь» | says the name; if so short a phrase is not enough she asks for a longer one |
 | «кого ты знаешь» | names all owners |
-| «забудь мой голос», «забудь Сашу» | forgets that owner |
+| «забудь мой голос», «забудь Сашу» | forgets that owner; «забудь все голоса» all of them, once she has asked |
+| «привет», «доброе утро», «спокойной ночи», «спасибо» | answers by name: «Доброе утро, Маша!» |
+| «напомни через час выключить духовку» | keeps who has asked: «Маша, напоминаю: выключить духовку.» |
+| «напомни Саше завтра в десять позвонить врачу», «напомни Саше и Маше …» | reminds them |
+| «отмени напоминание выпить таблетку» | deletes that of who asks, if several people have one in these words; not known by voice, she asks whose |
+| «передай Маше, что ужин готов», «скажи Маше и Саше, чтобы шли домой», «передай привет Маше» | says it [in the other rooms](#from-one-room-to-another). Unless somebody answers there, like «спасибо» or «иду», it is kept for each of them, and said to its end as soon as she hears Маша on any station |
+| «когда придёт Маша, скажи ей, что суп в холодильнике», «передай Маше потом, что звонил папа» | keeps it at once, as she does with all of them in the hours of `--night`. «Скажи Маше, когда приедет такси, пусть спускается» is no such message: that is said now, with its condition |
+| «есть для меня сообщения»; «отмени сообщение», «не передавай Маше» | says what was left for whoever asks; drops the last one, or those |
+| «продолжи книгу», «включи книгу Дубровский», «продолжи подкаст» | goes on where this owner has broken off, or if there is no such place where anybody has. While another owner's book is on or paused there, «продолжи книгу» is about that one, and «продолжи мою книгу» about one's own |
 
 It needs one of the
 [speaker models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) for
@@ -1307,21 +1879,48 @@ sherpa-onnx:
 ```
 
 - Without `--owners` these phrases are Home Assistant's, as before.
-- Kept are a name and 192 numbers for each owner, in `owners.json` of the private `--state`
-  folder: no recording, no words, and nothing of it is logged. Another model cannot use the
-  numbers, so after a change of the model everybody has to be met again.
+- **Only whoever wants to is known.** Nobody is learnt without that conversation. Kept are a name
+  and, for each model of a station, 192 numbers, in `owners.json` of the private `--state` folder:
+  no recording and no words. Another model cannot use the numbers, so after a change of the model
+  everybody has to be met again.
+- **She goes on learning.** A phrase of at least 1.4 s that is surely an owner's counts, too, so the
+  voice is known better from week to week, and on each model of a station as it sounds there.
+- Messages wait in `letters.json` of that folder. Neither names nor messages nor who has spoken are
+  logged or told anybody else: not Home Assistant, not Claude, not Alice. Of a reply to a question
+  of hers Home Assistant only learns that there was one.
+- **Each phrase has a voice of its own.** Who said the last one counts for nothing in the next, and
+  a word in the same breath as her name is nobody's.
 - **It is no lock.** A similar voice or a recording passes for the owner, so nothing is allowed or
-  refused by voice. Today the name is only said; reminders, lists and Home Assistant do not
-  know who speaks.
+  refused by voice.
 - That model (CAM++ of [3D-Speaker](https://github.com/modelscope/3D-Speaker), 28 MB,
-  SHA-256 `53cab20b…4574b`) was the best of seven on 48 Russian speakers of
-  [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. In a home of three owners
-  2 s of speech were recognized in 89 %, 1.2 s, like «Вега, кто я?», in 74 %; one owner was taken
-  for another in 0.1 %, a stranger for an owner in 3–6 %. Measuring a phrase takes 0.1 s, and the
-  model 90 MB of memory.
-- Rehearsed with synthetic voices, the real Home Assistant, recognizer and voice, and stubs
-  instead of the stations: two met her at the same time, each within a minute, one of them was
-  then recognized on the other station, and a third voice was not. No person has met her yet.
+  SHA-256 `53cab20b…4574b`) was the best of ten on 48 Russian speakers of
+  [VoxForge](https://www.voxforge.org/) in simulated rooms with noise. Measuring a phrase takes
+  0.1 s, and the model 90 MB of memory.
+- **What a station adds to every voice is taken off first.** One station said 288 sentences of 48
+  people (24 women and 24 men of [Common Voice](https://commonvoice.mozilla.org/), CC0), and those
+  in the next rooms heard them. The mean of their numbers for each model of a station is in
+  `src/alice_mcp/data/voices.json`, for this speaker model only. For a model of a station that is
+  not there the mean of all three is taken.
+- **How well that works**, from those recordings, 7 to 23 dB over the noise: a home of three who
+  have repeated their phrases once, and means made from other people than those tested.
+
+  | Length of a sentence, and where | Called by the right name: before | now | A stranger called by a name: before | now |
+  |---|---|---|---|---|
+  | 3 s, at the station where they met | 91 % | 91 % | 37 % | 19 % |
+  | 3 s, at another one | 69 % | 79 % | 13 % | 9 % |
+  | 2 s, at the station where they met | 86 % | 84 % | 30 % | 16 % |
+  | 2 s, at another one | 55 % | 69 % | 8 % | 7 % |
+  | 1.2 s, at the station where they met | 75 % | 69 % | 25 % | 11 % |
+  | 1.2 s, at another one | 36 % | 49 % | 4 % | 4 % |
+
+  One sentence in a hundred was taken for that of another owner. Once two more sentences were
+  learnt at the other station, 90 % of those of 3 s got the right name there. People who stand near
+  a station have not been measured.
+- Tried aloud on the stations with synthetic voices: two met her, in 41 s and in a minute, and every
+  phrase of theirs that was heard had the right name, also in a room where they had not met. The
+  message, the reminder and each one's own book went to the right one. Synthetic voices of one
+  engine are more alike than people are, and so are those of relatives, who have not been measured.
+  No person has met her yet.
 
 ### Weather, news and rates without Yandex
 

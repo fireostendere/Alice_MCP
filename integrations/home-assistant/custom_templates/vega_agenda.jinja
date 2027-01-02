@@ -1,0 +1,189 @@
+{#- What stands in the calendars, in words (packages/vega_agenda.yaml). `ask` is what the station has
+    made of the question (agenda.py): how|since|until|day|part|about|what she reminds of. -#}
+{%- from 'vega.jinja' import plural, sentence, weekday -%}
+
+{%- set MONTHS = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября',
+    'ноября', 'декабря') -%}
+{%- set NTH = ('первого', 'второго', 'третьего', 'четвёртого', 'пятого', 'шестого', 'седьмого', 'восьмого', 'девятого',
+    'десятого', 'одиннадцатого', 'двенадцатого', 'тринадцатого', 'четырнадцатого', 'пятнадцатого', 'шестнадцатого',
+    'семнадцатого', 'восемнадцатого', 'девятнадцатого', 'двадцатого') -%}
+{%- set HOURS = ('двенадцать', 'час', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять',
+    'одиннадцать') -%}
+{%- set TEENS = ('', 'одну', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять', 'одиннадцать',
+    'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать',
+    'девятнадцать') -%}
+{%- set FEASTS = 'рожд|birthday|праздник|годовщин|юбиле|именин|новый год' -%}
+{%- set NONE = 'Календарь ещё не подключён: добавьте его в Home Assistant, в «Устройства и службы».' -%}
+
+{#- «2027-02-10» is «десятого февраля». -#}
+{%- macro date(day) -%}
+{%- set n = day[8:10] | int -%}
+{{- NTH[n - 1] if n < 21 else 'тридцатого' if n == 30 else ('двадцать ' if n < 30 else 'тридцать ') ~ NTH[n % 10 - 1] }} {{ MONTHS[day[5:7] | int - 1] -}}
+{%- endmacro -%}
+
+{#- «С первого по десятое февраля», or only when that ends. -#}
+{%- macro days_of(since, last, ends=false) -%}
+{%- set begin = date(since) -%}
+{{- '' if ends else 'с ' ~ (begin.rpartition(' ')[0] if since[:7] == last[:7] else begin) ~ ' ' -}}
+по {{ date(last) | replace('ого ', 'ое ') | replace('третьего', 'третье') -}}
+{%- endmacro -%}
+
+{%- macro day_of(day, long=false) -%}
+{%- set at = strptime(day, '%Y-%m-%d') -%}
+{%- set ahead = (at - strptime(now().strftime('%Y-%m-%d'), '%Y-%m-%d')).days -%}
+{{- {-1: 'вчера', 0: 'сегодня', 1: 'завтра', 2: 'послезавтра'}.get(ahead) or (weekday(at.weekday()) if 2 < ahead < 7
+    else (weekday(at.weekday()) ~ ', ' if long else '') ~ date(day) ~ (',' if long else '')) -}}
+{%- endmacro -%}
+
+{#- «2027-01-14T10:30» is «в половине одиннадцатого»: of a usual hour the part of the day is not told. -#}
+{%- macro hour_of(at) -%}
+{%- set h, m = at[11:13] | int, at[14:16] | int -%}
+{%- set part = ' ночи' if h < 4 else ' утра' if h < 10 else ' вечера' if h > 18 else '' -%}
+{%- if h == 0 and m == 0 %}в полночь
+{%- elif m == 30 %}в половине {{ NTH[h % 12] ~ part }}
+{%- elif m == 45 %}без четверти {{ HOURS[(h + 1) % 12] ~ part }}
+{%- else %}в {{ HOURS[h % 12] ~ ('' if m == 0 else ' ноль ' ~ TEENS[m] if m < 10 else ' ' ~ TEENS[m] if m < 20
+    else ' ' ~ ('двадцать', 'тридцать', 'сорок', 'пятьдесят')[m // 10 - 2] ~ (' ' ~ TEENS[m % 10] if m % 10 else '')) ~ part }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro names(all) -%}
+{{- all[:-1] | join(', ') ~ ' и ' ~ all[-1] if all | length > 1 else all | join -}}
+{%- endmacro -%}
+
+{#- What the calendars have `found`, as JSON: the same in two of them once, and only what has every word of
+    `about` in its name, its place or the name of its calendar. The `last` day of something is told, not the next. -#}
+{%- macro events(found, about) -%}
+{%- set ns = namespace(all=[], seen=[]) -%}
+{%- for place, has in found.items() -%}{%- for e in has.events -%}
+{%- set whole = e.start | length == 10 -%}
+{%- set since = e.start if whole else (e.start | as_datetime | as_local).strftime('%Y-%m-%dT%H:%M') -%}
+{%- set until = e.end if whole else (e.end | as_datetime | as_local).strftime('%Y-%m-%dT%H:%M') -%}
+{%- set last = ((strptime(until[:10], '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
+    if (whole or until[11:] == '00:00') and until[:10] > since[:10] else until[:10]) -%}
+{%- set what = e.get('summary', '') | trim or 'дело без названия' -%}
+{%- set text = (what ~ ' ' ~ e.get('location', '') ~ ' ' ~ (state_attr(place, 'friendly_name') or '')) | lower | replace('ё', 'е') -%}
+{%- set ns.fits = (what | lower, since) not in ns.seen -%}
+{%- for word in about.split() if text is not search('\\b' ~ ('(?:рожден|birthday|др\\b)' if word == 'рожден' else word)) -%}
+{%- set ns.fits = false -%}
+{%- endfor -%}
+{%- if ns.fits -%}
+{%- set ns.seen = ns.seen + [(what | lower, since)] -%}
+{%- set ns.all = ns.all + [{'what': what, 'since': since, 'until': until, 'last': last, 'whole': whole,
+    'where': e.get('location') or ''}] -%}
+{%- endif -%}
+{%- endfor -%}{%- endfor -%}
+{{- ns.all | sort(attribute='since') | to_json -}}
+{%- endmacro -%}
+
+{#- One of them without its day, or with all of its days if it has several. -#}
+{%- macro entry(e, first, single) -%}
+{%- if e.whole and e.last > e.since %}{{ e.what ~ ' ' ~ days_of(e.since, e.last, true) if single or e.since < first
+    else days_of(e.since, e.last) ~ ' ' ~ e.what }}
+{%- elif e.whole %}{{ e.what if e.what | lower is search(FEASTS) else 'весь день ' ~ e.what }}
+{%- elif e.since[:10] < first %}ещё идёт {{ e.what }}
+{%- else %}{{ hour_of(e.since) }} {{ e.what }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- «Во вторник и в среду», of many days «по вторникам и средам». -#}
+{%- macro days_named(days) -%}
+{%- set ns = namespace(on=[]) -%}
+{%- for day in days -%}
+{%- set n = strptime(day, '%Y-%m-%d').weekday() -%}
+{%- set ns.on = ns.on if n in ns.on else ns.on + [n] -%}
+{%- endfor -%}
+{%- if ns.on | sort == [0, 1, 2, 3, 4] %}по будням
+{%- elif ns.on | length == 7 %}каждый день
+{%- elif days | length < 4 or ns.on | length == days | length %}{{ names(days | map('apply', day_of) | list) }}
+{%- else %}по {{ names(ns.on | map('apply', on_days) | list) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro on_days(n) -%}
+{{- ('понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям')[n] -}}
+{%- endmacro -%}
+
+{#- «Завтра три дела: …» in their order, at most six, or the only one without that. What is at the same hour on
+    several days is told once. -#}
+{%- macro head(all, first, day, part, single, about='') -%}
+{%- set ns = namespace(rows=[], on=[], before='', text='') -%}
+{%- for e in all -%}
+{%- set row = entry(e, first, single) -%}
+{%- set ns.rows = ns.rows if row in ns.rows else ns.rows + [row] -%}
+{%- set ns.on = ns.on + [{'row': row, 'day': '' if single or e.whole and e.last > e.since else [e.since[:10], first] | max}] -%}
+{%- endfor -%}
+{%- for row in ns.rows[:6] -%}
+{%- set days = days_named(ns.on | selectattr('row', 'eq', row) | map(attribute='day') | select | list) -%}
+{%- set ns.text = ns.text ~ ('' if loop.first else ', ' if days == ns.before else '; ')
+    ~ (days ~ ' ' if days and (loop.first or days != ns.before) else '') ~ row -%}
+{%- set ns.before = days -%}
+{%- endfor -%}
+{%- set count, left = ns.rows | length, ns.rows | length - 6 -%}
+{%- if count == 1 %}{{ sentence(day ~ ' ' ~ ns.text if single else ns.text) }}.
+{%- else %}{{ sentence(day ~ ' ' ~ part) | trim }} {{ number(count) }} {{ plural(count, 'день рождения', 'дня рождения', 'дней рождения')
+    if about == 'рожден' else plural(count, 'дело', 'дела', 'дел') }}: {{ ns.text ~ (' и ещё ' ~ number(left) if left > 0 else '') }}.
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro number(n) -%}
+{{- {1: 'одно', 2: 'два'}.get(n) or (TEENS[n] if n < 20 else n) -}}
+{%- endmacro -%}
+
+{#- The answer. `found` has nothing of a calendar that did not answer. -#}
+{%- macro agenda(found, ask) -%}
+{%- set how, since, until, day, part, about, mine = ask.split('|') -%}
+{%- set places = states.calendar | map(attribute='entity_id') | list -%}
+{%- set lost = places | reject('in', found) | list -%}
+{%- set moment = now().strftime('%Y-%m-%dT%H:%M') -%}
+{%- set first = since[:4] ~ '-' ~ since[4:6] ~ '-' ~ since[6:8] -%}
+{%- set past = how == 'было' or until <= now().strftime('%Y%m%d%H%M') -%}
+{%- set all = events(found, about) | from_json -%}
+{%- set ns = namespace(left=[], next=[]) -%}
+{%- for e in all -%}
+{#- What only ends in the night before a day is nothing of that day. -#}
+{%- if e.since < first and e.until <= first ~ 'T05:00' and not e.whole -%}
+{%- elif past or e.until > (moment[:10] if e.whole else moment) -%}{%- set ns.left = ns.left + [e] -%}{%- endif -%}
+{%- if e.since > moment and not e.whole -%}{%- set ns.next = ns.next + [e] -%}{%- endif -%}
+{%- endfor -%}
+{%- set left = ns.left -%}
+{%- set when = sentence(day ~ ' ' ~ part) | trim if day else '' -%}
+{%- set one_day = (strptime(until, '%Y%m%d%H%M') - strptime(since, '%Y%m%d%H%M')) <= timedelta(days=1) -%}
+{%- if how == 'утро' %}{{ 'Ничего.' if not left else head(left, first, day, '', true) }}
+{%- elif not places %}{{ NONE }}
+{%- elif not found %}Не получилось заглянуть в календарь.
+{%- elif how == 'дальше' %}
+{%- set e = (ns.next or left | rejectattr('since', 'le', moment) | list) | first | default(none) -%}
+{{ head([e], e.since[:10], '', '', false) if e else 'Впереди в календаре ничего нет.' }}
+{%- elif how in ('когда', 'где', 'сколько', 'до') -%}
+{%- if not left %}{{ when ~ ' такого в календаре нет' if when else 'В календаре такого нет' }}.
+{%- else -%}
+{%- set e = left[-1] if past else left[0] -%}
+{%- set of = day_of(e.since[:10], true) -%}
+{%- set ahead = (strptime(e.since[:10], '%Y-%m-%d') - strptime(moment[:10], '%Y-%m-%d')).days -%}
+{{ sentence(e.what) }}: {{ 'через ' ~ number(ahead) ~ ' ' ~ plural(ahead, 'день', 'дня', 'дней') ~ ', '
+    if how == 'сколько' and ahead > 2 }}{{ days_of(e.since, e.last, e.since <= moment[:10]) if e.whole and e.last > e.since else of | trim(',') if e.whole
+    else of ~ ' ' ~ hour_of(e.since) ~ (', закончится ' ~ hour_of(e.until) if how == 'до' else '') }}.
+{%- if how == 'где' %} {{ 'Место: ' ~ e.where if e.where else 'Место не записано' }}.{% endif -%}
+{%- endif -%}
+{%- elif left %}{{ head(left, first, day, part, one_day, about) }}
+{%- else %}{{ when }} {{ 'дней рождения нет' if about == 'рожден' else 'такого в календаре нет' if about else 'ничего не было' if how == 'было'
+    else 'в календаре ничего нет' if mine else 'больше ничего нет' if all else 'ничего нет' }}.
+{%- endif -%}
+{%- if lost and found and how != 'утро' %} Не отвечает календарь {{ names(lost | map('state_attr', 'friendly_name') | list) }}.{% endif -%}
+{{- ' ' ~ mine | replace('=', ':') | replace('#', ';') | replace('~', ',') ~ '.' if mine -}}
+{%- endmacro -%}
+
+{#- Where to write something down: the calendar, or what to answer instead. -#}
+{%- macro place(which) -%}
+{%- set writes = states.calendar | selectattr('attributes.supported_features', 'defined') | rejectattr('state', 'eq', 'unavailable')
+    | selectattr('attributes.supported_features', 'odd') | list -%}
+{%- set begins = '(^| )' ~ which[:3] -%}
+{%- set named = states.calendar | selectattr('name', 'search', begins, ignorecase=True) | list if which else writes -%}
+{%- set can = named | select('in', writes) | list -%}
+{{- {'id': can[0].entity_id if can | length == 1 else '', 'name': can[0].name if can | length == 1 else '', 'told':
+    NONE if not states.calendar else 'Во все календари здесь можно только заглянуть, записать в них нельзя.' if not writes
+    else '' if can | length == 1 else 'В календарь ' ~ named[0].name ~ ' записать нельзя, его можно только читать.' if which and named and not can
+    else 'Такого календаря нет, есть только ' ~ writes[0].name ~ '.' if writes | length == 1
+    else 'В какой календарь записать: ' ~ (can or writes) | map(attribute='name') | join(' или ') ~ '?'} | to_json -}}
+{%- endmacro -%}

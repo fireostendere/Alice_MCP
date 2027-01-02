@@ -91,16 +91,17 @@ NAMES = re.compile(
     r"|(?:список )?радиостанци[йи])")
 _OFF = rf"{_POLITE}(?:выключи|останови|выруби|отключи|заглуши|убери) (?:эт\w+ )?"
 OFF = re.compile(rf"{_OFF}(?:радио|радиостанцию|станцию|песню|трек|мелодию)")
-ITS_NAME = re.compile(rf"{_OFF}(?P<it>.+?)(?P<when> через .+)?")  # «Выключи джаз через час».
+ITS_NAME = re.compile(rf"{_OFF}(?P<it>.+)")  # «Выключи джаз».
 _TITLE = rf"(?:{_RADIO}|музыку|песню|песенку|трек|мелодию)"
-OTHER = re.compile(rf"(?:{_PLAY.pattern})?(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
+OTHER = re.compile(rf"(?:{_PLAY.pattern}|верни )?"
+                   rf"(?:(?:(?P<back>предыдущ|прошл)|друг|следующ)\w\w {_TITLE}"
                    rf"|(?:переключи|смени|поменяй) {_TITLE})"
                    rf"|{_BARE.pattern}(?:что|чего) нибудь друго(?:е|го)")
 FIRST = re.compile(
-    rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй) )?"
+    rf"{_POLITE}(?:(?:включи|поставь|давай|сыграй|начни) )?"
     r"(?:(?:эту песню|этот трек|ее|его|песню|трек) )?"
     r"(?:еще раз|заново|сначала|с (?:самого )?начала)(?: (?:эту песню|этот трек|песню|трек))?"
-    r"|повтори(?:ть)? (?:эту |этот )?(?:песню|трек)")
+    r"|повтори(?:ть)? (?:эту |этот )?(?:песню|трек)|(?:пере|от)мотай (?:на|в) (?:самое )?начало")
 WIND_S = 30
 WIND = re.compile(rf"{_POLITE}(?:(?:пере|про|от)мота(?:й(?:те)?|ть)(?: (?:еще|немного|чуть чуть))*"
                   r"(?: (?:вперед|назад))?|(?:вперед|назад))")
@@ -120,7 +121,7 @@ _SOME_OF_IT = r"\b(?:что|чего|как(?:ую|ие|ое|ой)) ?нибуд�
 _ANY = re.compile(
     rf"{_MUSIC}|{_SOME_OF_IT}|\b(?:(?:хорош|приятн|красив|классн|нормальн|крут|клев|отличн)\w+"
     r"|люб(?:ую|ые)|всякую|немного|в стиле|годов|послушать|пожалуйста|музыкальное|под настроение"
-    r"|для души|уже|еще|опять|снова|здесь|тут|дома|на (?:этой )?колонке)\b")
+    r"|для души|уже|еще|опять|снова|здесь|тут|дома|на (?:этой )?колонке|и|или)\b")
 # Of the kinds only these are music without such a word: «включи детскую» may well be a lamp.
 _STYLE = re.compile(
     r"\b(?:джаз\w{0,2}|jazz|шансон\w?|классик\w|диско(?:тек\w)?|электроник\w|техно|хаус|house"
@@ -140,7 +141,7 @@ _UNNAMED = re.compile(r"друг\w+ \w+|(?:нов\w+ )?(?:звук|сигнал)
 # When it shall end. The time itself is cut out of these first.
 HOW_LONG = "На сколько?"
 _TIMER = r"таймер\w* (?:для )?сна"
-_IT = (r"(?:(?:эту|это|всю|нашу|мою) )?(?:музык[ауи]|радио|(?:радио)?станци[юя]|песн[июя]|все|ее"
+_IT = (r"(?:(?:эту|это|всю|нашу|мою) )?(?:музык[ауи]|радио|(?:радио)?станци[юя]|песн[июя]|ее"
        r"|его|звуки?(?: \w+)?|(?:\w+ )?шум(?: \w+)?|пение птиц|треск костра|колонк[ау]|сказк[аиу]"
        r"|подкаст|колыбельн\w+|(?:аудио)?книг[ау]|воспроизведение)")
 _STOP = (r"(?:(?:выключи|отключи|останови|выруби)(?:ть)?(?:сь|ся)?|заглуши|замолчи|засни|усни"
@@ -159,6 +160,7 @@ LEFT = re.compile(
 _MINUTES = re.compile(rf"({_TIMER}(?: на)? (?:{moments.COUNT}))$")
 # What this is, is known elsewhere.
 KEPT = re.compile(r"\b(?:будильник|таймер|напомин|напомн|разбуди)")
+MINE = re.compile(r"\b(?:мо|сво)(?:ю|ей|его|й)\b")
 
 
 @dataclass(frozen=True)
@@ -167,9 +169,9 @@ class Item:
     shows.py have a `kind`: a `sound` goes on over and over, pieces of `music` begin again after
     the last one, after a `tale` there is silence, but not after a `part` of it, an `episode` or a
     `chapter`: what that is a piece `of` is known by its name, and begins with this one `since` so
-    many seconds. The first `skips` of them are no part of it, but who reads that for whom. A
-    station or a streamed song that nobody has named is passed over if it keeps silent: a `step`
-    in that way."""
+    many seconds. The first `skips` of them are no part of it, but who reads that for whom. It is
+    known `whose` wish that was, if an owner has said it. A station or a streamed song that nobody
+    has named is passed over if it keeps silent: a `step` in that way."""
 
     said: str
     sources: tuple[str, ...]
@@ -179,6 +181,7 @@ class Item:
     of: str = ""
     since: float = 0.0
     skips: float = 0.0
+    whose: str = ""
 
     @property
     def streamed(self) -> bool:
@@ -515,13 +518,15 @@ class Music:
     `ends_hers` ends what stock Alice plays, or is about to because of the button, if that was
     pressed. `failed` hears of what could not be played, `shows` of «pause», «resume», «next»,
     «previous» and, before the first two, «pressed», and `heeds` of the words without a name that
-    the station has noticed while this plays."""
+    the station has noticed while this plays. `who` is the owner that says what is wished."""
 
     def __init__(self, voice: voice_player.Background, library: Library,
                  ends_hers: Callable[[bool], object], failed: Callable[[Item], object],
                  shows: Callable[[str], object], log: Callable[..., None],
-                 closing: threading.Event, heeds: Callable[[str], object] = str) -> None:
+                 closing: threading.Event, heeds: Callable[[str], object] = str,
+                 who: Callable[[], str] = str) -> None:
         self.voice, self.library, self.ends_hers, self.heeds = voice, library, ends_hers, heeds
+        self.who = who
         self.failed, self.shows, self.log, self.closing = failed, shows, log, closing
         self.lock = threading.RLock()
         self.items: list[Item] = []  # Nothing: whatever is said of music is meant for Alice.
@@ -539,21 +544,29 @@ class Music:
         self.halted = False  # It waits for the doorbell, not for «продолжи».
         self.places: dict[str, tuple[Item, float]] = {}  # Heard so far, but not written down yet.
 
-    def wish(self, said: str) -> Work | None:
+    def wish(self, said: str, who: Callable[[], str] | None = None) -> Work | None:
         """What to do about these words: it gives what she says then. None if that is not meant
-        for this, or nothing here has such a name."""
+        for this, or nothing here has such a name. `who` has said them, if not here."""
+        who = who or self.who
+        if moments.behind("до", said):
+            return None  # Two requests (later.py), and no station is called so.
         lasts = moments.duration(said) if LASTS.search(said) else None
         plain, shows = lasts[1] if lasts else said, self.library.shows
         if shows is not None and not KEPT.search(said):
-            if self.items and self.item.kind and (order := shows.order(plain, self.item.kind)):
+            # «Продолжи мою книгу» is not about the one that somebody else of them has on here.
+            other = self.items and MINE.search(plain) and who() not in {"", self.item.whose}
+            if self.items and self.item.kind and not other and (
+                    order := shows.order(plain, self.item.kind)):
                 return partial(self.obey, order)
             if self.items and (told := shows.credit(plain, self.item)):
                 return lambda: told
-            if show := shows.wish(plain):
+            if show := shows.wish(plain, who):
                 seconds = lasts[0] if lasts else 0
-                return (partial(self.begin, show, seconds) if isinstance(show, tuple)
-                        else partial(self.fetch, show, seconds))
+                return (partial(self.begin, show, seconds, who=who) if isinstance(show, tuple)
+                        else partial(self.fetch, show, seconds, who=who))
         what, name = ("", "") if KEPT.search(said) else asked(plain)
+        if what == "next" and not self.items and re.search(rf"\b{_RADIO}\b", plain):
+            what = "radio"  # «Другую станцию», and nothing plays: any.
         if what in {"radio", "music", "any"}:
             choice = (self.library.tuned(name) if what == "radio" else self.library.found(name)
                       if what == "music" else self.library.any(name))
@@ -573,10 +586,12 @@ class Music:
 
     def plainly(self, said: str) -> str:
         """«Выключи джаз» or «останови маяк через час»: it is «музыку» if that is what plays."""
-        off = ITS_NAME.fullmatch(said) if self.playing else None
+        what, at, _ = moments.understood(said, datetime.now())
+        what = what if at and said.startswith(f"{what} ") else said
+        off = ITS_NAME.fullmatch(what) if self.playing else None
         if off and (asked(f"включи {off['it']}")[0] or (name := moments.stems(off["it"])) and (
                 name <= moments.stems(re.sub(r"\W+", " ", self.item.said.lower())))):
-            return f"выключи музыку{off['when'] or ''}"
+            return f"выключи музыку{said[len(what):]}"
         return said
 
     def bare(self, said: str) -> Work | None:
@@ -587,7 +602,7 @@ class Music:
         name = said[ordered.end():] if ordered else ""
         choice = self.library.found(name, False) if name else None
         if name and not choice and self.library.shows is not None:
-            choice = self.library.shows.titled(name)
+            choice = self.library.shows.titled(name, self.who)
         return choice and partial(self.begin, choice)
 
     def wakes(self, words: str, sure: bool) -> Choice | None:
@@ -608,15 +623,20 @@ class Music:
         return None
 
     def fetch(self, show: Callable[[], Choice | str], seconds: int,
-              others: Sequence[Music] = ()) -> str | Callable[[], str]:
+              others: Sequence[Music] = (), who: Callable[[], str] | None = None,
+              ) -> str | Callable[[], str]:
         """What is not at home takes a while, and may not be wanted any more after that."""
         choice = show()
-        return choice if isinstance(choice, str) else partial(self.begin, choice, seconds, others)
+        return choice if isinstance(choice, str) else partial(
+            self.begin, choice, seconds, others, who=who)
 
     def begin(self, choice: Choice, seconds: int = 0, others: Sequence[Music] = (),
-              group: Group | None = None) -> str:
+              group: Group | None = None, who: Callable[[], str] | None = None) -> str:
         """At the same moment on the stations of these `others`, if there are any."""
         said, items, at = choice
+        if group is None and items[at].of and (whose := (who or self.who)()):
+            items = [replace(item, whose=whose) for item in items]
+            choice = said, items, at
         if others:
             group = Group(self)
         # Where nobody has called «Вега» stock Alice has not paused.
@@ -679,11 +699,28 @@ class Music:
             return ""
 
     def lead(self, order: str, others: Sequence[Music]) -> str:
-        """«Дальше везде»: what it is here is the same there."""
+        """«Дальше везде»: what it is here is the same there. Without an order it goes on."""
         with self.lock:
-            choice = self.obey(order), self.items, self.at
+            said, at, items = self.obey(order), self.at, [*self.items]
+            items[at] = replace(items[at], since=self._place())
+            left = 0 if order or self.until is None else round(self.until - time.monotonic())
             self._stop()  # Before it was opened for this station alone.
-        return self.begin(choice, 0, others)
+        return self.begin((said, items, at), max(left, 0), others)
+
+    def takes(self, other: Music, called: bool) -> str:
+        """What the `other` station plays, or has paused, goes on here and there no more. Whether
+        somebody has `called` here: else stock Alice has not paused."""
+        with other.lock:
+            items, at, since = other.items, other.at, other._place()
+            until, fades = other.until, other.fades
+            other.forget()
+        if not items:
+            return other.now()
+        threading.Thread(target=self.ends_hers, args=(not called,), daemon=True).start()
+        with self.lock:
+            self.play(items, at, None, since)
+            self.until, self.fades = until, fades
+        return ""
 
     def means(self, order: str) -> bool:
         """Whether such an order is meant for this and not for Alice."""

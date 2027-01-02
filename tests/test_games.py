@@ -84,7 +84,11 @@ def last(game: games.Game, said: str = "") -> str:
     (games.joke, ["расскажи анекдот", "расскажи шутку", "анекдот", "пошути", "давай анекдот",
                   "расскажи ещё один анекдот", "расскажи какой-нибудь смешной анекдот",
                   "рассмеши меня", "расскажи что-нибудь смешное", "ещё одну шутку",
-                  "знаешь анекдоты", "анекдот расскажи"])])
+                  "знаешь анекдоты", "анекдот расскажи"]),
+    (games.fact, ["расскажи что-нибудь интересное", "расскажи мне что-нибудь", "удиви меня",
+                  "расскажи интересный факт", "расскажи какой-нибудь удивительный факт", "факт",
+                  "а ещё что-нибудь интересное", "расскажи детям что-нибудь интересное",
+                  "расскажи что-нибудь интересное про космос"])])
 def test_what_somebody_wants_to_play(play: object, phrases: list[str]) -> None:
     for said in phrases:
         game = games.Games().begun(said)
@@ -99,6 +103,7 @@ def test_what_somebody_wants_to_play(play: object, phrases: list[str]) -> None:
     "расскажи таблицу умножения", "что такое таблица умножения", "сколько будет семью восемь",
     "расскажи анекдот про тёщу", "расскажи что такое шутка", "правда или ложь что земля плоская",
     "расскажи анекдот про русского немца и поляка", "пошути над папой",
+    "что нибудь", "расскажи что-нибудь интересное про дельфинов", "это факт", "какие факты",
     "не хочу играть", "поиграем в прятки", "сыграй в футбол", "ещё", "ещё один", "включи свет",
     "кто играет в хоккей", "во что играет сын", "хватит", "да", ""])
 def test_what_is_no_wish_for_a_game(said: str) -> None:
@@ -120,6 +125,10 @@ def test_another_joke_is_wanted_only_after_a_joke(
     clock += games.TOLD_S
     assert mine.begun("ещё один") is None
     assert mine.begun("расскажи анекдот") is not None
+    mine.heard("расскажи анекдот")  # And so that is remembered after it, without her name.
+    assert mine.begun("ещё раз") is not None
+    mine.heard("какая погода")
+    assert mine.begun("ещё раз") is None
 
 
 @pytest.mark.parametrize(("said", "about"), [
@@ -134,6 +143,13 @@ def test_a_joke_about_something_and_another_one(said: str, about: str) -> None:
         told.append(last(game))
     assert len({*told}) == min(3, len(games.of("jokes", games.subject(said))))
     assert all(re.search(about, each) for each in told), told
+
+
+def test_there_are_a_few_facts_about_whatever_has_any() -> None:
+    told = {theme: games.of("facts", theme) for theme in (
+        "космос", "животных", "птиц", "человека", "землю", "технику", "историю")}
+    assert {theme: len(facts) for theme, facts in told.items() if len(facts) < 5} == {}
+    assert len({fact for facts in told.values() for fact in facts}) > 40
 
 
 def test_riddles_about_something() -> None:
@@ -545,6 +561,40 @@ def test_an_order_for_the_home_is_no_reply(said: str) -> None:
         assert game.turn(said) is None, wish
 
 
+@pytest.mark.parametrize("said", [
+    "какая погода завтра в москве", "а который час", "сколько времени", "какие новости",
+    "курс доллара", "какой сегодня день"])
+def test_what_only_the_home_knows_is_no_reply(said: str) -> None:
+    for wish in GAMES:
+        say(game := begin(wish))
+        assert game.turn(said) is None, wish
+
+
+@pytest.mark.parametrize("said", [
+    "почему небо голубое", "кто такой пушкин", "сколько лет москве", "что в списке покупок"])
+def test_by_her_name_she_is_asked_something_else(said: str) -> None:
+    for wish in GAMES:
+        say(game := begin(wish))
+        assert game.turn(said, True) is None, wish
+        say(game := begin(wish))  # Two of those who play talk about that.
+        assert game.turn(said) is not None, wish
+
+
+@pytest.mark.parametrize("said", [
+    "это слон", "какой у меня счёт", "сколько было попыток", "какая буква", "что ты сказала",
+    "скажи ответ", "какие ещё загадки", "не знаю", "сдаюсь", "другую", "что это"])
+def test_by_her_name_she_is_answered_too(said: str) -> None:
+    for wish in GAMES:
+        say(game := begin(wish))
+        assert game.turn(said, True) is not None, wish
+
+
+@pytest.mark.parametrize("said", ["что это", "и кто это такой", "ну что же это такое"])
+def test_who_asks_what_it_is_gives_in(said: str) -> None:
+    say(game := begin("загадай загадку"))
+    assert say(game, said).startswith("Отгадка: ")
+
+
 def test_the_wish_for_another_game_is_no_reply() -> None:
     say(game := begin("загадай загадку"))
     assert game.turn("давай лучше в города") is None
@@ -633,7 +683,7 @@ def test_what_is_in_the_box() -> None:
         for theme, way in themes.items():  # Each of these words finds something.
             for name in theme.replace("$", "").replace(r"\w+", "ый").split("|"):
                 assert len(found := games.of(kind, name)) > 1, (kind, name)
-            told = " ".join(plain(" ".join([item] if kind == "jokes" else item[2:])) + "\n"
+            told = " ".join(plain(" ".join(item[2:] if kind == "riddles" else [item])) + "\n"
                             for item in found)
             for name in way.split("|"):
                 assert re.search(rf"(?m)\b(?:{name})", told), (kind, theme, name)
@@ -695,7 +745,8 @@ def test_the_cities_she_knows() -> None:
         said = plain(name)
         assert not any(each.search(said) for each in (
             games.ENDS, games.HELP, games.NEXT, games.GIVES_IN)), name
-        assert not (games.ORDER.match(said) or games.WAITS.fullmatch(said)
+        assert not (games.ORDER.match(said) or games.asks_her(said, False)
+                    or games.WAITS.fullmatch(said)
                     or games.REPEATS.fullmatch(said) or games.wanted(said)), name
         assert games._last(key) in games.LETTERS or games._last(key) in "аеёиоуэюя", name
     assert all(city in data["known"] or city in data["others"] for city in data["also"].values())

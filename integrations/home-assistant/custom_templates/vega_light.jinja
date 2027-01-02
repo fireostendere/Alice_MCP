@@ -1,5 +1,5 @@
 {#- What an order about the light means for each lamp (packages/vega_light.yaml). -#}
-{%- from 'vega.jinja' import near, meant -%}
+{%- from 'vega.jinja' import near, meant, room -%}
 
 {#- Yandex's lamps have these colours under their names among the effects, any other lamp gets this red, green and blue. -#}
 {%- set COLOURS = {'Красный': [255, 0, 0], 'Коралловый': [255, 100, 70], 'Оранжевый': [255, 120, 0], 'Желтый': [255, 200, 0],
@@ -13,14 +13,19 @@
 {%- set MODES = {'blink': 'мигание', 'breathe': 'дыхание', 'wipe': 'волна', 'chase': 'бегущие огни', 'theater': 'театр',
   'rainbow': 'радуга'} -%}
 
+{#- A pattern for a name in whatever form it is said: «игровой», «ночника». -#}
+{%- macro forms(name) -%}
+{%- set ns = namespace(stems=[]) -%}
+{%- for word in name | lower | replace('ё', 'е') | regex_findall('[a-zа-я0-9]+') -%}
+{%- set ns.stems = ns.stems + [word[:(word | length) - (2 if word | length > 5 else 1 if word | length > 3 else 0)]] -%}
+{%- endfor -%}
+{{- ns.stems | join('\\w* ') -}}
+{%- endmacro -%}
+
 {#- What a lamp itself calls the mode that is `said` in whatever form, «игровой», «для чтения»; nothing if it has none. -#}
 {%- macro mode(lamp, said) -%}
 {%- for effect in state_attr(lamp, 'effect_list') or [] -%}
-{%- set ns = namespace(stems=[]) -%}
-{%- for word in MODES.get(effect, effect) | lower | regex_findall('[a-zа-я0-9]+') -%}
-{%- set ns.stems = ns.stems + [word[:(word | length) - (2 if word | length > 5 else 1 if word | length > 3 else 0)]] -%}
-{%- endfor -%}
-{%- if said | lower is match('(?:(?:для|как|под) )?' ~ ns.stems | join('\\w* ')) -%}
+{%- if said | lower is match('(?:(?:для|как|под) )?' ~ forms(MODES.get(effect, effect))) -%}
 {{- effect -}}
 {%- break -%}
 {%- endif -%}
@@ -35,6 +40,22 @@
 {%- set ns.named = ns.named + [lamp.entity_id] -%}
 {%- endfor -%}
 {{- meant(ns.named or found, said, here) if name else near(ns.named, said, here) -}}
+{%- endmacro -%}
+
+{#- All lamps but those of the rooms or with the names that are said, «спальни», «ночника и кухни», as a JSON list. None at all
+    if one of these is not known. -#}
+{%- macro others(but) -%}
+{%- set ns = namespace(left=[], lost=false) -%}
+{%- for one in but.split(' и ') -%}
+{%- set said = one | lower | regex_replace('^(?:как )?(?:во?|на) ', '') -%}
+{%- set id = room(said) -%}
+{%- set those = namespace(lamps=area_entities(id) | list if id else []) -%}
+{%- for lamp in states.light if not id and said is match(forms(lamp.name)) -%}
+{%- set those.lamps = those.lamps + [lamp.entity_id] -%}
+{%- endfor -%}
+{%- set ns.left, ns.lost = ns.left + those.lamps, ns.lost or not (id or those.lamps) -%}
+{%- endfor -%}
+{{- ([] if ns.lost else states.light | map(attribute='entity_id') | reject('in', ns.left) | list) | to_json -}}
 {%- endmacro -%}
 
 {#- What they are told, as JSON: `orders` is [{"lamps": […], "data": {…}}, …], and `dark` are those to be lit meanwhile, for a

@@ -375,6 +375,8 @@ def _unit(reader: _Reader) -> _Unit | None:
 def _converted(phrase: str) -> str | None:
     """«Сколько сантиметров в пяти дюймах», «сколько в дюйме сантиметров», «пять миль в
     километрах», «сто градусов по Фаренгейту это сколько по Цельсию»."""
+    if re.fullmatch(r"(?:\w+ ){1,2}час(?:а|ов)? дня", phrase):
+        return None  # A time.
     reader, into = _Reader(phrase), None
     if asks := reader.take("сколько"):
         into, start = _unit(reader), reader.left
@@ -498,11 +500,21 @@ def _days(phrase: str, now: datetime) -> str | None:
             if name[:-1] == month[1]:
                 return f"в {month[1]}е {amount(Fraction(monthrange(now.year, number)[1]), DAY)}"
         return None
-    if left := re.fullmatch(r"сколько (?:еще )?(?:осталось )?"
+    if re.fullmatch(r"через сколько(?: \w+)? полночь", phrase):
+        phrase = "сколько времени осталось до полуночи"
+    if comes := re.fullmatch(r"через сколько(?: времени| минут| часов)?(?: будет| наступит| уже)* "
+                             r"(.+?)(?: час(?:ов|а)?)?(?: будет| наступит)?", phrase):
+        what, then, every = moments.understood(f"в {comes[1]}", now)
+        if then and not (what or every) and moments.clock(comes[1].split()):
+            return f"через {moments.length(round((then - now).total_seconds()))}"
+    if left := re.fullmatch(r"сколько (?:(?:мне|нам|еще) )*(?:осталось )?(?:(?:спать|ждать) )?"
                             r"(?:(дней|суток|недель|часов|минут|времени) )?"
                             r"(?:еще )?(?:осталось )?до (.+?)(?: осталось)?", phrase):
         if (at := _date(left[2], now)) is None:
-            return None
+            morning = " утра" * ("спать" in phrase and left[2] in moments.OF)  # «До семи».
+            hour = moments.until(f"до {left[2]}{morning}", now)
+            return f"до {left[2]} {moments.remains(hour[0])}" if hour and not (
+                hour[1] or left[1] in {"дней", "суток", "недель"}) else None
         if at.date() == now.date():
             return "сегодня"
         # The new year comes in the night of the thirty-first: Alice counts the days until then.
@@ -633,6 +645,8 @@ def answer(said: str, now: datetime) -> str | None:
             told = amount(percent, "процент|процента|процентов")
         if told is None:
             rest = AFTER.sub("", rest)
+            if re.search(r"\bпроцент\w* (?:от|из) .+ ", rest):  # «… от двухсот динаров».
+                rest = re.sub(rf" (?:{_MONEY}|(?:кило)?грамм\w*|литр\w*)$", "", rest)
             for order, so in ORDERS:
                 if order.fullmatch(rest):
                     rest = order.sub(so, rest)
@@ -665,8 +679,10 @@ def money(said: str) -> str | None:
         if not re.match(rf"(?:\w+ )?{_MONEY}\b", rest):
             return None
         before = said[:word.start()]
-        if not re.search(rf"\b(?:во? |сколько (?:это )?(?:будет )?)(?:\w+ )?{_MONEY}$", rest) and (
-                not re.search(rf"\bсколько (?:\w+ )?{_MONEY} (?:в|за) $", before)):
+        if not (re.search(rf"\b(?:во? |сколько (?:это )?(?:будет )?)(?:\w+ )?{_MONEY}$", rest)
+                or re.search(rf"\bсколько (?:\w+ )?{_MONEY} (?:в|за) $", before)
+                or re.search(r"\b(?:сто[ия]т|почем) $", before)
+                and re.fullmatch(rf"(?:\w+ )?{_MONEY}", rest)):
             return None
         return f"{before}{float(value):g} {rest}" if value < 10**6 else (
             f"{before}{int(value)} {rest}")

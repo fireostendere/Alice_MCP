@@ -1,0 +1,59 @@
+{#- What the stations wait for (packages/vega_scenes.yaml, scenes.py). One condition is kind|room|what|value: «t|спальне|<|19», «h» for
+    the humidity, «s|детской|light|on» for a thing. -#}
+{%- from 'vega.jinja' import gauges -%}
+{%- from 'vega_past.jinja' import things -%}
+
+{#- What a thermometer or hygrometer shows there, '' if none tells, 'нет' if there is none. Outside the forecast knows, too. -#}
+{%- macro shown(kind, said) -%}
+{%- set class = {'t': 'temperature', 'h': 'humidity'}[kind] -%}
+{%- set all = gauges(class, said) | from_json -%}
+{%- set known = all | map('states') | select('is_number') | list -%}
+{%- set fact = (state_attr('sensor.vega_facts', 'known') or {}).get('fact') or {} -%}
+{%- if known -%}
+{{- known[0] | float | round(1) -}}
+{%- elif said == 'улице' and kind == 't' and fact.get('@valid', '') > (now() - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%S') -%}
+{{- fact['values']['@t'] | float | round(1) -}}
+{%- else -%}
+{{- '' if all or said == 'улице' and kind == 't' and fact else 'нет' -}}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The things that are meant, as JSON: {name, ids} of each. -#}
+{%- macro those(said, what, all) -%}
+{{- things(all, '|||||' ~ what ~ '|' ~ said ~ '|') -}}
+{%- endmacro -%}
+
+{#- «on», «off» or '' if they do not tell. A vacuum that goes home has not finished yet. -#}
+{%- macro state(rows) -%}
+{%- set ids = rows | map(attribute='ids') | sum(start=[]) -%}
+{%- set told = ids | map('states') | reject('in', ['unavailable', 'unknown', 'returning', 'paused', 'error']) | list -%}
+{{- '' if not told else 'on' if told | reject('in', ['off', 'docked', 'idle']) | list else 'off' if told | count == ids | count else '' -}}
+{%- endmacro -%}
+
+{#- For each condition one letter: д if it is so, н if it is not any more, by a margin, м between these, х if nobody knows. Letters
+    and not what is measured: a voice is made of every new answer. No question mark: after a question the station would listen. Then when the sun sets and rises next, in minutes. -#}
+{%- macro watch(ask, all) -%}
+{%- for one in ask.split(';') if one -%}
+{%- set kind, said, what, value = one.split('|') -%}
+{%- if kind == 's' -%}
+{%- set now_ = state(those(said, what, all) | from_json) -%}
+{{- 'х' if not now_ else 'д' if now_ == value else 'н' -}}
+{%- else -%}
+{%- set now_ = shown(kind, said) -%}
+{%- set over = ((now_ | float - value | int) * (1 if what == '>' else -1)) if now_ is is_number else 0 -%}
+{{- 'х' if now_ is not is_number else 'д' if over > 0 else 'н' if over <= (-1 if kind == 't' else -3) else 'м' -}}
+{%- endif -%}
+{%- endfor -%}
+{%- if states('sun.sun') not in ['unknown', 'unavailable'] %} {{ (state_attr('sun.sun', 'next_setting') | as_timestamp / 60) | round | int }} {{ (state_attr('sun.sun', 'next_rising') | as_timestamp / 60) | round | int }}{% endif -%}
+{%- endmacro -%}
+
+{#- One of them: the number, or for a thing how it is and what it is called. -#}
+{%- macro measure(ask, all) -%}
+{%- set kind, said, what, value = ask.split('|')[:4] -%}
+{%- if kind == 's' -%}
+{%- set rows = those(said, what, all) | from_json -%}
+{{- (state(rows) or 'х') ~ ' ' ~ (rows[0].name if rows | count == 1 else rows[0].name.split()[0]) if rows else 'нет' -}}
+{%- else -%}
+{{- shown(kind, said) or 'х' -}}
+{%- endif -%}
+{%- endmacro -%}
